@@ -1,0 +1,68 @@
+"""Context — сквозной конфиг прогона + dry-гейт acting() (план §2, §7)."""
+from __future__ import annotations
+
+import os
+import sys
+import time
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
+from typing import Any
+
+
+class Logger:
+    """Структурный логгер: stderr + память (тесты) + опц. файл (демон)."""
+
+    def __init__(self, quiet: bool = False, logfile: str | None = None):
+        self.quiet = quiet
+        self.records: list[tuple[str, str]] = []
+        self._fh = None
+        if logfile:
+            os.makedirs(os.path.dirname(logfile), exist_ok=True)
+            self._fh = open(logfile, "a", encoding="utf-8")
+
+    def _emit(self, level: str, msg: str):
+        self.records.append((level, msg))
+        line = f"[{level}] {msg}"
+        if not self.quiet:
+            print(line, file=sys.stderr)
+        if self._fh:
+            self._fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
+            self._fh.flush()
+
+    def info(self, msg: str):
+        self._emit("info", msg)
+
+    def warn(self, msg: str):
+        self._emit("warn", msg)
+
+    def error(self, msg: str):
+        self._emit("error", msg)
+
+
+# Services — duck-typed контейнер адаптеров (llm, gitlab, store, ...).
+# В тестах подменяется фейками один-в-один.
+Services = SimpleNamespace
+
+
+@dataclass
+class Context:
+    settings: Any                 # Settings
+    services: Any                 # Services (llm, gitlab, store, ...)
+    ledger: Any                   # Ledger
+    log: Logger = field(default_factory=Logger)
+    dry_run: bool = True
+    run_id: str = "-"
+    agent: str = "-"
+
+    def acting(self, action: str, target: str = "") -> bool:
+        """Гейт побочных эффектов: dry → лог намерения + False; live → лог + True."""
+        tail = f" {target}".rstrip()
+        if self.dry_run:
+            self.log.info(f"[dry] would {action}{tail}")
+            return False
+        self.log.info(f"{action}{tail}")
+        return True
+
+    def bind(self, **overrides) -> "Context":
+        """Дочерний контекст с доп. полями (имя агента для логов)."""
+        return replace(self, **overrides)

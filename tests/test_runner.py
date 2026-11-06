@@ -1,0 +1,51 @@
+import unittest
+
+from orchestrator_mvp.core import Context, Ledger, Logger
+from orchestrator_mvp.core.agent import FunctionAgent
+from orchestrator_mvp.core.errors import SkipItem, Transient
+from orchestrator_mvp.runtime import Runner
+
+
+class TestRunner(unittest.TestCase):
+    def setUp(self):
+        self.led = Ledger(":memory:")
+        self.runner = Runner(
+            lambda run_id, dry: Context(settings=None, services=None, ledger=self.led,
+                                        log=Logger(quiet=True), dry_run=dry, run_id=run_id),
+            self.led,
+        )
+
+    def test_ok(self):
+        a = FunctionAgent(lambda c, v: "done", name="a")
+        out = self.runner.run(a, dry_run=True)
+        self.assertEqual(out.status, "ok")
+        self.assertEqual(out.value, "done")
+
+    def test_skipitem_is_skipped_not_error(self):
+        a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(SkipItem("nothing")), name="a")
+        out = self.runner.run(a)
+        self.assertEqual(out.status, "skipped")
+
+    def test_transient_is_error(self):
+        a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(Transient("net")), name="a")
+        out = self.runner.run(a)
+        self.assertEqual(out.status, "error")
+
+    def test_bare_exception_is_loud_error(self):
+        a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(ValueError("bug")), name="a")
+        out = self.runner.run(a)
+        self.assertEqual(out.status, "error")
+        self.assertIn("ValueError", out.detail)
+
+    def test_mark_after_effect_only_live(self):
+        a = FunctionAgent(lambda c, v: "ok", name="a")
+        # dry: не метим
+        self.runner.run(a, dry_run=True, mark=("task", "k1"))
+        self.assertFalse(self.led.done("task", "k1"))
+        # live: метим после успеха
+        self.runner.run(a, dry_run=False, mark=("task", "k1"))
+        self.assertTrue(self.led.done("task", "k1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

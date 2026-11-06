@@ -1,0 +1,95 @@
+"""Боевой Jira-адаптер — через atom_services_suite (куки-SSO), как у local_coder.
+
+Duck-typed под FakeJira (poll/transition). Jira не на PAT, а на suite-клиенте
+(куки из дебаг-браузера). Поллит мои открытые тикеты по JQL.
+"""
+from __future__ import annotations
+
+import os
+import pathlib
+import sys
+
+JIRA_JQL = ("assignee = anatoly.kabakov AND statusCategory != Done ORDER BY updated DESC")
+_SUITE_SRC = pathlib.Path.home() / "atom" / "atom_services_suite" / "src"
+
+
+class JiraLive:
+    def __init__(self, jql: str = JIRA_JQL, limit: int = 40):
+        self.jql = jql
+        self.limit = limit
+        self._client = None
+        self.transitions: list[tuple] = []
+        self.created: list[tuple] = []
+        self.commented: list[tuple] = []
+
+    def _c(self):
+        if self._client is None:
+            if _SUITE_SRC.is_dir() and str(_SUITE_SRC) not in sys.path:
+                sys.path.insert(0, str(_SUITE_SRC))
+            from atom_services_suite.clients.factory import build_jira
+            from atom_services_suite.config import ensure_config
+            cfg = ensure_config()
+            if os.environ.get("ATOM_ATLASSIAN_PASSWORD"):
+                # headless password-login формой Seraph вместо протухающей SSO-cookie:
+                # suite переполучает JSESSIONID при 401 (пароль — из env, не токен).
+                login = cfg.setdefault("login", {})
+                login["enabled"] = True
+                login.setdefault(
+                    "username",
+                    (cfg.get("user") or {}).get("jira_username") or "anatoly.kabakov")
+            self._client = build_jira(cfg)
+        return self._client
+
+    def poll(self) -> list[dict]:
+        page = self._c().search(
+            self.jql, fields=["summary", "description", "status", "components"])
+        out = []
+        for it in list(page.items)[:self.limit]:
+            raw = getattr(it, "raw", {}) or {}
+            f = raw.get("fields", {}) or {}
+            comps = f.get("components") or []
+            out.append({
+                "id": it.key,
+                "title": getattr(it, "summary", "") or "",
+                "status": ((f.get("status") or {}).get("name", "")),
+                "component": comps[0]["name"] if comps else "",
+                "messages": [{"id": "d", "text": (getattr(it, "description", "") or "")[:2000],
+                              "author": ""}],
+            })
+        return out
+
+    def transition(self, key: str, to_status: str):
+        self.transitions.append((key, to_status))
+        try:
+            self._c().transition_issue_to(key, to_status)
+        except Exception:  # noqa: BLE001 — переход недоступен из текущего статуса
+            pass
+
+    def search(self, jql: str, limit: int = 20) -> list[dict]:
+        """Поиск задач по произвольному JQL (для чат-ассистента)."""
+        page = self._c().search(jql, fields=["summary", "status", "assignee", "description"])
+        out = []
+        for it in list(page.items)[:limit]:
+            f = (getattr(it, "raw", {}) or {}).get("fields", {}) or {}
+            out.append({"key": it.key, "summary": getattr(it, "summary", "") or "",
+                        "status": ((f.get("status") or {}).get("name", "")),
+                        "assignee": ((f.get("assignee") or {}) or {}).get("displayName", ""),
+                        "description": str(f.get("description") or "")[:2500]})
+        return out
+
+    def add_comment(self, key: str, body: str):
+        """Коммент в тикет (бэклог orc-backlog)."""
+        self._c().add_comment(key, body)
+        self.commented.append((key, body[:60]))
+
+    def comments(self, key: str) -> list[str]:
+        """Тела комментов тикета (для дедупа бэклога)."""
+        return [getattr(c, "body", "") or "" for c in self._c().list_comments(key)]
+
+    def create(self, project: str, issue_type: str, summary: str, description: str = "") -> str:
+        """Создать задачу; вернуть ключ (ADAS-NNNNN)."""
+        fields = {"description": description} if description else None
+        iss = self._c().create_issue(project, issue_type or "Task", summary, fields=fields)
+        key = getattr(iss, "key", "") or ""
+        self.created.append((project, key, summary))
+        return key

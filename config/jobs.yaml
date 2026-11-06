@@ -1,0 +1,40 @@
+# Что и когда (план §10). dry_run по умолчанию true — наружу ничего не пишем.
+# Боевой always-on демон: действия включены (autopush), под дедупом/acting-гейтом.
+defaults:
+  dry_run: true
+
+jobs:
+  # статус-дайджест раз в день в 9 утра → Mattermost (digest.notify_channel = self)
+  digest:
+    pipeline: digest
+    trigger:
+      daily: "09:00"
+    dry_run: false
+
+  # чат-ассистент: мои @qwen в любом канале → ответ тредом (дедуп по post_id)
+  chat:
+    pipeline: chat
+    trigger:
+      interval: 1m
+    dry_run: false
+
+  # ревью MR где я ревьюер → подтверждённые findings (дедуп по head-sha)
+  mr-review:
+    pipeline: mr_review
+    trigger:
+      interval: 1h
+    dry_run: false
+
+  # мои MR: адресовать нерешённые ревью-комменты и запушить
+  fix-comments:
+    pipeline: fix_comments
+    trigger:
+      interval: 30m
+    dry_run: false
+
+  # мои MR: rebase/retry/lint-fix/код-фикс до мёржабл
+  fix-pipeline:
+    pipeline: fix_pipeline
+    trigger:
+      interval: 20m
+    dry_run: false

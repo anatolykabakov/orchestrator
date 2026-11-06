@@ -1,0 +1,99 @@
+"""Runner (план §3): исполнить ОДИН триггер под ctx, классифицировать ошибку.
+
+Агент остаётся чистым `(ctx,value)->value` и ничего не знает про dry/ledger/ошибки —
+это забота Runner'а. mark-after-effect: done метится только в live-прогоне после успеха.
+"""
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+
+from ..core.errors import Paused, Permanent, SkipItem, Transient
+
+
+@dataclass
+class RunOutcome:
+    run_id: str
+    name: str
+    status: str            # ok | skipped | error | paused
+    value: object = None
+    detail: str = ""
+
+
+def _fmt_msg(m: dict, tool_chars: int = 1200) -> str:
+    """Одно сообщение chat → читаемая строка трейса: роль, запрос тулзы, результат.
+    Нативный tool-loop иначе теряется (assistant.content пуст, вызовы в tool_calls)."""
+    role = m.get("role")
+    if role == "tool":
+        body = (m.get("content") or "").strip()
+        return "  ← результат тулзы: " + body[:tool_chars].replace("\n", "\n    ")
+    content = (m.get("content") or "").strip()
+    calls = ""
+    for c in (m.get("tool_calls") or []):
+        fn = c.get("function", c) or {}
+        calls += f"\n  → запрос тулзы: {fn.get('name', '')}({fn.get('arguments', '')})"
+    head = f"[{role}] {content}".rstrip()
+    return head + calls
+
+
+def _io_str(t: dict) -> str:
+    """Один IN/OUT обмена с моделью → текст для audit.detail (--verbose).
+    chat messages[] рендерим по ролям с запросами/результатами тулз (ReAct-траектория)."""
+    inp = t.get("in")
+    if isinstance(inp, list):                       # chat messages[]
+        inp = "\n".join(_fmt_msg(m) for m in inp)
+    return f"IN:\n{inp}\n\n===OUT===\n{t.get('out', '')}"
+
+
+class Runner:
+    def __init__(self, ctx_factory, ledger):
+        """ctx_factory(run_id, dry_run) -> Context; ledger — общий SQLite-леджер."""
+        self.ctx_factory = ctx_factory
+        self.ledger = ledger
+
+    def run(self, agent, value=None, *, dry_run=True, job="-", mark=None) -> RunOutcome:
+        run_id = uuid.uuid4().hex[:8]
+        name = getattr(agent, "name", None) or job
+        ctx = self.ctx_factory(run_id, dry_run)
+        be = getattr(getattr(getattr(ctx, "services", None), "llm", None), "backend", None)
+        if be is not None and getattr(be, "verbose", False):
+            be.trace = []                            # --verbose: собираем диалог модели за прогон
+        self.ledger.start_run(run_id, job, name, "manual", dry_run)
+        try:
+            try:
+                out = agent(ctx, value)
+            except SkipItem as e:
+                self.ledger.finish_run(run_id, "skipped", str(e))
+                return RunOutcome(run_id, name, "skipped", detail=str(e))
+            except Paused as e:
+                self.ledger.finish_run(run_id, "paused", str(e))
+                return RunOutcome(run_id, name, "paused", detail=str(e))
+            except (Transient, Permanent) as e:
+                self.ledger.audit(name, job, "error", f"{type(e).__name__}: {e}", run_id)
+                self.ledger.finish_run(run_id, "error", str(e))
+                return RunOutcome(run_id, name, "error", detail=str(e))
+            except Exception as e:  # bare — «баг должен быть громким»
+                self.ledger.audit(name, job, "error", f"{type(e).__name__}: {e}", run_id)
+                self.ledger.finish_run(run_id, "error", str(e))
+                return RunOutcome(run_id, name, "error", detail=f"{type(e).__name__}: {e}")
+
+            # mark-after-effect: метим ТОЛЬКО если реально действовали (не dry)
+            if mark and not dry_run:
+                self.ledger.mark(*mark)
+            self.ledger.finish_run(run_id, "ok")
+            return RunOutcome(run_id, name, "ok", value=out)
+        finally:
+            # --verbose: весь диалог с моделью (IN/OUT) → audit (status=verbose), per-run,
+            # даже на ошибке/skip. Смотреть: cli audit (или sqlite по run_id, action='llm').
+            if be is not None and getattr(be, "verbose", False):
+                trace = getattr(be, "trace", []) or []
+                for i, t in enumerate(trace):
+                    # нативный tool-loop пишет запись на каждый ход, а `in` накапливается;
+                    # промежуточный ход — префикс следующего → пишем только финальную (полную)
+                    nxt_in = (trace[i + 1] if i + 1 < len(trace) else {}).get("in")
+                    cur_in = t.get("in")
+                    if (isinstance(cur_in, list) and isinstance(nxt_in, list)
+                            and len(nxt_in) > len(cur_in) and nxt_in[:len(cur_in)] == cur_in):
+                        continue
+                    self.ledger.audit("llm", f"{t.get('model', '')}#{i}", "verbose",
+                                      _io_str(t), run_id)

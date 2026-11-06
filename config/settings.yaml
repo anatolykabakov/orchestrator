@@ -1,0 +1,75 @@
+# Базовые настройки (слой 2; секреты — в settings.local.yaml, git-ignored).
+user:
+  display_name: anatoly
+jira:
+  url: https://jira.e-kama.com
+gitlab:
+  host: gitlab.int.e-kama.com
+review:
+  projects:
+    - adas/software/appware
+    - adas/software/local_map_builder
+  max_mrs_per_run: 10
+  review_model: qwen
+
+# задача = сессия. Окно flash-next ~256k токенов. ДВА разных бюджета:
+session:
+  summary_model: qwen
+  recall_tokens: 24000      # сколько памяти задачи ВХОДИТ в промпт (digest); остальное окно —
+                            # под JIT-контекст (диффы), системный промпт и ответ. «не забить окно»
+  threshold_tokens: 160000  # когда ХРАНИМЫЙ транскрипт сам сжимается в сводку (~62% окна)
+  keep_tokens: 48000        # дословный хвост при компактизации (указатели/свежие решения)
+paths:
+  state_dir: var
+loop:
+  max_concurrency: 2
+digest:
+  notify_channel: self       # куда постить дайджест (self=ЛС себе); пусто=не постить
+  triage_cap: 6
+# Чат-ассистент: мои сообщения с триггером в любом канале MM → ответ тредом.
+chat:
+  trigger: "@qwen"
+  # root пусто → дом сервера (~); рабочая папка bash/read/write
+  root:
+  max_steps: 10              # потолок tool-вызовов на один запрос
+  max_per_run: 5             # сколько сообщений обрабатывать за тик
+  bash_timeout: 120
+  max_reply_chars: 8000
+  tool_truncate: 6000        # потолок текста одного tool-результата (списки Jira/MR длинные)
+# Рунбуки на проект — читаются первыми в run_analysis (re-read на каждый прогон).
+# Дублируем ключ полным путём (MR) и коротким именем (task-шаг из спеки).
+runbooks:
+  adas/software/appware: config/runbooks/appware.md
+  adas/software/local_map_builder: config/runbooks/local_map_builder.md
+  adas/software/calibration-and-mapping/local_map_builder: config/runbooks/local_map_builder.md
+  local_map_builder: config/runbooks/local_map_builder.md
+  adas/software/feature_implementation/ldw: config/runbooks/ldw.md
+  ldw: config/runbooks/ldw.md
+# Рунбук на ЮЗКЕЙС (контекст + граблы, как knowledge.md в orchestra) — читается первым,
+# скармливается в т.ч. кодеру (anti-галлюцинация, кросс-репо: adcu_soc_sw).
+usecase_runbooks:
+  mr_review: config/runbooks/usecases/mr_review.md
+  fix_comments: config/runbooks/usecases/fix_comments.md
+  fix_pipeline: config/runbooks/usecases/fix_pipeline.md
+  chat: config/runbooks/usecases/chat.md
+# Боевой LLM/кодер — qwen (halogen-flash-server на gmktec EVO X2, OpenAI-совместимый).
+# Порт 8080 наружу закрыт NAT → через SSH-туннель (см. README «Туннель к qwen»).
+qwen:
+  base_url: http://localhost:8080/v1
+  model: halogen-qwen3.8-flash-next
+  api_key: x
+coder:
+  engine: aider                       # aider + qwen (локальный кодер); claude — fallback
+  model: halogen-qwen3.8-flash-next
+  base_url: http://localhost:8080/v1
+# Реальные чекауты репозиториев (кодер правит прямо тут; build-кеш цел).
+checkouts:
+  adas/software/navigation/navigation: ~/atom/navigation
+  adas/software/calibration-and-mapping/local_map_builder: ~/atom/local_map_builder
+# Репо без чекаута, но нужные для записи → clone-on-demand сюда (depth 1 + сабмодули).
+# PAT попадает в origin-URL, поэтому каталог держится под chmod 700.
+clone_cache: ~/.cache/orc_clones
+# Build-gate перед пушем фикса (ловит невалидный/невыдуманный код). Команда на репо,
+# запускается в рабочем дереве; пусто = гейта нет. ADAS собирается в docker — впиши свою.
+builds:
+#  adas/software/feature_implementation/ldw: "docker run --rm -v $PWD:/w -w /w unified-dev-image bash -lc 'cmake --build build'"

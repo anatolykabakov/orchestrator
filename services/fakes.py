@@ -1,0 +1,171 @@
+"""Фейки внешних систем для офлайн-демо и тестов (duck-typed, один-в-один с проксей).
+
+В проде заменяются реальными адаптерами через atom_services_suite (куки-SSO).
+"""
+from __future__ import annotations
+
+import copy
+
+
+class FakeGitlab:
+    """Минимальный GitLab: открытые MR с диффами, запись комментов (гейтится acting)."""
+
+    def __init__(self, mrs: list[dict] | None = None):
+        # каждый MR: {id, project, title, author, diff, mine(bool), threads:[...]}
+        # deepcopy — демо-данные модульные и мутируются (resolve_thread); изоляция прогонов
+        self.mrs = copy.deepcopy(mrs or _DEMO_MRS)
+        self.posted: list[dict] = []        # инлайн-комменты ревьюера (review)
+        self.replies: list[dict] = []       # ответы в тредах (fix_comments)
+        self.resolved: list[tuple] = []     # (mr_id, thread_id)
+        self.descriptions: dict[str, str] = {}
+        self.pushes: list[str] = []
+        self.rebased: list[str] = []        # fix_pipeline
+        self.retried: list[str] = []
+
+    def open_mrs(self, projects: list[str] | None = None) -> list[dict]:
+        if not projects:
+            return list(self.mrs)
+        return [m for m in self.mrs if m["project"] in projects]
+
+    def get_mr(self, mr_id: str) -> dict | None:
+        return next((m for m in self.mrs if m["id"] == mr_id), None)
+
+    def diff(self, mr_id: str) -> str:
+        m = self.get_mr(mr_id)
+        return m["diff"] if m else ""
+
+    def changed_files(self, mr_id: str) -> list[str]:
+        import re
+        return re.findall(r"\+\+\+ b/(.+)", self.diff(mr_id))
+
+    def unresolved_threads(self, mr_id: str) -> list[dict]:
+        m = self.get_mr(mr_id)
+        return [t for t in (m or {}).get("threads", []) if not t.get("resolved")]
+
+    def mrs_for_ticket(self, key: str, repo: str | None = None) -> list[dict]:
+        return []
+
+    # --- запись (гейтится ctx.acting в агентах) --------------------------
+    def post_comment(self, mr_id: str, line: int, note: str):
+        self.posted.append({"mr": mr_id, "line": line, "note": note})
+
+    def reply_thread(self, mr_id: str, thread_id: str, text: str):
+        self.replies.append({"mr": mr_id, "thread": thread_id, "text": text})
+
+    def resolve_thread(self, mr_id: str, thread_id: str):
+        for t in (self.get_mr(mr_id) or {}).get("threads", []):
+            if t.get("id") == thread_id:
+                t["resolved"] = True
+        self.resolved.append((mr_id, thread_id))
+
+    def set_description(self, mr_id: str, body: str):
+        self.descriptions[mr_id] = body
+
+    def push(self, mr_id: str):
+        self.pushes.append(mr_id)
+
+    # --- CI / rebase (fix_pipeline) --------------------------------------
+    def ci(self, mr_id: str) -> dict:
+        return (self.get_mr(mr_id) or {}).get("ci", {"status": "passed"})
+
+    def trace(self, mr_id: str) -> str:
+        return self.ci(mr_id).get("trace", "")
+
+    def is_behind(self, mr_id: str) -> bool:
+        return bool((self.get_mr(mr_id) or {}).get("behind"))
+
+    def rebase(self, mr_id: str):
+        m = self.get_mr(mr_id)
+        if m:
+            m["behind"] = False
+        self.rebased.append(mr_id)
+
+    def retry_pipeline(self, mr_id: str):
+        m = self.get_mr(mr_id)
+        if m and "ci" in m:
+            m["ci"] = {**m["ci"], "status": "passed"}   # флейк прошёл на ретрае
+        self.retried.append(mr_id)
+
+    def mr_signals(self, mr: dict) -> dict:
+        return {
+            "id": mr["id"], "project": mr["project"], "title": mr["title"],
+            "draft": mr.get("draft", False),
+            "ci": self.ci(mr["id"]).get("status", "none"),
+            "unresolved": len(self.unresolved_threads(mr["id"])),
+            "last_by_me": False,
+            "approved": 0, "approvals_required": 1,
+            "reviewers": 0 if mr.get("mine") else 1,
+            "has_conflicts": bool(mr.get("behind")),
+            "updated_days": mr.get("updated_days", 1),
+            "mine": mr.get("mine", False),
+        }
+
+
+class FakeJira:
+    """Минимальная Jira: тикеты + переходы статуса."""
+
+    def __init__(self, tickets: list[dict] | None = None):
+        self.tickets = copy.deepcopy(tickets or _DEMO_TICKETS)
+        self.transitions: list[tuple[str, str]] = []
+        self.commented: list[tuple[str, str]] = []
+
+    def poll(self) -> list[dict]:
+        return list(self.tickets)
+
+    def add_comment(self, key: str, body: str):
+        self.commented.append((key, body))
+
+    def comments(self, key: str) -> list[str]:
+        return [b for k, b in self.commented if k == key]
+
+    def transition(self, key: str, to_status: str):
+        self.transitions.append((key, to_status))
+
+
+_DEMO_MRS = [
+    {
+        "id": "appware!299", "project": "adas/software/appware",
+        "title": "DA: fix LCA handshake dropout", "author": "daniil.rostilov",
+        "mine": False, "threads": [],
+        "diff": (
+            "--- a/da_node.cpp\n+++ b/da_node.cpp\n"
+            "@@ -41,3 +41,5 @@\n"
+            "+  if (eps_lca_active == 0) {\n"
+            "+    deactivateDriverAssist(/*by_user=*/true);  // BUG: eats side control\n"
+            "+  }\n"
+        ),
+    },
+    {
+        "id": "lmb!151", "project": "adas/software/local_map_builder",
+        "title": "LMB: widen lane convergence window", "author": "anatoly.kabakov",
+        "mine": True,
+        "threads": [{"id": "t1", "line": 12, "text": "please add a test", "resolved": False}],
+        "diff": "--- a/lane.cpp\n+++ b/lane.cpp\n@@ -10,2 +10,4 @@\n+  width = clamp(width, 0.2, 3.5);\n",
+    },
+    {
+        "id": "lmb!152", "project": "adas/software/local_map_builder",
+        "title": "LMB: guard lane usability on image fail", "author": "anatoly.kabakov",
+        "mine": True, "threads": [], "behind": True,
+        "ci": {"status": "failed", "kind": "code",
+               "trace": "FAILED UsableTest.ImageFail: laneUsable returned true when "
+                        "v.imageFail=1 (usable.cpp)"},
+        "diff": "--- a/usable.cpp\n+++ b/usable.cpp\n@@ -1,3 +1,3 @@\n",
+    },
+    {
+        "id": "lmb!153", "project": "adas/software/local_map_builder",
+        "title": "LMB: refactor width clamp", "author": "anatoly.kabakov",
+        "mine": True, "threads": [], "behind": False,
+        "ci": {"status": "failed", "kind": "infra",
+               "trace": "ERROR: runner lost connection to registry (network)"},
+        "diff": "--- a/lane.cpp\n+++ b/lane.cpp\n@@ -1,1 +1,1 @@\n",
+    },
+]
+
+_DEMO_TICKETS = [
+    {"id": "ADAS-53075", "title": "LMB: lane usability status for DA",
+     "status": "In Progress", "component": "LMB",
+     "messages": [{"id": "d", "text": "DA needs a 'lanes unusable' signal", "author": "nikita"}]},
+    {"id": "ADAS-52714", "title": "Investigate DA dropout in split",
+     "status": "To Do", "component": "DA",
+     "messages": [{"id": "d", "text": "~9s dropout, root cause unknown", "author": "daniil"}]},
+]

@@ -1,0 +1,6 @@
+# секреты и состояние — не в git
+config/secrets.env
+config/settings.local.yaml
+var/
+__pycache__/
+*.pyc

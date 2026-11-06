@@ -1,0 +1,84 @@
+import tempfile
+import unittest
+
+from orchestrator_mvp.bootstrap import build_environment
+from orchestrator_mvp.core.settings import parse_yaml
+from orchestrator_mvp.runtime import Runner, Scheduler, load_jobs
+from orchestrator_mvp.runtime.triggers import (
+    AtTrigger, IntervalTrigger, ManualTrigger, build_trigger, parse_duration,
+)
+
+JOBS = """
+defaults:
+  dry_run: true
+jobs:
+  digest:
+    pipeline: digest
+    trigger:
+      interval: 10m
+  mr-review-now:
+    pipeline: mr_review
+    trigger: manual
+"""
+
+
+class TestTriggers(unittest.TestCase):
+    def test_parse_duration(self):
+        self.assertEqual(parse_duration("30s"), 30)
+        self.assertEqual(parse_duration("5m"), 300)
+        self.assertEqual(parse_duration("2h"), 7200)
+
+    def test_interval_inclusive_slot(self):
+        t = IntervalTrigger(600)
+        self.assertEqual(t.next_after(0), 0)       # due сразу
+        self.assertEqual(t.next_after(1), 600)     # следующий слот
+        self.assertEqual(t.next_after(600), 600)
+
+    def test_manual_never_autofires(self):
+        self.assertIsNone(ManualTrigger().next_after(0))
+        self.assertIsNone(build_trigger("manual").next_after(999999))
+
+    def test_at_oneshot(self):
+        t = AtTrigger(100)
+        self.assertEqual(t.next_after(50), 100)
+        self.assertIsNone(t.next_after(101))
+
+    def test_daily_next_slot(self):
+        import datetime
+        t = build_trigger({"daily": "09:00"})
+        day = datetime.date(2026, 11, 5)
+
+        def at(h, m=0):
+            return datetime.datetime.combine(day, datetime.time(h, m)).timestamp()
+
+        # до 9:00 → сегодня 9:00; после → завтра 9:00; ровно 9:00 → сейчас
+        self.assertEqual(t.next_after(at(7)), at(9))
+        self.assertEqual(t.next_after(at(9)), at(9))
+        nxt = datetime.datetime.fromtimestamp(t.next_after(at(14)))
+        self.assertEqual((nxt.hour, nxt.minute), (9, 0))
+        self.assertEqual(nxt.date(), datetime.date(2026, 11, 6))
+
+
+class TestScheduler(unittest.TestCase):
+    def setUp(self):
+        self.env = build_environment(tempfile.mkdtemp(prefix="orc_sched_"), quiet=True)
+        self.runner = Runner(self.env.ctx_factory, self.env.ledger)
+        self.jobs = load_jobs(parse_yaml(JOBS))
+
+    def test_interval_due_manual_not(self):
+        sched = Scheduler(self.jobs, self.runner, self.env.log)
+        outcomes = sched.tick(now=0)
+        fired = {o.name for o in outcomes}
+        self.assertIn("digest", fired)            # интервальный — сработал
+        self.assertNotIn("mr_review", fired)      # manual — не сам по себе
+
+    def test_interval_not_refiring_same_tick_window(self):
+        sched = Scheduler(self.jobs, self.runner, self.env.log)
+        sched.tick(now=0)
+        # сразу следующий тик в тот же момент — слот уже сдвинут вперёд
+        again = sched.tick(now=1)
+        self.assertNotIn("digest", {o.name for o in again})
+
+
+if __name__ == "__main__":
+    unittest.main()

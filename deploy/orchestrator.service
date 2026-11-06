@@ -1,0 +1,20 @@
+[Unit]
+Description=orchestrator_mvp scheduler daemon (digest + manual actions)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Пакет orchestrator_mvp лежит в $HOME; suite/qwen (localhost:8080) локальны на gmktec.
+WorkingDirectory=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# headless-креды (password-login): файл git-ignored, кладётся отдельно. `-` = не падать, если нет.
+EnvironmentFile=-%h/orchestrator_mvp/config/secrets.env
+ExecStart=/usr/bin/python3 -m orchestrator_mvp.cli daemon --live
+Restart=always
+RestartSec=30
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

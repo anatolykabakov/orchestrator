@@ -1,0 +1,396 @@
+"""Боевой GitLab-адаптер — PAT (PRIVATE-TOKEN), по контракту FakeGitlab (план «граница MVP↔прод»).
+
+Та же авторизация, что у local_coder: PAT из env ATOM_GITLAB_PAT или
+~/.services_data_cache/tokens.json. Чтение всегда; запись — только через acting-гейт
+в агенте (здесь методы просто вызывают API, решение «писать ли» принимает ctx.acting).
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import pathlib
+import re
+import urllib.parse
+import urllib.request
+
+GITLAB = "https://gitlab.int.e-kama.com"
+
+
+def _days_since(iso: str) -> int:
+    """Дней с момента ISO-таймстемпа GitLab (updated_at)."""
+    if not iso:
+        return 0
+    try:
+        dt = datetime.datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        return max(0, (now - dt).days)
+    except ValueError:
+        return 0
+
+
+def _pat() -> str | None:
+    p = os.environ.get("ATOM_GITLAB_PAT")
+    if p:
+        return p
+    tp = pathlib.Path.home() / ".services_data_cache" / "tokens.json"
+    if tp.exists():
+        return json.loads(tp.read_text()).get("gitlab_pat")
+    return None
+
+
+class _Pat:
+    def __init__(self, base: str, pat: str):
+        self.base, self.pat = base.rstrip("/"), pat
+
+    def _open(self, method, path, body):
+        h = {"PRIVATE-TOKEN": self.pat}
+        data = None
+        if body is not None:
+            h["Content-Type"] = "application/json"
+            data = json.dumps(body).encode()
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers=h)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.read()
+
+    def json(self, method, path, body=None):
+        raw = self._open(method, path, body)
+        return json.loads(raw) if raw else None
+
+    def raw(self, method, path):                      # трейсы джоб — текст, не JSON
+        return self._open(method, path, None).decode("utf-8", "replace")
+
+
+def parse_ref(ref: str) -> tuple[str, int]:
+    """URL MR или 'proj!iid' → (project_path, iid)."""
+    m = re.search(r"https?://[^/]+/(.+?)/-/merge_requests/(\d+)", ref)
+    if m:
+        return m.group(1), int(m.group(2))
+    m = re.match(r"(.+)!(\d+)$", ref)
+    if m:
+        return m.group(1), int(m.group(2))
+    raise ValueError(f"не распознал ссылку MR: {ref!r}")
+
+
+class GitlabLive:
+    """Duck-typed под FakeGitlab. targets — список URL/ref, которые отдаёт open_mrs."""
+
+    def __init__(self, targets: list[str] | None = None, pat: str | None = None):
+        self.cli = _Pat(GITLAB, pat or _pat())
+        self.targets = targets or []
+        self._me = None
+        self._disc: dict[str, list[dict]] = {}     # mr_id -> raw discussions
+        self.replies: list[dict] = []
+        self.resolved: list[tuple] = []
+        self.descriptions: dict[str, str] = {}
+        self.pushes: list[str] = []
+        self.rebased: list[str] = []
+        self.retried: list[str] = []
+
+    # --- helpers ---------------------------------------------------------
+    def me(self) -> str:
+        if self._me is None:
+            self._me = self.cli.json("GET", "/api/v4/user")["username"]
+        return self._me
+
+    @staticmethod
+    def _enc(proj: str) -> str:
+        return urllib.parse.quote(proj, safe="")
+
+    def _discussions(self, proj: str, iid: int) -> list[dict]:
+        out, page = [], 1
+        while True:
+            chunk = self.cli.json(
+                "GET",
+                f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions"
+                f"?per_page=100&page={page}")
+            if not chunk:
+                break
+            out += chunk
+            if len(chunk) < 100:
+                break
+            page += 1
+        return out
+
+    def _mr_dict(self, ref: str) -> dict:
+        proj, iid = parse_ref(ref)
+        mr = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}")
+        mr_id = f"{proj}!{iid}"
+        disc = self._discussions(proj, iid)
+        self._disc[mr_id] = disc
+        threads = []
+        me = self.me()
+        for d in disc:
+            ns = d.get("notes") or []
+            if not ns:
+                continue
+            first = ns[0]
+            if first.get("system") or first["author"]["username"] == me:
+                continue                               # системные ноты и свои — мимо
+            resolvable = bool(first.get("resolvable"))
+            # инлайн-резолвабл треды И общие ревью-комменты (маркер orchestra:review);
+            # общие нельзя резолвить (reply-only)
+            if not (resolvable or "orchestra:review" in first.get("body", "")):
+                continue
+            resolved = resolvable and any(n.get("resolved") for n in ns)
+            pos = first.get("position") or {}
+            line = pos.get("new_line") or pos.get("old_line") or 0
+            # last_author — по последней ЧЕЛОВЕЧЕСКОЙ ноте: системные события
+            # («changed this line in version N», «resolved») не считаются репликой,
+            # иначе свой push помечает тред как «ответил я» и глушит коммент ревьюера
+            human = [n for n in ns if not n.get("system")]
+            threads.append({
+                "id": d["id"], "line": line, "text": first.get("body", "").strip(),
+                "resolved": resolved, "resolvable": resolvable,
+                "author": first["author"]["username"],
+                "last_author": (human or ns)[-1]["author"]["username"],
+                "path": pos.get("new_path") or pos.get("old_path", ""),
+            })
+        return {
+            "id": mr_id, "iid": iid, "project": proj, "title": mr["title"],
+            "author": mr["author"]["username"], "mine": mr["author"]["username"] == self.me(),
+            "branch": mr["source_branch"], "target": mr.get("target_branch", ""),
+            "web_url": mr["web_url"],
+            "draft": mr.get("draft", False), "threads": threads,
+            "updated_at": mr.get("updated_at", ""),
+            "sha": mr.get("sha", ""),
+            "has_conflicts": bool(mr.get("has_conflicts")),
+            "reviewers": [r.get("username") for r in (mr.get("reviewers") or [])],
+        }
+
+    def _parts(self, mr_id: str) -> tuple[str, int]:
+        proj, _, iid = mr_id.rpartition("!")
+        return proj, int(iid)
+
+    # --- контракт FakeGitlab (read) --------------------------------------
+    def open_mrs(self, projects=None) -> list[dict]:
+        if self.targets:
+            return [self._mr_dict(t) for t in self.targets]
+        me = self.me()
+        mrs = self.cli.json(
+            "GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=50")
+        return [self._mr_dict(f"{m['web_url']}") for m in (mrs or [])]
+
+    def review_queue(self, projects=None) -> list[dict]:
+        """MR, где я назначен ревьюером (очередь авто-ревью, не мои авторские)."""
+        if self.targets:
+            return [self._mr_dict(t) for t in self.targets]
+        me = self.me()
+        mrs = self.cli.json(
+            "GET", f"/api/v4/merge_requests?reviewer_username={me}"
+                   "&state=opened&scope=all&per_page=50")
+        return [self._mr_dict(m["web_url"]) for m in (mrs or [])]
+
+    def get_mr(self, mr_id: str) -> dict:
+        return self._mr_dict(mr_id)
+
+    def unresolved_threads(self, mr_id: str) -> list[dict]:
+        if mr_id not in self._disc:
+            self._mr_dict(mr_id)                       # наполнит кеш
+        return [t for t in self._mr_dict(mr_id)["threads"] if not t["resolved"]]
+
+    def diff(self, mr_id: str) -> str:
+        proj, iid = self._parts(mr_id)
+        ch = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/changes")
+        return "\n".join(f"--- {c['old_path']}\n+++ {c['new_path']}\n{c['diff']}"
+                         for c in (ch or {}).get("changes", []))
+
+    def file(self, project: str, path: str, ref: str = "HEAD",
+             start: int = 1, end: int = 0) -> str:
+        """Прочитать файл репозитория по GitLab API (без чекаута), с нумерацией строк."""
+        from urllib.parse import quote
+        enc = quote(path, safe="")
+        txt = self.cli.raw("GET", f"/api/v4/projects/{self._enc(project)}"
+                                  f"/repository/files/{enc}/raw?ref={quote(ref, safe='')}")
+        lines = txt.splitlines()
+        end = end or len(lines)
+        shown = lines[max(0, start - 1):end]
+        return "\n".join(f"{start + i}: {ln}" for i, ln in enumerate(shown))[:4000]
+
+    def mrs_for_ticket(self, key: str, repo: str | None = None) -> list[dict]:
+        """След задачи: открытые MR с ключом (ADAS-NNNNN) в заголовке/ветке, опц. в одном репо.
+
+        Инвариант «1 задача × 1 репо = 1 MR»: воркер пишет в существующий MR, не плодит.
+        """
+        if not key:
+            return []
+        mrs = self.cli.json(
+            "GET", f"/api/v4/merge_requests?search={key}&scope=all&state=opened&per_page=30") or []
+        out = []
+        for m in mrs:
+            try:
+                proj, iid = parse_ref(m.get("web_url", ""))
+            except ValueError:
+                continue
+            if key not in f"{m.get('title', '')} {m.get('source_branch', '')}":
+                continue
+            if repo and proj != repo:
+                continue
+            out.append({"id": f"{proj}!{iid}", "project": proj, "iid": iid,
+                        "branch": m.get("source_branch", ""), "title": m.get("title", ""),
+                        "web_url": m.get("web_url", ""), "draft": bool(m.get("draft"))})
+        return out
+
+    def default_branch(self, project: str) -> str:
+        p = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}")
+        return (p or {}).get("default_branch", "master")
+
+    def create_mr(self, project: str, source: str, target: str,
+                  title: str, description: str = "") -> str:
+        r = self.cli.json(
+            "POST", f"/api/v4/projects/{self._enc(project)}/merge_requests",
+            {"source_branch": source, "target_branch": target,
+             "title": title, "description": description})
+        return f"{project}!{r['iid']}" if r and r.get("iid") else ""
+
+    def host(self) -> str:
+        """Хост GitLab (для clone-URL/insteadOf) — gitlab.int.e-kama.com."""
+        return self.cli.base.split("://", 1)[-1].strip("/")
+
+    def token(self) -> str:
+        return self.cli.pat
+
+    def grep(self, project: str, query: str, ref: str | None = None,
+             limit: int = 30) -> list[tuple[str, int, str]]:
+        """Серверный grep по коду репо (GitLab blob-search), без чекаута.
+
+        Поиск по КЛЮЧЕВЫМ словам (не regex). ref honored (на e-kama advanced search включён —
+        проверено: контент с ветки MR находится, с master нет). Возвращает [(path, line, snippet)].
+        """
+        from urllib.parse import quote
+        q = (f"/api/v4/projects/{self._enc(project)}/search"
+             f"?scope=blobs&search={quote(query)}&per_page={limit}")
+        if ref:
+            q += f"&ref={quote(ref)}"
+        rows = self.cli.json("GET", q) or []
+        out = []
+        for r in rows[:limit]:
+            snippet = " ".join((r.get("data") or "").split())
+            out.append((r.get("path", ""), int(r.get("startline") or 0), snippet))
+        return out
+
+    def changed_files(self, mr_id: str) -> list[str]:
+        proj, iid = self._parts(mr_id)
+        ch = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/changes")
+        return [c["new_path"] for c in (ch or {}).get("changes", []) if not c.get("deleted_file")]
+
+    # --- контракт FakeGitlab (write) — зовётся агентом под acting --------
+    def reply_thread(self, mr_id: str, thread_id: str, text: str):
+        proj, iid = self._parts(mr_id)
+        self.cli.json(
+            "POST",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions/{thread_id}/notes",
+            body={"body": text})
+        self.replies.append({"mr": mr_id, "thread": thread_id, "text": text})
+
+    def resolve_thread(self, mr_id: str, thread_id: str):
+        proj, iid = self._parts(mr_id)
+        self.cli.json(
+            "PUT",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions/{thread_id}"
+            "?resolved=true")
+        self.resolved.append((mr_id, thread_id))
+
+    def set_description(self, mr_id: str, body: str):
+        proj, iid = self._parts(mr_id)
+        self.cli.json(
+            "PUT", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}",
+            body={"description": body})
+        self.descriptions[mr_id] = body
+
+    def push(self, mr_id: str):
+        # push — это git в чекауте, не API; делает coder-flow. Здесь только трек.
+        self.pushes.append(mr_id)
+
+    # --- CI / pipeline (fix_pipeline) ------------------------------------
+    def _latest_pipeline(self, mr_id: str) -> dict | None:
+        proj, iid = self._parts(mr_id)
+        pls = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/pipelines?per_page=1")
+        return pls[0] if pls else None
+
+    def ci(self, mr_id: str) -> dict:
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return {"status": "none"}
+        out = {"status": pl["status"], "pipeline_id": pl["id"], "failed": [], "kind": None}
+        if pl["status"] == "failed":
+            proj, _ = self._parts(mr_id)
+            jobs = self.cli.json(
+                "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pl['id']}/jobs?per_page=100") or []
+            failed = [j for j in jobs if j["status"] == "failed"]
+            out["failed"] = [j["name"] for j in failed]
+            names = " ".join(out["failed"]).lower()
+            if any(k in names for k in ("lint", "clang", "format", "style")):
+                out["kind"] = "lint"
+            elif any(k in names for k in ("build", "compile", "test", "coverage")):
+                out["kind"] = "code"
+            else:
+                out["kind"] = "infra"
+        return out
+
+    def retry_pipeline(self, mr_id: str, pipeline_id=None):
+        proj, _ = self._parts(mr_id)
+        pid = pipeline_id or (self._latest_pipeline(mr_id) or {}).get("id")
+        if pid:
+            self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pid}/retry")
+            self.retried.append(mr_id)
+        return pid
+
+    def is_behind(self, mr_id: str) -> bool:
+        proj, iid = self._parts(mr_id)
+        mr = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}"
+                                  "?include_diverged_commits_count=true")
+        return bool(mr.get("diverged_commits_count"))
+
+    def trace(self, mr_id: str) -> str:
+        pl = self._latest_pipeline(mr_id)
+        if not pl or pl["status"] != "failed":
+            return ""
+        proj, _ = self._parts(mr_id)
+        jobs = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pl['id']}/jobs?per_page=100") or []
+        for j in jobs:
+            if j["status"] == "failed":
+                try:
+                    return self.cli.raw(
+                        "GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace")[-4000:]
+                except Exception:  # noqa: BLE001
+                    continue
+        return ""
+
+    def rebase(self, mr_id: str):
+        """Серверный rebase (API, без чекаута). На конфликте GitLab вернёт ошибку."""
+        proj, iid = self._parts(mr_id)
+        self.cli.json("PUT", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/rebase")
+        self.rebased.append(mr_id)
+
+    def mr_signals(self, mr: dict) -> dict:
+        """Сигналы для digest-классификатора (approvals/треды/конфликт/застой/CI)."""
+        mid = mr["id"]
+        proj, iid = self._parts(mid)
+        appr = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approvals") or {}
+        me = self.me()
+        unresolved = 0
+        last_by_me = True
+        for t in mr.get("threads", []):
+            if t.get("resolved") or not t.get("resolvable"):
+                continue
+            unresolved += 1
+            if t.get("last_author") != me:
+                last_by_me = False
+        return {
+            "id": mid, "project": proj, "title": mr.get("title", ""),
+            "draft": mr.get("draft", False),
+            "ci": (self.ci(mid) or {}).get("status", "none"),
+            "unresolved": unresolved, "last_by_me": last_by_me,
+            "approved": len(appr.get("approved_by") or []),
+            "approvals_required": appr.get("approvals_required", 0) or 0,
+            "reviewers": len(mr.get("reviewers") or []),
+            "has_conflicts": bool(mr.get("has_conflicts")),
+            "updated_days": _days_since(mr.get("updated_at", "")),
+            "mine": mr.get("mine", False),
+        }

@@ -1,0 +1,38 @@
+version: "3"
+services:
+  orchestrator:
+    container_name: orchestrator
+    image: docker-dev_container        # при up образ уже есть → сборки нет; build ниже — для явного build
+    build:
+      context: .
+      network: host
+      dockerfile: Dockerfile
+      args:
+        USERNAME: ${USER:-user}
+        USER_UID: ${UID:-1000}
+        USER_GID: ${GID:-1000}
+    extra_hosts:
+      - "registry.int.e-kama.com:10.124.1.143"
+      - "gitlab.int.e-kama.com:10.124.1.143"
+    volumes:
+      - ~/:/workspace
+      - ~/.ssh:/home/${USER:-user}/.ssh
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ~/.Xauthority:/home/${USER:-user}/.Xauthority:rw
+    network_mode: "host"
+    restart: always
+    tty: true
+    ipc: host
+    working_dir: /workspace
+    environment:
+      - DISPLAY=${DISPLAY}
+      - USERNAME=${USER:-user}
+      - USER_UID=${UID:-1000}
+      - USER_GID=${GID:-1000}
+      - HOME=/workspace          # PAT (~/.services_data_cache), conan (~/.conan2), secrets — из смонтированного home
+      - TZ=Europe/Moscow         # DailyTrigger "09:00" = 09:00 MSK (иначе UTC → 12:00 MSK); лог в MSK
+      # aider вне /workspace-маунта (HOME перекрыт; хостовый pipx-aider python3.12 несовместим
+      # с python3.10 контейнера). Враппер на томе, PATH минуем явным AIDER_BIN. В образе (ребилд)
+      # то же в /opt/aider — тогда этот override можно убрать.
+      - AIDER_BIN=/workspace/.orc_aider/aider-run
+    command: python3 -m orchestrator_mvp.cli daemon --live
