@@ -196,6 +196,11 @@ class GitlabLive:
                     # вердиктов без ответа (fc_seen): новый ответ ревьюера меняет его
                     "last_note_id": (human or ns)[-1].get("id", ""),
                     "path": pos.get("new_path") or pos.get("old_path", ""),
+                    # реплики после первой (люди и агент) — тред целиком для fix_comments
+                    "replies": [
+                        {"author": n["author"]["username"], "text": (n.get("body") or "").strip()}
+                        for n in human[1:]
+                    ],
                 }
             )
         return {
@@ -337,8 +342,12 @@ class GitlabLive:
             for c in (ch or {}).get("changes", [])
         )
 
-    def file(self, project: str, path: str, ref: str = "HEAD", start: int = 1, end: int = 0) -> str:
-        """Прочитать файл репозитория по GitLab API (без чекаута), с нумерацией строк."""
+    def file(
+        self, project: str, path: str, ref: str = "HEAD", start: int = 1, end: int = 0,
+        max_chars: int = 150_000,
+    ) -> str:
+        """Прочитать файл репозитория по GitLab API (без чекаута), с нумерацией строк. Без end —
+        до конца файла; длиннее max_chars — обрезано по целой строке с подсказкой, откуда продолжить."""
         from urllib.parse import quote
 
         enc = quote(path, safe="")
@@ -349,8 +358,33 @@ class GitlabLive:
         )
         lines = txt.splitlines()
         end = end or len(lines)
-        shown = lines[max(0, start - 1) : end]
-        return "\n".join(f"{start + i}: {ln}" for i, ln in enumerate(shown))[:4000]
+        start = max(1, start)
+        out, size = [], 0
+        for i, ln in enumerate(lines[start - 1 : end]):
+            row = f"{start + i}: {ln}"
+            if size + len(row) + 1 > max_chars:
+                out.append(f"... (обрезано: всего {len(lines)} строк — продолжи с start={start + i})")
+                break
+            out.append(row)
+            size += len(row) + 1
+        return "\n".join(out)
+
+    def tree(self, project: str, path: str = "", ref: str = "HEAD", limit: int = 2000) -> list[str]:
+        """Файлы репо на ref (рекурсивно, опц. под каталогом path) — навигация по чужой репе."""
+        from urllib.parse import quote
+
+        out, page = [], 1
+        while len(out) < limit:
+            rows = self.cli.json(
+                "GET",
+                f"/api/v4/projects/{self._enc(project)}/repository/tree?recursive=true&per_page=100"
+                f"&page={page}&ref={quote(ref, safe='')}" + (f"&path={quote(path, safe='')}" if path else ""),
+            ) or []
+            out += [r["path"] for r in rows if r.get("type") == "blob"]
+            if len(rows) < 100:
+                break
+            page += 1
+        return out[:limit]
 
     def mrs_for_ticket(self, key: str, repo: str | None = None) -> list[dict]:
         """След задачи: открытые MR с ключом (ADAS-NNNNN) в заголовке/ветке, опц. в одном репо.
@@ -415,7 +449,7 @@ class GitlabLive:
         return self.cli.pat
 
     def grep(
-        self, project: str, query: str, ref: str | None = None, limit: int = 30
+        self, project: str, query: str, ref: str | None = None, limit: int = 100
     ) -> list[tuple[str, int, str]]:
         """Серверный grep по коду репо (GitLab blob-search), без чекаута.
 
@@ -424,13 +458,19 @@ class GitlabLive:
         """
         from urllib.parse import quote
 
-        q = (
-            f"/api/v4/projects/{self._enc(project)}/search"
-            f"?scope=blobs&search={quote(query)}&per_page={limit}"
-        )
-        if ref:
-            q += f"&ref={quote(ref)}"
-        rows = self.cli.json("GET", q) or []
+        rows, page = [], 1
+        while len(rows) < limit:
+            q = (
+                f"/api/v4/projects/{self._enc(project)}/search"
+                f"?scope=blobs&search={quote(query)}&per_page=100&page={page}"
+            )
+            if ref:
+                q += f"&ref={quote(ref)}"
+            chunk = self.cli.json("GET", q) or []
+            rows += chunk
+            if len(chunk) < 100:
+                break
+            page += 1
         out = []
         for r in rows[:limit]:
             snippet = " ".join((r.get("data") or "").split())

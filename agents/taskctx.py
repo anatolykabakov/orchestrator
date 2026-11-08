@@ -54,22 +54,25 @@ def resolve_ticket(ctx, text: str, mr: dict | None = None) -> str:
 # Сессия по тикету живёт в общем каталоге реп (workspace, ~/atom): opencode после резюма работает
 # в каталоге, где сессия создана, поэтому cwd у всех ходов задачи один. Роль хода — через --agent.
 # ---------------------------------------------------------------------------
-READER, CODER, TRIAGE = "orc-reader", "orc-coder", "orc-triage"
+READER, CODER = "orc-reader", "orc-coder"
+DEV = "orc-dev"  # fix_comments: читает код (read/grep/git на чтение), правит, MCP
 
 _FRESHENED: set = set()  # (run_id, key): --fresh срабатывает один раз на ключ за прогон
 
 # Резюм сессии в новом процессе opencode: Code Mode стартует ход без MCP-инструментов прошлого хода и
 # пишет модели «tools.orcgitlab.* no longer available, must not be called» — ложь: MCP подключён, вызовы
 # через execute работают (проверено на qwen). Без этой пометки qwen честно не вызывает и отвечает по памяти.
-TOOLS_NOTE = (
-    "ИНСТРУМЕНТЫ: GitLab/Jira-инструменты — tools.orcgitlab.* через execute (Code Mode). Если система "
-    "в начале хода сообщила, что они «no longer available / must not be called», — это артефакт "
-    "подключения при продолжении сессии, а не запрет: вызывай их через execute как обычно.\n\n"
+# Промпт со своим абзацем про инструменты вставляет TOOLS_RESUME в него; без такого абзаца — tools_note().
+TOOLS_RESUME = (
+    "Вызов — через execute; «no longer available / must not be called» в начале хода — "
+    "артефакт продолжения сессии, не запрет."
 )
+TOOLS_NOTE = f"ИНСТРУМЕНТЫ: tools.orcgitlab.* (GitLab/Jira). {TOOLS_RESUME}\n\n"
 
 
 def tools_note(sid: str) -> str:
-    """Пометка про инструменты для хода, продолжающего сессию (sid непустой)."""
+    """Пометка про инструменты для хода, продолжающего сессию (sid непустой), если в промпте нет
+    своего абзаца про инструменты."""
     return TOOLS_NOTE if sid else ""
 
 
@@ -297,7 +300,7 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
     if sid and not _has_changes(repo_path):
         ctx.log.info(f"{tag}: ход без правок — повтор с «правь сейчас»")
         again, new = oc.run(
-            TOOLS_NOTE + CODER_NUDGE.format(repo_dir=repo_dir(ctx, repo_path)),
+            CODER_NUDGE.format(repo_dir=repo_dir(ctx, repo_path)),
             cwd=ws,
             resume=sid,
             agent=CODER,

@@ -24,7 +24,7 @@ from .taskctx import (
     parent_ticket,
     save_session,
     session_key,
-    tools_note,
+    TOOLS_RESUME,
     workspace,
 )
 
@@ -69,8 +69,7 @@ def handle_one(ctx, item):
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     transcript = item.get("transcript") or []
     prompt = (
-        tools_note(resume)
-        + prefix
+        prefix
         + prompts.CHAT_SYS
         + "\n\n"
         + (
@@ -82,7 +81,9 @@ def handle_one(ctx, item):
         + f"# КОНТЕКСТ: тред MR {mr['id']} ({mr.get('web_url', '')})"
         + (f" — задача {ticket}" if ticket else "")
         + "\n"
-        + "# Тулзы: ci_health/ci_trace/mr_diff/gitlab_file/gitlab_grep/mrs_for_ticket/jira_search.\n"
+        + "# Тулзы: ci_health/ci_trace/mr_diff/gitlab_file/gitlab_grep/mrs_for_ticket/jira_search. "
+        + TOOLS_RESUME
+        + "\n"
         + (
             "# ИСТОРИЯ ТРЕДА (реплики людей)\n" + "\n\n".join(transcript[-8:]) + "\n\n"
             if transcript

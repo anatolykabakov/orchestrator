@@ -1,12 +1,13 @@
-"""fix_comments: вердикты ack/covered/handoff, правка описания MR, честные ответы по fix."""
+"""fix_comments: один ход orc-dev → правка/ответ/человеку/пропуск, описание MR, честные «Поправил»."""
 
 import json
 import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
-from orchestrator.agents.fix_comments import _norm, _not_done, fix_comments_one, parse_done
+from orchestrator.agents.fix_comments import _norm, fix_comments_one, render_threads
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -14,26 +15,63 @@ from orchestrator.services import FakeGitlab
 
 DESC = "Шаг 2 контракта. Сделано: convert.cpp заполняет поле horizon_segment. " * 3
 
+TRIAGE = {"items": [
+    {"n": 1, "verdict": "fix", "task": "публиковать сегмент только на кадрах с замером",
+     "deferred": "перенос в позу — дизайн"},
+    {"n": 2, "verdict": "human"},
+    {"n": 3, "verdict": "answer", "reply": "Верно, convert.cpp пишет только line (convert.cpp:334).",
+     "desc": "убрать «convert.cpp заполняет поле»"},
+]}
+FIX = {"addressed": [{"n": 1, "summary": "сегмент только на кадрах с замером (lane_tracking.cpp:1531)"}],
+       "skipped": []}
 
-class TriageOpencode:
-    def __init__(self, items, description=DESC.replace("convert.cpp заполняет", "позже заполнит")):
-        self.items, self.description, self.runs = items, description, []
+
+class DevOpencode:
+    def __init__(self, triage=TRIAGE, fix=FIX,
+                 description=DESC.replace("convert.cpp заполняет", "позже заполнит")):
+        self.triage, self.fix, self.description, self.runs = triage, fix, description, []
 
     def run(self, prompt, *, cwd, agent=None, resume="", **_):
         self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
-        if "Описание MR" in prompt and "=== description ===" in prompt:
-            return f"=== description ===\n{self.description}\n=== end ===", resume or "ses_t"
-        return "=== context ===\nок", resume or "ses_t"
+        return f"=== description ===\n{self.description}\n=== end ===", resume or "ses_t"
 
     def run_json(self, prompt, *, cwd, agent=None, resume="", **_):
         self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
-        return {"items": self.items}, resume or "ses_t"
+        data = self.fix if agent == "orc-dev" else self.triage
+        return data, resume or "ses_new"
 
     def session_exists(self, sid, cwd):
         return sid == "ses_t"
 
     def dump_session(self, *a):
         return ""
+
+
+class FakeGit:
+    """Чекаут ветки MR: dirty — модель что-то правила."""
+
+    def __init__(self, path, dirty=True):
+        self.path, self._dirty, self.calls, self.pushed = path, dirty, [], False
+
+    def prepared_checkout(self, project, branch):
+        return SimpleNamespace(path=self.path, project=project, remote_sha="abc")
+
+    def dirty(self, path):
+        return self._dirty
+
+    def _git(self, path, *args, **_):
+        self.calls.append(args)
+        return SimpleNamespace(stdout="+patch\n" if args[:1] == ("diff",) else "")
+
+    def commit_all(self, wt, msg):
+        return ["a.cpp"]
+
+    def push_with_lease(self, wt, branch):
+        self.pushed = True
+        return True
+
+    def rev_parse(self, path, ref):
+        return "1234567890abcdef"
 
 
 def _mr():
@@ -44,85 +82,91 @@ def _mr():
         "mine": True,
         "title": "Draft: ADAS-1",
         "description": DESC,
+        "sha": "s1",
         "threads": [
-            {"id": "t1", "text": "старая линия уезжает", "last_author": "nik", "path": "a.cpp"},
+            {"id": "t1", "text": "старая линия уезжает", "last_author": "nik", "path": "a.cpp",
+             "line": 10, "author": "nik",
+             "replies": [{"author": "me", "text": "смотрю"}, {"author": "nik", "text": "ок?"}]},
             {"id": "t2", "text": "не согласен с дизайном", "last_author": "dan", "path": ""},
             {"id": "t3", "text": "convert.cpp нет в диффе", "last_author": "nik", "path": ""},
         ],
     }
 
 
-class TestVerdicts(unittest.TestCase):
-    def test_norm_ack_needs_reply_and_confidence(self):
-        self.assertEqual(_norm({"verdict": "ack", "reply": "да, так"})["verdict"], "ack")
-        self.assertEqual(_norm({"verdict": "ack", "reply": ""})["verdict"], "handoff")
-        self.assertEqual(
-            _norm({"verdict": "ack", "reply": "x", "confidence": "low"})["verdict"], "handoff"
-        )
-        self.assertEqual(_norm({"verdict": "мусор"})["verdict"], "handoff")
+class TestParse(unittest.TestCase):
+    def test_norm(self):
+        self.assertEqual(_norm({"verdict": "fix", "task": "x"})["verdict"], "fix")
+        self.assertEqual(_norm({"verdict": "fix", "task": ""})["verdict"], "human")
+        self.assertEqual(_norm({"verdict": "answer", "reply": ""})["verdict"], "human")
+        self.assertEqual(_norm({"verdict": "мусор"})["verdict"], "human")
 
-    def test_parse_done_report(self):
-        rep = parse_done(
-            "правил…\n=== done ===\n#1: json: unmet_model → partial\n#2: не сделано — нет поля"
-        )
-        self.assertEqual(rep[1], "json: unmet_model → partial")
-        self.assertTrue(_not_done(rep[2]))
-        self.assertFalse(_not_done(rep[1]))
-        self.assertEqual(parse_done("без отчёта"), {})
+    def test_render_has_replies(self):
+        r = render_threads(_mr()["threads"])
+        self.assertIn("#1 [a.cpp:10] nik: старая линия уезжает", r)
+        self.assertIn("↳ nik: ок?", r)
+        self.assertIn("#2 [общий]", r)
 
 
-class TestFixCommentsFlow(unittest.TestCase):
+class TestFlow(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.mkdtemp(prefix="fc_")
-        os.makedirs(os.path.join(tmp, "var"))
-        self.ledger = Ledger(os.path.join(tmp, "var", "ledger.sqlite3"))
+        self.tmp = tempfile.mkdtemp(prefix="fc_")
+        os.makedirs(os.path.join(self.tmp, "var", "traces"))
+        self.ledger = Ledger(os.path.join(self.tmp, "var", "ledger.sqlite3"))
         self.ledger.set_state("opencode.session.ADAS-1", "ses_t")
-        self.settings = Settings({"workspace": tmp})
+        self.settings = Settings({"workspace": self.tmp})
 
-    def test_ack_replies_with_description_note_handoff_silent(self):
+    def _run(self, oc, git=None, dry=False):
         gl = FakeGitlab([_mr()])
         gl.me = lambda: "me"
-        oc = TriageOpencode(
-            [
-                {
-                    "id": "t1",
-                    "verdict": "ack",
-                    "reply": "Да, сегмент в координатах коррекции (a.cpp:10).",
-                },
-                {"id": "t2", "verdict": "handoff", "why": "спор о дизайне"},
-                {
-                    "id": "t3",
-                    "verdict": "ack",
-                    "reply": "Верно, convert.cpp пишет только line.",
-                    "desc": "убрать «convert.cpp заполняет поле»",
-                },
-            ]
-        )
-        services = SimpleNamespace(opencode=oc, gitlab=gl, git=None, jira=None)
-        ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=False)
-        out = fix_comments_one(ctx, gl.mrs[0])
-        self.assertEqual((out["ack"], out["handoff"]), (2, 1))
+        services = SimpleNamespace(opencode=oc, gitlab=gl, git=git, jira=None)
+        ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry)
+        with mock.patch("orchestrator.agents.fix_comments.build_ok", return_value=True):
+            return fix_comments_one(ctx, gl.mrs[0]), gl
+
+    def test_one_turn_fix_push_reply_and_description(self):
+        git = FakeGit(os.path.join(self.tmp, "lmb"))
+        oc = DevOpencode()
+        out, gl = self._run(oc, git)
+        tri, fix = oc.runs[0], oc.runs[1]
+        self.assertEqual((tri["agent"], tri["resume"]), ("orc-reader", "ses_t"))  # сессия задачи
+        self.assertEqual(tri["prompt"].count("no longer available"), 1)
+        self.assertEqual((fix["agent"], fix["resume"]), ("orc-dev", "ses_t"))  # та же сессия
+        self.assertIn("#1 [a.cpp:10] публиковать сегмент", fix["prompt"])
+        self.assertNotIn("#3", fix["prompt"])  # кодеру — только fix
+        self.assertTrue(git.pushed)
         replies = {r["thread"]: r["text"] for r in gl.replies}
-        self.assertNotIn("t2", replies)  # handoff — в GitLab молчим
-        self.assertIn("a.cpp:10", replies["t1"])
-        self.assertNotIn("Описание MR поправлено", replies["t1"])
+        self.assertTrue(replies["t1"].startswith("Поправил в 1234567890ab: сегмент"))
+        self.assertIn("Остаётся (не закрыто этим MR, к обсуждению): перенос в позу", replies["t1"])
+        self.assertNotIn("t2", replies)  # человеку — в GitLab молчим
         self.assertIn("Описание MR поправлено: убрать «convert.cpp заполняет поле»", replies["t3"])
         self.assertIn("позже заполнит", gl.descriptions["g/lmb!150"])
-        # триаж — продолжение сессии задачи с пометкой про инструменты
-        tri = next(r for r in oc.runs if r["agent"] == "orc-triage")
-        self.assertEqual(tri["resume"], "ses_t")
-        self.assertIn("no longer available", tri["prompt"])
+        desc = next(r for r in oc.runs if "=== description ===" in r["prompt"])
+        self.assertIn("- сегмент только на кадрах с замером", desc["prompt"])  # знает, что сделано
+        self.assertEqual((out["fixed"], out["answered"], out["human"]), (1, 1, 1))
+
+    def test_fix_without_diff_goes_to_human(self):
+        out, gl = self._run(DevOpencode(), FakeGit("/x", dirty=False))
+        self.assertNotIn("t1", {r["thread"] for r in gl.replies})
+        self.assertEqual(out["human"], 2)
+
+    def test_dry_writes_nothing_and_resets(self):
+        git = FakeGit(os.path.join(self.tmp, "lmb"))
+        out, gl = self._run(DevOpencode(), git, dry=True)
+        self.assertEqual(gl.replies, [])
+        self.assertNotIn("g/lmb!150", gl.descriptions)
+        self.assertFalse(git.pushed)
+        self.assertIn(("reset", "-q", "--hard", "HEAD"), git.calls)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "var", "traces")))
+        self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_t")
+
+    def test_skipped_by_coder_goes_to_human(self):
+        oc = DevOpencode(fix={"addressed": [], "skipped": [{"n": 1, "reason": "дизайн"}]})
+        out, gl = self._run(oc, FakeGit("/x"))
+        self.assertNotIn("t1", {r["thread"] for r in gl.replies})
+        self.assertEqual(out["human"], 2)
 
     def test_bad_description_answer_keeps_original_and_no_claim(self):
-        gl = FakeGitlab([_mr()])
-        gl.me = lambda: "me"
-        oc = TriageOpencode(
-            [{"id": "t3", "verdict": "ack", "reply": "Верно.", "desc": "поправить"}],
-            description="коротко",
-        )
-        services = SimpleNamespace(opencode=oc, gitlab=gl, git=None, jira=None)
-        ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=False)
-        fix_comments_one(ctx, gl.mrs[0])
+        out, gl = self._run(DevOpencode(description="коротко"), FakeGit("/x"))
         self.assertNotIn("g/lmb!150", gl.descriptions)
         self.assertNotIn("Описание MR поправлено", json.dumps(gl.replies, ensure_ascii=False))
 

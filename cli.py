@@ -39,7 +39,7 @@ def _env(args):
     return build_environment(
         state,
         quiet=args.quiet,
-        live=not args.dry,
+        live=not args.dry or getattr(args, "dry_live", False),
         gitlab=gitlab,
         verbose=getattr(args, "verbose", False),
     )
@@ -64,7 +64,7 @@ def cmd_run(args):
     env = _env(args)
     agent = registry.resolve(args.name)
     runner = Runner(env.ctx_factory, env.ledger)
-    out = runner.run(agent, value=_value_for(args.name, env), dry_run=args.dry, job=args.name)
+    out = runner.run(agent, value=_value_for(args.name, env), dry_run=args.dry or getattr(args, "dry_live", False), job=args.name)
     print(f"\n== {out.name}: {out.status} (run {out.run_id}) ==")
     val = out.value
     if isinstance(val, dict) and isinstance(val.get("digest"), str):
@@ -182,6 +182,12 @@ def main(argv=None):
         action="store_true",
         help="dry-прогон: вычисляем намерения, наружу ничего не пишем "
         "(для daemon — форсит dry по всем джобам)",
+    )
+    p.add_argument(
+        "--dry-live",
+        action="store_true",
+        help="dry на боевых бэкендах: читаем GitLab/Jira, opencode и git работают по-настоящему "
+        "(правка в чекауте — патчем в traces и откат), наружу ничего не пишем",
     )
     p.add_argument("--quiet", action="store_true", help="без лог-строк в stderr")
     sub = p.add_subparsers(dest="cmd", required=True)

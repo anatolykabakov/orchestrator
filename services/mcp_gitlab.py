@@ -58,7 +58,7 @@ def _ci_trace(a):
 
 
 def _mr_diff(a):
-    return (_gl().diff(a["mr"]) or "(дифф пуст)")[:20000]
+    return _gl().diff(a["mr"]) or "(дифф пуст)"
 
 
 def _gitlab_file(a):
@@ -68,8 +68,13 @@ def _gitlab_file(a):
 
 
 def _gitlab_grep(a):
-    hits = _gl().grep(a["project"], a["query"], a.get("ref"))
-    return "\n".join(f"{p}:{ln}: {t[:160]}" for p, ln, t in hits[:60]) or "нет совпадений"
+    hits = _gl().grep(a["project"], a["query"], a.get("ref"), int(a.get("limit") or 100))
+    return "\n".join(f"{p}:{ln}: {t[:400]}" for p, ln, t in hits) or "нет совпадений"
+
+
+def _gitlab_tree(a):
+    files = _gl().tree(a["project"], a.get("path", ""), a.get("ref", "HEAD"))
+    return "\n".join(files) or "пусто"
 
 
 def _gitlab_mrs(a):
@@ -111,6 +116,18 @@ def _when(ts: float) -> str:
     return datetime.datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else "?"
 
 
+def _mr_info(a):
+    m = _gl().get_mr(a["mr"]) or {}
+    if not m:
+        return "MR не найден"
+    return (
+        f"{m['id']} · {m.get('title', '')}\n"
+        f"автор {m.get('author', '')} · {m.get('branch', '')} → {m.get('target', '')} · "
+        f"{'Draft' if m.get('draft') else 'Ready'} · head {m.get('sha', '')[:8]} · {m.get('web_url', '')}\n\n"
+        f"ОПИСАНИЕ:\n{m.get('description') or '(пусто)'}"
+    )
+
+
 def _mr_discussions(a):
     """Треды MR с ответами: кто, когда, что; открыт/решён; где (файл:строка)."""
     notes = _gl().mr_notes(a["mr"])
@@ -128,7 +145,7 @@ def _mr_discussions(a):
         for n in ns:
             who = "агент" if n["agent"] else n["author"]
             body = n["text"].replace("<!-- orc:fix-comments -->", "").strip()
-            out.append(f"- {_when(n['at'])} {who}: {body[:1500]}")
+            out.append(f"- {_when(n['at'])} {who}: {body[:8000]}")
     return "\n".join(out) or "обсуждений нет"
 
 
@@ -141,7 +158,7 @@ def _jira_issue(a):
         (it.get("description") or "").strip(),
         "## Комментарии",
     ]
-    out += [f"- {_when(c['at'])} {c['author']}: {c['body'][:1500]}" for c in it["comments"]]
+    out += [f"- {_when(c['at'])} {c['author']}: {c['body'][:8000]}" for c in it["comments"]]
     return "\n".join(out if it["comments"] else out[:-1] + ["(комментариев нет)"])
 
 
@@ -171,14 +188,20 @@ TOOLS = {
     "gitlab_file": (
         {"project": _STR, "path": _STR, "ref": _STR, "start": _STR, "end": _STR},
         ["project", "path"],
-        "Прочитать файл репо-ЗАВИСИМОСТИ в ТОЧНОЙ версии (ref).",
+        "Прочитать файл любой репы в ТОЧНОЙ версии (ref). Без start/end — файл целиком.",
         _gitlab_file,
     ),
     "gitlab_grep": (
-        {"project": _STR, "query": _STR, "ref": _STR},
+        {"project": _STR, "query": _STR, "ref": _STR, "limit": _STR},
         ["project", "query"],
-        "Грепнуть код репо-зависимости на точном ref (keyword). Для кросс-репо в правильной версии.",
+        "Поиск по коду любой репы на точном ref (по ключевым словам, не regex), до limit совпадений.",
         _gitlab_grep,
+    ),
+    "gitlab_tree": (
+        {"project": _STR, "path": _STR, "ref": _STR},
+        ["project"],
+        "Список файлов репы на ref (рекурсивно, опц. под каталогом path).",
+        _gitlab_tree,
     ),
     "gitlab_mrs": ({"which": _STR}, [], "Мои открытые MR (which=mine|review).", _gitlab_mrs),
     "mrs_for_ticket": (
@@ -186,6 +209,12 @@ TOOLS = {
         ["ticket"],
         "MR задачи ADAS-NNNNN по всем репам.",
         _mrs_for_ticket,
+    ),
+    "mr_info": (
+        {"mr": _STR},
+        ["mr"],
+        "MR целиком: заголовок, описание, ветки, Draft/Ready, автор, head.",
+        _mr_info,
     ),
     "mr_discussions": (
         {"mr": _STR, "open_only": _STR},
@@ -264,7 +293,7 @@ def main():
                     "jsonrpc": "2.0",
                     "id": mid,
                     "result": {
-                        "content": [{"type": "text", "text": str(text)[:20000]}],
+                        "content": [{"type": "text", "text": str(text)[:400_000]}],
                         "isError": False,
                     },
                 }

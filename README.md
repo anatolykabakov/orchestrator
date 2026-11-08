@@ -25,7 +25,7 @@ python3 -m orchestrator.cli runs | audit                 # история про
 ## Движок исполнения: opencode
 
 Весь ИИ-слой — [opencode](https://opencode.ai) (headless `opencode run`) на локальном qwen
-(`~/.config/opencode/opencode.json`: provider `local-server` → `localhost:8080`). Свой tool-loop,
+(`~/.config/opencode/opencode.json`: provider `local-server` → `localhost:8080`); агенты `orc-reader`/`orc-dev`/`orc-coder` с правами — копия в `deploy/opencode-agents.json`, раздел `agent` переносится в `opencode.json` как есть). Свой tool-loop,
 парсер tool-call, parts-сессии и кодер (aider) УДАЛЕНЫ — их даёт opencode. Адаптер — сервис
 `ctx.services.opencode` (`services/opencode.py`):
 

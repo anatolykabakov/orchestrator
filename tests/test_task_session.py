@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.agents import taskctx
-from orchestrator.agents.fix_comments import _triage
+from orchestrator.agents.fix_comments import triage_turn
 from orchestrator.agents.gitlab_chat import handle_one
 from orchestrator.agents.review import review_one
 from orchestrator.core.context import Context, Logger
@@ -166,22 +166,20 @@ class TaskSessionTest(unittest.TestCase):
         self.assertEqual(self.ledger.get_state("task.ADAS-1.seen.g/lmb!151"), MR["sha"])
 
     # --- роли ---------------------------------------------------------------
-    def test_triage_resumes_task_session(self):
+    def test_fix_comments_triage_resumes_task_session(self):
         key = taskctx.session_key(MR)
         self.ledger.set_state(key, "ses_task")
-        oc = RecOpencode(
-            known={"ses_task"}, json_data={"items": [{"id": "t1", "verdict": "handoff"}]}
-        )
+        oc = RecOpencode(known={"ses_task"}, json_data={"items": [{"n": 1, "verdict": "human"}]})
         threads = [{"id": "t1", "path": "ekf.cpp", "line": 220, "text": "почему float"}]
-        out = _triage(self.ctx(oc), MR, threads)
-        self.assertEqual(out["t1"]["verdict"], "handoff")
+        out, _ = triage_turn(self.ctx(oc), MR, threads, "lmb", taskctx.task_session(self.ctx(oc), key))
+        self.assertEqual(out[0]["verdict"], "human")
         self.assertEqual(len(oc.calls), 1)
         call = oc.calls[0]
         self.assertEqual(
             (call["resume"], call["agent"], call["cwd"]),
-            ("ses_task", taskctx.TRIAGE, os.path.realpath(self.ws)),
+            ("ses_task", taskctx.READER, os.path.realpath(self.ws)),
         )
-        self.assertIsNone(self.ledger.get_state("opencode.triage.ADAS-1"))
+        self.assertIn("#1 [ekf.cpp:220]", call["prompt"])
 
     def test_review_keeps_own_session(self):
         self.ledger.set_state("opencode.session.ADAS-1", "ses_task")
