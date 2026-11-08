@@ -1,0 +1,275 @@
+"""OpencodeService — единый адаптер к opencode на `ctx.services.opencode` (как claude в orchestra).
+
+opencode = движок исполнения на локальном qwen (конфиг ~/.config/opencode/opencode.json).
+Формы вызова:
+  • run(prompt, cwd=…)  — агентный прогон в рабочем дереве (read/grep/edit/bash + MCP-тулзы),
+                          возвращает (final_text, session_id). Правки НЕ коммитит (как claude.work);
+                          коммит/пуш — отдельный шаг оркестрации.
+  • ask(prompt)         — чистая трансформация (triage/decide): без рабочего дерева и правок.
+Наблюдаемость: session_id возвращается наружу (хранится в ledger), транскрипт читаем через
+`opencode session export` (export_session/render_session_md/dump_session).
+
+Уроки спайка: только `--standalone` (общий фоновый сервис рвётся под частыми вызовами);
+резюмить сессию ТОЛЬКО по реальному `ses_<id>` (произвольная строка в -s ломает прогон).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+
+
+def _bin() -> str:
+    return os.path.expanduser(os.environ.get("OPENCODE_BIN", "~/.opencode/bin/opencode"))
+
+
+def _env() -> dict:
+    return {**os.environ, "PATH": os.path.dirname(_bin()) + os.pathsep + os.environ.get("PATH", "")}
+
+
+class OpencodeService:
+    def __init__(
+        self, model: str = "local-server/halogen-qwen3.8-flash-next", timeout: int = 3000, log=None
+    ):
+        self.model = model
+        self.timeout = timeout
+        self.log = log
+
+    def _model(self, model) -> str:
+        m = str(model or self.model)
+        return m if "/" in m else f"local-server/{m}"
+
+    def run(
+        self,
+        prompt: str,
+        *,
+        cwd: str,
+        agent: str | None = None,
+        resume: str = "",
+        model=None,
+        timeout: int | None = None,
+        stream_path: str = "",
+    ) -> tuple[str, str]:
+        """Агентный прогон в cwd. Возвращает (final_text, session_id). Правки не коммитит."""
+        cmd = [
+            _bin(),
+            "run",
+            "--standalone",
+            "--format",
+            "json",
+            "--auto",
+            "-m",
+            self._model(model),
+        ]
+        if agent:
+            cmd += ["--agent", agent]
+        if resume.startswith("ses_"):  # резюмим только по настоящему id opencode
+            cmd += ["-s", resume]
+        cmd.append(prompt)
+        try:
+            r = subprocess.run(
+                cmd,
+                cwd=cwd,
+                env=_env(),
+                capture_output=True,
+                text=True,
+                timeout=timeout or self.timeout,
+            )
+        except subprocess.TimeoutExpired:
+            if self.log:
+                self.log.warn("opencode run: таймаут")
+            return "", ""
+        except FileNotFoundError:
+            if self.log:
+                self.log.warn(f"opencode не найден: {_bin()}")
+            return "", ""
+        if stream_path:
+            try:
+                with open(stream_path, "w", encoding="utf-8") as f:
+                    f.write(r.stdout or "")
+            except OSError:
+                pass
+        return _final_text(r.stdout) or (r.stderr or "")[:400], _session_id(r.stdout)
+
+    def ask(self, prompt: str, *, model=None, timeout: int | None = None) -> str:
+        """Чистая трансформация (без рабочего дерева/правок) — triage/decide/judge."""
+        with tempfile.TemporaryDirectory(prefix="oc_ask_") as d:
+            final, _ = self.run(prompt, cwd=d, model=model, timeout=timeout or 600)
+        return final
+
+    def ask_json(self, prompt: str, *, model=None, timeout: int | None = None):
+        return _extract_json(self.ask(prompt, model=model, timeout=timeout))
+
+    def run_json(
+        self,
+        prompt: str,
+        *,
+        cwd: str,
+        agent=None,
+        resume: str = "",
+        model=None,
+        timeout: int | None = None,
+        stream_path: str = "",
+    ):
+        """Агентный прогон (ReAct с инструментами/MCP) → (JSON из финального текста, session_id).
+        Для заземлённого триажа: модель САМА ходит инструментами, потом отдаёт JSON последним сообщением.
+        """
+        final, sid = self.run(
+            prompt,
+            cwd=cwd,
+            agent=agent,
+            resume=resume,
+            model=model,
+            timeout=timeout,
+            stream_path=stream_path,
+        )
+        return _extract_json(final), sid
+
+    # --- наблюдаемость: чтение сессии opencode ---------------------------
+    def export_session(self, session_id: str, cwd: str) -> dict:
+        if not session_id:
+            return {}
+        r = subprocess.run(
+            [_bin(), "session", "export", session_id],
+            cwd=cwd,
+            env=_env(),
+            capture_output=True,
+            text=True,
+        )
+        try:
+            return json.loads(r.stdout)
+        except (json.JSONDecodeError, ValueError):
+            return {}
+
+    def render_session_md(self, data: dict) -> str:
+        return render_session_md(data)
+
+    def dump_session(self, session_id: str, cwd: str, dest: str) -> str:
+        data = self.export_session(session_id, cwd)
+        if not data:
+            return ""
+        try:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "w", encoding="utf-8") as f:
+                f.write(render_session_md(data))
+            return dest
+        except OSError:
+            return ""
+
+
+class FakeOpencode:
+    """Заглушка движка для офлайна/тестов (ctx.services.opencode без реального opencode)."""
+
+    def run(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path=""):
+        return "", ""
+
+    def ask(self, prompt, *, model=None, timeout=None):
+        return ""
+
+    def ask_json(self, prompt, *, model=None, timeout=None):
+        return {}
+
+    def run_json(
+        self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path=""
+    ):
+        return {}, ""
+
+    def export_session(self, session_id, cwd):
+        return {}
+
+    def render_session_md(self, data):
+        return render_session_md(data)
+
+    def dump_session(self, session_id, cwd, dest):
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# Парсинг json-потока opencode run и рендер экспортированной сессии
+# ---------------------------------------------------------------------------
+def _session_id(stdout: str) -> str:
+    for line in (stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                sid = json.loads(line).get("sessionID")
+            except json.JSONDecodeError:
+                continue
+            if sid:
+                return sid
+    return ""
+
+
+def _final_text(stdout: str) -> str:
+    last = ""
+    for line in (stdout or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "text":
+            last = (ev.get("part") or {}).get("text", "") or last
+    return last
+
+
+def _extract_json(text: str):
+    """Достать JSON из ответа модели (возможен ```json или текст вокруг)."""
+    s = (text or "").strip()
+    if "```" in s:
+        import re
+
+        m = re.search(r"```(?:json)?\s*(.+?)```", s, re.DOTALL)
+        if m:
+            s = m.group(1).strip()
+    try:
+        return json.loads(s)
+    except (json.JSONDecodeError, ValueError):
+        i, j = s.find("{"), s.rfind("}")
+        if 0 <= i < j:
+            try:
+                return json.loads(s[i : j + 1])
+            except (json.JSONDecodeError, ValueError):
+                pass
+    return {}
+
+
+def render_session_md(data: dict) -> str:
+    """JSON сессии opencode (`session export`) → человекочитаемый md."""
+    if not data:
+        return "(сессия пуста или не найдена)"
+    info = data.get("info", {})
+    model = info.get("model") or {}
+    tok = info.get("tokens", {})
+    out = [
+        f"# opencode session {info.get('id', '')}",
+        f"model: {model.get('providerID', '')}/{model.get('id', '')} · "
+        f"tokens in/out/reason: {tok.get('input', 0)}/{tok.get('output', 0)}/{tok.get('reasoning', 0)}",
+    ]
+    hod = 0
+    for m in data.get("messages", []):
+        t = m.get("type")
+        if t == "user":
+            out.append(f"\n**[запрос]** {(m.get('text') or '').strip()[:4000]}")
+        elif t == "assistant":
+            for part in m.get("content", []):
+                pt = part.get("type")
+                if pt == "reasoning":
+                    out.append(f"\n_(мысль)_ {(part.get('text') or '').strip()}")
+                elif pt == "text":
+                    out.append(f"\n{(part.get('text') or '').strip()}")
+                elif pt == "tool":
+                    hod += 1
+                    st = part.get("state") or {}
+                    inp = json.dumps(st.get("input", {}), ensure_ascii=False)
+                    res = str(st.get("output") or st.get("status") or "")[:1500]
+                    out.append(
+                        f"\n### Ход {hod}: **{part.get('tool')}** `{inp[:400]}`\n```\n{res}\n```"
+                    )
+        elif t == "idle":
+            out.append(f"\n_(итог: {m.get('outcome')})_")
+    return "\n".join(out)

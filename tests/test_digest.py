@@ -1,15 +1,24 @@
 import tempfile
 import unittest
 
-from orchestrator_mvp.agents.digest import classify_mr, extract_key, urgency
-from orchestrator_mvp.bootstrap import build_environment
-from orchestrator_mvp.core import registry
-from orchestrator_mvp.runtime import Runner
+from orchestrator.agents.digest import classify_mr, extract_key, urgency
+from orchestrator.bootstrap import build_environment
+from orchestrator.core import registry
+from orchestrator.runtime import Runner
 
 
 def _sig(**kw):
-    base = dict(draft=False, ci="success", unresolved=0, last_by_me=False, approved=0,
-                approvals_required=1, reviewers=1, has_conflicts=False, updated_days=1)
+    base = dict(
+        draft=False,
+        ci="success",
+        unresolved=0,
+        last_by_me=False,
+        approved=0,
+        approvals_required=1,
+        reviewers=1,
+        has_conflicts=False,
+        updated_days=1,
+    )
     base.update(kw)
     return base
 
@@ -33,7 +42,9 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(classify_mr(_sig(approved=1, approvals_required=1, ci="success")), "ready")
 
     def test_waiting_review_default(self):
-        self.assertEqual(classify_mr(_sig(reviewers=1, approved=0, updated_days=1)), "waiting_review")
+        self.assertEqual(
+            classify_mr(_sig(reviewers=1, approved=0, updated_days=1)), "waiting_review"
+        )
 
     def test_stale(self):
         self.assertEqual(classify_mr(_sig(reviewers=1, approved=0, updated_days=30)), "stale")

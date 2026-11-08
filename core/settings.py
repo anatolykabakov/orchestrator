@@ -7,6 +7,7 @@
 (`- item`), скаляры (bool/int/float/null/str), комментарии `#`. Этого хватает на
 settings.yaml и jobs.yaml; списки-из-мап не поддерживаются намеренно.
 """
+
 from __future__ import annotations
 
 import os
@@ -150,7 +151,7 @@ class Settings:
         for k, v in os.environ.items():
             if not k.startswith(prefix):
                 continue
-            path = k[len(prefix):].lower().split("__")
+            path = k[len(prefix) :].lower().split("__")
             cur = overlay
             for p in path[:-1]:
                 cur = cur.setdefault(p, {})

@@ -1,28 +1,66 @@
-"""mr_review — чистый вертикальный срез (план §13, §14-Фаза4).
+"""mr_review — ревью чужих MR через opencode (read-only), findings → комменты.
 
-Пайплайн: собрать очередь чужих MR → отсеять свои/cap → ревью каждого → отчёт.
-review_one: дифф → read-only ReAct-цикл (сам смотрит callers/код инструментами) → findings
-→ verify (отсев ложных) → комменты (под acting-гейтом).
+Пайплайн: очередь чужих MR → cap → ревью каждого → отчёт. review_one: opencode в чекауте
+ветки MR сам читает/грепает код и зовёт MCP-тулзы (ci_health/mr_diff/gitlab_file/grep для
+кросс-репо в правильной версии) → findings → verify (отсев ложных) → комменты под acting-гейтом.
 Один плохой MR не рушит остальные (ForEach on_error="collect").
 """
+
 from __future__ import annotations
 
-from ..core import ForEach, Filter, Limit, Produce
-from ..core import registry
+import os
+import re
+
+from ..core import ForEach, Filter, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import (
-    build_analysis_tools, build_api_analysis_tools, join_runbooks, parse_findings,
-    run_analysis,
-)
+from ..services import ensure_repo, join_runbooks
 from . import prompts
-from .taskctx import parent_ticket, recall_block, session
+from .taskctx import parent_ticket
+
+# flash рассуждает вслух и сам же отклоняет «дефект» — режем такие note до verify
+_REJECT = (
+    "не подтвержд",
+    "не является дефект",
+    "это не дефект",
+    "ложное срабат",
+    "лишняя работа",
+    "дефекта нет",
+    "не дефект",
+)
+
+
+def _field(block: str, name: str, default: str = "") -> str:
+    m = re.search(rf"^{name}:\s*(.+)$", block, re.MULTILINE)
+    return m.group(1).strip() if m else default
+
+
+def _parse_findings(text: str) -> list[dict]:
+    """Блоки `=== finding ===` (file/line/severity/note) из ответа opencode."""
+    out = []
+    for block in re.split(r"^===\s*finding\s*===\s*$", text or "", flags=re.MULTILINE):
+        block = block.strip()
+        if "note:" not in block:
+            continue
+        note = _field(block, "note")
+        if not note or any(m in note.lower() for m in _REJECT):
+            continue
+        line = _field(block, "line", "0")
+        out.append(
+            {
+                "file": _field(block, "file"),
+                "severity": _field(block, "severity", "info"),
+                "line": int(line) if line.isdigit() else 0,
+                "note": note,
+            }
+        )
+    return out
 
 
 @registry.agent("review.select_queue")
 def select_queue(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
-    queue = getattr(gl, "review_queue", gl.open_mrs)   # прод: MR где я ревьюер; fake: все
+    queue = getattr(gl, "review_queue", gl.open_mrs)  # прод: MR где я ревьюер; fake: все
     mrs = queue(projects or None)
     ctx.log.info(f"очередь ревью: {len(mrs)} MR")
     return mrs
@@ -30,6 +68,15 @@ def select_queue(ctx, _params):
 
 def _cap(ctx):
     return ctx.settings.get("review.max_mrs_per_run", 3)
+
+
+def _verify_ok(ctx, finding: dict, diff: str) -> bool:
+    """Отсев ложного срабатывания: opencode.ask по VERIFY → verdict: ok|no."""
+    ans = ctx.services.opencode.ask(
+        prompts.VERIFY.format(finding=finding.get("note", ""), diff=diff)
+    )
+    m = re.search(r"verdict:\s*(ok|no)", ans or "", re.IGNORECASE)
+    return bool(m) and m.group(1).lower() == "ok"
 
 
 @registry.agent("review.one_mr")
@@ -40,61 +87,56 @@ def review_one(ctx, mr):
         raise SkipItem(f"{mr['id']}: уже ревьюил @{sha[:8]}")
     gl = ctx.services.gitlab
     diff = gl.diff(mr["id"])
-    # read-only ReAct-цикл: ревьюер сам подтягивает callers/код инструментами (план §6).
-    # Читаем код ИМЕННО с ветки MR через API (дефолтная ветка у нас не стандартизирована
-    # и может устареть на сервере; локальное дерево — непонятно на какой ветке). Офлайн
-    # (FakeGitlab без grep/file) — старый путь по workspace.
-    if hasattr(gl, "grep") and hasattr(gl, "file"):
-        tools = build_api_analysis_tools(gl, mr["project"], ref=mr.get("branch"))
-        ctx.log.info(f"ревью {mr['id']}: grep по ветке {mr.get('branch')} (gitlab-api)")
-    else:
-        tools = build_analysis_tools(ctx.services.workspace, mr["project"])
-    rb = recall_block(ctx, parent_ticket(mr))          # прошлые решения по задаче (Фаза 5)
-    user = ((rb + "\n\n" if rb else "")
-            + prompts.REVIEW.format(diff=diff) + "\n\n" + prompts.TOOLS_HINT)
-    rb = join_runbooks(ctx.services.usecase_runbooks.get("mr_review"),
-                       ctx.services.runbooks.get(mr["project"]))
-    traj = run_analysis(ctx.services.llm.control, prompts.REVIEW_SYS, user, tools,
-                        max_steps=4, log=ctx.log, runbook=rb)
-    findings = parse_findings(traj.final)
-    # детерминированный отсев самоотклонённых «findings» (flash-модель рассуждает вслух
-    # и сама заключает, что дефекта нет) — verify их пропускает, поэтому режем до него
-    _reject = ("не подтвержд", "не является дефект", "это не дефект", "ложное срабат",
-               "лишняя работа", "дефекта нет", "не дефект")
-    findings = [f for f in findings
-                if f.get("note") and not any(m in f["note"].lower() for m in _reject)]
+    wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
+    if not wt:
+        raise SkipItem(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
+    ticket = parent_ticket(mr)
+    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    resume = ctx.ledger.get_state(f"opencode.session.{ticket}", "") if ticket else ""
 
-    kept = []
-    for f in findings:
-        v = ctx.services.llm.control.verify(
-            prompts.VERIFY.format(finding=f.get("note", ""), diff=diff)
+    rbk = join_runbooks(
+        ctx.services.usecase_runbooks.get("mr_review"), ctx.services.runbooks.get(mr["project"])
+    )
+    prompt = (
+        prompts.REVIEW_SYS
+        + "\n\n"
+        + (f"# РУНБУК (ориентир; при расхождении верь коду)\n{rbk}\n\n" if rbk else "")
+        + prompts.REVIEW.format(diff=diff)
+        + "\n\nТы в рабочем дереве ветки MR (read-only). Изучай код (read/grep/bash) и "
+        "MCP-тулзы (ci_health/mr_diff/gitlab_file/gitlab_grep) — НЕ правь файлы. Выдай "
+        "только подтверждённые дефекты блоками `=== finding ===`."
+    )
+    final, sid = ctx.services.opencode.run(
+        prompt,
+        cwd=wt,
+        resume=resume,
+        stream_path=os.path.join(tracedir, f"oc-review-{ctx.run_id}.jsonl"),
+    )
+    if sid and ticket:  # сессия задачи opencode: reuse + ручное подключение
+        ctx.ledger.set_state(f"opencode.session.{ticket}", sid)
+        ctx.services.opencode.dump_session(
+            sid, wt, os.path.join(tracedir, f"oc-review-{ctx.run_id}.md")
         )
-        if v["ok"]:
-            kept.append(f)
 
+    kept = [f for f in _parse_findings(final) if _verify_ok(ctx, f, diff)]
     posted = 0
     for f in kept:
         if ctx.acting("post review comment", f"{mr['id']} L{f['line']}"):
-            ctx.services.gitlab.post_comment(mr["id"], f["line"], f["note"])
+            gl.post_comment(mr["id"], f["line"], f["note"])
             posted += 1
-        ctx.ledger.audit("review.comment", mr["id"],
-                         "ok" if not ctx.dry_run else "dry", f["note"][:60],
-                         run_id=ctx.run_id)
-    # отметить head как отревьюенный (и при 0 findings) — только когда реально писали
-    if sha and not ctx.dry_run:
+        ctx.ledger.audit(
+            "review.comment",
+            mr["id"],
+            "ok" if not ctx.dry_run else "dry",
+            f["note"][:60],
+            run_id=ctx.run_id,
+        )
+    if sha and not ctx.dry_run:  # отметить head отревьюенным (и при 0 findings)
         ctx.ledger.mark("reviewed", f"{mr['id']}@{sha}")
-    # задача=сессия: трейс ревью + findings в память тикета (указатели-не-дампы)
-    sess = session(ctx, parent_ticket(mr))
-    if sess:
-        sess.event("review-run", f"{mr['id']} ({mr.get('branch', '')}): "
-                   f"findings={len(kept)} posted={posted}", mr=mr["id"])
-        sess.record_trajectory(traj, label=f"review {mr['id']}")
-        for f in kept:
-            sess.event("finding", f.get("note", ""), mr=mr["id"], line=f.get("line", 0))
-        sess.compact_if_needed()
-        sess.save()
-    return {"mr": mr["id"], "findings": kept, "posted": posted,
-            "tool_steps": len(traj.steps)}
+    ctx.ledger.audit(
+        "review.run", mr["id"], "ok", f"findings={len(kept)} posted={posted}", run_id=ctx.run_id
+    )
+    return {"mr": mr["id"], "findings": kept, "posted": posted}
 
 
 @registry.agent("review.report")
@@ -102,18 +144,18 @@ def report(ctx, results):
     results = [r for r in results if r]
     total = sum(len(r["findings"]) for r in results)
     posted = sum(r["posted"] for r in results)
-    tool_steps = sum(r.get("tool_steps", 0) for r in results)
-    ctx.log.info(f"ревью готово: MR={len(results)} findings={total} "
-                 f"posted={posted} tool_calls={tool_steps}")
-    return {"reviewed": len(results), "findings": total, "posted": posted,
-            "tool_steps": tool_steps, "details": results}
+    ctx.log.info(f"ревью готово: MR={len(results)} findings={total} posted={posted}")
+    return {"reviewed": len(results), "findings": total, "posted": posted, "details": results}
 
 
-mr_review = registry.pipeline("mr_review", [
-    Produce(lambda ctx: None),               # источник: игнорируем job-params
-    select_queue,
-    Filter(lambda m: not m.get("mine")),     # чужие MR
-    Limit(_cap),                             # cap из settings
-    ForEach(review_one, on_error="collect"),
-    report,
-])
+mr_review = registry.pipeline(
+    "mr_review",
+    [
+        Produce(lambda ctx: None),  # источник: игнорируем job-params
+        select_queue,
+        Filter(lambda m: not m.get("mine")),  # чужие MR
+        Limit(_cap),  # cap из settings
+        ForEach(review_one, on_error="collect"),
+        report,
+    ],
+)

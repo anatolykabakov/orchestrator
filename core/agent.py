@@ -3,6 +3,7 @@
 Любой комбинатор — тоже агент, поэтому любая композиция подставляется туда,
 где ждут агента. Дохлые комбинаторы (Bracket и пр.) не тащим.
 """
+
 from __future__ import annotations
 
 import concurrent.futures
@@ -94,13 +95,15 @@ class ForEach(Agent):
         for it in items:
             try:
                 out.append(self._one(ctx, it))
-            except SkipItem:
+            except SkipItem as e:
                 if self.on_error == "raise":
                     raise
+                ctx.log.info(f"ForEach skip: {e}")
                 continue
-            except Exception:
+            except Exception as e:  # noqa: BLE001 — collect: элемент пах, проход живёт
                 if self.on_error == "raise":
                     raise
+                ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
                 continue
         return out
 
@@ -112,9 +115,15 @@ class ForEach(Agent):
                 i = futs[fut]
                 try:
                     results[i] = fut.result()
-                except Exception:
+                except SkipItem as e:
                     if self.on_error == "raise":
                         raise
+                    ctx.log.info(f"ForEach skip: {e}")
+                    results[i] = _MISSING
+                except Exception as e:  # noqa: BLE001
+                    if self.on_error == "raise":
+                        raise
+                    ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
                     results[i] = _MISSING
         return [r for r in results if r is not _MISSING]
 
@@ -198,8 +207,14 @@ class Parallel(Agent):
 class Retry(Agent):
     """Ретраит ТОЛЬКО Transient с экспоненциальным backoff."""
 
-    def __init__(self, inner, attempts: int = 3, backoff: float = 2.0,
-                 on: tuple = (Transient,), sleep: Callable = time.sleep):
+    def __init__(
+        self,
+        inner,
+        attempts: int = 3,
+        backoff: float = 2.0,
+        on: tuple = (Transient,),
+        sleep: Callable = time.sleep,
+    ):
         self.inner = _coerce(inner)
         self.attempts = attempts
         self.backoff = backoff

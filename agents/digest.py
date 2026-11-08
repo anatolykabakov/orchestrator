@@ -4,6 +4,7 @@
 слинковать MR в тикет по ADAS-NNNNN → ОДИН qwen-батч на прозу → рендер по секциям,
 тикет одним блоком с его цепочкой MR. Бакет считает код, строку пишет LLM.
 """
+
 from __future__ import annotations
 
 import re
@@ -12,8 +13,16 @@ from ..core import Produce
 from ..core import registry
 
 # меньше = срочнее
-_URGENCY = {"waiting_author": 0, "stuck": 1, "ready": 2,
-            "waiting_rereview": 3, "waiting_review": 4, "no_mr": 5, "draft": 6, "stale": 7}
+_URGENCY = {
+    "waiting_author": 0,
+    "stuck": 1,
+    "ready": 2,
+    "waiting_rereview": 3,
+    "waiting_review": 4,
+    "no_mr": 5,
+    "draft": 6,
+    "stale": 7,
+}
 # bucket -> (section_key, порядок, заголовок)
 _SECTION = {
     "waiting_author": ("you", 0, "🔥 ЖДУТ ТЕБЯ"),
@@ -25,8 +34,16 @@ _SECTION = {
     "draft": ("drafts", 2, "📝 ДРАФТЫ / ЗАВИСИМОСТИ"),
     "stale": ("stale", 3, "💤 СТУХШИЕ"),
 }
-_MARK = {"waiting_author": "🔴", "stuck": "💤", "ready": "✅", "no_mr": "🆕",
-         "waiting_rereview": "🟠", "waiting_review": "🟡", "draft": "📝", "stale": "💤"}
+_MARK = {
+    "waiting_author": "🔴",
+    "stuck": "💤",
+    "ready": "✅",
+    "no_mr": "🆕",
+    "waiting_rereview": "🟠",
+    "waiting_review": "🟡",
+    "draft": "📝",
+    "stale": "💤",
+}
 
 
 # --- чистая доменная логика (офлайн-тесты) ---------------------------------
@@ -39,8 +56,10 @@ def classify_mr(s: dict) -> str:
         return "waiting_rereview" if s.get("last_by_me") else "waiting_author"
     if s.get("reviewers", 0) == 0 and s.get("approved", 0) == 0:
         return "stuck" if s.get("updated_days", 0) >= 2 else "waiting_review"
-    if s.get("approved", 0) >= max(1, s.get("approvals_required", 1)) \
-            and s.get("ci") in ("success", "passed"):
+    if s.get("approved", 0) >= max(1, s.get("approvals_required", 1)) and s.get("ci") in (
+        "success",
+        "passed",
+    ):
         return "ready"
     return "stale" if s.get("updated_days", 0) >= 7 else "waiting_review"
 
@@ -81,15 +100,31 @@ def build_units(tickets: list[dict], mrs: list[dict]) -> list[dict]:
         bucket = ticket_bucket(t.get("status", ""), [r["bucket"] for r in tmrs])
         if bucket is None:
             continue
-        units.append({"kind": "ticket", "key": k, "title": t.get("title", ""),
-                      "status": t.get("status", ""), "mrs": tmrs, "bucket": bucket})
+        units.append(
+            {
+                "kind": "ticket",
+                "key": k,
+                "title": t.get("title", ""),
+                "status": t.get("status", ""),
+                "mrs": tmrs,
+                "bucket": bucket,
+            }
+        )
         seen.add(k)
     for key, group in by_key.items():
         if key in seen:
             continue
-        for r in group:                      # MR без тикета в моём списке — отдельными юнитами
-            units.append({"kind": "mr", "key": key, "title": r["title"],
-                          "status": "", "mrs": [r], "bucket": r["bucket"]})
+        for r in group:  # MR без тикета в моём списке — отдельными юнитами
+            units.append(
+                {
+                    "kind": "mr",
+                    "key": key,
+                    "title": r["title"],
+                    "status": "",
+                    "mrs": [r],
+                    "bucket": r["bucket"],
+                }
+            )
     units.sort(key=lambda u: urgency(u["bucket"]))
     return units
 
@@ -112,7 +147,7 @@ def _collect(ctx) -> list[dict]:
 @registry.agent("digest.narrate")
 def narrate(ctx, units):
     """Один qwen-батч: строка «почему + что делать» на каждый MR и тикет-без-MR."""
-    items = []                               # (unit, mr|None)
+    items = []  # (unit, mr|None)
     for u in units:
         if u["bucket"] == "stale":
             continue
@@ -126,21 +161,25 @@ def narrate(ctx, units):
     lines = []
     for i, (u, r) in enumerate(items, 1):
         if r is not None:
-            lines.append(f"{i}) MR {r['id']} | bucket={r['bucket']} | ci={r.get('ci')} | "
-                         f"unresolved={r.get('unresolved')} | conflicts={r.get('has_conflicts')} | "
-                         f"approved={r.get('approved')}/{r.get('approvals_required')} | "
-                         f"reviewers={r.get('reviewers')} | days={r.get('updated_days')} | "
-                         f"{r.get('title', '')[:70]}")
+            lines.append(
+                f"{i}) MR {r['id']} | bucket={r['bucket']} | ci={r.get('ci')} | "
+                f"unresolved={r.get('unresolved')} | conflicts={r.get('has_conflicts')} | "
+                f"approved={r.get('approved')}/{r.get('approvals_required')} | "
+                f"reviewers={r.get('reviewers')} | days={r.get('updated_days')} | "
+                f"{r.get('title', '')[:70]}"
+            )
         else:
             lines.append(f"{i}) ТИКЕТ {u['key']} [{u['status']}] без MR | {u['title'][:70]}")
-    prompt = ("Статус-ассистент. Для КАЖДОГО пункта ниже — ОДНА короткая строка по-русски: "
-              "почему он в этом состоянии и что сделать дальше (конкретное действие, без воды). "
-              "Формат строго `N) текст`.\n\n" + "\n".join(lines))
+    prompt = (
+        "Статус-ассистент. Для КАЖДОГО пункта ниже — ОДНА короткая строка по-русски: "
+        "почему он в этом состоянии и что сделать дальше (конкретное действие, без воды). "
+        "Формат строго `N) текст`.\n\n" + "\n".join(lines)
+    )
     try:
-        ctrl = ctx.services.llm.control
-        out = ctrl.backend.complete(prompt, model=ctrl.model)
-        if ctrl.usage:
-            ctrl.usage("digest", prompt, out)
+        oc = getattr(ctx.services, "opencode", None)
+        if oc is None:  # офлайн/тест без движка — без нарратива
+            raise RuntimeError("opencode недоступен")
+        out = oc.ask(prompt)
         notes = {}
         for ln in out.splitlines():
             m = re.match(r"\s*(\d+)\)\s*(.+)", ln)
@@ -156,12 +195,15 @@ def narrate(ctx, units):
 @registry.agent("digest.render")
 def render(ctx, units):
     from collections import Counter
+
     counts = Counter(u["bucket"] for u in units)
     you = sum(counts.get(b, 0) for b in ("waiting_author", "stuck", "ready", "no_mr"))
     others = counts.get("waiting_rereview", 0) + counts.get("waiting_review", 0)
-    out = [f"СТАТУС · {sum(counts.values())} задач/MR     "
-           f"🔥 ждут тебя {you} · ⏳ ждут других {others} · "
-           f"📝 драфты {counts.get('draft', 0)} · 💤 {counts.get('stale', 0)}"]
+    out = [
+        f"СТАТУС · {sum(counts.values())} задач/MR     "
+        f"🔥 ждут тебя {you} · ⏳ ждут других {others} · "
+        f"📝 драфты {counts.get('draft', 0)} · 💤 {counts.get('stale', 0)}"
+    ]
     for sec_key, _, title in sorted({v for v in _SECTION.values()}, key=lambda x: x[1]):
         sec_units = [u for u in units if _SECTION[u["bucket"]][0] == sec_key]
         if not sec_units:
@@ -179,18 +221,22 @@ def render(ctx, units):
                 if not u["mrs"] and u.get("note"):
                     out.append(f"     → {u['note']}")
                 for r in u["mrs"]:
-                    out.append(f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  "
-                               f"{r.get('title', '')[:50]}")
+                    out.append(
+                        f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  "
+                        f"{r.get('title', '')[:50]}"
+                    )
                     if r.get("note"):
                         out.append(f"     → {r['note']}")
             else:
                 r = u["mrs"][0]
-                out.append(f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  "
-                           f"{r.get('title', '')[:50]}")
+                out.append(
+                    f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  "
+                    f"{r.get('title', '')[:50]}"
+                )
                 if r.get("note"):
                     out.append(f"     → {r['note']}")
     text = "\n".join(out)
-    ctx.log.info(out[0])                      # в лог — только шапка; полный текст печатает CLI
+    ctx.log.info(out[0])  # в лог — только шапка; полный текст печатает CLI
     # опциональная доставка в Mattermost (под acting-гейтом)
     target = ctx.settings.get("digest.notify_channel")
     mm = getattr(ctx.services, "mattermost", None)

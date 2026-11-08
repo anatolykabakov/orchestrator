@@ -5,6 +5,7 @@
 промпт = роль + общий SOURCE_ORDER (+ хвост формата, где он был).
 Тег ROLE:<role> в начале user-шаблона маршрутизирует офлайн ScriptedBackend.
 """
+
 from __future__ import annotations
 
 import os
@@ -39,9 +40,16 @@ CHAT_SYS = _p("chat")
 
 # системные промпты = роль + общий SOURCE_ORDER (+ хвост формата ответа)
 REVIEW_SYS = _p("review.sys") + "\n\n" + SOURCE_ORDER
-DIAGNOSE_SYS = _p("diagnose.sys") + "\n\n" + SOURCE_ORDER + "\n\nЗатем выдай file:/cause:."
-JUDGE_SYS = (_p("judge.sys") + "\n\n" + SOURCE_ORDER
-             + "\n\nПотом вердикт:\nverdict: ok|no\nreason: <кратко>")
+DIAGNOSE_SYS = (
+    _p("diagnose.sys")
+    + "\n\n"
+    + SOURCE_ORDER
+    + "\n\nЗатем выдай file:/cause:/fix: (fix: — готовый код для кодера, "
+    "зеркалящий эталон, если причина — миграция API соседней репы)."
+)
+JUDGE_SYS = (
+    _p("judge.sys") + "\n\n" + SOURCE_ORDER + "\n\nПотом вердикт:\nverdict: ok|no\nreason: <кратко>"
+)
 
 # системники кодера (aider/claude) под конкретную задачу
 CODER_IMPLEMENT = _p("coder.implement")

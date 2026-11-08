@@ -2,6 +2,7 @@
 
 В проде заменяются реальными адаптерами через atom_services_suite (куки-SSO).
 """
+
 from __future__ import annotations
 
 import copy
@@ -14,12 +15,12 @@ class FakeGitlab:
         # каждый MR: {id, project, title, author, diff, mine(bool), threads:[...]}
         # deepcopy — демо-данные модульные и мутируются (resolve_thread); изоляция прогонов
         self.mrs = copy.deepcopy(mrs or _DEMO_MRS)
-        self.posted: list[dict] = []        # инлайн-комменты ревьюера (review)
-        self.replies: list[dict] = []       # ответы в тредах (fix_comments)
-        self.resolved: list[tuple] = []     # (mr_id, thread_id)
+        self.posted: list[dict] = []  # инлайн-комменты ревьюера (review)
+        self.replies: list[dict] = []  # ответы в тредах (fix_comments)
+        self.resolved: list[tuple] = []  # (mr_id, thread_id)
         self.descriptions: dict[str, str] = {}
         self.pushes: list[str] = []
-        self.rebased: list[str] = []        # fix_pipeline
+        self.rebased: list[str] = []  # fix_pipeline
         self.retried: list[str] = []
 
     def open_mrs(self, projects: list[str] | None = None) -> list[dict]:
@@ -36,6 +37,7 @@ class FakeGitlab:
 
     def changed_files(self, mr_id: str) -> list[str]:
         import re
+
         return re.findall(r"\+\+\+ b/(.+)", self.diff(mr_id))
 
     def unresolved_threads(self, mr_id: str) -> list[dict]:
@@ -83,17 +85,20 @@ class FakeGitlab:
     def retry_pipeline(self, mr_id: str):
         m = self.get_mr(mr_id)
         if m and "ci" in m:
-            m["ci"] = {**m["ci"], "status": "passed"}   # флейк прошёл на ретрае
+            m["ci"] = {**m["ci"], "status": "passed"}  # флейк прошёл на ретрае
         self.retried.append(mr_id)
 
     def mr_signals(self, mr: dict) -> dict:
         return {
-            "id": mr["id"], "project": mr["project"], "title": mr["title"],
+            "id": mr["id"],
+            "project": mr["project"],
+            "title": mr["title"],
             "draft": mr.get("draft", False),
             "ci": self.ci(mr["id"]).get("status", "none"),
             "unresolved": len(self.unresolved_threads(mr["id"])),
             "last_by_me": False,
-            "approved": 0, "approvals_required": 1,
+            "approved": 0,
+            "approvals_required": 1,
             "reviewers": 0 if mr.get("mine") else 1,
             "has_conflicts": bool(mr.get("behind")),
             "updated_days": mr.get("updated_days", 1),
@@ -124,9 +129,12 @@ class FakeJira:
 
 _DEMO_MRS = [
     {
-        "id": "appware!299", "project": "adas/software/appware",
-        "title": "DA: fix LCA handshake dropout", "author": "daniil.rostilov",
-        "mine": False, "threads": [],
+        "id": "appware!299",
+        "project": "adas/software/appware",
+        "title": "DA: fix LCA handshake dropout",
+        "author": "daniil.rostilov",
+        "mine": False,
+        "threads": [],
         "diff": (
             "--- a/da_node.cpp\n+++ b/da_node.cpp\n"
             "@@ -41,3 +41,5 @@\n"
@@ -136,36 +144,60 @@ _DEMO_MRS = [
         ),
     },
     {
-        "id": "lmb!151", "project": "adas/software/local_map_builder",
-        "title": "LMB: widen lane convergence window", "author": "anatoly.kabakov",
+        "id": "lmb!151",
+        "project": "adas/software/local_map_builder",
+        "title": "LMB: widen lane convergence window",
+        "author": "anatoly.kabakov",
         "mine": True,
         "threads": [{"id": "t1", "line": 12, "text": "please add a test", "resolved": False}],
         "diff": "--- a/lane.cpp\n+++ b/lane.cpp\n@@ -10,2 +10,4 @@\n+  width = clamp(width, 0.2, 3.5);\n",
     },
     {
-        "id": "lmb!152", "project": "adas/software/local_map_builder",
-        "title": "LMB: guard lane usability on image fail", "author": "anatoly.kabakov",
-        "mine": True, "threads": [], "behind": True,
-        "ci": {"status": "failed", "kind": "code",
-               "trace": "FAILED UsableTest.ImageFail: laneUsable returned true when "
-                        "v.imageFail=1 (usable.cpp)"},
+        "id": "lmb!152",
+        "project": "adas/software/local_map_builder",
+        "title": "LMB: guard lane usability on image fail",
+        "author": "anatoly.kabakov",
+        "mine": True,
+        "threads": [],
+        "behind": True,
+        "ci": {
+            "status": "failed",
+            "kind": "code",
+            "trace": "FAILED UsableTest.ImageFail: laneUsable returned true when "
+            "v.imageFail=1 (usable.cpp)",
+        },
         "diff": "--- a/usable.cpp\n+++ b/usable.cpp\n@@ -1,3 +1,3 @@\n",
     },
     {
-        "id": "lmb!153", "project": "adas/software/local_map_builder",
-        "title": "LMB: refactor width clamp", "author": "anatoly.kabakov",
-        "mine": True, "threads": [], "behind": False,
-        "ci": {"status": "failed", "kind": "infra",
-               "trace": "ERROR: runner lost connection to registry (network)"},
+        "id": "lmb!153",
+        "project": "adas/software/local_map_builder",
+        "title": "LMB: refactor width clamp",
+        "author": "anatoly.kabakov",
+        "mine": True,
+        "threads": [],
+        "behind": False,
+        "ci": {
+            "status": "failed",
+            "kind": "infra",
+            "trace": "ERROR: runner lost connection to registry (network)",
+        },
         "diff": "--- a/lane.cpp\n+++ b/lane.cpp\n@@ -1,1 +1,1 @@\n",
     },
 ]
 
 _DEMO_TICKETS = [
-    {"id": "ADAS-53075", "title": "LMB: lane usability status for DA",
-     "status": "In Progress", "component": "LMB",
-     "messages": [{"id": "d", "text": "DA needs a 'lanes unusable' signal", "author": "nikita"}]},
-    {"id": "ADAS-52714", "title": "Investigate DA dropout in split",
-     "status": "To Do", "component": "DA",
-     "messages": [{"id": "d", "text": "~9s dropout, root cause unknown", "author": "daniil"}]},
+    {
+        "id": "ADAS-53075",
+        "title": "LMB: lane usability status for DA",
+        "status": "In Progress",
+        "component": "LMB",
+        "messages": [{"id": "d", "text": "DA needs a 'lanes unusable' signal", "author": "nikita"}],
+    },
+    {
+        "id": "ADAS-52714",
+        "title": "Investigate DA dropout in split",
+        "status": "To Do",
+        "component": "DA",
+        "messages": [{"id": "d", "text": "~9s dropout, root cause unknown", "author": "daniil"}],
+    },
 ]

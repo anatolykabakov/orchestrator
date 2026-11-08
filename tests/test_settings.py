@@ -1,7 +1,7 @@
 import os
 import unittest
 
-from orchestrator_mvp.core.settings import Settings, parse_yaml, load_settings
+from orchestrator.core.settings import Settings, parse_yaml, load_settings
 
 YAML = """
 # comment
@@ -28,8 +28,9 @@ class TestYaml(unittest.TestCase):
 
     def test_list_of_scalars(self):
         d = parse_yaml(YAML)
-        self.assertEqual(d["review"]["projects"],
-                         ["adas/software/appware", "adas/software/local_map_builder"])
+        self.assertEqual(
+            d["review"]["projects"], ["adas/software/appware", "adas/software/local_map_builder"]
+        )
 
     def test_empty_value_is_none(self):
         self.assertIsNone(parse_yaml(YAML)["empty"])

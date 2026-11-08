@@ -3,6 +3,7 @@
 @agent("name") на функции `(ctx, value)->value` или классе-Agent регистрирует его;
 Pipeline(..., register=True) регистрирует пайплайн. CLI/Runner резолвят по имени.
 """
+
 from __future__ import annotations
 
 import importlib
@@ -68,7 +69,7 @@ def list_pipelines() -> list[str]:
     return sorted(_PIPELINES)
 
 
-def load_all(package: str = "orchestrator_mvp.agents"):
+def load_all(package: str = "orchestrator.agents"):
     """Импортировать все модули пакета — их декораторы сами регистрируются."""
     mod = importlib.import_module(package)
     for info in pkgutil.iter_modules(mod.__path__):

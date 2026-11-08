@@ -1,198 +1,91 @@
-"""fix_comments — разобрать ревью-комменты на СВОём MR В КОНТЕКСТЕ ЗАДАЧИ.
+"""fix_comments — разобрать ревью-комменты на СВОём MR через opencode.
 
-Модель сама разбирается в коде инструментами (read-only ReAct), опираясь на бриф задачи
-(тикет + соседние MR + рунбук + прошлые шаги сессии), решает covered/fix/discuss/ignore,
-правит в worktree, verify (build+tests) обязателен перед push. Задача = сессия: узловые
-решения персистятся по тикету (ключ=тред) и подмешиваются в следующий ран.
+Триаж — ОДИН заземлённый ReAct-проход opencode с MCP (mr_diff/gitlab_file/gitlab_grep/mrs_for_ticket/
+jira_search): модель сама ходит в репы/MR/Jira, проверяет факты и по каждому треду даёт вердикт
+(covered/fix/discuss/ignore) + готовый ответ ревьюеру со ссылками. covered/discuss публикуем этот ответ.
+На fix — ОДИН кодер правит в worktree, verify(build) обязателен перед push, затем ответ/резолв треда.
+Задача = сессия opencode (ключ=тикет, id в ledger): reuse между прогонами + ручное подключение.
+
+Дедуп: fc_seen (вердикт без ответа вынесен на этом состоянии треда — last_note_id), fc_handled
+(журнал). GitLab — источник истины для отвечающих вердиктов (covered/fix): удалил ответ агента →
+last_author снова ревьюер → тред снова в работе.
 """
+
 from __future__ import annotations
 
-import re
+import os
+import tempfile
 
-from ..core import ForEach, Filter, Limit, Produce, registry
+from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import (Tool, build_analysis_tools, build_api_analysis_tools, build_ok,
-                        ensure_repo, git_authurl, push_branch, rebase_onto, run_analysis)
-from . import prompts
-from .taskctx import parent_ticket, session
+from ..services import build_ok
+from .taskctx import parent_ticket
 
 MARKER = "<!-- orc:fix-comments -->"
 COVERED, FIX, DISCUSS, IGNORE = "covered", "fix", "discuss", "ignore"
 
+TRIAGE_PROMPT = """Ты — автор MR {mr} (тикет {ticket}). Разбери замечания ревьюеров ПО ФАКТАМ, используя
+инструменты, и по КАЖДОМУ треду верни вердикт и (где нужно) готовый ответ ревьюеру. Это ОДИН проход:
+изучи всё нужное инструментами, потом выдай JSON.
 
-def _field(text: str, name: str) -> str:
-    m = re.search(rf"^{name}:\s*(.*)$", text or "", re.MULTILINE | re.IGNORECASE)
-    return m.group(1).strip() if m else ""
+Инструменты (read-only, MCP orcgitlab): mr_diff (дифф этого MR), gitlab_file/gitlab_grep (читать/искать
+код в ЛЮБОЙ репе по ref — adas/adas-spec, navigation и т.д.), mrs_for_ticket (связанные MR по тикету),
+jira_search (Jira), ci_health (CI).
+
+Категории:
+- covered — уже покрыто этим/соседним MR или замечание неверно → нужен ОТВЕТ ревьюеру с фактами и ссылками (reply), правка не нужна.
+- fix — конкретная правка в коде, понятно ЧТО менять → опиши задачу кодеру (task).
+- discuss — замечание по делу, но однозначной правки нет (дизайн/вопрос) → нужен ОТВЕТ ревьюеру по фактам (reply).
+- ignore — расплывчато / не к этому MR / ревьюер сам поправил в треде.
+Консервативно: неясно ЧТО править → НЕ fix.
+
+ЗАЗЕМЛЕНИЕ (важно): проверяй гипотезы инструментами (открой файлы/строки, дифф, соседние MR, тикет).
+В reply ссылайся ТОЛЬКО на реально открытое: `path:line`, `group/proj!iid` (подтверждён через
+mrs_for_ticket/mr_diff), ID тикета Jira (нашёл jira_search). НЕ выдумывай номера MR и не пиши
+«(merged)» без проверки. В reply не обещай действий от первого лица — только факты и, если уместно,
+рекомендация. Коротко, по делу.
+
+ТРЕДЫ (реши по каждому, верни его id дословно):
+{threads}
+
+Сначала изучи нужное инструментами, ПОТОМ верни ПОСЛЕДНИМ сообщением СТРОГО JSON без markdown:
+{{"items":[{{"id":"<id треда дословно>","verdict":"covered|fix|discuss|ignore","reply":"<для covered/discuss: готовый ответ ревьюеру со ссылками>","task":"<для fix: что изменить>","why":"<одна фраза>"}}]}}"""
+
+CODER_FIX_COMMENTS = """Ты правишь ревью-комменты на MR в этом рабочем дереве (ветка MR вычекана).
+Внеси ТОЧЕЧНЫЕ правки по каждому замечанию — минимально, без рефакторинга и постороннего.
+У тебя read/grep/edit и MCP (mr_diff — что изменил MR; gitlab_file/gitlab_grep — код
+зависимости в ПРАВИЛЬНОЙ версии по ref; ci_health). bash недоступен. НЕ угадывай имена/инклуды — найди поиском.
+Замечание неверно/небезопасно без решения человека — пропусти его.
+
+ГДЕ ПРАВИШЬ: ты уже в КОРНЕ нужного репозитория (cwd), ветка MR вычекана здесь. Правь файлы
+ТОЛЬКО относительными путями от cwd (напр. `docs/...`, `cpp/...`). НЕ делай `cd`, НЕ открывай
+и НЕ редактируй файлы по абсолютным путям, НЕ ищи этот репозиторий где-то ещё в файловой системе —
+другой его экземпляр тебе НЕ нужен, правки туда НЕ попадут в коммит. Код зависимостей (другие
+репы) — только ЧИТАТЬ через gitlab_file/gitlab_grep, не редактировать.
+
+ЗАМЕЧАНИЯ:
+{comments}
+
+Внеси правки инструментами edit/write и остановись (НЕ коммить)."""
 
 
 def _origin(mr, tid):
     return f"{mr['id']}#{tid}"
 
 
+def _seen_key(mr, t):
+    return f"{mr['id']}#{t['id']}#{t.get('last_note_id', '')}"
+
+
 def _actionable(ctx, mr):
+    """Треды, ждущие меня: открыт, последний коммент не мой, вердикт на этом состоянии не вынесен."""
     gl = ctx.services.gitlab
     me = getattr(gl, "me", lambda: "")()
-    return [t for t in gl.unresolved_threads(mr["id"])
-            if t.get("last_author") != me
-            and not ctx.ledger.done("fc_handled", _origin(mr, t["id"]))]
-
-
-def _repo_orientation(ctx, project):
-    rb = ctx.services.runbooks.get(project) or ""
-    q = [l.lstrip("> ").strip() for l in rb.splitlines() if l.strip().startswith(">")]
-    q = q or [l.strip() for l in rb.splitlines() if l.strip() and not l.startswith("#")]
-    return " ".join(q[:3])[:400]
-
-
-def _siblings(ctx, ticket, cur):
-    gl = ctx.services.gitlab
-    if not ticket or not hasattr(gl, "mrs_for_ticket"):
-        return []
-    try:
-        return [m for m in (gl.mrs_for_ticket(ticket) or []) if m.get("id") != cur][:6]
-    except Exception:  # noqa: BLE001
-        return []
-
-
-def _ticket_block(ctx, ticket: str) -> str:
-    """Суть тикета для брифа: summary + описание + последние комменты (best-effort)."""
-    summ, desc, comments = "", "", []
-    try:
-        rows = ctx.services.jira.search(f"key = {ticket}")
-        if rows:
-            summ, desc = rows[0].get("summary", ""), rows[0].get("description", "")
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        comments = (ctx.services.jira.comments(ticket) or [])[-5:]
-    except Exception:  # noqa: BLE001
-        pass
-    block = f"ЗАДАЧА {ticket}" + (f": {summ}" if summ else "")
-    if desc:
-        block += f"\nОписание: {desc[:1200]}"
-    if comments:
-        block += "\nКомменты тикета:\n" + "\n".join(f"- {c[:220]}" for c in comments)
-    return block
-
-
-def _task_brief(ctx, mr, ticket, sess, siblings):
-    """Компактный контекст ЗАДАЧИ (не дамп): тикет (summary/описание/комменты) + ДИФФ ЭТОГО
-    MR (что изменено — предмет ревью) + соседние MR указателями + рунбук + шаги сессии."""
-    parts = []
-    if ticket:
-        parts.append(_ticket_block(ctx, ticket))
-    try:                                        # дифф ЭТОГО MR — что реально изменено
-        d = ctx.services.gitlab.diff(mr["id"])
-        if d:
-            parts.append(f"ДИФФ ЭТОГО MR ({mr['id']}, что изменено этим MR):\n{d[:3500]}")
-    except Exception:  # noqa: BLE001
-        pass
-    if siblings:
-        parts.append("MR ЗАДАЧИ (полный дифф — тулзой mr_diff при проверке covered):\n"
-                     + "\n".join(f"- {m['id']}: {m.get('title', '')}" for m in siblings))
-    if (o := _repo_orientation(ctx, mr["project"])):
-        parts.append(f"РЕПО: {o}")
-    if sess and (d := sess.digest()):
-        parts.append("ПРЕДЫДУЩИЕ ШАГИ ПО ЗАДАЧЕ (память сессии: изначальный запрос + что сделано):\n" + d)
-    return "\n\n".join(parts)
-
-
-def _decide_tools(ctx, mr):
-    """Read-only тулзы: код по ветке MR (read_file/grep/callers) + дифф соседнего MR."""
-    gl = ctx.services.gitlab
-    if hasattr(gl, "grep") and hasattr(gl, "file"):
-        tools = build_api_analysis_tools(gl, mr["project"], ref=mr.get("branch"))
-    else:
-        tools = build_analysis_tools(ctx.services.workspace, mr["project"])
-
-    def _mr_diff(a):
-        try:
-            return gl.diff(a["mr_id"])[:4000]
-        except Exception as e:  # noqa: BLE001
-            return f"ERROR: {e}"
-    tools["mr_diff"] = Tool("mr_diff", [("mr_id", True)], _mr_diff,
-                            desc="Показать дифф соседнего MR задачи (для вердикта covered).")
-
-    def _this_diff(_a):
-        try:
-            return gl.diff(mr["id"])[:4000]
-        except Exception as e:  # noqa: BLE001
-            return f"ERROR: {e}"
-    tools["this_mr_diff"] = Tool("this_mr_diff", [], _this_diff,
-                                 desc="Дифф ТЕКУЩЕГО MR — что изменено этим MR (предмет ревью).")
-
-    ticket = parent_ticket(mr)
-    jira = getattr(ctx.services, "jira", None)
-
-    def _jira_ticket(a):
-        key = a.get("key") or ticket
-        if not (jira and key):
-            return "нет тикета"
-        out = []
-        try:
-            rows = jira.search(f"key = {key}")
-            if rows:
-                out.append(f"summary: {rows[0].get('summary', '')}")
-                if rows[0].get("description"):
-                    out.append("описание: " + rows[0]["description"][:1800])
-        except Exception as e:  # noqa: BLE001
-            out.append(f"ERROR search: {e}")
-        try:
-            for c in (jira.comments(key) or [])[-8:]:
-                out.append(f"коммент: {c[:300]}")
-        except Exception as e:  # noqa: BLE001
-            out.append(f"ERROR comments: {e}")
-        return "\n".join(out) or "пусто"
-    tools["jira_ticket"] = Tool("jira_ticket", [("key", False)], _jira_ticket,
-                                desc="Контекст тикета Jira: summary/описание/комменты "
-                                     "(без key — текущий тикет задачи).")
-    return tools
-
-
-def _sanitize_decision(out: str) -> str:
-    """Срезать деградацию формата: утечку `</think>`, дубль-блок (модель переотвечает с
-    `reasoning:` заново), рунавей-хвост (`ignore_*:`), эхо строки-инструкции. Берём ПЕРВЫЙ
-    полный блок полей — вердикт/поля и так в начале, парсер читает первое вхождение."""
-    out = (out or "").split("</think>")[0].split("<think>")[0]
-    starts = [m.start() for m in re.finditer(r"(?mi)^reasoning:", out)]
-    if len(starts) >= 2:                      # второй `reasoning:` = переответ → отрезаем
-        out = out[starts[0]:starts[1]]
-    out = re.split(r"\n(?=ignore[_a-z]*:)", out)[0]            # рунавей-хвост
-    out = re.split(r"\nРовно эти \d+ пол", out)[0]             # эхо строки-инструкции
-    return out.strip()
-
-
-def _decide(ctx, mr, t, brief, sess):
-    """Агентный decide: модель сама читает код тулзами, затем reasoning→verdict→confidence.
-    Консерватизм в коде: неуверенный fix → discuss (не гадаем правку → reqs!18)."""
-    loc = f"{t.get('path', '?')}:{t.get('line', 0)}"
-    recall = sess.thread_recall(t["id"]) if sess else ""
-    user = ((brief + "\n\n" if brief else "")
-            + (f"ПО ЭТОМУ ТРЕДУ РАНЬШЕ: {recall}\n\n" if recall else "")
-            + f"ЗАМЕЧАНИЕ РЕВЬЮЕРА {t.get('author', 'ревьюер')} на {loc}:\n{t['text']}\n\n"
-            + "Разберись СВЕРХУ ВНИЗ: README/доки модуля (что делает, точка входа, потоки "
-            + f"данных) → grep/callers (архитектура, кто зовёт) → код у {loc} (read_file). "
-            + "this_mr_diff/mr_diff/jira_ticket по нужде. Потом реши полями из инструкции.")
-    traj = run_analysis(ctx.services.llm.control, prompts.DECIDE_SYS, user,
-                        _decide_tools(ctx, mr),
-                        max_steps=ctx.settings.get("fix_comments.decide_steps", 5),
-                        log=ctx.log, runbook=ctx.services.usecase_runbooks.get("fix_comments"),
-                        max_tokens=ctx.settings.get("fix_comments.decide_max_tokens", 1200))
-    out = _sanitize_decision(traj.final or "")          # срезать деградацию формата
-    if not _field(out, "verdict"):                       # reasoning переполнил ответ → verdict не выдан:
-        reasoning = _field(out, "reasoning") or out      # до-просим РОВНО поля (не молчаливый дефолт)
-        forced = ctx.services.llm.control.backend.complete(
-            "По этому анализу замечания ревьюера выдай РОВНО поля, без рассуждений:\n"
-            + reasoning[:2500] + "\n\nverdict: covered|fix|discuss|ignore\nconfidence: high|low\n"
-            "mr: <ref или ->\nreply: <или ->\ntask: <или ->\nwhy: <одна фраза>",
-            model="decide", max_tokens=300)
-        out = _sanitize_decision(forced) + "\nreasoning: " + reasoning[:600]
-    v = _field(out, "verdict").lower()
-    verdict = next((x for x in (COVERED, FIX, DISCUSS, IGNORE) if x in v), DISCUSS)
-    if verdict == FIX and _field(out, "confidence").lower().startswith("low"):
-        verdict = DISCUSS
-    return {"verdict": verdict, "mr": _field(out, "mr"), "reply": _field(out, "reply"),
-            "task": _field(out, "task"), "why": _field(out, "why") or _field(out, "reasoning")}
+    return [
+        t
+        for t in gl.unresolved_threads(mr["id"])
+        if t.get("last_author") != me and not ctx.ledger.done("fc_seen", _seen_key(mr, t))
+    ]
 
 
 def _reply(gl, mr, tid, text):
@@ -201,63 +94,137 @@ def _reply(gl, mr, tid, text):
 
 def _mark(ctx, mr, items):
     for t, _ in items:
+        ctx.ledger.mark("fc_seen", _seen_key(mr, t))
         ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
 
 
-def _do_fixes(ctx, mr, brief, fixes):
-    """fix: rebase → кодер в worktree (edit-тулзы) → verify(build+tests) → push → ответ."""
+def _norm(data):
+    """Нормализовать один item триажа: вердикт + готовый ответ/задача/обоснование."""
+    v = str(data.get("verdict", "")).lower()
+    verdict = next((x for x in (COVERED, FIX, DISCUSS, IGNORE) if x in v), DISCUSS)
+    return {
+        "verdict": verdict,
+        "task": str(data.get("task", "")),
+        "reply": str(data.get("reply", "")),
+        "why": str(data.get("why", "")),
+    }
+
+
+def _triage(ctx, mr, threads):
+    """ОДИН заземлённый проход триажа: ReAct-сессия opencode с MCP (mr_diff/gitlab_file/gitlab_grep/
+    mrs_for_ticket/jira_search) — сама ходит в репы/MR/Jira, проверяет факты и возвращает по каждому
+    треду вердикт + готовый ответ ревьюеру со ссылками. Один триаж на все треды (без доп. прогонов).
+    Тред без вердикта → discuss (консервативно)."""
+    rendered = "\n".join(
+        f"- id: {t['id']}\n  место: {t.get('path', '?')}:{t.get('line', 0)} | автор: {t.get('author', 'ревьюер')}\n"
+        f"  текст: {t['text']}\n"
+        f"  раньше по треду: {ctx.ledger.get_state('fc_decision.' + _origin(mr, t['id']), '') or 'нет'}"
+        for t in threads
+    )
+    prompt = TRIAGE_PROMPT.format(
+        mr=mr["id"], ticket=parent_ticket(mr) or mr["id"], threads=rendered
+    )
+    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    with tempfile.TemporaryDirectory(prefix="oc_triage_") as d:
+        data, sid = ctx.services.opencode.run_json(
+            prompt,
+            cwd=d,
+            resume="",
+            agent="orc-triage",  # только MCP: ходит по API, не по ФС
+            stream_path=os.path.join(tracedir, f"oc-triage-{ctx.run_id}.jsonl"),
+        )
+    if sid:
+        ctx.ledger.set_state(f"opencode.triage.{parent_ticket(mr) or mr['id']}", sid)
+        ctx.services.opencode.dump_session(
+            sid, tracedir, os.path.join(tracedir, f"oc-triage-{ctx.run_id}.md")
+        )
+        ctx.ledger.audit("fix_comments.triage", mr["id"], "ok", sid, run_id=ctx.run_id)
+    data = data or {}
+    items = data.get("items") if isinstance(data, dict) else data
+    by_id = {str(it.get("id")): _norm(it) for it in (items or []) if isinstance(it, dict)}
+    return {
+        t["id"]: by_id.get(
+            str(t["id"]),
+            {"verdict": DISCUSS, "task": "", "reply": "", "why": "триаж не вернул вердикт"},
+        )
+        for t in threads
+    }
+
+
+def _do_fixes(ctx, mr, fixes):
+    """fix: opencode правит в базовом чекауте → verify → push → ответ в тредах."""
     if not fixes:
         return 0, False, 0, 0
     if ctx.dry_run:
         for t, d in fixes:
             ctx.log.info(f"[dry] починил бы {_origin(mr, t['id'])}: {d.get('task', '')[:80]}")
         return 0, False, 0, 0
-    gl = ctx.services.gitlab
-    wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
-    remote = git_authurl(gl, mr["project"])
-    if not wt or not rebase_onto(wt, mr.get("target", ""), ctx.log, remote=remote):
-        reason = "нет рабочего дерева" if not wt else "конфликт ребейза"
-        ctx.log.info(f"{mr['id']}: {reason} — авто-фикс невозможен, треды к человеку")
+    gl, git = ctx.services.gitlab, ctx.services.git
+    branch = mr.get("branch", "")
+    # Кодер работает в БАЗОВОМ чекауте (ensure_repo уже ставит его на ветку MR и чистит): opencode
+    # резолвит правки туда (внешний git-worktree от него шарит .git и не изолирует). commit/push из базы.
+    wt = git.prepared_checkout(mr["project"], branch) if git else None
+    if not wt:
         _mark(ctx, mr, fixes)
-        ctx.ledger.audit("fix_comments.human", mr["id"], "ok", reason, run_id=ctx.run_id)
+        ctx.ledger.audit("fix_comments.human", mr["id"], "ok", "нет чекаута", run_id=ctx.run_id)
         return 0, False, 0, len(fixes)
-
-    instr = [f"#{n} [{t.get('path', '')}:{t.get('line', 0)}] {t['text']}"
-             + (f" Инструкция: {d['task']}." if d.get("task") and d["task"] != "->" else "")
-             for n, (t, d) in enumerate(fixes, 1)]
-    summary = ctx.services.llm.coder.implement(
-        wt, (brief + "\n\n" if brief else "") + prompts.FIX_COMMENTS_BATCH.format(
-            comments="\n\n".join(instr)), system=prompts.CODER_FIX_COMMENT)
-    if not (summary["ok"] and summary["files"]):
-        ctx.log.info(f"{mr['id']}: кодер не дал правки — к человеку")
+    octkt = parent_ticket(mr) or mr["id"].replace("/", "-").replace("!", "-")
+    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    comments = "\n\n".join(
+        f"#{n} [{t.get('path', '')}:{t.get('line', 0)}] {t['text']}"
+        + (f" Задача: {d['task']}" if d.get("task") and d["task"] != "->" else "")
+        for n, (t, d) in enumerate(fixes, 1)
+    )
+    final, sid = ctx.services.opencode.run(  # свежая сессия (не залипать в разведке)
+        CODER_FIX_COMMENTS.format(comments=comments),
+        cwd=wt.path,
+        resume="",
+        agent="orc-coder",
+        stream_path=os.path.join(tracedir, f"oc-fixcomments-{ctx.run_id}.jsonl"),
+    )
+    if sid:
+        ctx.ledger.set_state(f"opencode.session.{octkt}", sid)
+        ctx.services.opencode.dump_session(
+            sid, wt.path, os.path.join(tracedir, f"oc-session-{ctx.run_id}.md")
+        )
+        ctx.ledger.audit("fix_comments.opencode", mr["id"], "ok", sid, run_id=ctx.run_id)
+    files = git.commit_all(wt, "fix: address review comments")
+    if not files:
+        ctx.log.info(f"{mr['id']}: кодер не дал правки — к человеку ({final[:120]})")
         _mark(ctx, mr, fixes)
         return 0, False, 0, len(fixes)
-    if not build_ok(ctx.settings, mr["project"], wt, ctx.log, require=True):
+    if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
         ctx.log.info(f"{mr['id']}: verify красный/не настроен — НЕ пушу, к человеку")
         _mark(ctx, mr, fixes)
         return 0, False, 0, len(fixes)
 
-    pushed = False
+    pushed, sha = False, ""
     if ctx.acting("push branch", mr["id"]):
-        if not push_branch(wt, mr.get("branch", ""), ctx.log, remote=remote):
+        if not git.push_with_lease(wt, branch):
             raise SkipItem(f"{mr['id']}: push не удался")
         pushed = True
+        sha = git.rev_parse(wt.path, "HEAD")[:12]
+    # reply В САМОМ КОНЦЕ, после push (как orchestra), идемпотентно: GitLab — истина, перечитываем
+    # last_author; если на треде уже мой ответ (конкурентный раннер/повтор успел) — не дублируем.
     replied = 0
-    for t, _ in fixes:
-        if not (pushed and ctx.acting("reply thread", _origin(mr, t["id"]))):
-            continue
-        change = f"файлы: {', '.join(summary['files'])}. {summary.get('diff_summary', '')}".strip()
-        reply = ctx.services.llm.control.backend.complete(
-            prompts.FIX_REPLY.format(comment=t["text"], change=change), model="reply").strip()
-        _reply(gl, mr, t["id"], reply or f"поправил в {', '.join(summary['files'])}")
-        replied += 1
-        ctx.ledger.audit("fix_comments.fix", mr["id"], "ok", reply[:80], run_id=ctx.run_id)
+    if pushed:
+        me = getattr(gl, "me", lambda: "")()
+        last = {t["id"]: t.get("last_author") for t in gl.unresolved_threads(mr["id"])}
+        for t, _ in fixes:
+            tid = t["id"]
+            if last.get(tid) == me:
+                continue
+            if ctx.acting("reply thread", _origin(mr, tid)):
+                _reply(gl, mr, tid, f"Поправил в {sha}: {', '.join(files)}.")
+                replied += 1
+                ctx.ledger.audit(
+                    "fix_comments.fix", mr["id"], "ok", ", ".join(files)[:80], run_id=ctx.run_id
+                )
     return len(fixes), pushed, replied, 0
 
 
 @registry.agent("fix_comments.select")
 def select_my_mrs(ctx, _p):
-    getattr(ctx.services.llm.control.backend, "reset_usage", lambda: None)()
     projects = ctx.settings.get("review.projects", [])
     return ctx.services.gitlab.open_mrs(projects or None)
 
@@ -268,64 +235,93 @@ def fix_comments_one(ctx, mr):
     threads = _actionable(ctx, mr)
     if not threads:
         raise SkipItem(f"{mr['id']}: нет тредов, ждущих меня")
-    ticket = parent_ticket(mr)
-    sess = session(ctx, ticket)
-    brief = _task_brief(ctx, mr, ticket, sess, _siblings(ctx, ticket, mr["id"]))
 
-    fixes, covered, discuss = [], 0, 0
+    verdicts = _triage(ctx, mr, threads)  # дешёвый батч-триаж для ВЕРДИКТА (стиль orchestra)
+    # свежий last_author (триаж шёл минуты): идемпотентность против гонки конкурентных раннеров —
+    # если на треде уже мой ответ, не дублируем (как followup orchestra).
+    me = getattr(gl, "me", lambda: "")()
+    last = {t["id"]: t.get("last_author") for t in gl.unresolved_threads(mr["id"])}
+    fixes, covered, discuss, posted, human_inv = [], 0, 0, 0, 0
     for t in threads:
-        d = _decide(ctx, mr, t, brief, sess)
+        d = verdicts[t["id"]]
         ctx.log.info(f"решение {mr['id']} thread {t['id']}: {d['verdict']}")
-        if sess:
-            sess.event("decision", d["verdict"], mr=mr["id"], thread=t["id"],
-                       why=d.get("why", ""), ref=d.get("mr", ""))
-        if d["verdict"] == COVERED:
-            if ctx.acting("reply thread", _origin(mr, t["id"])):
-                _reply(gl, mr, t["id"], d["reply"] or f"покрывается {d['mr']}")
-            ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
-            ctx.ledger.audit("fix_comments.covered", mr["id"], "ok", d["mr"], run_id=ctx.run_id)
-            covered += 1
+        if not ctx.dry_run:  # dry не мутирует дедуп/recall (иначе засорит actionable)
+            ctx.ledger.set_state(
+                f"fc_decision.{_origin(mr, t['id'])}", f"{d['verdict']}: {d.get('why', '')}"[:200]
+            )  # recall по треду
+        if d["verdict"] in (COVERED, DISCUSS):
+            if last.get(t["id"]) == me:  # уже ответлено (гонка/повтор) — не дублируем
+                if not ctx.dry_run:
+                    ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
+                continue
+            # ответ уже готов и заземлён самим триажом (ReAct с MCP). Пусто/dry → к человеку.
+            reply = d.get("reply", "").strip()
+            if reply and ctx.acting("reply thread", _origin(mr, t["id"])):
+                _reply(gl, mr, t["id"], reply)
+                posted += 1
+                ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
+                ctx.ledger.audit(
+                    f"fix_comments.{d['verdict']}",
+                    mr["id"],
+                    "ok",
+                    d.get("why", "")[:60],
+                    run_id=ctx.run_id,
+                )
+                covered += d["verdict"] == COVERED
+                discuss += d["verdict"] == DISCUSS
+            else:  # нет готового ответа (пусто/dry) → к человеку
+                if not ctx.dry_run:
+                    ctx.ledger.mark("fc_seen", _seen_key(mr, t))
+                    ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
+                human_inv += 1
         elif d["verdict"] == FIX:
             fixes.append((t, d))
-        else:                                        # discuss / ignore → человеку / скип
-            ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
-            if d["verdict"] == DISCUSS:
-                discuss += 1
-                ctx.ledger.audit("fix_comments.discuss", mr["id"], "ok", d["why"][:60],
-                                 run_id=ctx.run_id)
+        else:  # ignore → дроп, в GitLab не пишем
+            if not ctx.dry_run:
+                ctx.ledger.mark("fc_seen", _seen_key(mr, t))
+                ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
 
-    if sess:                        # персист решений ДО _do_fixes (он может кинуть SkipItem)
-        sess.compact_if_needed()
-        sess.save()
-    fixed, pushed, replied, human = _do_fixes(ctx, mr, brief, fixes)
-    ctx.log.info(f"fix {mr['id']}: covered={covered} fixed={fixed} discuss={discuss} человеку={human}")
-    if sess:
-        sess.event("result", f"covered={covered} fixed={fixed} discuss={discuss} human={human}",
-                   mr=mr["id"])
-        sess.save()
-    return {"mr": mr["id"], "covered": covered, "fixed": fixed, "pushed": pushed,
-            "replied": replied, "discuss": discuss, "human": human}
+    fixed, pushed, replied, human = _do_fixes(ctx, mr, fixes)
+    human += human_inv
+    ctx.log.info(
+        f"fix {mr['id']}: covered={covered} fixed={fixed} discuss={discuss} "
+        f"ответов={posted + replied} человеку={human}"
+    )
+    return {
+        "mr": mr["id"],
+        "covered": covered,
+        "fixed": fixed,
+        "pushed": pushed,
+        "replied": posted + replied,
+        "discuss": discuss,
+        "human": human,
+    }
 
 
 @registry.agent("fix_comments.report")
 def report(ctx, results):
     results = [r for r in results if r]
-    s = {k: sum(r.get(k, 0) for r in results)
-         for k in ("covered", "fixed", "replied", "discuss", "human")}
-    ctx.log.info(f"fix-comments готово: MR={len(results)} covered={s['covered']} "
-                 f"fixed={s['fixed']} discuss={s['discuss']} human={s['human']}")
-    u = getattr(ctx.services.llm.control.backend, "usage_total", None)
-    if u:
-        ctx.log.info(f"ТОКЕНЫ control: prompt={u['prompt']} cached={u['cached']} "
-                     f"completion={u['completion']} calls={u['calls']}")
+    s = {
+        k: sum(r.get(k, 0) for r in results)
+        for k in ("covered", "fixed", "replied", "discuss", "human")
+    }
+    ctx.log.info(
+        f"fix-comments готово: MR={len(results)} covered={s['covered']} "
+        f"fixed={s['fixed']} discuss={s['discuss']} human={s['human']}"
+    )
     return {"mrs": len(results), **s, "details": results}
 
 
-fix_comments = registry.pipeline("fix_comments", [
-    Produce(lambda ctx: None),
-    select_my_mrs,
-    Filter(lambda m: m.get("mine") and any(not t["resolved"] for t in m.get("threads", []))),
-    Limit(lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3)),
-    ForEach(fix_comments_one, on_error="collect"),
-    report,
-])
+fix_comments = registry.pipeline(
+    "fix_comments",
+    [
+        Produce(lambda ctx: None),
+        select_my_mrs,
+        Filter(
+            lambda m: m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))
+        ),
+        Limit(lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3)),
+        ForEach(fix_comments_one, on_error="collect"),
+        report,
+    ],
+)

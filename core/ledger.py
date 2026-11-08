@@ -3,6 +3,7 @@
 Ключевое правило — mark-after-effect: done() метится ТОЛЬКО после подтверждённого
 эффекта (не в dry-run). Это делает Runner, а не агент.
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -55,9 +56,7 @@ class Ledger:
 
     # --- идемпотентность -------------------------------------------------
     def done(self, kind: str, key: str) -> bool:
-        cur = self._db.execute(
-            "SELECT 1 FROM done WHERE kind=? AND key=?", (kind, key)
-        )
+        cur = self._db.execute("SELECT 1 FROM done WHERE kind=? AND key=?", (kind, key))
         return cur.fetchone() is not None
 
     def mark(self, kind: str, key: str):
@@ -67,9 +66,17 @@ class Ledger:
                 (kind, key, self._clock()),
             )
 
+    def age(self, kind: str, key: str):
+        """Секунды с момента метки, или None если метки нет."""
+        row = self._db.execute(
+            "SELECT ? - at FROM done WHERE kind=? AND key=?", (self._clock(), kind, key)
+        ).fetchone()
+        return row[0] if row else None
+
     # --- audit -----------------------------------------------------------
-    def audit(self, action: str, target: str = "", status: str = "ok",
-              detail: str = "", run_id: str = "-"):
+    def audit(
+        self, action: str, target: str = "", status: str = "ok", detail: str = "", run_id: str = "-"
+    ):
         with self._db:
             self._db.execute(
                 "INSERT INTO audit(at, run_id, action, target, status, detail) "
@@ -78,20 +85,16 @@ class Ledger:
             )
 
     def recent_audit(self, limit: int = 20) -> list[dict]:
-        cur = self._db.execute(
-            "SELECT * FROM audit ORDER BY at DESC LIMIT ?", (limit,)
-        )
+        cur = self._db.execute("SELECT * FROM audit ORDER BY at DESC LIMIT ?", (limit,))
         return [dict(r) for r in cur.fetchall()]
 
     def audit_for_run(self, run_id: str) -> list[dict]:
         """Весь audit одного прогона в хронологии (для --verbose: диалог модели по run_id)."""
-        cur = self._db.execute(
-            "SELECT * FROM audit WHERE run_id=? ORDER BY at", (run_id,))
+        cur = self._db.execute("SELECT * FROM audit WHERE run_id=? ORDER BY at", (run_id,))
         return [dict(r) for r in cur.fetchall()]
 
     # --- runs ------------------------------------------------------------
-    def start_run(self, run_id: str, job: str, pipeline: str, trigger: str,
-                  dry_run: bool):
+    def start_run(self, run_id: str, job: str, pipeline: str, trigger: str, dry_run: bool):
         with self._db:
             self._db.execute(
                 "INSERT OR REPLACE INTO runs"
@@ -108,9 +111,7 @@ class Ledger:
             )
 
     def recent_runs(self, limit: int = 20) -> list[dict]:
-        cur = self._db.execute(
-            "SELECT * FROM runs ORDER BY started DESC LIMIT ?", (limit,)
-        )
+        cur = self._db.execute("SELECT * FROM runs ORDER BY started DESC LIMIT ?", (limit,))
         return [dict(r) for r in cur.fetchall()]
 
     # --- scratch state ---------------------------------------------------

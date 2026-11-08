@@ -58,14 +58,18 @@ qwen:
   base_url: http://localhost:8080/v1
   model: halogen-qwen3.8-flash-next
   api_key: x
+  think: true               # enable_thinking → reasoning_content в трейс/сессию (### Ход с мыслью)
 coder:
-  engine: aider                       # aider + qwen (локальный кодер); claude — fallback
+  engine: opencode                    # opencode run (тул-кодер на локальном qwen); aider — fallback
+  opencode_model: local-server/halogen-qwen3.8-flash-next
+  timeout: 3000
   model: halogen-qwen3.8-flash-next
   base_url: http://localhost:8080/v1
 # Реальные чекауты репозиториев (кодер правит прямо тут; build-кеш цел).
 checkouts:
   adas/software/navigation/navigation: ~/atom/navigation
   adas/software/calibration-and-mapping/local_map_builder: ~/atom/local_map_builder
+  adas/mw/adcu/adcu_soc_sw: ~/atom/adcu_soc_sw
 # Репо без чекаута, но нужные для записи → clone-on-demand сюда (depth 1 + сабмодули).
 # PAT попадает в origin-URL, поэтому каталог держится под chmod 700.
 clone_cache: ~/.cache/orc_clones

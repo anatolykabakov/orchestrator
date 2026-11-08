@@ -4,6 +4,7 @@
 Читается ПЕРВЫМ в анализе, но уступает коду при расхождении. Re-read на каждый
 вызов (как `knowledge: ... # re-read on every run` в orchestra settings.yaml).
 """
+
 from __future__ import annotations
 
 import os
@@ -19,13 +20,15 @@ def coder_preamble(*parts: str) -> str:
     rb = join_runbooks(*parts)
     if not rb:
         return ""
-    return ("# РУНБУК — читай ПЕРВЫМ (ориентир, не истина; при расхождении с кодом "
-            "верь коду и не выдумывай символы/файлы)\n" + rb + "\n\n# ЗАДАЧА\n")
+    return (
+        "# РУНБУК — читай ПЕРВЫМ (ориентир, не истина; при расхождении с кодом "
+        "верь коду и не выдумывай символы/файлы)\n" + rb + "\n\n# ЗАДАЧА\n"
+    )
 
 
 class Runbooks:
     def __init__(self, mapping: dict[str, str], base_dir: str):
-        self.mapping = mapping or {}          # project -> путь к md
+        self.mapping = mapping or {}  # project -> путь к md
         self.base = base_dir
 
     def get(self, project: str) -> str:
@@ -36,5 +39,5 @@ class Runbooks:
         path = rel if os.path.isabs(rel) else os.path.join(self.base, rel)
         if not os.path.exists(path):
             return ""
-        with open(path, encoding="utf-8") as f:   # перечитываем каждый раз
+        with open(path, encoding="utf-8") as f:  # перечитываем каждый раз
             return f.read()

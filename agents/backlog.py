@@ -6,6 +6,7 @@
 Append-only, состояние пункта = ПОСЛЕДНИЙ orc-backlog по его `origin`. Идемпотентность —
 по `origin` (аналог steer_id). Это не «молчаливое состояние», а явные сообщения со статусом.
 """
+
 from __future__ import annotations
 
 import re
@@ -29,9 +30,13 @@ def _body(status: str, repo: str, origin: str, task: str, result: str = "") -> s
 def parse(body: str) -> dict | None:
     if MARK not in (body or ""):
         return None
-    return {"status": _field(body, "status").lower(), "repo": _field(body, "repo"),
-            "origin": _field(body, "origin"), "task": _field(body, "task"),
-            "result": _field(body, "result")}
+    return {
+        "status": _field(body, "status").lower(),
+        "repo": _field(body, "repo"),
+        "origin": _field(body, "origin"),
+        "task": _field(body, "task"),
+        "result": _field(body, "result"),
+    }
 
 
 def state(jira, ticket: str) -> dict:

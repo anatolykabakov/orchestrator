@@ -3,6 +3,7 @@
 Каждый триггер отвечает на next_after(now) -> ts|None (когда запустить сам по себе).
 Полноценный cron вынесен за рамки MVP (interval покрывает демо).
 """
+
 from __future__ import annotations
 
 import re
@@ -30,6 +31,7 @@ class IntervalTrigger(Trigger):
         if self.every_s <= 0:
             return None
         import math
+
         k = max(0, math.ceil((now - self.anchor) / self.every_s))
         return self.anchor + k * self.every_s
 
@@ -53,10 +55,11 @@ class DailyTrigger(Trigger):
 
     def next_after(self, now: float) -> float | None:
         import datetime
+
         dt = datetime.datetime.fromtimestamp(now)
         target = dt.replace(hour=self.hour, minute=self.minute, second=0, microsecond=0)
         ts = target.timestamp()
-        if ts < now:                       # сегодняшний слот прошёл → завтра
+        if ts < now:  # сегодняшний слот прошёл → завтра
             ts = (target + datetime.timedelta(days=1)).timestamp()
         return ts
 

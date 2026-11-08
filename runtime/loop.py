@@ -3,6 +3,7 @@
 Loop НЕ агент (вывод из orchestra/local_coder): агент — чистый (ctx,value)->value,
 а планирование/lock/dry/бюджет — здесь. tick(now) отделён от исполнения → тестируемо.
 """
+
 from __future__ import annotations
 
 import signal
@@ -32,13 +33,15 @@ def load_jobs(cfg: dict) -> list[Job]:
     defaults = cfg.get("defaults", {}) or {}
     jobs = []
     for name, spec in (cfg.get("jobs", {}) or {}).items():
-        jobs.append(Job(
-            name=name,
-            pipeline=spec.get("pipeline", name),
-            trigger_spec=spec.get("trigger", "manual"),
-            dry_run=spec.get("dry_run", defaults.get("dry_run", True)),
-            params=spec.get("params", {}) or {},
-        ))
+        jobs.append(
+            Job(
+                name=name,
+                pipeline=spec.get("pipeline", name),
+                trigger_spec=spec.get("trigger", "manual"),
+                dry_run=spec.get("dry_run", defaults.get("dry_run", True)),
+                params=spec.get("params", {}) or {},
+            )
+        )
     return jobs
 
 
@@ -78,15 +81,21 @@ class Scheduler:
         run = lambda: self.runner.run(agent, value=job.params, dry_run=job.dry_run, job=job.name)
         if self.lock_dir:
             try:
-                with job_lock(self.lock_dir, job.name):   # scheduled и `orc run` не пересекаются
+                with job_lock(self.lock_dir, job.name):  # scheduled и `orc run` не пересекаются
                     return run()
-            except RuntimeError as e:                      # лок занят — пропускаем тик джобы
+            except RuntimeError as e:  # лок занят — пропускаем тик джобы
                 self.log.warn(str(e))
                 return None
         return run()
 
-    def run_forever(self, clock=time.time, sleep=time.sleep, tick_interval: float = 1.0,
-                    stop_after: float | None = None, max_ticks: int | None = None):
+    def run_forever(
+        self,
+        clock=time.time,
+        sleep=time.sleep,
+        tick_interval: float = 1.0,
+        stop_after: float | None = None,
+        max_ticks: int | None = None,
+    ):
         """Демон: тикает, спит между тиками, чистый останов по SIGTERM/SIGINT.
         stop_after/max_ticks — границы для теста/демо (в проде оба None)."""
         self._stop = False

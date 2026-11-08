@@ -1,7 +1,7 @@
 import unittest
 
-from orchestrator_mvp.agents import prompts
-from orchestrator_mvp.agents.prompts import DIAGNOSE_SYS, JUDGE_SYS, REVIEW_SYS
+from orchestrator.agents import prompts
+from orchestrator.agents.prompts import DIAGNOSE_SYS, JUDGE_SYS, REVIEW_SYS
 
 
 class TestSourceOrder(unittest.TestCase):

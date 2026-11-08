@@ -3,13 +3,14 @@
 Duck-typed под FakeJira (poll/transition). Jira не на PAT, а на suite-клиенте
 (куки из дебаг-браузера). Поллит мои открытые тикеты по JQL.
 """
+
 from __future__ import annotations
 
 import os
 import pathlib
 import sys
 
-JIRA_JQL = ("assignee = anatoly.kabakov AND statusCategory != Done ORDER BY updated DESC")
+JIRA_JQL = "assignee = anatoly.kabakov AND statusCategory != Done ORDER BY updated DESC"
 _SUITE_SRC = pathlib.Path.home() / "atom" / "atom_services_suite" / "src"
 
 
@@ -28,34 +29,47 @@ class JiraLive:
                 sys.path.insert(0, str(_SUITE_SRC))
             from atom_services_suite.clients.factory import build_jira
             from atom_services_suite.config import ensure_config
+
             cfg = ensure_config()
             if os.environ.get("ATOM_ATLASSIAN_PASSWORD"):
                 # headless password-login формой Seraph вместо протухающей SSO-cookie:
                 # suite переполучает JSESSIONID при 401 (пароль — из env, не токен).
                 login = cfg.setdefault("login", {})
                 login["enabled"] = True
-                login.setdefault(
-                    "username",
-                    (cfg.get("user") or {}).get("jira_username") or "anatoly.kabakov")
+                # ВАЖНО: явное присваивание (не setdefault) — в конфиге username="" (ключ есть, но
+                # пустой), а build_password_source возвращает None при пустом username → suite падал
+                # в browser-refresh (нет Chromium в контейнере) → 401. Через `or` пустая строка
+                # заменяется дефолтом, и password-login (Seraph, пароль из env) строится.
+                login["username"] = (
+                    login.get("username")
+                    or (cfg.get("user") or {}).get("jira_username")
+                    or "anatoly.kabakov"
+                )
             self._client = build_jira(cfg)
         return self._client
 
     def poll(self) -> list[dict]:
-        page = self._c().search(
-            self.jql, fields=["summary", "description", "status", "components"])
+        page = self._c().search(self.jql, fields=["summary", "description", "status", "components"])
         out = []
-        for it in list(page.items)[:self.limit]:
+        for it in list(page.items)[: self.limit]:
             raw = getattr(it, "raw", {}) or {}
             f = raw.get("fields", {}) or {}
             comps = f.get("components") or []
-            out.append({
-                "id": it.key,
-                "title": getattr(it, "summary", "") or "",
-                "status": ((f.get("status") or {}).get("name", "")),
-                "component": comps[0]["name"] if comps else "",
-                "messages": [{"id": "d", "text": (getattr(it, "description", "") or "")[:2000],
-                              "author": ""}],
-            })
+            out.append(
+                {
+                    "id": it.key,
+                    "title": getattr(it, "summary", "") or "",
+                    "status": ((f.get("status") or {}).get("name", "")),
+                    "component": comps[0]["name"] if comps else "",
+                    "messages": [
+                        {
+                            "id": "d",
+                            "text": (getattr(it, "description", "") or "")[:2000],
+                            "author": "",
+                        }
+                    ],
+                }
+            )
         return out
 
     def transition(self, key: str, to_status: str):
@@ -71,10 +85,15 @@ class JiraLive:
         out = []
         for it in list(page.items)[:limit]:
             f = (getattr(it, "raw", {}) or {}).get("fields", {}) or {}
-            out.append({"key": it.key, "summary": getattr(it, "summary", "") or "",
-                        "status": ((f.get("status") or {}).get("name", "")),
-                        "assignee": ((f.get("assignee") or {}) or {}).get("displayName", ""),
-                        "description": str(f.get("description") or "")[:2500]})
+            out.append(
+                {
+                    "key": it.key,
+                    "summary": getattr(it, "summary", "") or "",
+                    "status": ((f.get("status") or {}).get("name", "")),
+                    "assignee": ((f.get("assignee") or {}) or {}).get("displayName", ""),
+                    "description": str(f.get("description") or "")[:2500],
+                }
+            )
         return out
 
     def add_comment(self, key: str, body: str):

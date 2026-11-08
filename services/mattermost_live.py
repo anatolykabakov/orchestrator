@@ -8,6 +8,7 @@
 Токен — личный аккаунт пользователя, поэтому ответы идут под его именем (в треде под
 его же сообщением). Для отдельного бота — подменить токен на бот-аккаунт.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -31,6 +32,7 @@ class MattermostLive:
         if self._client is None:
             _suite_on_path()
             from atom_services_suite.clients.factory import build_mattermost
+
             self._client = build_mattermost(self._cfg())
         return self._client
 
@@ -38,6 +40,7 @@ class MattermostLive:
         if self._cfg_cache is None:
             _suite_on_path()
             from atom_services_suite.config import ensure_config
+
             self._cfg_cache = ensure_config()
         return self._cfg_cache
 
@@ -78,22 +81,26 @@ class MattermostLive:
 
         def _take(p):
             if p.user_id == me.id and tl in p.message.lower():
-                seen[p.id] = {"post_id": p.id, "channel_id": p.channel_id,
-                              "text": p.message, "root_id": p.root_id or p.id,
-                              "ts": p.create_at}
+                seen[p.id] = {
+                    "post_id": p.id,
+                    "channel_id": p.channel_id,
+                    "text": p.message,
+                    "root_id": p.root_id or p.id,
+                    "ts": p.create_at,
+                }
 
         team = (self._cfg().get("mattermost") or {}).get("team_id", "")
-        if team:                                   # 1) каналы команды — server-side поиск
+        if team:  # 1) каналы команды — server-side поиск
             try:
                 for p in c.search_posts(team, f"from:{me.username} {trigger}", per_page=limit):
                     _take(p)
-            except Exception:                      # noqa: BLE001 — поиск best-effort
+            except Exception:  # noqa: BLE001 — поиск best-effort
                 pass
-        try:                                       # 2) ЛС — прямой скан (поиск их не видит)
+        try:  # 2) ЛС — прямой скан (поиск их не видит)
             for dm in c.list_dm_channels(me.id, limit=10):
                 for p in c.get_channel_posts(dm.id, per_page=20).posts:
                     _take(p)
-        except Exception:                          # noqa: BLE001
+        except Exception:  # noqa: BLE001
             pass
 
         return sorted(seen.values(), key=lambda x: x["ts"], reverse=True)

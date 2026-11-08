@@ -18,6 +18,13 @@ jobs:
       interval: 1m
     dry_run: false
 
+  # '@qwen ...' в тредах моих MR → ответ в тот же тред (тулзы + юзкейсы, дедуп по тредам)
+  gitlab-chat:
+    pipeline: gitlab_chat
+    trigger:
+      interval: 5m
+    dry_run: false
+
   # ревью MR где я ревьюер → подтверждённые findings (дедуп по head-sha)
   mr-review:
     pipeline: mr_review

@@ -1,4 +1,5 @@
 """Context — сквозной конфиг прогона + dry-гейт acting() (план §2, §7)."""
+
 from __future__ import annotations
 
 import os
@@ -46,9 +47,9 @@ Services = SimpleNamespace
 
 @dataclass
 class Context:
-    settings: Any                 # Settings
-    services: Any                 # Services (llm, gitlab, store, ...)
-    ledger: Any                   # Ledger
+    settings: Any  # Settings
+    services: Any  # Services (llm, gitlab, store, ...)
+    ledger: Any  # Ledger
     log: Logger = field(default_factory=Logger)
     dry_run: bool = True
     run_id: str = "-"

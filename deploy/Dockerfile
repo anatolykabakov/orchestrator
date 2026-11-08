@@ -51,3 +51,12 @@ RUN sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/
     -a 'bindkey "\$terminfo[kcud1]" history-substring-search-down'
 USER $USERNAME
 WORKDIR /workspace
+# oh-my-zsh + powerlevel10k для пользователя (zsh-in-docker выше ставит всё в /root)
+RUN sh -c "$(wget -O- https://github.com/ohmyzsh/ohmyzsh/raw/master/tools/install.sh)" "" --unattended \
+    && git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$HOME/.oh-my-zsh/custom/themes/powerlevel10k" \
+    && sed -i 's|^ZSH_THEME=.*|ZSH_THEME="powerlevel10k/powerlevel10k"|' ~/.zshrc
+# zsh: читать конфиг из слоя образа (oh-my-zsh + powerlevel10k), даже когда HOME перекрыт
+# маунтом (оркестратор-контейнер: HOME=/workspace). В dev_container HOME и так /home/$USERNAME.
+ENV ZDOTDIR=/home/${USERNAME}
+# пакет orchestrator: python3 -m orchestrator.cli из любой директории (~/atom → /workspace/atom)
+ENV PYTHONPATH=/workspace/atom

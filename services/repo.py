@@ -10,12 +10,13 @@
 стандартизированы — navigation=dev, adcu/lmb=master — и могут устареть). None — если
 не удалось. Clone-кеш держит PAT в origin-URL, поэтому лежит под chmod 700.
 """
+
 from __future__ import annotations
 
 import os
 import subprocess
 
-_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}   # не висеть на запросе кредов (headless)
+_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # не висеть на запросе кредов (headless)
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
@@ -37,7 +38,7 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
     # verify-скрипт на репо (config/verify/<slug>.sh) — приоритет; иначе settings.builds
     vdir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "verify")
     slug = project.replace("/", "__")
-    script = os.path.join(vdir, slug + ".sh")           # verify-скрипт НА ЭТОТ репо (opt-in)
+    script = os.path.join(vdir, slug + ".sh")  # verify-скрипт НА ЭТОТ репо (opt-in)
     builds = settings.get("builds") or {}
     if os.path.isfile(script):
         cmd = f"bash {script}"
@@ -45,8 +46,10 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
         cmd = builds.get(project) if isinstance(builds, dict) else None
     if not cmd:
         if log:
-            log.info(f"build-gate не настроен для {project}"
-                     + (" — НЕ пушу (verify обязателен)" if require else " — пуш без сборки"))
+            log.info(
+                f"build-gate не настроен для {project}"
+                + (" — НЕ пушу (verify обязателен)" if require else " — пуш без сборки")
+            )
         return not require
     if log:
         log.info(f"build-gate {project}: сборка…")
@@ -122,9 +125,9 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
                 return None
             _set_identity(dest)
             _submodules(dest)
-        return dest                         # фейк/не-git — отдаём путь из checkouts как есть
+        return dest  # фейк/не-git — отдаём путь из checkouts как есть
     if not live:
-        return f"/worktree/{project}"        # офлайн-фейк: символ. путь (фейк-кодер); lint отсеет сам
+        return f"/worktree/{project}"  # офлайн-фейк: символ. путь (фейк-кодер); lint отсеет сам
     if not branch:
         return None
 
@@ -139,29 +142,42 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
             return None
         _run(["git", "-C", dest, "checkout", "-B", branch, "FETCH_HEAD"])
     else:
-        r = _run(["git", "clone", "--depth", "1", "--branch", branch, "--single-branch",
-                  authurl, dest])
+        r = _run(
+            ["git", "clone", "--depth", "1", "--branch", branch, "--single-branch", authurl, dest]
+        )
         if r.returncode != 0:
             if log:
-                log.info(f"clone {project}@{branch} упал: "
-                         f"{(r.stderr or '').replace(pat, '***')[:160]}")
+                log.info(
+                    f"clone {project}@{branch} упал: "
+                    f"{(r.stderr or '').replace(pat, '***')[:160]}"
+                )
             return None
         # сабмодули по любому URL-стилю получат PAT через insteadOf (PAT уже в origin)
         for rw in (f"https://{host}/", f"git@{host}:", f"ssh://git@{host}/"):
-            _run(["git", "-C", dest, "config", "--add",
-                  f"url.https://oauth2:{pat}@{host}/.insteadOf", rw])
+            _run(
+                [
+                    "git",
+                    "-C",
+                    dest,
+                    "config",
+                    "--add",
+                    f"url.https://oauth2:{pat}@{host}/.insteadOf",
+                    rw,
+                ]
+            )
     _set_identity(dest)
     _submodules(dest)
     return dest
 
 
-def fresh_worktree(settings, gitlab, project: str, base: str, new_branch: str,
-                   log=None) -> str | None:
+def fresh_worktree(
+    settings, gitlab, project: str, base: str, new_branch: str, log=None
+) -> str | None:
     """Клон target-репо на дефолтной ветке + НОВАЯ ветка — для кросс-репо правки (task.work)."""
     live = hasattr(gitlab, "host") and hasattr(gitlab, "token")
     if not live:
-        return None                       # офлайн-фейк кросс-репо MR не делает
-    wt = ensure_repo(settings, gitlab, project, base, log)   # клон/чекаут базовой ветки
+        return None  # офлайн-фейк кросс-репо MR не делает
+    wt = ensure_repo(settings, gitlab, project, base, log)  # клон/чекаут базовой ветки
     if not wt:
         return None
     if _run(["git", "-C", wt, "checkout", "-B", new_branch]).returncode != 0:
