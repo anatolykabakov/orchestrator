@@ -22,14 +22,22 @@ def _used_names() -> set[str]:
 
 
 class TestPromptFiles(unittest.TestCase):
-    def test_no_dead_or_missing_prompt_files(self):
-        files = {os.path.basename(f)[:-3] for f in glob.glob(os.path.join(prompts._DIR, "*.md"))}
+    def test_no_dead_or_missing_prompts(self):
+        defined = {
+            f"{os.path.basename(f)[:-3]}.{sec}"
+            for f in glob.glob(os.path.join(prompts._DIR, "*.md"))
+            for sec in prompts.sections(os.path.basename(f)[:-3])
+        }
         used = _used_names()
-        self.assertEqual(files - used, set(), "мёртвые md в config/prompts")
-        self.assertEqual(used - files, set(), "ссылки на несуществующие md")
+        self.assertEqual(defined - used, set(), "мёртвые секции в config/prompts")
+        self.assertEqual(used - defined, set(), "ссылки на несуществующие секции")
+
+    def test_unknown_prompt_names_file_and_section(self):
+        with self.assertRaisesRegex(KeyError, "секции 'nope'.*review.md"):
+            prompts.text("review.nope")
 
     def test_review_keeps_source_order_and_runbook_above_it(self):
-        s = prompts.render("review", runbook=prompts.runbook("КАРТА"), diff="DIFF_BODY")
+        s = prompts.render("review.mr", runbook=prompts.runbook("КАРТА"), diff="DIFF_BODY")
         self.assertLess(s.index("КАРТА"), s.index("1. рунбук"))  # «рунбук (выше)» — правда выше
         self.assertLess(s.index("1. рунбук"), s.index("2. код"))
         self.assertIn("верь коду", s)
@@ -45,7 +53,7 @@ class TestPromptFiles(unittest.TestCase):
         r("task.plan", tools="", replan="", ws="w", repos="-", ticket="T")
         r("task.implement", tools="", runbook="", step="s", task="t", repo="r", branch="b")
         r("digest.status", tools="", context="", who="w", since="s", events="e", facts="f")
-        r("chat", ticket="", query="q")
+        r("chat.mm", ticket="", query="q")
         s = r("chat.mr", context="", readonly="", mr="m", url="u", ticket="", history="", query="q")
         self.assertIn("no longer available", s)  # {p[session.tools_resume]} вставился
         self.assertNotIn("{", s.split("# СООБЩЕНИЕ")[0].replace("{{", ""))

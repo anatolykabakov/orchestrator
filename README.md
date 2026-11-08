@@ -65,14 +65,14 @@ opencode -s <ses_id> --continue            # <ses_id> из ledger/traces/audit
 
 ## Промпты и рунбуки
 
-Все тексты для модели — в `config/prompts/*.md`. **Один ход = один шаблон** `<юзкейс>.<ход>.md`,
-код только подставляет данные: `prompts.render("review", runbook=..., diff=...)`. В шаблоне
-`{имя}` — данные (необязательный блок — готовый текст или пусто), `{p[фрагмент]}` — вставка общего md
-(`session.tools_resume`, `chat.sys`); литеральные `{ }` удвоены. Ходы: `fix_comments.triage` →
-`fix_comments.fix` → `fix_comments.description`, `fix_pipeline.fix_ci`, `task.plan`,
-`task.implement`, `review`, `review.verify`, `digest.status`, `chat`, `chat.mr`, `session.brief`
-(холодный старт). md читаются на каждом вызове — правка промпта работает без перезапуска демона.
-Тест не даёт оставить мёртвый md или ссылку на несуществующий. Карта кода проекта —
+Все тексты для модели — в `config/prompts/`, **один файл на юзкейс** (7 файлов): `session.md`,
+`fix_comments.md`, `review.md`, `chat.md`, `task.md`, `fix_pipeline.md`, `digest.md`. Ход и его блоки —
+секции, открываются строкой `<!-- prompt: имя -->`. Код только подставляет данные:
+`prompts.render("fix_comments.triage", mr=..., threads=...)` (файл `fix_comments.md`, секция `triage`).
+В секции `{имя}` — данные (необязательный блок — готовый текст или пусто), `{p[файл.секция]}` — вставка
+другой секции (`session.tools_resume`, `chat.sys`); литеральные `{ }` удвоены. Файлы читаются на
+каждом вызове — правка промпта работает без перезапуска демона. Тест не даёт оставить секцию, на
+которую никто не ссылается, или ссылку на несуществующую. Карта кода проекта —
 `config/runbooks/<repo>.md`, блоком `{runbook}` в триаж, ревью и кодеру.
 
 ## Пайплайны (джобы)

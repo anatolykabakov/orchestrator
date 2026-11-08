@@ -96,7 +96,7 @@ def review_one(ctx, mr):
     resume = ctx.ledger.get_state(skey, "") or ""
 
     prompt = prompts.render(
-        "review",
+        "review.mr",
         runbook=prompts.runbook(
             ctx.services.usecase_runbooks.get("mr_review"), ctx.services.runbooks.get(mr["project"])
         ),

@@ -42,7 +42,7 @@ def handle_one(ctx, msg):
     resume = ctx.ledger.get_state(skey, "") or ""
     ticket = resolve_ticket(ctx, query)  # распознан тикет → подсказать контекст задачи
     prompt = prompts.render(
-        "chat",
+        "chat.mm",
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
         query=query,
     )
