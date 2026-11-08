@@ -1,14 +1,16 @@
-"""fix_comments — разобрать ревью-комменты на СВОём MR через opencode.
+"""fix_comments — разобрать ревью-комменты на СВОём MR через opencode (дизайн orchestra followup).
 
 Триаж — ОДИН заземлённый ReAct-проход opencode с MCP (mr_diff/gitlab_file/gitlab_grep/mrs_for_ticket/
-jira_search): модель сама ходит в репы/MR/Jira, проверяет факты и по каждому треду даёт вердикт
-(covered/fix/discuss/ignore) + готовый ответ ревьюеру со ссылками. covered/discuss публикуем этот ответ.
-На fix — ОДИН кодер правит в worktree, verify(build) обязателен перед push, затем ответ/резолв треда.
-Задача = сессия opencode (ключ=тикет, id в ledger): reuse между прогонами + ручное подключение.
+jira_search): модель сама ходит в репы/MR/Jira, проверяет факты и по каждому треду даёт вердикт.
+Консервативно, как orchestra: авто-ответ в GitLab ТОЛЬКО на (а) fix — реально поправили код, и (б)
+covered — замечание закрыто в другом месте, со ссылкой-доказательством. Всё спорное/сомнительное/про
+вкус/дизайн/валидный-но-не-правим → handoff ЧЕЛОВЕКУ (в GitLab не пишем). Не спорим с ревьюером авто.
+На fix — ОДИН кодер правит в базовом чекауте, verify(build) перед push; ответ fix честно перечисляет
+незакрытое (deferred), без «поправил» на то, что не закрыто.
 
 Дедуп: fc_seen (вердикт без ответа вынесен на этом состоянии треда — last_note_id), fc_handled
-(журнал). GitLab — источник истины для отвечающих вердиктов (covered/fix): удалил ответ агента →
-last_author снова ревьюер → тред снова в работе.
+(журнал). GitLab — источник истины для отвечающих вердиктов: удалил ответ агента → last_author снова
+ревьюер → тред снова в работе.
 """
 
 from __future__ import annotations
@@ -22,34 +24,41 @@ from ..services import build_ok
 from .taskctx import parent_ticket
 
 MARKER = "<!-- orc:fix-comments -->"
-COVERED, FIX, DISCUSS, IGNORE = "covered", "fix", "discuss", "ignore"
+COVERED, FIX, HANDOFF, IGNORE = "covered", "fix", "handoff", "ignore"
 
-TRIAGE_PROMPT = """Ты — автор MR {mr} (тикет {ticket}). Разбери замечания ревьюеров ПО ФАКТАМ, используя
-инструменты, и по КАЖДОМУ треду верни вердикт и (где нужно) готовый ответ ревьюеру. Это ОДИН проход:
-изучи всё нужное инструментами, потом выдай JSON.
+TRIAGE_PROMPT = """Ты — автор MR {mr} (тикет {ticket}), отвечаешь ревьюерам на СВОём MR. По КАЖДОМУ
+треду реши, что делать. Это ОДИН проход: сперва проверь факты инструментами, потом выдай JSON.
 
-Инструменты (read-only, MCP orcgitlab): mr_diff (дифф этого MR), gitlab_file/gitlab_grep (читать/искать
-код в ЛЮБОЙ репе по ref — adas/adas-spec, navigation и т.д.), mrs_for_ticket (связанные MR по тикету),
-jira_search (Jira), ci_health (CI).
+Инструменты (read-only, MCP orcgitlab): mr_diff, gitlab_file/gitlab_grep (любая репа по ref —
+adas/adas-spec, navigation и т.д.), mrs_for_ticket, jira_search, ci_health. Сначала проверь САМ
+(код/дифф/соседние MR/тикет) — не проси ревьюера «проверить» или «кинуть ссылку» на то, что видишь сам.
 
 Категории:
-- covered — уже покрыто этим/соседним MR или замечание неверно → нужен ОТВЕТ ревьюеру с фактами и ссылками (reply), правка не нужна.
-- fix — конкретная правка в коде, понятно ЧТО менять → опиши задачу кодеру (task).
-- discuss — замечание по делу, но однозначной правки нет (дизайн/вопрос) → нужен ОТВЕТ ревьюеру по фактам (reply).
-- ignore — расплывчато / не к этому MR / ревьюер сам поправил в треде.
-Консервативно: неясно ЧТО править → НЕ fix.
+- fix — конкретная правка в коде, понятно ЧТО менять → `task` кодеру. Если замечание ШИРЕ правки
+  (часть не закрывается — напр. нужного поля нет в выпущенной спеке, зависит от другого MR) →
+  перечисли остаток в `deferred` (уйдёт в ответ честно, без переобещания).
+- covered — замечание уже закрыто В ДРУГОМ МЕСТЕ (этот/соседний MR, спека, уже существующий механизм),
+  и ты можешь дать ССЫЛКУ-ДОКАЗАТЕЛЬСТВО (path:line / group/proj!iid / тикет). В `reply` — короткий
+  заземлённый ответ со ссылкой.
+- handoff — нужен ЧЕЛОВЕК, в GitLab НЕ пишем: несогласие с ревьюером; спор о дизайне/вкусе/приоритетах/
+  планах; замечание — валидный дефект, который сейчас не правим; ЛИБО ты не до конца уверен. В `why` —
+  одна строка человеку, о чём речь.
+- ignore — расплывчато / не к этому MR / ревьюер сам снял замечание в треде.
 
-ЗАЗЕМЛЕНИЕ (важно): проверяй гипотезы инструментами (открой файлы/строки, дифф, соседние MR, тикет).
-В reply ссылайся ТОЛЬКО на реально открытое: `path:line`, `group/proj!iid` (подтверждён через
-mrs_for_ticket/mr_diff), ID тикета Jira (нашёл jira_search). НЕ выдумывай номера MR и не пиши
-«(merged)» без проверки. В reply не обещай действий от первого лица — только факты и, если уместно,
-рекомендация. Коротко, по делу.
+ГЛАВНОЕ ПРАВИЛО (как в orchestra): НЕ спорь с ревьюером автоматически. covered — это «вот где уже
+сделано» со ссылкой, а НЕ «ты неправ про поведение кода». Если твой ответ сводится к доказательству,
+что трактовка ревьюера неверна, ИЛИ есть хоть тень сомнения, ИЛИ это вкус/дизайн — ставь handoff, НЕ
+covered. Лучше отдать человеку, чем уверенно ответить неверно. Вкус и структуру решает автор (человек).
 
-ТРЕДЫ (реши по каждому, верни его id дословно):
+ЗАЗЕМЛЕНИЕ: ссылайся ТОЛЬКО на реально открытое инструментами (path:line, group/proj!iid подтверждён
+через mrs_for_ticket/mr_diff, ID тикета из jira_search). Не выдумывай номера MR, не пиши «(merged)» без
+проверки. В reply не обещай действий от первого лица — только факты.
+
+ТРЕДЫ (реши по каждому, верни id дословно):
 {threads}
 
-Сначала изучи нужное инструментами, ПОТОМ верни ПОСЛЕДНИМ сообщением СТРОГО JSON без markdown:
-{{"items":[{{"id":"<id треда дословно>","verdict":"covered|fix|discuss|ignore","reply":"<для covered/discuss: готовый ответ ревьюеру со ссылками>","task":"<для fix: что изменить>","why":"<одна фраза>"}}]}}"""
+Сначала изучи инструментами, ПОТОМ верни ПОСЛЕДНИМ сообщением СТРОГО JSON без markdown:
+{{"items":[{{"id":"<id дословно>","verdict":"fix|covered|handoff|ignore","confidence":"high|low","task":"<для fix: что менять>","deferred":"<для fix: что НЕ закрывается и почему, или пусто>","reply":"<для covered: ответ со ссылкой>","why":"<одна фраза>"}}]}}"""
 
 CODER_FIX_COMMENTS = """Ты правишь ревью-комменты на MR в этом рабочем дереве (ветка MR вычекана).
 Внеси ТОЧЕЧНЫЕ правки по каждому замечанию — минимально, без рефакторинга и постороннего.
@@ -99,12 +108,16 @@ def _mark(ctx, mr, items):
 
 
 def _norm(data):
-    """Нормализовать один item триажа: вердикт + готовый ответ/задача/обоснование."""
+    """Нормализовать item триажа. Дефолт/сомнение → handoff (человеку), не covered — не спорим авто.
+    Низкая уверенность в covered → handoff (не постим возможно-неверное опровержение)."""
     v = str(data.get("verdict", "")).lower()
-    verdict = next((x for x in (COVERED, FIX, DISCUSS, IGNORE) if x in v), DISCUSS)
+    verdict = next((x for x in (COVERED, FIX, HANDOFF, IGNORE) if x in v), HANDOFF)
+    if verdict == COVERED and str(data.get("confidence", "")).lower().startswith("low"):
+        verdict = HANDOFF
     return {
         "verdict": verdict,
         "task": str(data.get("task", "")),
+        "deferred": str(data.get("deferred", "")),
         "reply": str(data.get("reply", "")),
         "why": str(data.get("why", "")),
     }
@@ -113,8 +126,8 @@ def _norm(data):
 def _triage(ctx, mr, threads):
     """ОДИН заземлённый проход триажа: ReAct-сессия opencode с MCP (mr_diff/gitlab_file/gitlab_grep/
     mrs_for_ticket/jira_search) — сама ходит в репы/MR/Jira, проверяет факты и возвращает по каждому
-    треду вердикт + готовый ответ ревьюеру со ссылками. Один триаж на все треды (без доп. прогонов).
-    Тред без вердикта → discuss (консервативно)."""
+    треду вердикт + (для covered) готовый ответ со ссылкой. Один триаж на все треды (без доп. прогонов).
+    Тред без вердикта → handoff (консервативно: к человеку, не спорим авто)."""
     rendered = "\n".join(
         f"- id: {t['id']}\n  место: {t.get('path', '?')}:{t.get('line', 0)} | автор: {t.get('author', 'ревьюер')}\n"
         f"  текст: {t['text']}\n"
@@ -145,7 +158,13 @@ def _triage(ctx, mr, threads):
     return {
         t["id"]: by_id.get(
             str(t["id"]),
-            {"verdict": DISCUSS, "task": "", "reply": "", "why": "триаж не вернул вердикт"},
+            {
+                "verdict": HANDOFF,
+                "task": "",
+                "deferred": "",
+                "reply": "",
+                "why": "триаж не вернул вердикт",
+            },
         )
         for t in threads
     }
@@ -210,12 +229,17 @@ def _do_fixes(ctx, mr, fixes):
     if pushed:
         me = getattr(gl, "me", lambda: "")()
         last = {t["id"]: t.get("last_author") for t in gl.unresolved_threads(mr["id"])}
-        for t, _ in fixes:
+        for t, d in fixes:
             tid = t["id"]
             if last.get(tid) == me:
                 continue
             if ctx.acting("reply thread", _origin(mr, tid)):
-                _reply(gl, mr, tid, f"Поправил в {sha}: {', '.join(files)}.")
+                # честно: что поправили + что осталось незакрытым (deferred), без переобещания
+                defr = d.get("deferred", "").strip()
+                msg = f"Поправил в {sha}: {', '.join(files)}."
+                if defr:
+                    msg += f"\n\nОстаётся (не закрыто этим MR, к обсуждению): {defr}"
+                _reply(gl, mr, tid, msg)
                 replied += 1
                 ctx.ledger.audit(
                     "fix_comments.fix", mr["id"], "ok", ", ".join(files)[:80], run_id=ctx.run_id
@@ -241,7 +265,7 @@ def fix_comments_one(ctx, mr):
     # если на треде уже мой ответ, не дублируем (как followup orchestra).
     me = getattr(gl, "me", lambda: "")()
     last = {t["id"]: t.get("last_author") for t in gl.unresolved_threads(mr["id"])}
-    fixes, covered, discuss, posted, human_inv = [], 0, 0, 0, 0
+    fixes, covered, handoff_n, posted, human_inv = [], 0, 0, 0, 0
     for t in threads:
         d = verdicts[t["id"]]
         ctx.log.info(f"решение {mr['id']} thread {t['id']}: {d['verdict']}")
@@ -249,33 +273,39 @@ def fix_comments_one(ctx, mr):
             ctx.ledger.set_state(
                 f"fc_decision.{_origin(mr, t['id'])}", f"{d['verdict']}: {d.get('why', '')}"[:200]
             )  # recall по треду
-        if d["verdict"] in (COVERED, DISCUSS):
+        if d["verdict"] == COVERED:
             if last.get(t["id"]) == me:  # уже ответлено (гонка/повтор) — не дублируем
                 if not ctx.dry_run:
                     ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
                 continue
-            # ответ уже готов и заземлён самим триажом (ReAct с MCP). Пусто/dry → к человеку.
-            reply = d.get("reply", "").strip()
+            reply = d.get("reply", "").strip()  # заземлённый ответ «вот где сделано» со ссылкой
             if reply and ctx.acting("reply thread", _origin(mr, t["id"])):
                 _reply(gl, mr, t["id"], reply)
                 posted += 1
-                ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
+                covered += 1
+                if not ctx.dry_run:
+                    ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
                 ctx.ledger.audit(
-                    f"fix_comments.{d['verdict']}",
-                    mr["id"],
-                    "ok",
-                    d.get("why", "")[:60],
-                    run_id=ctx.run_id,
+                    "fix_comments.covered", mr["id"], "ok", d.get("why", "")[:60], run_id=ctx.run_id
                 )
-                covered += d["verdict"] == COVERED
-                discuss += d["verdict"] == DISCUSS
-            else:  # нет готового ответа (пусто/dry) → к человеку
+            else:  # covered без текста ответа (пусто/dry) → человеку
                 if not ctx.dry_run:
                     ctx.ledger.mark("fc_seen", _seen_key(mr, t))
                     ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
                 human_inv += 1
         elif d["verdict"] == FIX:
             fixes.append((t, d))
+        elif (
+            d["verdict"] == HANDOFF
+        ):  # нужен человек — в GitLab НЕ пишем (не спорим авто, дизайн orchestra)
+            if not ctx.dry_run:
+                ctx.ledger.mark("fc_seen", _seen_key(mr, t))
+                ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
+            ctx.ledger.audit(
+                "fix_comments.handoff", mr["id"], "ok", d.get("why", "")[:80], run_id=ctx.run_id
+            )
+            handoff_n += 1
+            human_inv += 1
         else:  # ignore → дроп, в GitLab не пишем
             if not ctx.dry_run:
                 ctx.ledger.mark("fc_seen", _seen_key(mr, t))
@@ -284,7 +314,7 @@ def fix_comments_one(ctx, mr):
     fixed, pushed, replied, human = _do_fixes(ctx, mr, fixes)
     human += human_inv
     ctx.log.info(
-        f"fix {mr['id']}: covered={covered} fixed={fixed} discuss={discuss} "
+        f"fix {mr['id']}: covered={covered} fixed={fixed} handoff={handoff_n} "
         f"ответов={posted + replied} человеку={human}"
     )
     return {
@@ -293,7 +323,7 @@ def fix_comments_one(ctx, mr):
         "fixed": fixed,
         "pushed": pushed,
         "replied": posted + replied,
-        "discuss": discuss,
+        "handoff": handoff_n,
         "human": human,
     }
 
@@ -303,11 +333,11 @@ def report(ctx, results):
     results = [r for r in results if r]
     s = {
         k: sum(r.get(k, 0) for r in results)
-        for k in ("covered", "fixed", "replied", "discuss", "human")
+        for k in ("covered", "fixed", "replied", "handoff", "human")
     }
     ctx.log.info(
         f"fix-comments готово: MR={len(results)} covered={s['covered']} "
-        f"fixed={s['fixed']} discuss={s['discuss']} human={s['human']}"
+        f"fixed={s['fixed']} handoff={s['handoff']} human={s['human']}"
     )
     return {"mrs": len(results), **s, "details": results}
 
