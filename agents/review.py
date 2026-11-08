@@ -13,7 +13,7 @@ import re
 
 from ..core import ForEach, Filter, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import ensure_repo, join_runbooks
+from ..services import ensure_repo
 from . import prompts
 
 # flash рассуждает вслух и сам же отклоняет «дефект» — режем такие note до verify
@@ -72,7 +72,7 @@ def _cap(ctx):
 def _verify_ok(ctx, finding: dict, diff: str) -> bool:
     """Отсев ложного срабатывания: opencode.ask по VERIFY → verdict: ok|no."""
     ans = ctx.services.opencode.ask(
-        prompts.VERIFY.format(finding=finding.get("note", ""), diff=diff)
+        prompts.render("review.verify", finding=finding.get("note", ""), diff=diff)
     )
     m = re.search(r"verdict:\s*(ok|no)", ans or "", re.IGNORECASE)
     return bool(m) and m.group(1).lower() == "ok"
@@ -95,16 +95,12 @@ def review_one(ctx, mr):
     skey = f"opencode.review.{mr['id']}"
     resume = ctx.ledger.get_state(skey, "") or ""
 
-    rbk = join_runbooks(
-        ctx.services.usecase_runbooks.get("mr_review"), ctx.services.runbooks.get(mr["project"])
-    )
-    prompt = (
-        prompts.REVIEW_SYS
-        + "\n\n"
-        + (f"# РУНБУК (ориентир; при расхождении верь коду)\n{rbk}\n\n" if rbk else "")
-        + prompts.REVIEW.format(diff=diff)
-        + "\n\n"
-        + prompts.REVIEW_WORKDIR
+    prompt = prompts.render(
+        "review",
+        runbook=prompts.runbook(
+            ctx.services.usecase_runbooks.get("mr_review"), ctx.services.runbooks.get(mr["project"])
+        ),
+        diff=diff,
     )
     final, sid = ctx.services.opencode.run(
         prompt,

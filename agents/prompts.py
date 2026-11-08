@@ -1,61 +1,49 @@
 """Промпты — в config/prompts/*.md (как рунбуки в config/runbooks/): правятся без кода, видны в git.
 
-Имя файла — <юзкейс>.<ход>.md; общие для сессии задачи — session.*. Здесь только ЗАГРУЗКА и сборка
-системников (роль + общий SOURCE_ORDER); данные подставляет агент через .format, поэтому
-литеральные фигурные скобки в md (JSON-образцы) удвоены: {{ }}.
+Один ход модели = один шаблон `<юзкейс>.<ход>.md`, код только подставляет данные:
+    prompts.render("review", runbook=..., diff=...)
+В шаблоне `{имя}` — данные из кода (необязательный блок приходит готовым текстом или ""),
+`{p[фрагмент]}` — вставка общего md (session.*, chat.sys). Литеральные { } в md удвоены: {{ }}.
+Файлы читаются на каждом вызове — правка промпта работает без перезапуска демона.
 """
 
 from __future__ import annotations
 
 import os
 
+from ..services.runbooks import join_runbooks
+
 _DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "prompts")
 
 
-def _p(name: str) -> str:
+def text(name: str) -> str:
+    """Фрагмент как есть (без подстановок)."""
     with open(os.path.join(_DIR, name + ".md"), encoding="utf-8") as f:
         return f.read().rstrip("\n")
 
 
-# общий порядок источников — в системнике ревью
-SOURCE_ORDER = _p("source_order")
+class _Include(dict):
+    def __missing__(self, name: str) -> str:
+        return text(name)
 
-# сессия задачи (taskctx): инструменты при резюме, дельта коммитов, холодный старт, повтор кодера
-TOOLS_RESUME = _p("session.tools_resume")
-TOOLS_NOTE = _p("session.tools_note").format(resume=TOOLS_RESUME) + "\n\n"
-SESSION_DELTA = _p("session.delta")
-BRIEF_MINE = _p("session.brief_mine")
-BRIEF_FOREIGN = _p("session.brief_foreign")
-BRIEF_TAIL = _p("session.brief_tail")
-CODER_NUDGE = _p("session.coder_nudge")
-RUNBOOK_HEAD = _p("runbook.head")
 
-# fix_comments: триаж → фикс → описание (схема orchestra)
-FC_TRIAGE = _p("fix_comments.triage")
-FC_FIX = _p("fix_comments.fix")
-FC_DESCRIPTION = _p("fix_comments.description")
+def render(name: str, **data) -> str:
+    """Шаблон хода с данными; {p[x]} внутри — вставка фрагмента x.md."""
+    return text(name).format(p=_Include(), **data)
 
-# fix_pipeline: системник кодера + ход починки CI
-CODER_FIX_CI = _p("coder.fix_ci")
-FIX_CI_TURN = _p("fix_pipeline.fix_ci")
 
-# task: план и реализация шага
-PLAN_HEAD = _p("task.plan_head")
-PLAN_REPLAN = _p("task.replan")
-PLAN = _p("plan")
-CODER_IMPLEMENT = _p("coder.implement")
+def block(s: str) -> str:
+    """Необязательный блок промпта: непустой — с пустой строкой после, пустой — ничего."""
+    return s.rstrip("\n") + "\n\n" if s and s.strip() else ""
 
-# review: системник = роль + SOURCE_ORDER; ход ревью и отсев ложных находок
-REVIEW_SYS = _p("review.sys") + "\n\n" + SOURCE_ORDER
-REVIEW = _p("review")
-REVIEW_WORKDIR = _p("review.workdir")
-VERIFY = _p("verify")
 
-# чаты (Mattermost и тред MR)
-CHAT_SYS = _p("chat")
-CHAT_TICKET = _p("chat.ticket")
-CHAT_THREAD = _p("chat.thread")
-CHAT_READONLY = _p("chat.readonly")
+def runbook(*parts: str) -> str:
+    """Блок рунбуков (юзкейс + репо) с шапкой «ориентир, верь коду» или ""."""
+    rb = join_runbooks(*parts)
+    return block(text("runbook.head") + "\n" + rb) if rb else ""
 
-# дайджест: статус задачи в форке её сессии
-DIGEST_STATUS = _p("digest.status")
+
+def tools_note(sid: str) -> str:
+    """Пометка про инструменты для хода, продолжающего сессию (sid непустой): Code Mode при резюме
+    пишет модели «tools.orcgitlab.* no longer available» — ложь, MCP подключён (проверено на qwen)."""
+    return block(render("session.tools_note")) if sid else ""

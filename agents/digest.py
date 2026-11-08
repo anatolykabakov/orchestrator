@@ -371,14 +371,17 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
     # статус-ход в ФОРКЕ сессии задачи: видит всю историю, но сессию задачи не засоряет;
     # транскрипт форка — в traces, сам форк удаляем
     oc = ctx.services.opencode
-    prompt = prompts.DIGEST_STATUS.format(
+    prompt = prompts.render(
+        "digest.status",
+        tools=prompts.tools_note(sid),
+        context=prefix,
         who=ticket or first["id"],
         since=_when(u.get("events_since", 0)),
         events="\n".join(u.get("events") or []) or "(новых событий нет)",
         facts=unit_facts(u),
     )
     final, fork_sid = oc.run(
-        prompts.TOOLS_NOTE + prefix + prompt,
+        prompt,
         cwd=workspace(ctx),
         resume=sid,
         fork=True,

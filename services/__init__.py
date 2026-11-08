@@ -1,6 +1,6 @@
 from .fakes import FakeGitlab, FakeJira
 from .opencode import OpencodeService, FakeOpencode
-from .runbooks import Runbooks, join_runbooks, coder_preamble
+from .runbooks import Runbooks, join_runbooks
 from .gitlab_live import GitlabLive
 from .jira_live import JiraLive
 from .mattermost_live import MattermostLive
@@ -22,7 +22,6 @@ __all__ = [
     "FakeOpencode",
     "Runbooks",
     "join_runbooks",
-    "coder_preamble",
     "GitlabLive",
     "JiraLive",
     "MattermostLive",

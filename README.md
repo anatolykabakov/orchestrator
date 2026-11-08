@@ -65,13 +65,15 @@ opencode -s <ses_id> --continue            # <ses_id> из ledger/traces/audit
 
 ## Промпты и рунбуки
 
-Все тексты для модели — в `config/prompts/*.md` (код только подставляет данные через `.format`;
-литеральные `{ }` в JSON-образцах удвоены). Имя — `<юзкейс>.<ход>.md`: `fix_comments.triage` →
-`fix_comments.fix` → `fix_comments.description`, `digest.status`, `fix_pipeline.fix_ci`,
-`task.plan_head`, `review.*`, `chat.*`; общие для сессии задачи — `session.*` (инструменты при
-резюме, дельта коммитов, бриф холодного старта). Загрузчик — `agents/prompts.py`; тест не даёт
-оставить в каталоге незагружаемый (мёртвый) md. Карта кода проекта — `config/runbooks/<repo>.md`,
-подставляется в триаж и кодеру.
+Все тексты для модели — в `config/prompts/*.md`. **Один ход = один шаблон** `<юзкейс>.<ход>.md`,
+код только подставляет данные: `prompts.render("review", runbook=..., diff=...)`. В шаблоне
+`{имя}` — данные (необязательный блок — готовый текст или пусто), `{p[фрагмент]}` — вставка общего md
+(`session.tools_resume`, `chat.sys`); литеральные `{ }` удвоены. Ходы: `fix_comments.triage` →
+`fix_comments.fix` → `fix_comments.description`, `fix_pipeline.fix_ci`, `task.plan`,
+`task.implement`, `review`, `review.verify`, `digest.status`, `chat`, `chat.mr`, `session.brief`
+(холодный старт). md читаются на каждом вызове — правка промпта работает без перезапуска демона.
+Тест не даёт оставить мёртвый md или ссылку на несуществующий. Карта кода проекта —
+`config/runbooks/<repo>.md`, блоком `{runbook}` в триаж, ревью и кодеру.
 
 ## Пайплайны (джобы)
 

@@ -17,7 +17,6 @@ from ..core import ForEach, registry
 from ..core.errors import SkipItem
 from ..services import (
     build_ok,
-    coder_preamble,
     ensure_repo,
     fresh_worktree,
     git_authurl,
@@ -35,7 +34,6 @@ from .taskctx import (
     save_session,
     session_key,
     task_session,
-    tools_note,
     tracedir,
     workspace,
 )
@@ -83,11 +81,15 @@ def plan(ctx, ticket):
     repos = "\n".join(
         f"- {p} → {repo_dir_for(ctx, p)}/" for p in (ctx.settings.get("checkouts", {}) or {})
     )
-    head = prompts.PLAN_HEAD.format(ws=workspace(ctx), repos=repos or "- (см. каталоги cwd)") + "\n\n"
-    if sid:
-        head = prompts.PLAN_REPLAN + "\n\n" + head
     final, new = ctx.services.opencode.run(
-        tools_note(sid) + head + prompts.PLAN.format(ticket=body),
+        prompts.render(
+            "task.plan",
+            tools=prompts.tools_note(sid),
+            replan=prompts.block(prompts.text("task.replan")) if sid else "",
+            ws=workspace(ctx),
+            repos=repos or "- (см. каталоги cwd)",
+            ticket=body,
+        ),
         cwd=workspace(ctx),
         resume=sid,
         agent=READER,
@@ -124,21 +126,19 @@ def _work(ctx, repo: str, task_desc: str, origin: str, ticket: str) -> str:
     if not wt:
         return ""
     key = session_key(ticket=ticket or repo.replace("/", "-"))
-    coder_msg = (
-        prompts.CODER_IMPLEMENT
-        + "\n\n"
-        + coder_preamble(
+    sid = task_session(ctx, key)
+    coder_msg = prompts.render(
+        "task.implement",
+        tools=prompts.tools_note(sid),
+        runbook=prompts.runbook(
             ctx.services.usecase_runbooks.get("fix_pipeline"), ctx.services.runbooks.get(repo)
-        )
-        + f"Шаг задачи {ticket or origin}: {task_desc}\n\n"
-        f"Правь ТОЛЬКО в каталоге {repo_dir(ctx, wt)}/ (относительные пути от cwd), ветка "
-        f"{branch} уже вычекана там. Контекст ты собрал на этапе плана — сразу к правке, короткий "
-        "поиск ок. Не угадывай имена — найди поиском. Внеси правку edit/write и остановись "
-        "(не коммить)."
+        ),
+        step=ticket or origin,
+        task=task_desc,
+        repo=repo_dir(ctx, wt),
+        branch=branch,
     )
-    final, _ = coder_turn(
-        ctx, coder_msg, key=key, sid=task_session(ctx, key), repo_path=wt, tag="task"
-    )
+    final, _ = coder_turn(ctx, coder_msg, key=key, sid=sid, repo_path=wt, tag="task")
     if not _commit(wt, f"orc: {task_desc[:60]}"):
         ctx.log.info(f"{repo}: кодер не дал правок — {final[:120]}")
         return ""

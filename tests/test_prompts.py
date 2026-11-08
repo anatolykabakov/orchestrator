@@ -1,41 +1,58 @@
+"""Промпты: один шаблон на ход в config/prompts, мёртвых md нет, шаблоны рендерятся."""
+
+import glob
 import os
 import re
 import unittest
 
 from orchestrator.agents import prompts
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-class TestSourceOrder(unittest.TestCase):
-    def test_list_is_ordered_runbook_code_data(self):
-        s = prompts.SOURCE_ORDER
-        self.assertLess(s.index("1. рунбук"), s.index("2. код"))
-        self.assertLess(s.index("2. код"), s.index("3. дифф"))
 
-    def test_trust_code_rule_present(self):
-        self.assertIn("верь коду", prompts.SOURCE_ORDER)
-
-    def test_review_sys_carries_the_list(self):
-        self.assertIn("СТРОГО в этом порядке", prompts.REVIEW_SYS)
-        self.assertIn("3. дифф", prompts.REVIEW_SYS)
+def _used_names() -> set[str]:
+    """Имена md, на которые ссылаются код (render/text) и сами шаблоны ({p[...]})."""
+    names = set()
+    for f in glob.glob(os.path.join(ROOT, "agents", "*.py")):
+        names |= set(re.findall(r'prompts\.(?:render|text)\(\s*"([\w.]+)"', open(f, encoding="utf-8").read()))
+    names |= set(re.findall(r'(?:render|text)\(\s*"([\w.]+)"', open(prompts.__file__, encoding="utf-8").read()))
+    for f in glob.glob(os.path.join(prompts._DIR, "*.md")):
+        names |= set(re.findall(r"\{p\[([\w.]+)\]\}", open(f, encoding="utf-8").read()))
+    return names
 
 
 class TestPromptFiles(unittest.TestCase):
-    """Каждый md в config/prompts кем-то загружается — мёртвых промптов нет."""
+    def test_no_dead_or_missing_prompt_files(self):
+        files = {os.path.basename(f)[:-3] for f in glob.glob(os.path.join(prompts._DIR, "*.md"))}
+        used = _used_names()
+        self.assertEqual(files - used, set(), "мёртвые md в config/prompts")
+        self.assertEqual(used - files, set(), "ссылки на несуществующие md")
 
-    def test_no_dead_prompt_files(self):
-        src = open(prompts.__file__, encoding="utf-8").read()
-        loaded = set(re.findall(r'_p\("([\w.]+)"\)', src)) | {"runbook.head"}
-        files = {f[:-3] for f in os.listdir(prompts._DIR) if f.endswith(".md")}
-        self.assertEqual(files - loaded, set(), "лишние md в config/prompts")
-        self.assertEqual(loaded - files, set(), "загружаются несуществующие md")
+    def test_review_keeps_source_order_and_runbook_above_it(self):
+        s = prompts.render("review", runbook=prompts.runbook("КАРТА"), diff="DIFF_BODY")
+        self.assertLess(s.index("КАРТА"), s.index("1. рунбук"))  # «рунбук (выше)» — правда выше
+        self.assertLess(s.index("1. рунбук"), s.index("2. код"))
+        self.assertIn("верь коду", s)
+        self.assertTrue(s.rstrip().endswith("DIFF_BODY"))
 
-    def test_templates_format(self):
-        prompts.FC_TRIAGE.format(
-            mr="m", ticket="", branch="b", repo="r", resume="", title="t", description="d", threads="#1"
-        )
-        prompts.FC_FIX.format(repo="r", tasks="#1 x")
-        prompts.FC_DESCRIPTION.format(mr="m", notes="-", done="-", body="b")
-        prompts.CHAT_THREAD.format(mr="m", url="u", ticket="", resume="")
+    def test_turn_templates_render(self):
+        r = prompts.render
+        r("fix_comments.triage", context="", runbook="", mr="m", ticket="", branch="b", repo="r",
+          resume="", title="t", description="d", threads="#1")
+        r("fix_comments.fix", repo="r", tasks="#1 x")
+        r("fix_comments.description", mr="m", notes="-", done="-", body="b")
+        r("fix_pipeline.fix_ci", tools="", context="", runbook="", mr="m", sha="s", trace="t", repo_dir="r")
+        r("task.plan", tools="", replan="", ws="w", repos="-", ticket="T")
+        r("task.implement", tools="", runbook="", step="s", task="t", repo="r", branch="b")
+        r("digest.status", tools="", context="", who="w", since="s", events="e", facts="f")
+        r("chat", ticket="", query="q")
+        s = r("chat.mr", context="", readonly="", mr="m", url="u", ticket="", history="", query="q")
+        self.assertIn("no longer available", s)  # {p[session.tools_resume]} вставился
+        self.assertNotIn("{", s.split("# СООБЩЕНИЕ")[0].replace("{{", ""))
+
+    def test_tools_note_only_when_resuming(self):
+        self.assertEqual(prompts.tools_note(""), "")
+        self.assertIn("no longer available", prompts.tools_note("ses_x"))
 
 
 if __name__ == "__main__":

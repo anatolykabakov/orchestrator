@@ -1,1 +1,1 @@
-ИНСТРУМЕНТЫ: tools.orcgitlab.* (GitLab/Jira). {resume}
+ИНСТРУМЕНТЫ: tools.orcgitlab.* (GitLab/Jira). {p[session.tools_resume]}

@@ -15,16 +15,6 @@ def join_runbooks(*parts: str) -> str:
     return "\n\n".join(p.strip() for p in parts if p and p.strip())
 
 
-def coder_preamble(*parts: str) -> str:
-    """Рунбук-преамбула для промпта кодера (как в run_analysis): ориентир, верь коду."""
-    rb = join_runbooks(*parts)
-    if not rb:
-        return ""
-    head = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "prompts", "runbook.head.md")
-    with open(head, encoding="utf-8") as f:
-        return f.read().rstrip("\n") + "\n" + rb + "\n\n# ЗАДАЧА\n"
-
-
 class Runbooks:
     def __init__(self, mapping: dict[str, str], base_dir: str):
         self.mapping = mapping or {}  # project -> путь к md

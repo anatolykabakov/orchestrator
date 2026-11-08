@@ -22,7 +22,6 @@ import re
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
 from ..services import build_ok, repo_lock
-from ..services.runbooks import coder_preamble
 from . import prompts
 from .taskctx import (
     DEV,
@@ -117,15 +116,15 @@ def triage_turn(ctx, mr, threads, repo, sid):
     """Ход 1: вердикт по каждому треду → ([norm по порядку тредов], sid)."""
     ticket = parent_ticket(mr)
     rb = getattr(ctx.services, "runbooks", None)  # карта кода проекта — быстрее ориентироваться
-    prompt = (
-        (delta_note(ctx, session_key(mr), mr) if sid else "")
-        + (coder_preamble(rb.get(mr["project"])) if rb else "")
-    ) + prompts.FC_TRIAGE.format(
+    prompt = prompts.render(
+        "fix_comments.triage",
+        context=delta_note(ctx, session_key(mr), mr) if sid else "",
+        runbook=prompts.runbook(rb.get(mr["project"])) if rb else "",
         mr=mr["id"],
         ticket=f" (задача {ticket})" if ticket else "",
         branch=mr.get("branch", ""),
         repo=repo,
-        resume=" " + prompts.TOOLS_RESUME if sid else "",
+        resume=" " + prompts.text("session.tools_resume") if sid else "",
         title=mr.get("title", ""),
         description=_clean(mr.get("description", "")) or "(пусто)",
         threads=render_threads(threads),
@@ -148,7 +147,7 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid):
         for n, (t, v) in enumerate(zip(threads, verdicts), 1)
         if v["verdict"] == FIX
     )
-    data, sid = _turn(ctx, prompts.FC_FIX.format(repo=repo, tasks=tasks), sid=sid, agent=DEV, tag="fix")
+    data, sid = _turn(ctx, prompts.render("fix_comments.fix", repo=repo, tasks=tasks), sid=sid, agent=DEV, tag="fix")
 
     def pick(key, field):
         out = {}
@@ -171,7 +170,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
         return False
     lst = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (нет)"  # noqa: E731
     final, _ = ctx.services.opencode.run(
-        prompts.FC_DESCRIPTION.format(mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
+        prompts.render("fix_comments.description", mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
         cwd=workspace(ctx),
         resume=sid,
         agent=READER,

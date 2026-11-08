@@ -41,15 +41,10 @@ def handle_one(ctx, msg):
     skey = f"opencode.session.thread-{msg.get('root_id') or msg['post_id']}"
     resume = ctx.ledger.get_state(skey, "") or ""
     ticket = resolve_ticket(ctx, query)  # распознан тикет → подсказать контекст задачи
-    prompt = (
-        prompts.CHAT_SYS
-        + "\n\n"
-        + (
-            prompts.CHAT_TICKET.format(ticket=ticket) + "\n\n"
-            if ticket
-            else ""
-        )
-        + f"# СООБЩЕНИЕ\n{query}"
+    prompt = prompts.render(
+        "chat",
+        ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
+        query=query,
     )
     final, sid = ctx.services.opencode.run(
         prompt,

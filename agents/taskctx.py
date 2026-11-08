@@ -60,15 +60,6 @@ DEV = "orc-dev"  # fix_comments: читает код (read/grep/git на чте�
 
 _FRESHENED: set = set()  # (run_id, key): --fresh срабатывает один раз на ключ за прогон
 
-# Резюм сессии в новом процессе opencode: Code Mode стартует ход без MCP-инструментов прошлого хода и
-# пишет модели «tools.orcgitlab.* no longer available, must not be called» — ложь: MCP подключён, вызовы
-# через execute работают (проверено на qwen). Без пометки qwen честно не вызывает и отвечает по памяти.
-# Промпт со своим абзацем про инструменты вставляет prompts.TOOLS_RESUME в него; без такого — tools_note().
-def tools_note(sid: str) -> str:
-    """Пометка про инструменты для хода, продолжающего сессию (sid непустой)."""
-    return prompts.TOOLS_NOTE if sid else ""
-
-
 def workspace(ctx) -> str:
     """Общий каталог реп — cwd всех сессий задач."""
     return os.path.realpath(os.path.expanduser(ctx.settings.get("workspace", "~/atom")))
@@ -147,11 +138,10 @@ def delta_note(ctx, key: str, mr: dict) -> str:
     sha = mr.get("sha", "")
     if not (seen and sha and seen != sha):
         return ""
-    return (
-        prompts.SESSION_DELTA.format(
-            branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8]
+    return prompts.block(
+        prompts.render(
+            "session.delta", branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8]
         )
-        + "\n\n"
     )
 
 
@@ -160,11 +150,11 @@ def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
     детерминированно, код/дифф агент дособирает сам."""
     gl = ctx.services.gitlab
     if mr is not None and mr.get("mine") is False:  # чужой MR (fix_pipeline --mr)
-        head = prompts.BRIEF_FOREIGN.format(mr=mr["id"])
+        head = prompts.render("session.brief_foreign", mr=mr["id"])
     else:
         who = f"задачи {ticket}" if ticket else f"MR {(mr or {}).get('id', '')}"
-        head = prompts.BRIEF_MINE.format(who=who)
-    out = [head]
+        head = prompts.render("session.brief_mine", who=who)
+    task = "(нет тикета)"
     if ticket:
         row = {}
         try:
@@ -173,7 +163,7 @@ def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
         except Exception as e:  # noqa: BLE001 — нет Jira: агент сам сходит jira_search
             ctx.log.info(f"brief {ticket}: jira недоступна ({type(e).__name__})")
         body = f"{ticket}: {row.get('summary', '')}\n{row.get('description', '')}".strip()
-        out.append("# ЗАДАЧА\n" + (body if row else f"{ticket} (текст возьми через jira_search)"))
+        task = body if row else f"{ticket} (текст возьми через jira_search)"
     mrs = []
     try:
         mrs = list(gl.mrs_for_ticket(ticket)) if ticket else []
@@ -181,28 +171,24 @@ def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
         mrs = []
     if mr and mr["id"] not in {m.get("id") for m in mrs}:
         mrs.insert(0, mr)
-    if mrs:
-        out.append(
-            "# MR ЗАДАЧИ (1 задача × 1 репо = 1 MR)\n"
-            + "\n".join(
-                f"- {m['id']} · ветка {m.get('branch', '')} · каталог "
-                f"{repo_dir_for(ctx, m.get('project', ''))}/ · {m.get('web_url', '')}"
-                for m in mrs
-            )
-        )
-    if mr and mr.get("description"):
-        out.append(f"# ОПИСАНИЕ {mr['id']}\n{mr['description'][:3000]}")
     done = [t for t in (mr or {}).get("threads", []) if t.get("resolved")]
-    if done:
-        out.append(
-            "# УЖЕ ОБСУЖДЁННОЕ В РЕВЬЮ (закрытые треды)\n"
-            + "\n".join(
-                f"- {t.get('path', '')}:{t.get('line', 0)} «{t.get('text', '')[:200]}»"
-                for t in done[:20]
-            )
+    return prompts.render(
+        "session.brief",
+        head=head,
+        task=task,
+        mrs="\n".join(
+            f"- {m['id']} · ветка {m.get('branch', '')} · каталог "
+            f"{repo_dir_for(ctx, m.get('project', ''))}/ · {m.get('web_url', '')}"
+            for m in mrs
         )
-    out.append(prompts.BRIEF_TAIL.format(ws=workspace(ctx)))
-    return "\n\n".join(out)
+        or "(нет)",
+        description=(mr or {}).get("description", "")[:3000] or "(нет)",
+        resolved="\n".join(
+            f"- {t.get('path', '')}:{t.get('line', 0)} «{t.get('text', '')[:200]}»" for t in done[:20]
+        )
+        or "(нет)",
+        ws=workspace(ctx),
+    )
 
 
 def open_task_session(
@@ -256,7 +242,7 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
     Резюм на qwen бывает уходит в разведку без правок → один повтор с жёстким «правь сейчас»."""
     oc, ws, td = ctx.services.opencode, workspace(ctx), tracedir(ctx)
     final, new = oc.run(
-        tools_note(sid) + prompt,
+        prompt,
         cwd=ws,
         resume=sid,
         agent=CODER,
@@ -266,7 +252,7 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
     if sid and not _has_changes(repo_path):
         ctx.log.info(f"{tag}: ход без правок — повтор с «правь сейчас»")
         again, new = oc.run(
-            prompts.CODER_NUDGE.format(repo_dir=repo_dir(ctx, repo_path)),
+            prompts.render("session.coder_nudge", repo_dir=repo_dir(ctx, repo_path)),
             cwd=ws,
             resume=sid,
             agent=CODER,

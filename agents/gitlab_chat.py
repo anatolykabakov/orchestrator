@@ -67,24 +67,17 @@ def handle_one(ctx, item):
         ) or os.path.expanduser("~")
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     transcript = item.get("transcript") or []
-    prompt = (
-        prefix
-        + prompts.CHAT_SYS
-        + "\n\n"
-        + (prompts.CHAT_READONLY + "\n" if task_chat else "")
-        + prompts.CHAT_THREAD.format(
-            mr=mr["id"],
-            url=mr.get("web_url", ""),
-            ticket=f" — задача {ticket}" if ticket else "",
-            resume=prompts.TOOLS_RESUME,
-        )
-        + "\n"
-        + (
-            "# ИСТОРИЯ ТРЕДА (реплики людей)\n" + "\n\n".join(transcript[-8:]) + "\n\n"
-            if transcript
-            else ""
-        )
-        + f"# СООБЩЕНИЕ\n{query}"
+    prompt = prompts.render(
+        "chat.mr",
+        context=prefix,
+        readonly=prompts.text("chat.readonly") + "\n" if task_chat else "",
+        mr=mr["id"],
+        url=mr.get("web_url", ""),
+        ticket=f" — задача {ticket}" if ticket else "",
+        history=prompts.block(prompts.render("chat.history", lines="\n\n".join(transcript[-8:])))
+        if transcript
+        else "",
+        query=query,
     )
     try:
         final, sid = ctx.services.opencode.run(
