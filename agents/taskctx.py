@@ -219,12 +219,22 @@ def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
     return "\n\n".join(out)
 
 
-def open_task_session(ctx, key: str, ticket: str, mr: dict | None, tag: str) -> tuple[str, str]:
+def open_task_session(
+    ctx,
+    key: str,
+    ticket: str,
+    mr: dict | None,
+    tag: str,
+    *,
+    sid: str | None = None,
+    timeout: int | None = None,
+) -> tuple[str, str]:
     """Сессия задачи для хода юзкейса → (sid, префикс промпта).
     Тёплая: sid + дельта «что изменилось с прошлого хода». Холодная: отдельный ход восстановления
     контекста (orc-reader) → чекпоинт === context === в ledger. Не вышло — sid '' и бриф префиксом.
+    sid — уже вычисленный task_session (не звать второй раз: --fresh срабатывает однократно).
     """
-    sid = task_session(ctx, key)
+    sid = task_session(ctx, key) if sid is None else sid
     if sid:
         note = delta_note(ctx, key, mr) if mr else ""
         if mr:
@@ -235,6 +245,7 @@ def open_task_session(ctx, key: str, ticket: str, mr: dict | None, tag: str) -> 
         brief,
         cwd=workspace(ctx),
         agent=READER,
+        timeout=timeout,
         stream_path=os.path.join(tracedir(ctx), f"oc-context-{ctx.run_id}.jsonl"),
     )
     if not sid:

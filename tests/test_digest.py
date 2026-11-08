@@ -1,9 +1,23 @@
+import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 
-from orchestrator.agents.digest import classify_mr, extract_key, urgency
+from orchestrator.agents.digest import (
+    classify_mr,
+    extract_key,
+    narrate,
+    parse_status,
+    render,
+    thread_split,
+    threads_line,
+    urgency,
+)
 from orchestrator.bootstrap import build_environment
 from orchestrator.core import registry
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
 from orchestrator.runtime import Runner
 
 
@@ -68,6 +82,119 @@ class TestDigestPipeline(unittest.TestCase):
         self.assertEqual(out.status, "ok")
         self.assertIn("СТАТУС", out.value["digest"])
         self.assertIn("counts", out.value)
+
+
+class TestThreads(unittest.TestCase):
+    def test_split_by_last_author(self):
+        threads = [
+            {"author": "nik", "last_author": "me", "resolvable": True},
+            {"author": "nik", "last_author": "me", "resolvable": True},
+            {"author": "dan", "last_author": "me", "resolvable": True},
+            {"author": "pav", "last_author": "pav", "resolvable": True},
+            {"author": "x", "last_author": "x", "resolvable": True, "resolved": True},
+            {"author": "y", "last_author": "y", "resolvable": False},
+        ]
+        sp = thread_split(threads, "me")
+        self.assertEqual(sp, {"wait_me": 1, "wait_rev": {"nik": 2, "dan": 1}})
+        self.assertEqual(threads_line(sp), "1 ждут тебя · 3 ждут ревьюера (nik 2, dan 1)")
+
+    def test_parse_status_block(self):
+        text = "думаю…\n=== status ===\n- Ждём Никиту.\n\nСпорное: тред про сброс.\n=== x ==="
+        self.assertEqual(parse_status(text), "Ждём Никиту.\nСпорное: тред про сброс.")
+        self.assertEqual(parse_status("без блока"), "")
+
+
+class StatusOpencode:
+    """Сессия ADAS-1 тёплая; статус-ход отвечает блоком; батч — строкой `N) …`."""
+
+    def __init__(self, status="=== status ===\nЖдём Никиту (2).\nСпорное: тред про сброс."):
+        self.status, self.runs, self.asks = status, [], []
+
+    def run(self, prompt, *, cwd, agent=None, resume="", timeout=None, stream_path="", **_):
+        self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
+        return self.status, resume or "ses_new"
+
+    def ask(self, prompt, **_):
+        self.asks.append(prompt)
+        return "1) батч-строка"
+
+    def session_exists(self, sid, cwd):
+        return sid == "ses_task"
+
+    def dump_session(self, *a):
+        return ""
+
+
+class TestSessionNarrate(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="dig_s_")
+        os.makedirs(os.path.join(tmp, "var"))
+        self.ledger = Ledger(os.path.join(tmp, "var", "ledger.sqlite3"))
+        self.ledger.set_state("opencode.session.ADAS-1", "ses_task")
+        self.settings = Settings({"workspace": tmp})
+        mr = {"id": "g/lmb!150", "project": "g/lmb", "branch": "fix/ADAS-1", "mine": True}
+        self.sig = {
+            "id": "g/lmb!150",
+            "title": "Draft: ADAS-1: x",
+            "bucket": "draft",
+            "ci": "none",
+            "wait_me": 0,
+            "wait_rev": {"nik": 2},
+            "mr": mr,
+        }
+
+    def ctx(self, oc, **settings):
+        st = self.settings if not settings else Settings({**self.settings._data, **settings})
+        services = SimpleNamespace(opencode=oc, gitlab=None, jira=None, mattermost=None)
+        return Context(st, services, self.ledger, Logger(quiet=True), dry_run=True, run_id="r")
+
+    def units(self):
+        return [
+            {
+                "kind": "ticket",
+                "key": "ADAS-1",
+                "title": "J3",
+                "status": "In Progress",
+                "mrs": [dict(self.sig)],
+                "bucket": "draft",
+            },
+            {
+                "kind": "ticket",
+                "key": "ADAS-2",
+                "title": "Need info",
+                "status": "Need Info",
+                "mrs": [],
+                "bucket": "no_mr",
+            },
+        ]
+
+    def test_task_with_mr_gets_status_from_its_session(self):
+        oc = StatusOpencode()
+        units = narrate(self.ctx(oc), self.units())
+        self.assertEqual(len(oc.runs), 1)  # тёплая — только статус-ход, без восстановления
+        self.assertEqual((oc.runs[0]["resume"], oc.runs[0]["agent"]), ("ses_task", "orc-reader"))
+        self.assertIn("2 ждут ревьюера (nik 2)", oc.runs[0]["prompt"])
+        self.assertEqual(units[0]["note"], "Ждём Никиту (2).\nСпорное: тред про сброс.")
+        self.assertTrue(units[0].get("from_session"))
+        # тикет без MR — в батч, MR из сессии в батч не идёт
+        self.assertEqual(len(oc.asks), 1)
+        self.assertIn("ADAS-2", oc.asks[0])
+        self.assertNotIn("g/lmb!150", oc.asks[0])
+        text = render(self.ctx(oc), units)["digest"]
+        self.assertIn("     → Ждём Никиту (2).\n       Спорное: тред про сброс.", text)
+        self.assertIn("треды: 2 ждут ревьюера (nik 2)", text)
+
+    def test_session_without_status_block_falls_back_to_batch(self):
+        oc = StatusOpencode(status="сбой формата")
+        units = narrate(self.ctx(oc), self.units())
+        self.assertFalse(units[0].get("from_session"))
+        self.assertIn("g/lmb!150", oc.asks[0])
+
+    def test_cold_start_budget(self):
+        self.ledger.set_state("opencode.session.ADAS-1", "")  # сессии нет
+        oc = StatusOpencode()
+        narrate(self.ctx(oc, digest={"max_cold_starts": 0}), self.units())
+        self.assertEqual(oc.runs, [])  # бюджет 0 — холодных стартов нет, всё в батч
 
 
 if __name__ == "__main__":
