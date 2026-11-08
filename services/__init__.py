@@ -4,7 +4,15 @@ from .runbooks import Runbooks, join_runbooks, coder_preamble
 from .gitlab_live import GitlabLive
 from .jira_live import JiraLive
 from .mattermost_live import MattermostLive
-from .repo import build_ok, ensure_repo, fresh_worktree, git_authurl, push_branch
+from .repo import (
+    build_ok,
+    checkout_path,
+    ensure_repo,
+    fresh_worktree,
+    git_authurl,
+    push_branch,
+    repo_lock,
+)
 from .git import GitService, Worktree
 
 __all__ = [
@@ -19,10 +27,12 @@ __all__ = [
     "JiraLive",
     "MattermostLive",
     "build_ok",
+    "checkout_path",
     "ensure_repo",
     "fresh_worktree",
     "git_authurl",
     "push_branch",
+    "repo_lock",
     "GitService",
     "Worktree",
 ]

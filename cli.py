@@ -59,6 +59,8 @@ def cmd_list(args):
 
 
 def cmd_run(args):
+    if getattr(args, "fresh", False):  # сессии задач — заново (холодный старт), см. taskctx
+        os.environ["ORC_SESSION_FRESH"] = "1"
     env = _env(args)
     agent = registry.resolve(args.name)
     runner = Runner(env.ctx_factory, env.ledger)
@@ -195,6 +197,11 @@ def main(argv=None):
         "--verbose",
         action="store_true",
         help="писать диалог модели (IN/OUT) в audit (status=verbose); смотреть: cli audit",
+    )
+    r.add_argument(
+        "--fresh",
+        action="store_true",
+        help="не резюмить сессии задач: восстановить контекст заново (холодный старт)",
     )
     r.set_defaults(fn=cmd_run)
 

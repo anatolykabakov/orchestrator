@@ -187,6 +187,7 @@ class GitlabLive:
             "iid": iid,
             "project": proj,
             "title": mr["title"],
+            "description": mr.get("description") or "",
             "author": mr["author"]["username"],
             "mine": mr["author"]["username"] == self.me(),
             "branch": mr["source_branch"],

@@ -13,8 +13,10 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import subprocess
+from contextlib import contextmanager
 
 _ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # не висеть на запросе кредов (headless)
 
@@ -102,6 +104,25 @@ def push_branch(wt: str, branch: str, log=None, remote: str | None = None) -> bo
     return r.returncode == 0
 
 
+def checkout_path(settings, project: str) -> str:
+    """Где лежит чекаут репы (без git-операций): постоянный из `checkouts` или клон в clone_cache."""
+    base = (settings.get("checkouts", {}) or {}).get(project)
+    if base:
+        return os.path.realpath(os.path.expanduser(base))
+    cache = os.path.realpath(os.path.expanduser(settings.get("clone_cache", "~/.cache/orc_clones")))
+    return os.path.join(cache, project.replace("/", "__"))
+
+
+def _dirty_elsewhere(dest: str, branch: str) -> str:
+    """Незакоммиченные правки в отслеживаемых файлах на ДРУГОЙ ветке → её имя, иначе ''.
+    Общий workspace (~/atom): это чужая (ручная) работа — не сносим её `checkout -- .`."""
+    cur = _run(["git", "-C", dest, "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
+    if cur == branch:
+        return ""
+    dirty = _run(["git", "-C", dest, "status", "--porcelain", "--untracked-files=no"]).stdout
+    return cur if dirty.strip() else ""
+
+
 def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | None:
     # live = боевой GitlabLive (есть host/token для clone); fake = офлайн-тест (git не трогаем)
     live = hasattr(gitlab, "host") and hasattr(gitlab, "token")
@@ -109,6 +130,14 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
     if base:
         dest = os.path.realpath(os.path.expanduser(base))
         if live and branch and os.path.isdir(os.path.join(dest, ".git")):
+            other = _dirty_elsewhere(dest, branch)
+            if other:
+                if log:
+                    log.warn(
+                        f"{project}: незакоммиченные правки на ветке {other} — не переключаю "
+                        f"на {branch} и не сношу (общий workspace, к человеку)"
+                    )
+                return None
             # чистый чекаут без re-clone: сносим правки рабочего дерева и build, затем
             # переключаемся на ветку MR в состоянии origin (локальное состояние затирается)
             # чистый чекаут без re-clone (ДО кодера): сносим правки рабочего дерева и build,
@@ -133,11 +162,15 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
 
     # clone-on-demand (depth 1) — боевой репо без постоянного чекаута
     host, pat = gitlab.host(), gitlab.token()
-    cache = os.path.realpath(os.path.expanduser(settings.get("clone_cache", "~/.cache/orc_clones")))
-    os.makedirs(cache, mode=0o700, exist_ok=True)
-    dest = os.path.join(cache, project.replace("/", "__"))
+    dest = checkout_path(settings, project)
+    os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
     authurl = f"https://oauth2:{pat}@{host}/{project}.git"
     if os.path.isdir(os.path.join(dest, ".git")):
+        other = _dirty_elsewhere(dest, branch)
+        if other:
+            if log:
+                log.warn(f"{project}: незакоммиченные правки на ветке {other} — не переключаю")
+            return None
         if _run(["git", "-C", dest, "fetch", "--depth", "1", "origin", branch]).returncode != 0:
             return None
         _run(["git", "-C", dest, "checkout", "-B", branch, "FETCH_HEAD"])
@@ -188,3 +221,20 @@ def fresh_worktree(
 def _submodules(dest: str) -> None:
     if os.path.exists(os.path.join(dest, ".gitmodules")):
         _run(["git", "-C", dest, "submodule", "update", "--init", "--recursive", "--depth", "1"])
+
+
+@contextmanager
+def repo_lock(lock_dir: str, project: str):
+    """Блокирующий flock на репу: checkout→commit→push одной репы не пересекаются между процессами
+    (демон и ручной `orc run` в общем workspace ~/atom). Ждёт, а не пропускает — работа по задаче
+    не теряется из-за соседа. Kernel сбрасывает лок при краше процесса."""
+    os.makedirs(lock_dir, exist_ok=True)
+    f = open(os.path.join(lock_dir, f"repo-{project.replace('/', '__')}.lock"), "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(f, fcntl.LOCK_UN)
+        finally:
+            f.close()

@@ -65,14 +65,20 @@ coder:
   timeout: 3000
   model: halogen-qwen3.8-flash-next
   base_url: http://localhost:8080/v1
+# Общий каталог реп — cwd всех сессий задач (задача = одна сессия opencode на тикет, правки
+# прямо в рабочих репах; docs/task_session_plan.md). Чекауты и clone_cache — внутри него.
+workspace: ~/atom
 # Реальные чекауты репозиториев (кодер правит прямо тут; build-кеш цел).
 checkouts:
-  adas/software/navigation/navigation: ~/atom/navigation
+  # navigation: каталога ~/atom/navigation нет — склонировать туда и раскомментировать,
+  # иначе clone-on-demand в clone_cache
+  # adas/software/navigation/navigation: ~/atom/navigation
   adas/software/calibration-and-mapping/local_map_builder: ~/atom/local_map_builder
   adas/mw/adcu/adcu_soc_sw: ~/atom/adcu_soc_sw
 # Репо без чекаута, но нужные для записи → clone-on-demand сюда (depth 1 + сабмодули).
 # PAT попадает в origin-URL, поэтому каталог держится под chmod 700.
-clone_cache: ~/.cache/orc_clones
+# Внутри workspace и НЕ скрытый (ripgrep скрытые каталоги пропускает) — сессия задачи видит клоны.
+clone_cache: ~/atom/orc_clones
 # Build-gate перед пушем фикса (ловит невалидный/невыдуманный код). Команда на репо,
 # запускается в рабочем дереве; пусто = гейта нет. ADAS собирается в docker — впиши свою.
 builds:

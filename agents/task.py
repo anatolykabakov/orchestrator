@@ -1,8 +1,10 @@
-"""task — тикет → план → правка по шагу → MR (через opencode).
+"""task — тикет → план → правка по шагу → MR (через opencode, в ОДНОЙ сессии задачи).
 
-План — чистый трансформ `ctx.services.opencode.ask`; правка — `ctx.services.opencode.run` в
-worktree (opencode сам читает код + MCP, не угадывает), затем коммит+verify+push под acting-гейтом.
-Инвариант «1 задача × 1 репо = 1 MR»: есть MR задачи в репо → правка в его ветку, иначе новый MR.
+План — первый ход сессии задачи (orc-reader, cwd=workspace ~/atom): агент сам изучает код и
+отдаёт шаги. Шаги — ходы кодера в той же сессии (orc-coder), правка в каталоге репы шага;
+коммит+verify+push под acting-гейтом — оркестрация. Дальше по этой же сессии идут ревью и CI
+(fix_comments/fix_pipeline). Инвариант «1 задача × 1 репо = 1 MR»: есть MR задачи в репо →
+правка в его ветку, иначе новый MR.
 """
 
 from __future__ import annotations
@@ -20,8 +22,30 @@ from ..services import (
     fresh_worktree,
     git_authurl,
     push_branch,
+    repo_lock,
 )
 from . import prompts
+from .taskctx import (
+    READER,
+    coder_turn,
+    lockdir,
+    mark_seen,
+    repo_dir,
+    repo_dir_for,
+    save_session,
+    session_key,
+    task_session,
+    tracedir,
+    workspace,
+)
+
+PLAN_HEAD = """Ты C++ разработчик ADAS. Берёшь задачу в работу: изучи код и составь план по шагам.
+Пока ничего не правь. cwd — общий каталог реп ({ws}); известные репы (проект GitLab → каталог):
+{repos}
+В поле repo шага — путь проекта GitLab (group/proj). Найденные решения и ограничения
+перечисли после плана блоком === notes === — они понадобятся дальше по задаче.
+
+"""
 
 
 def _field(block: str, name: str) -> str:
@@ -59,17 +83,40 @@ def _commit(wt: str, msg: str) -> list[str]:
 
 @registry.agent("task.plan")
 def plan(ctx, ticket):
+    """Первый ход сессии задачи: план по шагам (повторный запуск — резюм той же сессии)."""
     tk = ticket if isinstance(ticket, dict) else {"id": str(ticket)}
     body = (f"{tk.get('id', '')}: {tk.get('summary', '')}\n{tk.get('description', '')}").strip()
-    steps = _parse_steps(ctx.services.opencode.ask(prompts.PLAN.format(ticket=body)))
+    key = session_key(ticket=tk.get("id", ""))
+    sid = task_session(ctx, key)
+    repos = "\n".join(
+        f"- {p} → {repo_dir_for(ctx, p)}/" for p in (ctx.settings.get("checkouts", {}) or {})
+    )
+    head = PLAN_HEAD.format(ws=workspace(ctx), repos=repos or "- (см. каталоги cwd)")
+    if sid:
+        head = "Перепланируй задачу с учётом уже сделанного в этой сессии.\n\n" + head
+    final, new = ctx.services.opencode.run(
+        head + prompts.PLAN.format(ticket=body),
+        cwd=workspace(ctx),
+        resume=sid,
+        agent=READER,
+        stream_path=os.path.join(tracedir(ctx), f"oc-plan-{ctx.run_id}.jsonl"),
+    )
+    save_session(ctx, key, new or sid, "plan")
+    steps = _parse_steps(final)
     if not steps:
         raise SkipItem(f"пустой план для {tk.get('id')}")
+    ctx.ledger.set_state(f"task.{tk.get('id', '')}.plan", (final or "")[:4000])
     ctx.log.info(f"план {tk.get('id')}: {len(steps)} шаг(ов)")
     return {"ticket": tk, "steps": steps}
 
 
 def work(ctx, repo: str, task_desc: str, origin: str, ticket: str = "") -> str:
-    """Сделать правку в repo → MR-ref или ''. opencode правит в worktree, память — сессия задачи."""
+    """Сделать правку в repo → MR-ref или ''. Ход кодера в сессии задачи, правка в каталоге репы."""
+    with repo_lock(lockdir(ctx), repo):
+        return _work(ctx, repo, task_desc, origin, ticket)
+
+
+def _work(ctx, repo: str, task_desc: str, origin: str, ticket: str) -> str:
     gl = ctx.services.gitlab
     existing = gl.mrs_for_ticket(ticket, repo) if ticket else []
     if existing:  # уже есть MR задачи в репо → в его ветку
@@ -84,30 +131,22 @@ def work(ctx, repo: str, task_desc: str, origin: str, ticket: str = "") -> str:
         mr_ref = ""
     if not wt:
         return ""
-    octkt = ticket or repo.replace("/", "-")
-    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    resume = ctx.ledger.get_state(f"opencode.session.{octkt}", "") or ""
+    key = session_key(ticket=ticket or repo.replace("/", "-"))
     coder_msg = (
         prompts.CODER_IMPLEMENT
         + "\n\n"
         + coder_preamble(
             ctx.services.usecase_runbooks.get("fix_pipeline"), ctx.services.runbooks.get(repo)
         )
-        + f"Сделай правку в этом репо: {task_desc}\n\n"
-        "У тебя read/grep/edit/bash и MCP. Не угадывай — найди поиском. "
-        "Внеси правку инструментами edit/write и остановись (не коммить)."
+        + f"Шаг задачи {ticket or origin}: {task_desc}\n\n"
+        f"Правь ТОЛЬКО в каталоге {repo_dir(ctx, wt)}/ (относительные пути от cwd), ветка "
+        f"{branch} уже вычекана там. Контекст ты собрал на этапе плана — сразу к правке, короткий "
+        "поиск ок. Не угадывай имена — найди поиском. Внеси правку edit/write и остановись "
+        "(не коммить)."
     )
-    final, sid = ctx.services.opencode.run(
-        coder_msg,
-        cwd=wt,
-        resume=resume,
-        stream_path=os.path.join(tracedir, f"oc-task-{ctx.run_id}.jsonl"),
+    final, _ = coder_turn(
+        ctx, coder_msg, key=key, sid=task_session(ctx, key), repo_path=wt, tag="task"
     )
-    if sid:
-        ctx.ledger.set_state(f"opencode.session.{octkt}", sid)
-        ctx.services.opencode.dump_session(
-            sid, wt, os.path.join(tracedir, f"oc-session-{ctx.run_id}.md")
-        )
     if not _commit(wt, f"orc: {task_desc[:60]}"):
         ctx.log.info(f"{repo}: кодер не дал правок — {final[:120]}")
         return ""
@@ -117,15 +156,22 @@ def work(ctx, repo: str, task_desc: str, origin: str, ticket: str = "") -> str:
         return ""  # dry — не пушим/не открываем
     if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
         return ""
+    head = subprocess.run(
+        ["git", "-C", wt, "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
     if not new:
+        mark_seen(ctx, key, mr_ref, head)
         return mr_ref  # та же MR задачи, +изменение
-    return gl.create_mr(
+    ref = gl.create_mr(
         repo,
         branch,
         gl.default_branch(repo),
-        f"[orc] {task_desc[:60]}",
-        f"Автоправка по делегации ревью.\n\nОтносится к: {origin}",
+        f"[{ticket}] {task_desc[:60]}" if ticket else f"[orc] {task_desc[:60]}",
+        f"{task_desc}\n\nЗадача: {ticket or origin}",
     )
+    if ref:
+        mark_seen(ctx, key, ref, head)
+    return ref
 
 
 @registry.agent("task.run")

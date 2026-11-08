@@ -144,6 +144,10 @@ class OpencodeService:
         except (json.JSONDecodeError, ValueError):
             return {}
 
+    def session_exists(self, session_id: str, cwd: str) -> bool:
+        """opencode знает эту сессию (резюм `-s` продолжит её, а не создаст новую пустую)."""
+        return bool(session_id.startswith("ses_") and self.export_session(session_id, cwd))
+
     def render_session_md(self, data: dict) -> str:
         return render_session_md(data)
 
@@ -179,6 +183,9 @@ class FakeOpencode:
 
     def export_session(self, session_id, cwd):
         return {}
+
+    def session_exists(self, session_id, cwd):
+        return False
 
     def render_session_md(self, data):
         return render_session_md(data)
