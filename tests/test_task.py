@@ -100,5 +100,43 @@ class TestTask(unittest.TestCase):
         self.assertEqual(jira.commented, [])  # пустой ответ модели — в тикет ничего
 
 
+class TestTaskPipeline(unittest.TestCase):
+    """select → Filter(не разобранные) → Limit → task_one → report; дедуп по состоянию тикета."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="taskp_")
+        os.makedirs(os.path.join(tmp, "var", "traces"))
+        self.ledger = Ledger(os.path.join(tmp, "var", "ledger.sqlite3"))
+        self.tmp = tmp
+
+    def _run(self, settings, jira):
+        from orchestrator.core import registry
+        from orchestrator.runtime import Runner
+
+        oc = Oc({"analysis": "a", "steps": [], "needs": "", "jira_comment": "ответ"})
+        services = SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=jira)
+        st = Settings({"workspace": self.tmp, **settings})
+        runner = Runner(
+            lambda run_id, dry: Context(st, services, self.ledger, Logger(quiet=True), dry_run=dry, run_id=run_id),
+            self.ledger,
+        )
+        return runner.run(registry.resolve("task"), value=None, dry_run=False, job="task").value, oc
+
+    def test_explicit_ticket_runs_and_is_marked(self):
+        jira = FakeJira([{**TICKET, "assignee": "Я"}])
+        out, oc = self._run({"task": {"tickets": "ADAS-1"}}, jira)
+        self.assertEqual(out["tickets"], 1)
+        self.assertEqual(len(jira.commented), 1)
+        tk = {**jira.issue("ADAS-1")}
+        self.assertTrue(self.ledger.done("task_seen", T._seen_key(tk)))
+
+    def test_signature_ignores_own_comments_tracks_others(self):
+        base = {**TICKET, "key": "ADAS-1", "assignee": "Я"}
+        own = {**base, "comments": base["comments"] + [{"author": "Я", "body": "мой ответ"}]}
+        other = {**base, "comments": base["comments"] + [{"author": "Софья", "body": "срок?"}]}
+        self.assertEqual(T._signature(base), T._signature(own))  # свой ответ — не новое состояние
+        self.assertNotEqual(T._signature(base), T._signature(other))
+
+
 if __name__ == "__main__":
     unittest.main()

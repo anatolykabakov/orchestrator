@@ -15,11 +15,12 @@ jira_comment + ссылки на MR. dry (--dry-live): правка — патч
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import subprocess
 
-from ..core import ForEach, registry
+from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services import (
     build_ok,
     ensure_repo,
@@ -54,6 +55,44 @@ def _ticket(ctx, key: str) -> dict:
     except Exception as e:  # noqa: BLE001 — без Jira агент сам сходит jira_issue
         ctx.log.info(f"task {key}: jira недоступна ({type(e).__name__})")
     return {"key": key}
+
+
+DEFAULT_JQL = 'assignee = currentUser() AND status = "In Progress" ORDER BY updated DESC'
+
+
+def _signature(tk: dict) -> str:
+    """Состояние тикета для дедупа: статус + описание + комменты НЕ исполнителя. Свой ответ в тикет
+    подпись не меняет — иначе демон гонял бы тикет по кругу."""
+    me = tk.get("assignee", "")
+    others = [c for c in tk.get("comments") or [] if c.get("author") != me]
+    raw = f"{tk.get('status', '')}|{tk.get('description', '')}|{len(others)}"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _seen_key(tk: dict) -> str:
+    return f"{tk['key']}@{_signature(tk)}"
+
+
+@registry.agent("task.select")
+def select_tickets(ctx, _p):
+    """Тикеты к работе: явные (--ticket → task.tickets) или по JQL (task.jql; деф. мои In Progress).
+    Каждый — целиком (с комментами): по ним дедуп и промпт анализа."""
+    explicit = str(ctx.settings.get("task.tickets", "") or "")
+    keys = [k for k in explicit.replace(",", " ").split() if k]
+    targeted = bool(keys)
+    if not targeted:
+        try:
+            rows = ctx.services.jira.search(ctx.settings.get("task.jql", DEFAULT_JQL), limit=20)
+            keys = [r["key"] for r in rows]
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"task: jira недоступна ({type(e).__name__}) — нечего брать")
+            return []
+    out = []
+    for k in keys:
+        tk = _ticket(ctx, k)
+        out.append({**tk, "targeted": targeted, "seen": ctx.ledger.done("task_seen", _seen_key(tk))})
+    ctx.log.info(f"task: тикетов {len(out)}, новых {sum(1 for t in out if not t['seen'])}")
+    return out
 
 
 def _comments(tk: dict, limit: int = 15) -> str:
@@ -211,8 +250,11 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
 @registry.agent("task.run")
 def task_one(ctx, ticket):
     """Тикет → анализ и план → правка по шагам → MR → ответ в тикет (под acting-гейтом)."""
-    key = ticket["id"] if isinstance(ticket, dict) else str(ticket)
-    tk = _ticket(ctx, key)
+    if isinstance(ticket, dict):
+        key = ticket.get("key") or ticket.get("id")
+        tk = ticket if "comments" in ticket else _ticket(ctx, key)
+    else:
+        key, tk = str(ticket), _ticket(ctx, str(ticket))
     skey = session_key(ticket=key)
     plan, sid = analyze_turn(ctx, tk, task_session(ctx, skey))
     ctx.log.info(
@@ -242,6 +284,8 @@ def task_one(ctx, ticket):
             ctx.log.info(f"[dry] комментарий в {key} → {dest}:\n{comment}")
         if ctx.acting("comment jira", key):
             ctx.services.jira.add_comment(key, comment)
+    if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
+        ctx.ledger.mark("task_seen", _seen_key(tk))
     return {
         "ticket": key,
         "steps": len(plan["steps"]),
@@ -251,10 +295,22 @@ def task_one(ctx, ticket):
     }
 
 
-# Пайплайн над списком тикетов: падение одного не топит остальные (collect)
+@registry.agent("task.report")
+def report(ctx, results):
+    results = [r for r in results if r]
+    s = {k: sum(r.get(k, 0) for r in results) for k in ("steps", "opened")}
+    ctx.log.info(f"task готово: тикетов={len(results)} шагов={s['steps']} MR={s['opened']}")
+    return {"tickets": len(results), **s, "details": results}
+
+
 task = registry.pipeline(
     "task",
     [
+        Produce(lambda ctx: None),
+        select_tickets,
+        Filter(lambda t: t.get("targeted") or not t.get("seen")),
+        Limit(lambda ctx: ctx.settings.get("task.max_per_run", 1)),
         ForEach(task_one, on_error="collect"),
+        report,
     ],
 )

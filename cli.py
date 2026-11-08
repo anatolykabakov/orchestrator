@@ -45,12 +45,8 @@ def _env(args):
     )
 
 
-def _value_for(pipeline: str, env, tickets=None):
-    """Вход пайплайна: task — тикеты из --ticket, иначе In Progress из Jira; остальные — None."""
-    if pipeline == "task":
-        if tickets:
-            return [{"id": t} for t in tickets]
-        return [t for t in env.services.jira.poll() if t["status"] == "In Progress"]
+def _value_for(pipeline: str, env):
+    """Вход пайплайна: источник — первый шаг самого пайплайна (select), вход не нужен."""
     return None
 
 
@@ -63,10 +59,12 @@ def cmd_list(args):
 def cmd_run(args):
     if getattr(args, "fresh", False):  # сессии задач — заново (холодный старт), см. taskctx
         os.environ["ORC_SESSION_FRESH"] = "1"
+    if getattr(args, "ticket", None):  # явные тикеты для task.select (как --mr для fix_comments)
+        os.environ["ORC_TASK__TICKETS"] = ",".join(args.ticket)
     env = _env(args)
     agent = registry.resolve(args.name)
     runner = Runner(env.ctx_factory, env.ledger)
-    out = runner.run(agent, value=_value_for(args.name, env, getattr(args, "ticket", None)), dry_run=args.dry or getattr(args, "dry_live", False), job=args.name)
+    out = runner.run(agent, value=_value_for(args.name, env), dry_run=args.dry or getattr(args, "dry_live", False), job=args.name)
     print(f"\n== {out.name}: {out.status} (run {out.run_id}) ==")
     val = out.value
     if isinstance(val, dict) and isinstance(val.get("digest"), str):
