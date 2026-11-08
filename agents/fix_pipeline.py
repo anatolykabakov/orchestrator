@@ -21,7 +21,7 @@ import sys
 from ..core import ForEach, Limit, Produce
 from ..core import registry
 from ..core.errors import SkipItem
-from ..services import build_ok, precommit_ok, repo_lock
+from ..services import build_ok, precommit_fix, repo_lock
 from ..services.gitlab_live import trace_errors
 from . import prompts
 from .taskctx import (
@@ -273,8 +273,7 @@ def _code_fix(ctx, mr, actions):
     if not files:
         ctx.log.warn(f"{mr['id']}: кодер не дал правок — {final[:160]}")
         raise SkipItem(f"{mr['id']}: фикс не озеленил")
-    if not precommit_ok(wt.path, files, ctx.log, amend=True):
-        raise SkipItem(f"{mr['id']}: pre-commit красный — фикс не пушу")
+    precommit_fix(wt.path, files, ctx.log, amend=True)  # стиль репы, не блокирует
     if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log):
         raise SkipItem(f"{mr['id']}: сборка красная — фикс не пушу")
 

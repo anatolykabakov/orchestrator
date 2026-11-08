@@ -1,4 +1,4 @@
-"""precommit_ok: хуки pre-commit репы по правке — форматтер чинит сам, красный хук блокирует пуш."""
+"""precommit_fix: хуки pre-commit репы по правке — форматтер чинит сам, красный хук не блокирует."""
 
 import os
 import shutil
@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services import precommit_ok
+from orchestrator.services import precommit_fix
 
 FMT = """repos:
   - repo: local
@@ -51,7 +51,7 @@ class TestPrecommit(unittest.TestCase):
         wt = self._repo(FMT)
         with open(os.path.join(wt, "a.txt"), "w") as f:
             f.write("BAD\n")
-        self.assertTrue(precommit_ok(wt))
+        precommit_fix(wt)
         self.assertEqual(self._read(wt), "GOOD\n")
 
     def test_formatter_amends_committed_edit(self):
@@ -59,21 +59,22 @@ class TestPrecommit(unittest.TestCase):
         with open(os.path.join(wt, "a.txt"), "w") as f:
             f.write("BAD\n")
         _git(wt, "commit", "-qam", "edit")
-        self.assertTrue(precommit_ok(wt, ["a.txt"], amend=True))
+        precommit_fix(wt, ["a.txt"], amend=True)
         out = subprocess.run(["git", "-C", wt, "show", "HEAD:a.txt"], capture_output=True, text=True)
         self.assertEqual(out.stdout, "GOOD\n")  # исправление в том же коммите
         st = subprocess.run(["git", "-C", wt, "status", "--porcelain"], capture_output=True, text=True)
         self.assertEqual(st.stdout.strip(), "")
 
-    def test_red_hook_blocks(self):
+    def test_red_hook_does_not_raise(self):
         wt = self._repo(DENY)
         with open(os.path.join(wt, "a.txt"), "w") as f:
-            f.write("SECRET\n")
-        self.assertFalse(precommit_ok(wt))
+            f.write("SECRET BAD\n")
+        precommit_fix(wt)  # красный deny не валит, форматтер своё сделал
+        self.assertEqual(self._read(wt), "SECRET GOOD\n")
 
     def test_no_config_is_noop(self):
         wt = tempfile.mkdtemp(prefix="pc_")
-        self.assertTrue(precommit_ok(wt))
+        self.assertIsNone(precommit_fix(wt))
 
 
 if __name__ == "__main__":

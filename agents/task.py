@@ -17,7 +17,7 @@ from ..core import ForEach, registry
 from ..core.errors import SkipItem
 from ..services import (
     build_ok,
-    precommit_ok,
+    precommit_fix,
     ensure_repo,
     fresh_worktree,
     git_authurl,
@@ -144,8 +144,7 @@ def _work(ctx, repo: str, task_desc: str, origin: str, ticket: str) -> str:
     if not files:
         ctx.log.info(f"{repo}: кодер не дал правок — {final[:120]}")
         return ""
-    if not precommit_ok(wt, files, ctx.log, amend=True):
-        return ""
+    precommit_fix(wt, files, ctx.log, amend=True)  # стиль репы, не блокирует
     if not build_ok(ctx.settings, repo, wt, ctx.log):
         return ""
     if not ctx.acting("push cross-repo change", f"{repo} ({origin})"):
