@@ -93,6 +93,32 @@ Compose (`deploy/docker-compose.yml`) минимально отличается 
 резолв gitlab.int/nexus). conan-home с remote `atom` лежит в `~/.conan2` на хосте.
 Расписание — `config/jobs.yaml`; `deploy/orchestrator.service` — systemd-вариант (не используется, docker сам рестартит).
 
+## NetBird (корп-доступ gmktec) — переподключить руками
+
+gmktec сам в корп-меше NetBird (`vpn.e-kama.com`): интерфейс `wt0` даёт прямой маршрут+DNS
+до `gitlab.int.e-kama.com` / `jira.e-kama.com`, без туннеля с ноута. Автозапуск включён, после
+ребута поднимается сам. Если отвалилось (демон на gmktec стал отвечать таймаутами на GitLab/Jira):
+
+```bash
+ssh gmktec
+netbird status                                    # Daemon status: NeedsLogin → надо переподнять
+sudo netbird up -m https://vpn.e-kama.com:443     # обычно сразу "Connected" (по сохранённым кредам)
+```
+
+Если вместо «Connected» печатает ссылку SSO — открой её в браузере, войди (почта atom.team + 2ФА),
+подтверди код; **команду не прерывай**, пока не станет «Connected». Код «Invalid code» → сбрось
+и повтори: `netbird down && sudo netbird up -m https://vpn.e-kama.com:443` (даст свежий код).
+
+Проверка (curl'ом, НЕ ping — ICMP закрыт; DNS применяется пару секунд после `up`):
+```bash
+netbird status | grep -E "Management|Peers"       # Connected, пиры в сети
+curl -s -o /dev/null -w "%{http_code}\n" https://gitlab.int.e-kama.com/api/v4/version   # 401 = достижим
+```
+
+Демон корп дёргает прямо через `wt0` (`ORC_NO_PROXYCHAINS=1` в compose) — как только NetBird
+«Connected», джобы заработают сами (контейнер в host-сети). Для «вечного» headless без SSO —
+reusable setup-key из дашборда: `sudo netbird up -m https://vpn.e-kama.com:443 -k <KEY>`.
+
 ## Туннель к qwen (локальная разработка)
 
 opencode ходит в qwen (`halogen-flash-server`, OpenAI-совместимый, `halogen-qwen3.8-flash-next`)
