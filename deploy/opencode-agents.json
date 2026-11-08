@@ -89,7 +89,15 @@
      "python3 local_map_builder/docs/neuroslope/tools/req_check.py --list": "allow",
      "python3 local_map_builder/docs/neuroslope/tools/req_check.py --coverage": "allow",
      "python3 local_map_builder/docs/neuroslope/tools/req_check.py --source": "allow",
-     "python3 local_map_builder/docs/neuroslope/tools/req_check.py --tests": "allow"
+     "python3 local_map_builder/docs/neuroslope/tools/req_check.py --tests": "allow",
+     "find *": "allow",
+     "find *-delete*": "deny",
+     "find *-exec*": "deny",
+     "find *-execdir*": "deny",
+     "find *-ok*": "deny",
+     "find *-okdir*": "deny",
+     "find *-fprint*": "deny",
+     "find *-fls*": "deny"
     }
    }
   },
@@ -170,7 +178,15 @@
      "python3 local_map_builder/docs/neuroslope/tools/req_check.py --list": "allow",
      "python3 local_map_builder/docs/neuroslope/tools/req_check.py --coverage": "allow",
      "python3 local_map_builder/docs/neuroslope/tools/req_check.py --source": "allow",
-     "python3 local_map_builder/docs/neuroslope/tools/req_check.py --tests": "allow"
+     "python3 local_map_builder/docs/neuroslope/tools/req_check.py --tests": "allow",
+     "find *": "allow",
+     "find *-delete*": "deny",
+     "find *-exec*": "deny",
+     "find *-execdir*": "deny",
+     "find *-ok*": "deny",
+     "find *-okdir*": "deny",
+     "find *-fprint*": "deny",
+     "find *-fls*": "deny"
     }
    }
   }
