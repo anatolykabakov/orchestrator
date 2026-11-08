@@ -8,6 +8,10 @@ covered — замечание закрыто в другом месте, со �
 На fix — ОДИН кодер правит в базовом чекауте, verify(build) перед push; ответ fix честно перечисляет
 незакрытое (deferred), без «поправил» на то, что не закрыто.
 
+Задача=сессия: триаж и кодер резюмятся по тикету между прогонами (sid в ledger opencode.triage/
+session.<тикет>, стабильный cwd ~/.cache/orc_sessions/<тикет>-<роль>) — память между запусками +
+ручное подключение `opencode -s <id>`.
+
 Дедуп: fc_seen (вердикт без ответа вынесен на этом состоянии треда — last_note_id), fc_handled
 (журнал). GitLab — источник истины для отвечающих вердиктов: удалил ответ агента → last_author снова
 ревьюер → тред снова в работе.
@@ -16,7 +20,6 @@ covered — замечание закрыто в другом месте, со �
 from __future__ import annotations
 
 import os
-import tempfile
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
@@ -107,6 +110,16 @@ def _mark(ctx, mr, items):
         ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
 
 
+def _session_cwd(ticket: str, kind: str) -> str:
+    """Стабильный cwd для сессии opencode (схема «задача=сессия»): один каталог на тикет+роль →
+    постоянный projectID, сессия резюмится между прогонами. Триаж read-only — cwd только якорь сессии.
+    """
+    slug = f"{ticket}-{kind}".replace("/", "-").replace("!", "-").replace(" ", "-")
+    d = os.path.expanduser(os.path.join("~/.cache/orc_sessions", slug))
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 def _norm(data):
     """Нормализовать item триажа. Дефолт/сомнение → handoff (человеку), не covered — не спорим авто.
     Низкая уверенность в covered → handoff (не постим возможно-неверное опровержение)."""
@@ -138,18 +151,23 @@ def _triage(ctx, mr, threads):
         mr=mr["id"], ticket=parent_ticket(mr) or mr["id"], threads=rendered
     )
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    with tempfile.TemporaryDirectory(prefix="oc_triage_") as d:
-        data, sid = ctx.services.opencode.run_json(
-            prompt,
-            cwd=d,
-            resume="",
-            agent="orc-triage",  # только MCP: ходит по API, не по ФС
-            stream_path=os.path.join(tracedir, f"oc-triage-{ctx.run_id}.jsonl"),
-        )
+    ticket = parent_ticket(mr) or mr["id"]
+    tkey = f"opencode.triage.{ticket}"
+    resume = ctx.ledger.get_state(
+        tkey, ""
+    )  # задача=сессия: резюмим триаж по тикету между прогонами
+    cwd = _session_cwd(ticket, "triage")  # стабильный cwd → один projectID → сессия резюмится
+    data, sid = ctx.services.opencode.run_json(
+        prompt,
+        cwd=cwd,
+        resume=resume,
+        agent="orc-triage",  # только MCP: ходит по API, не по ФС
+        stream_path=os.path.join(tracedir, f"oc-triage-{ctx.run_id}.jsonl"),
+    )
     if sid:
-        ctx.ledger.set_state(f"opencode.triage.{parent_ticket(mr) or mr['id']}", sid)
+        ctx.ledger.set_state(tkey, sid)
         ctx.services.opencode.dump_session(
-            sid, tracedir, os.path.join(tracedir, f"oc-triage-{ctx.run_id}.md")
+            sid, cwd, os.path.join(tracedir, f"oc-triage-{ctx.run_id}.md")
         )
         ctx.ledger.audit("fix_comments.triage", mr["id"], "ok", sid, run_id=ctx.run_id)
     data = data or {}
@@ -194,15 +212,17 @@ def _do_fixes(ctx, mr, fixes):
         + (f" Задача: {d['task']}" if d.get("task") and d["task"] != "->" else "")
         for n, (t, d) in enumerate(fixes, 1)
     )
-    final, sid = ctx.services.opencode.run(  # свежая сессия (не залипать в разведке)
+    skey = f"opencode.session.{octkt}"
+    resume = ctx.ledger.get_state(skey, "")  # задача=сессия: резюмим кодер-сессию по тикету
+    final, sid = ctx.services.opencode.run(
         CODER_FIX_COMMENTS.format(comments=comments),
         cwd=wt.path,
-        resume="",
+        resume=resume,
         agent="orc-coder",
         stream_path=os.path.join(tracedir, f"oc-fixcomments-{ctx.run_id}.jsonl"),
     )
     if sid:
-        ctx.ledger.set_state(f"opencode.session.{octkt}", sid)
+        ctx.ledger.set_state(skey, sid)
         ctx.services.opencode.dump_session(
             sid, wt.path, os.path.join(tracedir, f"oc-session-{ctx.run_id}.md")
         )
