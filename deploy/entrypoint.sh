@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Запуск демона с учётом сети хоста.
+#
+# gmktec (сервер с локальной моделью) стоит в домашней сети: корп GitLab/Jira доступны только
+# через reverse-SOCKS на 127.0.0.1:1080 (поднимает dev-хост). proxychains маршрутизирует TCP
+# демона через этот SOCKS; модель и LAN (192.168.*) и localhost — НАПРЯМУЮ (localnet), иначе
+# обращения к локальной модели 192.168.0.124:8080 бессмысленно ходили бы через корп-прокси.
+# Dev-хост с прямым доступом к корпу: SOCKS:1080 не слушает → демон стартует напрямую.
+set -e
+
+_socks_up() { (exec 3<>/dev/tcp/127.0.0.1/1080) 2>/dev/null && return 0 || return 1; }
+
+if [ "${ORC_NO_PROXYCHAINS:-0}" != "1" ] && _socks_up; then
+    command -v proxychains4 >/dev/null 2>&1 || sudo apt-get install -y -q proxychains4 >/dev/null 2>&1
+    sudo tee /etc/proxychains4.conf >/dev/null <<'EOF'
+localnet 127.0.0.0/255.0.0.0
+localnet 192.168.0.0/255.255.0.0
+strict_chain
+[ProxyList]
+socks5 127.0.0.1 1080
+EOF
+    echo "[entrypoint] SOCKS:1080 доступен — демон через proxychains (корп по SOCKS, модель/LAN напрямую)"
+    exec proxychains4 -q python3 -m orchestrator.cli daemon
+fi
+
+echo "[entrypoint] прямой доступ к корпу — демон без proxychains"
+exec python3 -m orchestrator.cli daemon

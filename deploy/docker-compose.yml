@@ -41,4 +41,4 @@ services:
       # AIDER_BIN берётся из образа (/usr/local/bin/aider → /opt/aider, python контейнера).
       # Временный override на /workspace/.orc_aider/aider-run убран: файла нет, а после
       # ребилда образ сам ставит рабочий враппер (см. Dockerfile).
-    command: python3 -m orchestrator.cli daemon
+    command: ["bash", "/workspace/atom/orchestrator/deploy/entrypoint.sh"]
