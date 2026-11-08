@@ -51,8 +51,10 @@ class OpencodeService:
         model=None,
         timeout: int | None = None,
         stream_path: str = "",
+        fork: bool = False,
     ) -> tuple[str, str]:
-        """Агентный прогон в cwd. Возвращает (final_text, session_id). Правки не коммитит."""
+        """Агентный прогон в cwd. Возвращает (final_text, session_id). Правки не коммитит.
+        fork=True (с resume): ход в форке — видит историю, основная сессия не меняется; id форка."""
         cmd = [
             _bin(),
             "run",
@@ -66,7 +68,7 @@ class OpencodeService:
         if agent:
             cmd += ["--agent", agent]
         if resume.startswith("ses_"):  # резюмим только по настоящему id opencode
-            cmd += ["-s", resume]
+            cmd += ["-s", resume] + (["--fork"] if fork else [])
         cmd.append(prompt)
         try:
             r = subprocess.run(
@@ -144,6 +146,17 @@ class OpencodeService:
         except (json.JSONDecodeError, ValueError):
             return {}
 
+    def delete_session(self, session_id: str, cwd: str) -> None:
+        """Удалить сессию (одноразовый форк), основную не трогает."""
+        if session_id.startswith("ses_"):
+            subprocess.run(
+                [_bin(), "session", "delete", session_id],
+                cwd=cwd,
+                env=_env(),
+                capture_output=True,
+                text=True,
+            )
+
     def session_exists(self, session_id: str, cwd: str) -> bool:
         """opencode знает эту сессию (резюм `-s` продолжит её, а не создаст новую пустую)."""
         return bool(session_id.startswith("ses_") and self.export_session(session_id, cwd))
@@ -167,8 +180,22 @@ class OpencodeService:
 class FakeOpencode:
     """Заглушка движка для офлайна/тестов (ctx.services.opencode без реального opencode)."""
 
-    def run(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path=""):
+    def run(
+        self,
+        prompt,
+        *,
+        cwd,
+        agent=None,
+        resume="",
+        model=None,
+        timeout=None,
+        stream_path="",
+        fork=False,
+    ):
         return "", ""
+
+    def delete_session(self, session_id, cwd):
+        return None
 
     def ask(self, prompt, *, model=None, timeout=None):
         return ""

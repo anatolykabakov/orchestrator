@@ -4,8 +4,9 @@
 слинковать MR в тикет по ADAS-NNNNN → ОДИН qwen-батч на прозу → рендер по секциям,
 тикет одним блоком с его цепочкой MR. Бакет считает код, строку пишет LLM.
 
-Статус задачи с MR — ход в СЕССИИ ЗАДАЧИ (orc-reader): тёплая — резюм, холодная — сперва ход
-восстановления контекста. Сессия знает решения, отложенное и свои ответы ревьюерам — статус
+Статус задачи с MR — ход в ФОРКЕ сессии задачи (orc-reader): видит всю историю, саму сессию не
+засоряет (форк удаляется). Холодная — сперва ход восстановления контекста (он остаётся в сессии
+задачи: это контекст задачи, а не шум дайджеста). Сессия знает решения, отложенное и свои ответы ревьюерам — статус
 информативнее цифр GitLab. Задачи без MR и упавшие статус-ходы — в общий батч (как раньше).
 """
 
@@ -23,7 +24,6 @@ from .taskctx import (
     mark_seen,
     open_task_session,
     parent_ticket,
-    save_session,
     session_key,
     task_session,
     tracedir,
@@ -244,6 +244,10 @@ def _collect(ctx) -> list[dict]:
     return units
 
 
+def _slug(key: str) -> str:
+    return re.sub(r"[^\w.-]+", "-", key.removeprefix("opencode.session."))
+
+
 def _unit_session(ctx, u: dict, budget: dict) -> str:
     """Статус-ход в сессии задачи → строки статуса или '' (тогда батч)."""
     mrs = [r for r in u["mrs"] if r.get("mr")]
@@ -265,15 +269,25 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
     for r in mrs[1:]:  # дельта и «видел» по остальным MR задачи
         prefix += delta_note(ctx, key, r["mr"])
         mark_seen(ctx, key, r["mr"]["id"], r["mr"].get("sha", ""))
-    final, new = ctx.services.opencode.run(
+    # статус-ход в ФОРКЕ сессии задачи: видит всю историю, но сессию задачи не засоряет;
+    # транскрипт форка — в traces, сам форк удаляем
+    oc = ctx.services.opencode
+    final, fork_sid = oc.run(
         prefix + STATUS_TURN.format(who=ticket or first["id"], facts=unit_facts(u)),
         cwd=workspace(ctx),
         resume=sid,
+        fork=True,
         agent=READER,
         timeout=timeout,
         stream_path=os.path.join(tracedir(ctx), f"oc-digest-{ctx.run_id}.jsonl"),
     )
-    save_session(ctx, key, new or sid, "digest")
+    if fork_sid and fork_sid != sid:
+        oc.dump_session(
+            fork_sid,
+            workspace(ctx),
+            os.path.join(tracedir(ctx), f"oc-digest-{ctx.run_id}-{_slug(key)}.md"),
+        )
+        oc.delete_session(fork_sid, workspace(ctx))
     return parse_status(final)
 
 

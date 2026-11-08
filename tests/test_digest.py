@@ -108,11 +108,14 @@ class StatusOpencode:
     """Сессия ADAS-1 тёплая; статус-ход отвечает блоком; батч — строкой `N) …`."""
 
     def __init__(self, status="=== status ===\nЖдём Никиту (2).\nСпорное: тред про сброс."):
-        self.status, self.runs, self.asks = status, [], []
+        self.status, self.runs, self.asks, self.deleted = status, [], [], []
 
-    def run(self, prompt, *, cwd, agent=None, resume="", timeout=None, stream_path="", **_):
-        self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
-        return self.status, resume or "ses_new"
+    def run(self, prompt, *, cwd, agent=None, resume="", fork=False, **_):
+        self.runs.append({"prompt": prompt, "agent": agent, "resume": resume, "fork": fork})
+        return self.status, ("ses_fork" if fork else resume or "ses_new")
+
+    def delete_session(self, sid, cwd):
+        self.deleted.append(sid)
 
     def ask(self, prompt, **_):
         self.asks.append(prompt)
@@ -172,7 +175,13 @@ class TestSessionNarrate(unittest.TestCase):
         oc = StatusOpencode()
         units = narrate(self.ctx(oc), self.units())
         self.assertEqual(len(oc.runs), 1)  # тёплая — только статус-ход, без восстановления
-        self.assertEqual((oc.runs[0]["resume"], oc.runs[0]["agent"]), ("ses_task", "orc-reader"))
+        run = oc.runs[0]
+        self.assertEqual(
+            (run["resume"], run["agent"], run["fork"]), ("ses_task", "orc-reader", True)
+        )
+        # форк: сессия задачи не засоряется — ключ не сдвинут, форк удалён
+        self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_task")
+        self.assertEqual(oc.deleted, ["ses_fork"])
         self.assertIn("2 ждут ревьюера (nik 2)", oc.runs[0]["prompt"])
         self.assertEqual(units[0]["note"], "Ждём Никиту (2).\nСпорное: тред про сброс.")
         self.assertTrue(units[0].get("from_session"))
