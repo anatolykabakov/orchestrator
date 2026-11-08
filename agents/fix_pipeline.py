@@ -4,8 +4,8 @@
   1. rebase-если-отстаёт — детерминированно, без LLM;
   2. красный CI:
        • инфра-флейк → retry — детерминированно;
-       • код-поломка → ДИАГНОСТИКА read-only ReAct-циклом (локализовать причину по
-         трейсу, читая код инструментами) → coder.implement фикс → build-gate → push.
+       • код-поломка → ход кодера в СЕССИИ ЗАДАЧИ (она знает, что меняла): причина по трейсу
+         и правка одним ходом → build-gate → push. Чужой MR (--mr) — своя сессия по MR.
 Инфра-ветка/rebase — 0 LLM. Дорогой кодер — только на код-поломку.
 Всё наружу — под acting-гейтом.
 """
@@ -21,10 +21,28 @@ import sys
 from ..core import ForEach, Limit, Produce
 from ..core import registry
 from ..core.errors import SkipItem
-from ..services import build_ok, coder_preamble, join_runbooks
+from ..services import build_ok, coder_preamble, repo_lock
 from ..services.gitlab_live import trace_errors
 from . import prompts
-from .taskctx import parent_ticket
+from .taskctx import (
+    coder_turn,
+    lockdir,
+    mark_seen,
+    open_task_session,
+    parent_ticket,
+    repo_dir,
+    session_key,
+)
+
+FIX_CI_TURN = """CI на {mr} красный (head {sha}). Ошибки из трейса:
+{trace}
+
+Найди причину в коде и почини — что ты менял в задаче, ты знаешь. Причина — миграция API в
+соседней репе: найди эталон (как тот же потребитель сделан там) через gitlab_grep/gitlab_file и
+зеркаль ПОЛНОСТЬЮ (имя И тип/payload), а не «чтобы скомпилилось». Короткая проверка по коду — ок,
+затем СРАЗУ правь. Правь ТОЛЬКО в каталоге {repo_dir}/ (относительные пути от cwd), ветка MR
+вычекана там; соседние репы только читай. Не коммить, сборку не запускай.
+Последней строкой ответа: `cause: <что было не так>`."""
 
 
 def _fix_msg(diagnosis: str) -> str:
@@ -229,69 +247,41 @@ def fix_pipeline_one(ctx, mr):
             "files": changed,
         }
 
-    # код-поломка → диагноз+кодер через opencode в БАЗОВОМ чекауте (ensure_repo ставит его на ветку
-    # MR и чистит): opencode резолвит правки кодера туда — внешний git-worktree от базы шарит .git и
-    # НЕ изолирует. commit/push из базы. Конфликт с target НЕ блокирует: CI гоняет на head ветки.
-    git = ctx.services.git
-    octkt = parent_ticket(mr) or mr["id"].replace("/", "-").replace("!", "-")
-    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    # код-поломка → ход кодера в сессии задачи (диагноз и правка одним ходом); блокировка репы.
+    # Конфликт с target НЕ блокирует: CI гоняет на head ветки.
+    with repo_lock(lockdir(ctx), mr["project"]):
+        return _code_fix(ctx, mr, actions)
+
+
+def _code_fix(ctx, mr, actions):
+    gl, git = ctx.services.gitlab, ctx.services.git
     wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
     if not wt:
         raise SkipItem(f"{mr['id']}: не удалось подготовить чекаут для фикса")
     raw = gl.trace(mr["id"]) or ""
-    # цельный трейс не влазит в окно; диагносту — отфильтрованные строки ошибок.
+    # цельный трейс не влазит в окно — отфильтрованные строки ошибок.
     trace = trace_errors(raw) if raw else "(трейс пуст)"
-    rbk = join_runbooks(
-        ctx.services.usecase_runbooks.get("fix_pipeline"),
-        ctx.services.runbooks.get(mr["project"]),
-    )
-    diag_prompt = (
-        prompts.DIAGNOSE_SYS
-        + "\n\n"
-        + (f"# РУНБУК (ориентир; при расхождении верь коду)\n{rbk}\n\n" if rbk else "")
-        + prompts.DIAGNOSE.format(trace=trace)
-        + "\n\nТы в рабочем дереве MR. ТОЛЬКО исследуй (read/grep/bash), НЕ правь файлы. "
-        "Код зависимости в ПРАВИЛЬНОЙ версии бери тулзами gitlab_file/gitlab_grep "
-        "(@ref MR) и mr_diff (что изменил MR), а не dev-чекаутом. Выдай file:/cause:/fix:."
-    )
-    diagnosis, _ = ctx.services.opencode.run(
-        diag_prompt,
-        cwd=wt.path,
-        stream_path=os.path.join(tracedir, f"oc-diag-{ctx.run_id}.jsonl"),
-    )
-    diagnosis = (diagnosis or "").strip()
-    if not diagnosis:
-        raise SkipItem(f"{mr['id']}: не удалось локализовать причину")
-
-    # кодер — СВЕЖАЯ сессия (резюм диагноза загоняет в разведку и не правит); диагноз — текстом.
+    key = session_key(mr)  # свой MR → сессия задачи; чужой (--mr) → своя по MR
+    sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "pipeline-ctx")
     coder_msg = (
-        prompts.CODER_FIX_CI
+        prefix
+        + prompts.CODER_FIX_CI
         + "\n\n"
         + coder_preamble(
             ctx.services.usecase_runbooks.get("fix_pipeline"),
             ctx.services.runbooks.get(mr["project"]),
         )
-        + prompts.FIX_CI.format(diagnosis=diagnosis)
-        + "\n\n# ДЕЙСТВИЕ\nТы уже в КОРНЕ нужного репозитория (cwd), ветка MR вычекана "
-        "здесь. Правь файлы ТОЛЬКО относительными путями от cwd инструментом edit/write. "
-        "НЕ делай `cd`, НЕ правь по абсолютным путям, НЕ ищи этот репозиторий где-то ещё "
-        "в файловой системе (другой его экземпляр тебе не нужен, правки туда не попадут "
-        "в коммит). Короткий поиск include/типа — ок, затем СРАЗУ правь; НЕ проверяй "
-        "сборку bash — внеси правку и остановись."
-    )
-    final, sid = ctx.services.opencode.run(
-        coder_msg,
-        cwd=wt.path,
-        resume="",
-        agent="orc-coder",
-        stream_path=os.path.join(tracedir, f"oc-coder-{ctx.run_id}.jsonl"),
-    )
-    if sid:  # сессия кодера opencode: наблюдаемость + ручное подключение
-        ctx.ledger.set_state(f"opencode.session.{octkt}", sid)
-        ctx.services.opencode.dump_session(
-            sid, wt.path, os.path.join(tracedir, f"oc-session-{ctx.run_id}.md")
+        + FIX_CI_TURN.format(
+            mr=mr["id"],
+            sha=mr.get("sha", "")[:8],
+            trace=trace,
+            repo_dir=repo_dir(ctx, wt.path),
         )
+    )
+    final, sid = coder_turn(ctx, coder_msg, key=key, sid=sid, repo_path=wt.path, tag="pipeline")
+    if sid:
         ctx.ledger.audit("fix_pipeline.opencode", mr["id"], "ok", sid, run_id=ctx.run_id)
+    diagnosis = (final or "").strip()
     files = git.commit_all(wt, _fix_msg(diagnosis))  # opencode не коммитит — коммитим сами
     if not files:
         ctx.log.warn(f"{mr['id']}: кодер не дал правок — {final[:160]}")
@@ -304,6 +294,7 @@ def fix_pipeline_one(ctx, mr):
         if not git.push_with_lease(wt, mr.get("branch", "")):
             raise SkipItem(f"{mr['id']}: push фикса не удался")
         pushed = True
+        mark_seen(ctx, key, mr["id"], git.rev_parse(wt.path, "HEAD"))
     actions.append("code-fix")
     ctx.ledger.audit(
         "fix_pipeline.code_fix",

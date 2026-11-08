@@ -15,7 +15,6 @@ from ..core import ForEach, Filter, Limit, Produce, registry
 from ..core.errors import SkipItem
 from ..services import ensure_repo, join_runbooks
 from . import prompts
-from .taskctx import parent_ticket
 
 # flash рассуждает вслух и сам же отклоняет «дефект» — режем такие note до verify
 _REJECT = (
@@ -90,9 +89,11 @@ def review_one(ctx, mr):
     wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
     if not wt:
         raise SkipItem(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
-    ticket = parent_ticket(mr)
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    resume = ctx.ledger.get_state(f"opencode.session.{ticket}", "") if ticket else ""
+    # своя сессия ревьюера по MR: ревьюер ≠ автор, в сессию задачи не пишет; повторное ревью
+    # того же MR помнит прошлое.
+    skey = f"opencode.review.{mr['id']}"
+    resume = ctx.ledger.get_state(skey, "") or ""
 
     rbk = join_runbooks(
         ctx.services.usecase_runbooks.get("mr_review"), ctx.services.runbooks.get(mr["project"])
@@ -112,8 +113,8 @@ def review_one(ctx, mr):
         resume=resume,
         stream_path=os.path.join(tracedir, f"oc-review-{ctx.run_id}.jsonl"),
     )
-    if sid and ticket:  # сессия задачи opencode: reuse + ручное подключение
-        ctx.ledger.set_state(f"opencode.session.{ticket}", sid)
+    if sid:  # сессия ревью opencode: reuse + ручное подключение
+        ctx.ledger.set_state(skey, sid)
         ctx.services.opencode.dump_session(
             sid, wt, os.path.join(tracedir, f"oc-review-{ctx.run_id}.md")
         )
