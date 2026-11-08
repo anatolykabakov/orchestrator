@@ -96,6 +96,8 @@ def _norm(item: dict) -> dict:
     v = str(item.get("verdict", "")).lower()
     verdict = next((x for x in (FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
     out = {k: str(item.get(k, "") or "").strip() for k in ("task", "deferred", "reply", "desc")}
+    if re.match(r"(ничего|нет|не требуется|—|-|n/?a)(\W|$)", out["deferred"], re.I):
+        out["deferred"] = ""  # «Ничего — правка закрывает…» — не остаток
     if (verdict == FIX and not out["task"]) or (verdict == ANSWER and not out["reply"]):
         verdict = HUMAN
     return {"verdict": verdict, **out}
@@ -257,7 +259,7 @@ def fix_comments_one(ctx, mr):
             if v["desc"]:
                 reply = _drop_desc_mentions(reply)
             if desc_done and v["desc"]:
-                reply += f"\n\nОписание MR поправлено: {v['desc'].rstrip('.')}."
+                reply += "\n\nОписание MR поправлено."  # desc — задание ходу описания, не текст
             if last.get(t["id"]) == me:  # уже ответили (гонка/повтор) — не дублируем
                 _mark(ctx, mr, t)
                 continue
