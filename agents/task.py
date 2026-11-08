@@ -40,15 +40,6 @@ from .taskctx import (
     workspace,
 )
 
-PLAN_HEAD = """Ты C++ разработчик ADAS. Берёшь задачу в работу: изучи код и составь план по шагам.
-Пока ничего не правь. cwd — общий каталог реп ({ws}); известные репы (проект GitLab → каталог):
-{repos}
-В поле repo шага — путь проекта GitLab (group/proj). Найденные решения и ограничения
-перечисли после плана блоком === notes === — они понадобятся дальше по задаче.
-
-"""
-
-
 def _field(block: str, name: str) -> str:
     m = re.search(rf"^{name}:\s*(.*)$", block, re.MULTILINE)
     return m.group(1).strip() if m else ""
@@ -92,9 +83,9 @@ def plan(ctx, ticket):
     repos = "\n".join(
         f"- {p} → {repo_dir_for(ctx, p)}/" for p in (ctx.settings.get("checkouts", {}) or {})
     )
-    head = PLAN_HEAD.format(ws=workspace(ctx), repos=repos or "- (см. каталоги cwd)")
+    head = prompts.PLAN_HEAD.format(ws=workspace(ctx), repos=repos or "- (см. каталоги cwd)") + "\n\n"
     if sid:
-        head = "Перепланируй задачу с учётом уже сделанного в этой сессии.\n\n" + head
+        head = prompts.PLAN_REPLAN + "\n\n" + head
     final, new = ctx.services.opencode.run(
         tools_note(sid) + head + prompts.PLAN.format(ticket=body),
         cwd=workspace(ctx),

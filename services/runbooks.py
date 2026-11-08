@@ -20,10 +20,9 @@ def coder_preamble(*parts: str) -> str:
     rb = join_runbooks(*parts)
     if not rb:
         return ""
-    return (
-        "# РУНБУК — читай ПЕРВЫМ (ориентир, не истина; при расхождении с кодом "
-        "верь коду и не выдумывай символы/файлы)\n" + rb + "\n\n# ЗАДАЧА\n"
-    )
+    head = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "prompts", "runbook.head.md")
+    with open(head, encoding="utf-8") as f:
+        return f.read().rstrip("\n") + "\n" + rb + "\n\n# ЗАДАЧА\n"
 
 
 class Runbooks:

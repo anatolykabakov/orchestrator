@@ -103,9 +103,8 @@ def review_one(ctx, mr):
         + "\n\n"
         + (f"# РУНБУК (ориентир; при расхождении верь коду)\n{rbk}\n\n" if rbk else "")
         + prompts.REVIEW.format(diff=diff)
-        + "\n\nТы в рабочем дереве ветки MR (read-only). Изучай код (read/grep/bash) и "
-        "MCP-тулзы (ci_health/mr_diff/gitlab_file/gitlab_grep) — НЕ правь файлы. Выдай "
-        "только подтверждённые дефекты блоками `=== finding ===`."
+        + "\n\n"
+        + prompts.REVIEW_WORKDIR
     )
     final, sid = ctx.services.opencode.run(
         prompt,

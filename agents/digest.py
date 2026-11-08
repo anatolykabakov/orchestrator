@@ -20,9 +20,9 @@ from collections import Counter
 
 from ..core import Produce
 from ..core import registry
+from . import prompts
 from .taskctx import (
     READER,
-    TOOLS_NOTE,
     delta_note,
     mark_seen,
     open_task_session,
@@ -77,21 +77,6 @@ _BUCKET_RU = {
     "stale": "без движения",
     "no_mr": "без MR",
 }
-
-STATUS_TURN = """Утренний статус по задаче {who} для дайджеста.
-
-# НОВОЕ С ПРОШЛОГО СТАТУСА (с {since})
-{events}
-
-# СВЕЖИЕ ФАКТЫ (посчитаны кодом)
-{facts}
-
-Ты знаешь задачу по этой сессии — опирайся на неё и на новое выше; инструменты (mr_discussions,
-jira_issue и др.) — только чтобы дочитать деталь, не перечитывай всё заново. Ничего не правь.
-Ответь блоком (2–4 короткие строки, по-русски, без воды):
-=== status ===
-<где задача сейчас; что нового и что из этого следует; что блокирует; следующий шаг и чей ход.
-Если в твоих прошлых ответах ревьюерам есть спорное, непроверенное или незакрытое — назови тред.>"""
 
 EVENTS_DAYS = 3  # окно событий при первом статусе задачи
 EVENTS_LIMIT = 40  # последних событий в промпт
@@ -386,14 +371,14 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
     # статус-ход в ФОРКЕ сессии задачи: видит всю историю, но сессию задачи не засоряет;
     # транскрипт форка — в traces, сам форк удаляем
     oc = ctx.services.opencode
-    prompt = STATUS_TURN.format(
+    prompt = prompts.DIGEST_STATUS.format(
         who=ticket or first["id"],
         since=_when(u.get("events_since", 0)),
         events="\n".join(u.get("events") or []) or "(новых событий нет)",
         facts=unit_facts(u),
     )
     final, fork_sid = oc.run(
-        TOOLS_NOTE + prefix + prompt,
+        prompts.TOOLS_NOTE + prefix + prompt,
         cwd=workspace(ctx),
         resume=sid,
         fork=True,

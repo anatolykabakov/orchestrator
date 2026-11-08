@@ -1,9 +1,8 @@
-"""Промпты use-case'ов (план §6: промпты отдельно от логики, видимы в git).
+"""Промпты — в config/prompts/*.md (как рунбуки в config/runbooks/): правятся без кода, видны в git.
 
-Тексты лежат в config/prompts/*.md (как рунбуки в config/runbooks/) — редактируются
-без правки кода. Здесь они только ЗАГРУЖАЮТСЯ и СОБИРАЮТСЯ под юзкейс: системный
-промпт = роль + общий SOURCE_ORDER (+ хвост формата, где он был).
-Тег ROLE:<role> в начале user-шаблона маршрутизирует офлайн ScriptedBackend.
+Имя файла — <юзкейс>.<ход>.md; общие для сессии задачи — session.*. Здесь только ЗАГРУЗКА и сборка
+системников (роль + общий SOURCE_ORDER); данные подставляет агент через .format, поэтому
+литеральные фигурные скобки в md (JSON-образцы) удвоены: {{ }}.
 """
 
 from __future__ import annotations
@@ -18,43 +17,45 @@ def _p(name: str) -> str:
         return f.read().rstrip("\n")
 
 
-# общий порядок источников — включается в каждый системный промпт анализ-цикла
+# общий порядок источников — в системнике ревью
 SOURCE_ORDER = _p("source_order")
 
-# user-шаблоны (ROLE-тег + {placeholders}, заполняются .format в агентах)
-REVIEW = _p("review")
-VERIFY = _p("verify")
-TRIAGE = _p("triage")
-PLAN = _p("plan")
-IMPLEMENT = _p("implement")
-FIX_COMMENT = _p("fix_comment")
-FIX_REPLY = _p("fix_reply")
-DECIDE_IN_CONTEXT = _p("decide_in_context")
-DECIDE_BATCH = _p("decide_batch")
-DECIDE_SYS = _p("decide.sys")
-FIX_COMMENTS_BATCH = _p("fix_comments_batch")
-DIAGNOSE = _p("diagnose")
-FIX_CI = _p("fix_ci")
-JUDGE = _p("judge")
-CHAT_SYS = _p("chat")
+# сессия задачи (taskctx): инструменты при резюме, дельта коммитов, холодный старт, повтор кодера
+TOOLS_RESUME = _p("session.tools_resume")
+TOOLS_NOTE = _p("session.tools_note").format(resume=TOOLS_RESUME) + "\n\n"
+SESSION_DELTA = _p("session.delta")
+BRIEF_MINE = _p("session.brief_mine")
+BRIEF_FOREIGN = _p("session.brief_foreign")
+BRIEF_TAIL = _p("session.brief_tail")
+CODER_NUDGE = _p("session.coder_nudge")
+RUNBOOK_HEAD = _p("runbook.head")
 
-# системные промпты = роль + общий SOURCE_ORDER (+ хвост формата ответа)
-REVIEW_SYS = _p("review.sys") + "\n\n" + SOURCE_ORDER
-DIAGNOSE_SYS = (
-    _p("diagnose.sys")
-    + "\n\n"
-    + SOURCE_ORDER
-    + "\n\nЗатем выдай file:/cause:/fix: (fix: — готовый код для кодера, "
-    "зеркалящий эталон, если причина — миграция API соседней репы)."
-)
-JUDGE_SYS = (
-    _p("judge.sys") + "\n\n" + SOURCE_ORDER + "\n\nПотом вердикт:\nverdict: ok|no\nreason: <кратко>"
-)
+# fix_comments: триаж → фикс → описание (схема orchestra)
+FC_TRIAGE = _p("fix_comments.triage")
+FC_FIX = _p("fix_comments.fix")
+FC_DESCRIPTION = _p("fix_comments.description")
 
-# системники кодера (aider/claude) под конкретную задачу
-CODER_IMPLEMENT = _p("coder.implement")
-CODER_FIX_COMMENT = _p("coder.fix_comment")
+# fix_pipeline: системник кодера + ход починки CI
 CODER_FIX_CI = _p("coder.fix_ci")
+FIX_CI_TURN = _p("fix_pipeline.fix_ci")
 
-# хинт доступных read-only инструментов — дописывается к user анализ-циклов
-TOOLS_HINT = _p("tools_hint")
+# task: план и реализация шага
+PLAN_HEAD = _p("task.plan_head")
+PLAN_REPLAN = _p("task.replan")
+PLAN = _p("plan")
+CODER_IMPLEMENT = _p("coder.implement")
+
+# review: системник = роль + SOURCE_ORDER; ход ревью и отсев ложных находок
+REVIEW_SYS = _p("review.sys") + "\n\n" + SOURCE_ORDER
+REVIEW = _p("review")
+REVIEW_WORKDIR = _p("review.workdir")
+VERIFY = _p("verify")
+
+# чаты (Mattermost и тред MR)
+CHAT_SYS = _p("chat")
+CHAT_TICKET = _p("chat.ticket")
+CHAT_THREAD = _p("chat.thread")
+CHAT_READONLY = _p("chat.readonly")
+
+# дайджест: статус задачи в форке её сессии
+DIGEST_STATUS = _p("digest.status")

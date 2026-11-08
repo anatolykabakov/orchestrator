@@ -63,6 +63,16 @@ python3 -m orchestrator.cli audit --run <id>   # что делал прогон 
 opencode -s <ses_id> --continue            # <ses_id> из ledger/traces/audit
 ```
 
+## Промпты и рунбуки
+
+Все тексты для модели — в `config/prompts/*.md` (код только подставляет данные через `.format`;
+литеральные `{ }` в JSON-образцах удвоены). Имя — `<юзкейс>.<ход>.md`: `fix_comments.triage` →
+`fix_comments.fix` → `fix_comments.description`, `digest.status`, `fix_pipeline.fix_ci`,
+`task.plan_head`, `review.*`, `chat.*`; общие для сессии задачи — `session.*` (инструменты при
+резюме, дельта коммитов, бриф холодного старта). Загрузчик — `agents/prompts.py`; тест не даёт
+оставить в каталоге незагружаемый (мёртвый) md. Карта кода проекта — `config/runbooks/<repo>.md`,
+подставляется в триаж и кодеру.
+
 ## Пайплайны (джобы)
 
 | Пайплайн | Что делает | Боевой триггер |

@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 
 from ..services import checkout_path
+from . import prompts
 
 # ссылка на MR: 'group/proj!iid' или gitlab-URL /merge_requests/<iid>
 _MR_REF = re.compile(r"[\w./-]+![0-9]+")
@@ -61,26 +62,11 @@ _FRESHENED: set = set()  # (run_id, key): --fresh срабатывает оди�
 
 # Резюм сессии в новом процессе opencode: Code Mode стартует ход без MCP-инструментов прошлого хода и
 # пишет модели «tools.orcgitlab.* no longer available, must not be called» — ложь: MCP подключён, вызовы
-# через execute работают (проверено на qwen). Без этой пометки qwen честно не вызывает и отвечает по памяти.
-# Промпт со своим абзацем про инструменты вставляет TOOLS_RESUME в него; без такого абзаца — tools_note().
-TOOLS_RESUME = (
-    "Вызов — через execute; «no longer available / must not be called» в начале хода — "
-    "артефакт продолжения сессии, не запрет."
-)
-TOOLS_NOTE = f"ИНСТРУМЕНТЫ: tools.orcgitlab.* (GitLab/Jira). {TOOLS_RESUME}\n\n"
-
-
+# через execute работают (проверено на qwen). Без пометки qwen честно не вызывает и отвечает по памяти.
+# Промпт со своим абзацем про инструменты вставляет prompts.TOOLS_RESUME в него; без такого — tools_note().
 def tools_note(sid: str) -> str:
-    """Пометка про инструменты для хода, продолжающего сессию (sid непустой), если в промпте нет
-    своего абзаца про инструменты."""
-    return TOOLS_NOTE if sid else ""
-
-
-CODER_NUDGE = (
-    "Ты не внёс ни одной правки. Хватит разведки: внеси правку СЕЙЧАС инструментом edit/write "
-    "в каталоге {repo_dir}/ по задаче выше и остановись (не коммить). Если правка невозможна без "
-    "решения человека — одной строкой скажи почему."
-)
+    """Пометка про инструменты для хода, продолжающего сессию (sid непустой)."""
+    return prompts.TOOLS_NOTE if sid else ""
 
 
 def workspace(ctx) -> str:
@@ -162,9 +148,10 @@ def delta_note(ctx, key: str, mr: dict) -> str:
     if not (seen and sha and seen != sha):
         return ""
     return (
-        f"С прошлого твоего хода в ветке {mr.get('branch', '')} ({mr['id']}) появились коммиты "
-        f"не от тебя ({seen[:8]}..{sha[:8]}). Прежде чем опираться на память о коде, сверься с "
-        "mr_diff / файлами в изменённых местах.\n\n"
+        prompts.SESSION_DELTA.format(
+            branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8]
+        )
+        + "\n\n"
     )
 
 
@@ -173,17 +160,10 @@ def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
     детерминированно, код/дифф агент дособирает сам."""
     gl = ctx.services.gitlab
     if mr is not None and mr.get("mine") is False:  # чужой MR (fix_pipeline --mr)
-        head = (
-            f"Ты C++ разработчик ADAS. Тебя попросили довести чужой MR {mr['id']}. Разберись, что "
-            "и зачем в нём сделано — дальше в этой сессии по нему придут действия (починка CI)."
-        )
+        head = prompts.BRIEF_FOREIGN.format(mr=mr["id"])
     else:
         who = f"задачи {ticket}" if ticket else f"MR {(mr or {}).get('id', '')}"
-        head = (
-            f"Ты C++ разработчик ADAS, автор {who} и её MR. Раньше ты работал над ней в другой "
-            "сессии; её истории у тебя нет. Восстанови контекст задачи — дальше в этой сессии по "
-            "ней придут действия (ответы на ревью, починка CI)."
-        )
+        head = prompts.BRIEF_MINE.format(who=who)
     out = [head]
     if ticket:
         row = {}
@@ -221,21 +201,7 @@ def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
                 for t in done[:20]
             )
         )
-    out.append(
-        f"# ГДЕ КОД\ncwd — общий каталог реп ({workspace(ctx)}). Локальный чекаут может стоять НЕ на "
-        "ветке MR: код MR смотри через mr_diff и gitlab_file/gitlab_grep с ref=<ветка MR>; "
-        "локальные файлы — для окружения и зависимостей."
-    )
-    out.append(
-        "# СБОР КОНТЕКСТА (кратко, ничего не правь)\n"
-        "1. mr_diff по каждому MR задачи — что именно изменено.\n"
-        "2. mr_discussions по каждому MR — что обсуждали с ревьюерами и что ты отвечал;\n"
-        "   jira_issue — комментарии тикета.\n"
-        "3. Прочитай изменённые места и их ближайшие зависимости.\n"
-        "4. Тикет ссылается на другие задачи — jira_search.\n"
-        "Закончи блоком:\n=== context ===\n<10–15 строк: что сделано в задаче, ключевые решения и "
-        "почему, что не сделано/осталось>"
-    )
+    out.append(prompts.BRIEF_TAIL.format(ws=workspace(ctx)))
     return "\n\n".join(out)
 
 
@@ -300,7 +266,7 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
     if sid and not _has_changes(repo_path):
         ctx.log.info(f"{tag}: ход без правок — повтор с «правь сейчас»")
         again, new = oc.run(
-            CODER_NUDGE.format(repo_dir=repo_dir(ctx, repo_path)),
+            prompts.CODER_NUDGE.format(repo_dir=repo_dir(ctx, repo_path)),
             cwd=ws,
             resume=sid,
             agent=CODER,

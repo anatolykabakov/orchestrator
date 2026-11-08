@@ -23,10 +23,10 @@ from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
 from ..services import build_ok, repo_lock
 from ..services.runbooks import coder_preamble
+from . import prompts
 from .taskctx import (
     DEV,
     READER,
-    TOOLS_RESUME,
     delta_note,
     lockdir,
     mark_seen,
@@ -42,46 +42,6 @@ from .taskctx import (
 
 MARKER = "<!-- orc:fix-comments -->"
 FIX, ANSWER, HUMAN, IGNORE = "fix", "answer", "human", "ignore"
-
-TRIAGE_TURN = """Ты автор MR {mr}{ticket}. Ветка MR {branch} вычекана в {repo}/ — код читай там (read/grep,
-git log/diff/show). Соседние репы и MR — gitlab_file (файл целиком по ref), gitlab_grep, gitlab_tree,
-mr_diff, mr_info; тикет — jira_issue (MCP orcgitlab).{resume} Ничего не правь.
-
-Описание MR ({title}):
-{description}
-
-По каждому треду реши:
-- fix — понятно, ЧТО поменять в файлах репы. Открытый общий дизайн — не повод отказаться: если
-  ревьюер сам предложил вариант без новых решений или вариант задан контрактом (спека, тикет,
-  соседний MR) — это fix. deferred — только то, что эта правка НЕ закрывает; не повторяй там
-  общий дизайн-вопрос, если правка его уже решает.
-- answer — правка в файлах не нужна или невозможна: уже сделано существующим кодом (покажи
-  path:line), упирается в релиз/другой MR, или это не файлы (описание MR, Draft). Короткий ответ по
-  существу со ссылками path:line, без обещаний. Описание MR правит оркестратор по полю desc — в
-  reply о нём не пиши.
-- human — не согласен, спор о вкусе, не уверен в фактах.
-- ignore — информационное сообщение без вопроса и просьбы (решение, статус, «замечания в силе»),
-  не к этому MR. Подтверждать «принято» не нужно.
-Читай сколько нужно: файлы целиком, вызывающих, соседние модули и репы — логика бывает связана.
-Прежде чем утверждать «X нет», прочитай функцию целиком.
-
-Треды:
-{threads}
-
-В конце — строго JSON:
-{{"items": [{{"n": 1, "verdict": "fix|answer|human|ignore", "task": "для fix: что изменить",
-"deferred": "для fix: что не закрыто", "reply": "для answer", "desc": "что поправить в описании MR"}}]}}"""
-
-FIX_TURN = """Внеси правки в {repo}/ (ветка MR) по задачам ниже — минимально, код — с тестом, без рефакторинга
-и постороннего. Поменял поведение — синхронизируй доки и реестр требований в репе, которые его
-описывают. Не коммить и не собирай: сборку и тесты запускает оркестратор после хода. Задача неверна
-или небезопасна без решения по дизайну — пропусти и скажи почему.
-
-{tasks}
-
-В конце — строго JSON:
-{{"addressed": [{{"n": 1, "summary": "что сделал"}}], "skipped": [{{"n": 2, "reason": "почему"}}]}}"""
-
 
 def _origin(mr, tid):
     return f"{mr['id']}#{tid}"
@@ -160,12 +120,12 @@ def triage_turn(ctx, mr, threads, repo, sid):
     prompt = (
         (delta_note(ctx, session_key(mr), mr) if sid else "")
         + (coder_preamble(rb.get(mr["project"])) if rb else "")
-    ) + TRIAGE_TURN.format(
+    ) + prompts.FC_TRIAGE.format(
         mr=mr["id"],
         ticket=f" (задача {ticket})" if ticket else "",
         branch=mr.get("branch", ""),
         repo=repo,
-        resume=" " + TOOLS_RESUME if sid else "",
+        resume=" " + prompts.TOOLS_RESUME if sid else "",
         title=mr.get("title", ""),
         description=_clean(mr.get("description", "")) or "(пусто)",
         threads=render_threads(threads),
@@ -188,7 +148,7 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid):
         for n, (t, v) in enumerate(zip(threads, verdicts), 1)
         if v["verdict"] == FIX
     )
-    data, sid = _turn(ctx, FIX_TURN.format(repo=repo, tasks=tasks), sid=sid, agent=DEV, tag="fix")
+    data, sid = _turn(ctx, prompts.FC_FIX.format(repo=repo, tasks=tasks), sid=sid, agent=DEV, tag="fix")
 
     def pick(key, field):
         out = {}
@@ -202,23 +162,6 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid):
     return pick("addressed", "summary"), pick("skipped", "reason"), sid
 
 
-DESC_TURN = """Описание MR {mr} надо привести к коду.
-По замечаниям ревьюеров:
-{notes}
-В этом ходе в код внесено:
-{done}
-
-ТЕКУЩЕЕ ОПИСАНИЕ:
-{body}
-
-Верни ПОЛНОЕ исправленное описание: сохрани структуру и всё верное, поправь только то, что
-расходится с кодом (не обещай будущих действий от первого лица). Ничего не правь в файлах.
-Ответ — только блок:
-=== description ===
-<полный текст описания>
-=== end ==="""
-
-
 def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = ()) -> bool:
     """Ход той же сессии (orc-reader) → исправленное описание → PUT через API. True — обновлено.
     notes — что поправить по замечаниям; done — что правка этого хода изменила в коде."""
@@ -228,7 +171,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
         return False
     lst = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (нет)"  # noqa: E731
     final, _ = ctx.services.opencode.run(
-        DESC_TURN.format(mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
+        prompts.FC_DESCRIPTION.format(mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
         cwd=workspace(ctx),
         resume=sid,
         agent=READER,

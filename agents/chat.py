@@ -45,7 +45,7 @@ def handle_one(ctx, msg):
         prompts.CHAT_SYS
         + "\n\n"
         + (
-            f"# КОНТЕКСТ задачи {ticket}: зови mrs_for_ticket/mr_diff/ci_health при нужде.\n\n"
+            prompts.CHAT_TICKET.format(ticket=ticket) + "\n\n"
             if ticket
             else ""
         )

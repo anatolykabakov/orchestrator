@@ -24,7 +24,6 @@ from .taskctx import (
     parent_ticket,
     save_session,
     session_key,
-    TOOLS_RESUME,
     workspace,
 )
 
@@ -72,17 +71,13 @@ def handle_one(ctx, item):
         prefix
         + prompts.CHAT_SYS
         + "\n\n"
-        + (
-            "# В этом треде ты только читаешь и отвечаешь (bash/правок нет): просят правку — "
-            "опиши, что и где поменять; правит кодер по задаче.\n"
-            if task_chat
-            else ""
+        + (prompts.CHAT_READONLY + "\n" if task_chat else "")
+        + prompts.CHAT_THREAD.format(
+            mr=mr["id"],
+            url=mr.get("web_url", ""),
+            ticket=f" — задача {ticket}" if ticket else "",
+            resume=prompts.TOOLS_RESUME,
         )
-        + f"# КОНТЕКСТ: тред MR {mr['id']} ({mr.get('web_url', '')})"
-        + (f" — задача {ticket}" if ticket else "")
-        + "\n"
-        + "# Тулзы: ci_health/ci_trace/mr_diff/gitlab_file/gitlab_grep/mrs_for_ticket/jira_search. "
-        + TOOLS_RESUME
         + "\n"
         + (
             "# ИСТОРИЯ ТРЕДА (реплики людей)\n" + "\n\n".join(transcript[-8:]) + "\n\n"

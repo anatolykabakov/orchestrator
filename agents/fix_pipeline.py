@@ -34,17 +34,6 @@ from .taskctx import (
     session_key,
 )
 
-FIX_CI_TURN = """CI на {mr} красный (head {sha}). Ошибки из трейса:
-{trace}
-
-Найди причину в коде и почини — что ты менял в задаче, ты знаешь. Причина — миграция API в
-соседней репе: найди эталон (как тот же потребитель сделан там) через gitlab_grep/gitlab_file и
-зеркаль ПОЛНОСТЬЮ (имя И тип/payload), а не «чтобы скомпилилось». Короткая проверка по коду — ок,
-затем СРАЗУ правь. Правь ТОЛЬКО в каталоге {repo_dir}/ (относительные пути от cwd), ветка MR
-вычекана там; соседние репы только читай. Не коммить, сборку не запускай.
-Последней строкой ответа: `cause: <что было не так>`."""
-
-
 def _fix_msg(diagnosis: str) -> str:
     """Сообщение коммита из строки cause: диагноза (без AI-атрибуции)."""
     for ln in (diagnosis or "").splitlines():
@@ -271,7 +260,7 @@ def _code_fix(ctx, mr, actions):
             ctx.services.usecase_runbooks.get("fix_pipeline"),
             ctx.services.runbooks.get(mr["project"]),
         )
-        + FIX_CI_TURN.format(
+        + prompts.FIX_CI_TURN.format(
             mr=mr["id"],
             sha=mr.get("sha", "")[:8],
             trace=trace,
