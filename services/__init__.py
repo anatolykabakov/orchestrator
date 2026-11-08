@@ -6,6 +6,7 @@ from .jira_live import JiraLive
 from .mattermost_live import MattermostLive
 from .repo import (
     build_ok,
+    precommit_ok,
     checkout_path,
     ensure_repo,
     fresh_worktree,
@@ -26,6 +27,7 @@ __all__ = [
     "JiraLive",
     "MattermostLive",
     "build_ok",
+    "precommit_ok",
     "checkout_path",
     "ensure_repo",
     "fresh_worktree",

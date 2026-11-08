@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import shutil
 import subprocess
 from contextlib import contextmanager
 
@@ -59,6 +60,52 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
     if r.returncode != 0 and log:
         log.info(f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}")
     return r.returncode == 0
+
+
+def precommit_ok(wt: str, files: list[str] | None = None, log=None, amend: bool = False) -> bool:
+    """Стиль-гейт перед пушем: хуки pre-commit САМОЙ репы (.pre-commit-config.yaml) по изменённым
+    файлам — как линт в CI, но по нашей правке. Форматтеры (clang-format, black…) правят файлы и
+    выходят с ошибкой → второй прогон; красный и он (gitleaks, линтер) → False, не пушим.
+
+    files=None — незакоммиченные изменения; amend=True — правка уже закоммичена, исправления
+    хуков дописываются в тот же коммит. Нет конфига/pre-commit — гейт пропускается (True).
+    pre-commit прячет незастейдженное в stash и проверяет индекс — поэтому git add перед прогоном.
+    """
+    if not os.path.isfile(os.path.join(wt, ".pre-commit-config.yaml")):
+        return True
+    exe = shutil.which("pre-commit")
+    if not exe:
+        if log:
+            log.info("precommit: pre-commit не найден — стиль не проверяю")
+        return True
+
+    def git(*a):
+        return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
+
+    if files is None:
+        files = [ln[3:].split(" -> ")[-1] for ln in git("status", "--porcelain").splitlines()]
+    files = [f for f in files if os.path.isfile(os.path.join(wt, f))]
+    if not files:
+        return True
+    r = None
+    for _ in range(2):
+        git("add", "-A")
+        r = subprocess.run(
+            [exe, "run", "--files", *files], cwd=wt, capture_output=True, text=True, timeout=900
+        )
+        if r.returncode == 0:
+            break
+    else:
+        if log:
+            bad = [ln for ln in (r.stdout or "").splitlines() if "Failed" in ln or "- hook id" in ln]
+            log.info(f"precommit: КРАСНЫЙ после автоправок — {'; '.join(bad)[:300]}")
+        return False
+    if amend and git("status", "--porcelain").strip():
+        git("add", "-A")
+        git("commit", "-q", "--amend", "--no-edit", "--no-verify")
+    if log:
+        log.info(f"precommit: зелёный ({len(files)} файлов)")
+    return True
 
 
 def git_authurl(gitlab, project: str) -> str | None:

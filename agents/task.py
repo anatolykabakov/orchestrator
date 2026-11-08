@@ -17,6 +17,7 @@ from ..core import ForEach, registry
 from ..core.errors import SkipItem
 from ..services import (
     build_ok,
+    precommit_ok,
     ensure_repo,
     fresh_worktree,
     git_authurl,
@@ -139,8 +140,11 @@ def _work(ctx, repo: str, task_desc: str, origin: str, ticket: str) -> str:
         branch=branch,
     )
     final, _ = coder_turn(ctx, coder_msg, key=key, sid=sid, repo_path=wt, tag="task")
-    if not _commit(wt, f"orc: {task_desc[:60]}"):
+    files = _commit(wt, f"orc: {task_desc[:60]}")
+    if not files:
         ctx.log.info(f"{repo}: кодер не дал правок — {final[:120]}")
+        return ""
+    if not precommit_ok(wt, files, ctx.log, amend=True):
         return ""
     if not build_ok(ctx.settings, repo, wt, ctx.log):
         return ""

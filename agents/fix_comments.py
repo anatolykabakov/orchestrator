@@ -21,7 +21,7 @@ import re
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import build_ok, repo_lock
+from ..services import build_ok, precommit_ok, repo_lock
 from . import prompts
 from .taskctx import (
     DEV,
@@ -305,7 +305,10 @@ def _land(ctx, mr, wt, want_fix):
         git._git(wt.path, "add", "-A")
         git._git(wt.path, "reset", "-q", "--hard", "HEAD")
         return False, ""
-    green = build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True)
+    # стиль репы (pre-commit: clang-format…) — до сборки, чтобы собиралось то, что уйдёт в пуш
+    green = precommit_ok(wt.path, log=ctx.log) and build_ok(
+        ctx.settings, mr["project"], wt.path, ctx.log, require=True
+    )
     if ctx.dry_run:
         git._git(wt.path, "add", "-A")
         patch = git._git(wt.path, "diff", "--cached").stdout
@@ -316,7 +319,7 @@ def _land(ctx, mr, wt, want_fix):
         ctx.log.info(f"[dry] правка → {dest}; сборка {'зелёная' if green else 'КРАСНАЯ'}; откатил")
         return False, ("<sha>" if green else "")
     if not green:
-        ctx.log.info(f"{mr['id']}: сборка красная/не настроена — НЕ пушу, откатываю, к человеку")
+        ctx.log.info(f"{mr['id']}: стиль/сборка красные или не настроены — НЕ пушу, откатываю, к человеку")
         git._git(wt.path, "add", "-A")
         git._git(wt.path, "reset", "-q", "--hard", "HEAD")
         return False, ""
