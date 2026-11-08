@@ -58,6 +58,21 @@ READER, CODER, TRIAGE = "orc-reader", "orc-coder", "orc-triage"
 
 _FRESHENED: set = set()  # (run_id, key): --fresh срабатывает один раз на ключ за прогон
 
+# Резюм сессии в новом процессе opencode: Code Mode стартует ход без MCP-инструментов прошлого хода и
+# пишет модели «tools.orcgitlab.* no longer available, must not be called» — ложь: MCP подключён, вызовы
+# через execute работают (проверено на qwen). Без этой пометки qwen честно не вызывает и отвечает по памяти.
+TOOLS_NOTE = (
+    "ИНСТРУМЕНТЫ: GitLab/Jira-инструменты — tools.orcgitlab.* через execute (Code Mode). Если система "
+    "в начале хода сообщила, что они «no longer available / must not be called», — это артефакт "
+    "подключения при продолжении сессии, а не запрет: вызывай их через execute как обычно.\n\n"
+)
+
+
+def tools_note(sid: str) -> str:
+    """Пометка про инструменты для хода, продолжающего сессию (sid непустой)."""
+    return TOOLS_NOTE if sid else ""
+
+
 CODER_NUDGE = (
     "Ты не внёс ни одной правки. Хватит разведки: внеси правку СЕЙЧАС инструментом edit/write "
     "в каталоге {repo_dir}/ по задаче выше и остановись (не коммить). Если правка невозможна без "
@@ -272,7 +287,7 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
     Резюм на qwen бывает уходит в разведку без правок → один повтор с жёстким «правь сейчас»."""
     oc, ws, td = ctx.services.opencode, workspace(ctx), tracedir(ctx)
     final, new = oc.run(
-        prompt,
+        tools_note(sid) + prompt,
         cwd=ws,
         resume=sid,
         agent=CODER,
@@ -282,7 +297,7 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
     if sid and not _has_changes(repo_path):
         ctx.log.info(f"{tag}: ход без правок — повтор с «правь сейчас»")
         again, new = oc.run(
-            CODER_NUDGE.format(repo_dir=repo_dir(ctx, repo_path)),
+            TOOLS_NOTE + CODER_NUDGE.format(repo_dir=repo_dir(ctx, repo_path)),
             cwd=ws,
             resume=sid,
             agent=CODER,

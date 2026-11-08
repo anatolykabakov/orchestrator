@@ -35,6 +35,7 @@ from .taskctx import (
     save_session,
     session_key,
     task_session,
+    tools_note,
     tracedir,
     workspace,
 )
@@ -95,7 +96,7 @@ def plan(ctx, ticket):
     if sid:
         head = "Перепланируй задачу с учётом уже сделанного в этой сессии.\n\n" + head
     final, new = ctx.services.opencode.run(
-        head + prompts.PLAN.format(ticket=body),
+        tools_note(sid) + head + prompts.PLAN.format(ticket=body),
         cwd=workspace(ctx),
         resume=sid,
         agent=READER,

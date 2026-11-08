@@ -22,6 +22,7 @@ from ..core import Produce
 from ..core import registry
 from .taskctx import (
     READER,
+    TOOLS_NOTE,
     delta_note,
     mark_seen,
     open_task_session,
@@ -392,7 +393,7 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
         facts=unit_facts(u),
     )
     final, fork_sid = oc.run(
-        prefix + prompt,
+        TOOLS_NOTE + prefix + prompt,
         cwd=workspace(ctx),
         resume=sid,
         fork=True,

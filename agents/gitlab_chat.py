@@ -24,6 +24,7 @@ from .taskctx import (
     parent_ticket,
     save_session,
     session_key,
+    tools_note,
     workspace,
 )
 
@@ -68,7 +69,8 @@ def handle_one(ctx, item):
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     transcript = item.get("transcript") or []
     prompt = (
-        prefix
+        tools_note(resume)
+        + prefix
         + prompts.CHAT_SYS
         + "\n\n"
         + (
