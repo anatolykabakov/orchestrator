@@ -8,9 +8,10 @@ covered — замечание закрыто в другом месте, со �
 На fix — ОДИН кодер правит в базовом чекауте, verify(build) перед push; ответ fix честно перечисляет
 незакрытое (deferred), без «поправил» на то, что не закрыто.
 
-Задача=сессия: триаж и кодер резюмятся по тикету между прогонами (sid в ledger opencode.triage/
-session.<тикет>, стабильный cwd ~/.cache/orc_sessions/<тикет>-<роль>) — память между запусками +
-ручное подключение `opencode -s <id>`.
+Задача=сессия: триаж и кодер — ходы ОДНОЙ сессии задачи (ledger opencode.session.<тикет>,
+cwd=workspace ~/atom), той же, где задача планировалась и делалась (task) — ответ ревьюеру
+опирается на реальные решения. Сессии нет (старые задачи) — холодный старт: ход восстановления
+контекста (taskctx.open_task_session). Ручное подключение `opencode -s <id>`.
 
 Дедуп: fc_seen (вердикт без ответа вынесен на этом состоянии треда — last_note_id), fc_handled
 (журнал). GitLab — источник истины для отвечающих вердиктов: удалил ответ агента → last_author снова
@@ -23,14 +24,28 @@ import os
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import build_ok
-from .taskctx import parent_ticket
+from ..services import build_ok, repo_lock
+from .taskctx import (
+    TRIAGE,
+    coder_turn,
+    lockdir,
+    mark_seen,
+    open_task_session,
+    parent_ticket,
+    repo_dir,
+    session_key,
+    task_session,
+    tracedir,
+    workspace,
+)
 
 MARKER = "<!-- orc:fix-comments -->"
 COVERED, FIX, HANDOFF, IGNORE = "covered", "fix", "handoff", "ignore"
 
 TRIAGE_PROMPT = """Ты — автор MR {mr} (тикет {ticket}), отвечаешь ревьюерам на СВОём MR. По КАЖДОМУ
 треду реши, что делать. Это ОДИН проход: сперва проверь факты инструментами, потом выдай JSON.
+Контекст задачи (что и почему ты делал) у тебя в этой сессии — не перечитывай дифф и файлы
+целиком; инструменты — только чтобы проверить конкретный факт по треду.
 
 Инструменты (read-only, MCP orcgitlab): mr_diff, gitlab_file/gitlab_grep (любая репа по ref —
 adas/adas-spec, navigation и т.д.), mrs_for_ticket, jira_search, ci_health. Сначала проверь САМ
@@ -69,11 +84,11 @@ CODER_FIX_COMMENTS = """Ты правишь ревью-комменты на MR 
 зависимости в ПРАВИЛЬНОЙ версии по ref; ci_health). bash недоступен. НЕ угадывай имена/инклуды — найди поиском.
 Замечание неверно/небезопасно без решения человека — пропусти его.
 
-ГДЕ ПРАВИШЬ: ты уже в КОРНЕ нужного репозитория (cwd), ветка MR вычекана здесь. Правь файлы
-ТОЛЬКО относительными путями от cwd (напр. `docs/...`, `cpp/...`). НЕ делай `cd`, НЕ открывай
-и НЕ редактируй файлы по абсолютным путям, НЕ ищи этот репозиторий где-то ещё в файловой системе —
-другой его экземпляр тебе НЕ нужен, правки туда НЕ попадут в коммит. Код зависимостей (другие
-репы) — только ЧИТАТЬ через gitlab_file/gitlab_grep, не редактировать.
+ГДЕ ПРАВИШЬ: cwd — общий каталог реп. Ветка MR вычекана в каталоге {repo_dir}/ — правь ТОЛЬКО
+там, относительными путями от cwd (напр. `{repo_dir}/src/...`). НЕ правь по абсолютным путям и в
+других каталогах — правки туда НЕ попадут в коммит. Код зависимостей (другие репы) — только
+ЧИТАТЬ через gitlab_file/gitlab_grep, не редактировать. Контекст задачи у тебя есть — сразу к
+правке, короткий поиск ок.
 
 ЗАМЕЧАНИЯ:
 {comments}
@@ -110,16 +125,6 @@ def _mark(ctx, mr, items):
         ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
 
 
-def _session_cwd(ticket: str, kind: str) -> str:
-    """Стабильный cwd для сессии opencode (схема «задача=сессия»): один каталог на тикет+роль →
-    постоянный projectID, сессия резюмится между прогонами. Триаж read-only — cwd только якорь сессии.
-    """
-    slug = f"{ticket}-{kind}".replace("/", "-").replace("!", "-").replace(" ", "-")
-    d = os.path.expanduser(os.path.join("~/.cache/orc_sessions", slug))
-    os.makedirs(d, exist_ok=True)
-    return d
-
-
 def _norm(data):
     """Нормализовать item триажа. Дефолт/сомнение → handoff (человеку), не covered — не спорим авто.
     Низкая уверенность в covered → handoff (не постим возможно-неверное опровержение)."""
@@ -147,27 +152,23 @@ def _triage(ctx, mr, threads):
         f"  раньше по треду: {ctx.ledger.get_state('fc_decision.' + _origin(mr, t['id']), '') or 'нет'}"
         for t in threads
     )
-    prompt = TRIAGE_PROMPT.format(
-        mr=mr["id"], ticket=parent_ticket(mr) or mr["id"], threads=rendered
-    )
-    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     ticket = parent_ticket(mr) or mr["id"]
-    tkey = f"opencode.triage.{ticket}"
-    resume = ctx.ledger.get_state(
-        tkey, ""
-    )  # задача=сессия: резюмим триаж по тикету между прогонами
-    cwd = _session_cwd(ticket, "triage")  # стабильный cwd → один projectID → сессия резюмится
-    data, sid = ctx.services.opencode.run_json(
+    key = session_key(mr)
+    # задача=сессия: тёплая — резюм + дельта; холодная — сперва ход восстановления контекста
+    sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "triage-ctx")
+    prompt = prefix + TRIAGE_PROMPT.format(mr=mr["id"], ticket=ticket, threads=rendered)
+    data, new = ctx.services.opencode.run_json(
         prompt,
-        cwd=cwd,
-        resume=resume,
-        agent="orc-triage",  # только MCP: ходит по API, не по ФС
-        stream_path=os.path.join(tracedir, f"oc-triage-{ctx.run_id}.jsonl"),
+        cwd=workspace(ctx),
+        resume=sid,
+        agent=TRIAGE,  # только MCP: ходит по API, не по ФС
+        stream_path=os.path.join(tracedir(ctx), f"oc-triage-{ctx.run_id}.jsonl"),
     )
+    sid = new or sid
     if sid:
-        ctx.ledger.set_state(tkey, sid)
+        ctx.ledger.set_state(key, sid)
         ctx.services.opencode.dump_session(
-            sid, cwd, os.path.join(tracedir, f"oc-triage-{ctx.run_id}.md")
+            sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-triage-{ctx.run_id}.md")
         )
         ctx.ledger.audit("fix_comments.triage", mr["id"], "ok", sid, run_id=ctx.run_id)
     data = data or {}
@@ -189,43 +190,42 @@ def _triage(ctx, mr, threads):
 
 
 def _do_fixes(ctx, mr, fixes):
-    """fix: opencode правит в базовом чекауте → verify → push → ответ в тредах."""
+    """fix: ход кодера в сессии задачи → verify → push → ответ в тредах."""
     if not fixes:
         return 0, False, 0, 0
     if ctx.dry_run:
         for t, d in fixes:
             ctx.log.info(f"[dry] починил бы {_origin(mr, t['id'])}: {d.get('task', '')[:80]}")
         return 0, False, 0, 0
+    with repo_lock(lockdir(ctx), mr["project"]):
+        return _do_fixes_locked(ctx, mr, fixes)
+
+
+def _do_fixes_locked(ctx, mr, fixes):
     gl, git = ctx.services.gitlab, ctx.services.git
     branch = mr.get("branch", "")
-    # Кодер работает в БАЗОВОМ чекауте (ensure_repo уже ставит его на ветку MR и чистит): opencode
-    # резолвит правки туда (внешний git-worktree от него шарит .git и не изолирует). commit/push из базы.
+    # Кодер — ход сессии задачи (cwd=workspace); правит в постоянном чекауте репы внутри workspace,
+    # ensure_repo ставит его на ветку MR (чужие незакоммиченные правки не сносит). commit/push оттуда.
     wt = git.prepared_checkout(mr["project"], branch) if git else None
     if not wt:
         _mark(ctx, mr, fixes)
         ctx.ledger.audit("fix_comments.human", mr["id"], "ok", "нет чекаута", run_id=ctx.run_id)
         return 0, False, 0, len(fixes)
-    octkt = parent_ticket(mr) or mr["id"].replace("/", "-").replace("!", "-")
-    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     comments = "\n\n".join(
         f"#{n} [{t.get('path', '')}:{t.get('line', 0)}] {t['text']}"
         + (f" Задача: {d['task']}" if d.get("task") and d["task"] != "->" else "")
         for n, (t, d) in enumerate(fixes, 1)
     )
-    skey = f"opencode.session.{octkt}"
-    resume = ctx.ledger.get_state(skey, "")  # задача=сессия: резюмим кодер-сессию по тикету
-    final, sid = ctx.services.opencode.run(
-        CODER_FIX_COMMENTS.format(comments=comments),
-        cwd=wt.path,
-        resume=resume,
-        agent="orc-coder",
-        stream_path=os.path.join(tracedir, f"oc-fixcomments-{ctx.run_id}.jsonl"),
+    key = session_key(mr)  # та же сессия задачи, где только что был триаж
+    final, sid = coder_turn(
+        ctx,
+        CODER_FIX_COMMENTS.format(comments=comments, repo_dir=repo_dir(ctx, wt.path)),
+        key=key,
+        sid=task_session(ctx, key),
+        repo_path=wt.path,
+        tag="fixcomments",
     )
     if sid:
-        ctx.ledger.set_state(skey, sid)
-        ctx.services.opencode.dump_session(
-            sid, wt.path, os.path.join(tracedir, f"oc-session-{ctx.run_id}.md")
-        )
         ctx.ledger.audit("fix_comments.opencode", mr["id"], "ok", sid, run_id=ctx.run_id)
     files = git.commit_all(wt, "fix: address review comments")
     if not files:
@@ -242,7 +242,9 @@ def _do_fixes(ctx, mr, fixes):
         if not git.push_with_lease(wt, branch):
             raise SkipItem(f"{mr['id']}: push не удался")
         pushed = True
-        sha = git.rev_parse(wt.path, "HEAD")[:12]
+        head = git.rev_parse(wt.path, "HEAD")
+        mark_seen(ctx, session_key(mr), mr["id"], head)  # свой пуш — не «коммиты не от тебя»
+        sha = head[:12]
     # reply В САМОМ КОНЦЕ, после push (как orchestra), идемпотентно: GitLab — истина, перечитываем
     # last_author; если на треде уже мой ответ (конкурентный раннер/повтор успел) — не дублируем.
     replied = 0
