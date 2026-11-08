@@ -95,6 +95,11 @@ def _mr():
 
 
 class TestParse(unittest.TestCase):
+    def test_extract_json_tolerates_missing_last_brace(self):
+        from orchestrator.services.opencode import _extract_json
+        d = _extract_json('итог:\n{"items": [{"n": 1, "verdict": "fix", "task": "a {b}"}]')
+        self.assertEqual(d["items"][0]["task"], "a {b}")
+
     def test_drop_desc_mentions(self):
         from orchestrator.agents.fix_comments import _drop_desc_mentions
         self.assertEqual(

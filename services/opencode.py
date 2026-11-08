@@ -134,15 +134,20 @@ class OpencodeService:
     def export_session(self, session_id: str, cwd: str) -> dict:
         if not session_id:
             return {}
-        r = subprocess.run(
-            [_bin(), "session", "export", session_id],
-            cwd=cwd,
-            env=_env(),
-            capture_output=True,
-            text=True,
-        )
+        # stdout в файл, не в pipe: в pipe opencode обрывает вывод на 256 КБ (большие сессии с
+        # файлами целиком) — посреди UTF-8 символа; декодируем без падения
+        with tempfile.TemporaryFile() as out:
+            subprocess.run(
+                [_bin(), "session", "export", session_id],
+                cwd=cwd,
+                env=_env(),
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+            )
+            out.seek(0)
+            raw = out.read().decode("utf-8", "replace")
         try:
-            return json.loads(r.stdout)
+            return json.loads(raw[raw.find("{") :] if "{" in raw else raw)
         except (json.JSONDecodeError, ValueError):
             return {}
 
@@ -252,8 +257,26 @@ def _final_text(stdout: str) -> str:
     return last
 
 
+def _close_brackets(s: str) -> str:
+    """Дописать недостающие закрывающие скобки (модель обрывает JSON на последней `}`)."""
+    stack, in_str, esc = [], False, False
+    for ch in s:
+        if in_str:
+            esc = ch == "\\" and not esc
+            if ch == '"' and not esc:
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]" and stack:
+            stack.pop()
+    return s + "".join(reversed(stack)) if not in_str else s
+
+
 def _extract_json(text: str):
-    """Достать JSON из ответа модели (возможен ```json или текст вокруг)."""
+    """Достать JSON из ответа модели (возможен ```json, текст вокруг, оборванная скобка в конце)."""
     s = (text or "").strip()
     if "```" in s:
         import re
@@ -261,15 +284,14 @@ def _extract_json(text: str):
         m = re.search(r"```(?:json)?\s*(.+?)```", s, re.DOTALL)
         if m:
             s = m.group(1).strip()
-    try:
-        return json.loads(s)
-    except (json.JSONDecodeError, ValueError):
-        i, j = s.find("{"), s.rfind("}")
-        if 0 <= i < j:
-            try:
-                return json.loads(s[i : j + 1])
-            except (json.JSONDecodeError, ValueError):
-                pass
+    i, j = s.find("{"), s.rfind("}")
+    for cand in (s, s[i : j + 1] if 0 <= i < j else "", _close_brackets(s[i:]) if i >= 0 else ""):
+        if not cand:
+            continue
+        try:
+            return json.loads(cand)
+        except (json.JSONDecodeError, ValueError):
+            continue
     return {}
 
 
