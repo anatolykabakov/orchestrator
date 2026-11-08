@@ -125,6 +125,13 @@ def render_threads(threads) -> str:
     return "\n".join(out)
 
 
+def _drop_desc_mentions(reply: str) -> str:
+    """Фразы модели про описание MR («Описание привожу в соответствие») — вон: о правке описания
+    пишет оркестратор, и только если она прошла."""
+    parts = re.split(r"(?<=[.!?])\s+", reply.strip())
+    return " ".join(x for x in parts if not re.search(r"описани[еяю]", x, re.I)).strip()
+
+
 def _norm(item: dict) -> dict:
     """Пункт триажа → {verdict, task, deferred, reply, desc}. Мусор/без текста → human."""
     v = str(item.get("verdict", "")).lower()
@@ -305,6 +312,8 @@ def fix_comments_one(ctx, mr):
                 verdict = HUMAN
         ctx.log.info(f"итог {_origin(mr, t['id'])}: {verdict}")
         if verdict in (FIX, ANSWER):
+            if v["desc"]:
+                reply = _drop_desc_mentions(reply)
             if desc_done and v["desc"]:
                 reply += f"\n\nОписание MR поправлено: {v['desc'].rstrip('.')}."
             if last.get(t["id"]) == me:  # уже ответили (гонка/повтор) — не дублируем

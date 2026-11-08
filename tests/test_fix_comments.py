@@ -19,7 +19,8 @@ TRIAGE = {"items": [
     {"n": 1, "verdict": "fix", "task": "публиковать сегмент только на кадрах с замером",
      "deferred": "перенос в позу — дизайн"},
     {"n": 2, "verdict": "human"},
-    {"n": 3, "verdict": "answer", "reply": "Верно, convert.cpp пишет только line (convert.cpp:334).",
+    {"n": 3, "verdict": "answer",
+     "reply": "Верно, convert.cpp пишет только line (convert.cpp:334). Описание MR неверно — правится.",
      "desc": "убрать «convert.cpp заполняет поле»"},
 ]}
 FIX = {"addressed": [{"n": 1, "summary": "сегмент только на кадрах с замером (lane_tracking.cpp:1531)"}],
@@ -94,6 +95,13 @@ def _mr():
 
 
 class TestParse(unittest.TestCase):
+    def test_drop_desc_mentions(self):
+        from orchestrator.agents.fix_comments import _drop_desc_mentions
+        self.assertEqual(
+            _drop_desc_mentions("Верно: line (a.cpp:1). Описание привожу в соответствие."),
+            "Верно: line (a.cpp:1).",
+        )
+
     def test_norm(self):
         self.assertEqual(_norm({"verdict": "fix", "task": "x"})["verdict"], "fix")
         self.assertEqual(_norm({"verdict": "fix", "task": ""})["verdict"], "human")
@@ -139,6 +147,7 @@ class TestFlow(unittest.TestCase):
         self.assertIn("Остаётся (не закрыто этим MR, к обсуждению): перенос в позу", replies["t1"])
         self.assertNotIn("t2", replies)  # человеку — в GitLab молчим
         self.assertIn("Описание MR поправлено: убрать «convert.cpp заполняет поле»", replies["t3"])
+        self.assertNotIn("правится", replies["t3"])  # фраза модели про описание вырезана
         self.assertIn("позже заполнит", gl.descriptions["g/lmb!150"])
         desc = next(r for r in oc.runs if "=== description ===" in r["prompt"])
         self.assertIn("- сегмент только на кадрах с замером", desc["prompt"])  # знает, что сделано
