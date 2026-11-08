@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pathlib
 import sys
 
@@ -111,7 +113,9 @@ class MattermostLive:
         self.posted.append({"channel": channel_id, "chars": len(text), "root": root_id})
 
     # --- чтение (чат-триггер) -------------------------------------------
-    def poll_mentions(self, trigger: str = "@qwen", limit: int = 20) -> list[dict]:
+    def poll_mentions(
+        self, trigger: str = "@qwen", limit: int = 20, channel_max_age_s: int = 24 * 3600
+    ) -> list[dict]:
         """Мои недавние сообщения с триггером — по каналам команды И в ЛС.
 
         Возвращает [{post_id, channel_id, text, root_id, ts}], новейшие первыми.
@@ -134,13 +138,15 @@ class MattermostLive:
                     "ts": p.create_at,
                 }
 
-        # только team_id из конфига: автоопределение команды тут включило бы поиск по каналам,
-        # которых чат раньше не видел, → ответы на старые @qwen (дедуп их не знает)
-        team = (self._cfg().get("mattermost") or {}).get("team_id", "")
+        # каналы команды (team_id из конфига или автоопределение): только свежие посты — иначе
+        # всплыли бы старые @qwen из каналов, которых чат раньше не видел (дедуп их не знает)
+        team = self.team_id()
         if team:  # 1) каналы команды — server-side поиск
+            since_ms = (time.time() - channel_max_age_s) * 1000
             try:
                 for p in c.search_posts(team, f"from:{me.username} {trigger}", per_page=limit):
-                    _take(p)
+                    if p.create_at >= since_ms:
+                        _take(p)
             except Exception:  # noqa: BLE001 — поиск best-effort
                 pass
         try:  # 2) ЛС — прямой скан (поиск их не видит)

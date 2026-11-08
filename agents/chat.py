@@ -23,7 +23,11 @@ def poll(ctx, _params):
         ctx.log.info("chat: mattermost недоступен — пропуск")
         return []
     trigger = ctx.settings.get("chat.trigger", "@qwen")
-    msgs = mm.poll_mentions(trigger, limit=ctx.settings.get("chat.poll_limit", 20))
+    msgs = mm.poll_mentions(
+        trigger,
+        limit=ctx.settings.get("chat.poll_limit", 20),
+        channel_max_age_s=int(ctx.settings.get("chat.channel_max_age_h", 24)) * 3600,
+    )
     fresh = [m for m in msgs if not ctx.ledger.done("chat", m["post_id"])]
     ctx.log.info(f"chat: {len(msgs)} с «{trigger}», {len(fresh)} новых")
     return fresh

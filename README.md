@@ -99,6 +99,18 @@ cd ~/atom/orchestrator/deploy && docker compose up -d     # поднять де�
 docker compose logs -f                                       # или: tail -f ~/atom/orchestrator/var/orchestrator.log
 ```
 
+Пересборка образа — `docker build`, не `docker compose build` (compose собирает через bake, а
+`network: host` в bake требует `--allow` — сборка молча не происходит):
+
+```bash
+cd ~/atom/orchestrator/deploy && docker build --network=host -t docker-dev_container \
+  --build-arg USERNAME=$USER --build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g) .
+docker compose up -d --no-build                              # пересоздать контейнер на новом образе
+```
+
+Оболочка в контейнере — zsh + oh-my-zsh + powerlevel10k (`docker exec -it orchestrator zsh`);
+конфиг темы — `~/.p10k.zsh` на хосте (`p10k configure` переживает пересоздание контейнера).
+
 Compose (`deploy/docker-compose.yml`) минимально отличается от dev-контейнера: `HOME=/workspace`
 (тогда PAT из `~/.services_data_cache/tokens.json`, conan из `~/.conan2`, secrets — всё из
 смонтированной домашней), `command: … daemon`, host-сеть (qwen на localhost:8080,
