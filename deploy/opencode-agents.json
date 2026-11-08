@@ -98,6 +98,15 @@
      "find *-okdir*": "deny",
      "find *-fprint*": "deny",
      "find *-fls*": "deny"
+    },
+    "skill": {
+     "*": "deny",
+     "bag-analysis": "allow",
+     "clean-arch": "allow",
+     "cpp-pro": "allow",
+     "doxygen": "allow",
+     "spec-writer": "allow",
+     "ticket-fix": "allow"
     }
    }
   },
@@ -187,6 +196,15 @@
      "find *-okdir*": "deny",
      "find *-fprint*": "deny",
      "find *-fls*": "deny"
+    },
+    "skill": {
+     "*": "deny",
+     "bag-analysis": "allow",
+     "clean-arch": "allow",
+     "cpp-pro": "allow",
+     "doxygen": "allow",
+     "spec-writer": "allow",
+     "ticket-fix": "allow"
     }
    }
   }

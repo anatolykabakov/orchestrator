@@ -75,6 +75,11 @@ opencode -s <ses_id> --continue            # <ses_id> из ledger/traces/audit
 которую никто не ссылается, или ссылку на несуществующую. Карта кода проекта —
 `config/runbooks/<repo>.md`, блоком `{runbook}` в триаж, ревью и кодеру.
 
+Скиллы opencode — `config/skills/<имя>/SKILL.md` (ticket-fix, bag-analysis, cpp-pro, clean-arch,
+doxygen, spec-writer); opencode берёт их из `~/.config/opencode/skills` — это симлинк на каталог репо:
+`ln -sfn ../../atom/orchestrator/config/skills ~/.config/opencode/skills` (относительный — работает и
+в контейнере). Агентам `orc-reader`/`orc-dev` разрешены только наши скиллы (`permission.skill`).
+
 ## Пайплайны (джобы)
 
 | Пайплайн | Что делает | Боевой триггер |
