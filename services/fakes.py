@@ -120,6 +120,10 @@ class FakeJira:
     def add_comment(self, key: str, body: str):
         self.commented.append((key, body))
 
+    def issue(self, key: str) -> dict:
+        t = next((t for t in self.tickets if t.get("id") == key or t.get("key") == key), {})
+        return {**t, "key": key, "comments": t.get("comments", [])}
+
     def comments(self, key: str) -> list[str]:
         return [b for k, b in self.commented if k == key]
 

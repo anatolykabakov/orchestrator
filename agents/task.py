@@ -1,10 +1,16 @@
-"""task — тикет → план → правка по шагу → MR (через opencode, в ОДНОЙ сессии задачи).
+"""task — задача из Jira → анализ и план → правка по шагу → MR + ответ в тикет.
 
-План — первый ход сессии задачи (orc-reader, cwd=workspace ~/atom): агент сам изучает код и
-отдаёт шаги. Шаги — ходы кодера в той же сессии (orc-coder), правка в каталоге репы шага;
-коммит+verify+push под acting-гейтом — оркестрация. Дальше по этой же сессии идут ревью и CI
-(fix_comments/fix_pipeline). Инвариант «1 задача × 1 репо = 1 MR»: есть MR задачи в репо →
-правка в его ветку, иначе новый MR.
+Схема как у fix_comments: два коротких хода ОДНОЙ сессии задачи (ledger
+opencode.session.<тикет>; дальше по ней же идут ревью и CI):
+1. АНАЛИЗ (orc-reader: read/grep, git на чтение, MCP, рунбук проекта) — по тикету с комментариями:
+   analysis, steps [{repo, title, action, test}] (может быть пусто — причина не доказана),
+   needs, jira_comment.
+2. ПРАВКА (orc-dev) — ход на каждый шаг: правка в каталоге репы шага → {done, summary|reason}.
+
+Страховка — в оркестраторе: ветка — MR задачи в репе (если есть) или новая orc/<тикет>; pre-commit
+(стиль, не блокирует) → сборка+тесты (без зелёной нет пуша) → коммит, push, MR. Ответ в тикет —
+jira_comment + ссылки на MR. dry (--dry-live): правка — патчем в traces, чекаут откатывается,
+комментарий и MR — в лог/traces, наружу ничего, сессия в ledger не пишется.
 """
 
 from __future__ import annotations
@@ -14,20 +20,19 @@ import re
 import subprocess
 
 from ..core import ForEach, registry
-from ..core.errors import SkipItem
 from ..services import (
     build_ok,
-    precommit_fix,
     ensure_repo,
     fresh_worktree,
     git_authurl,
+    precommit_fix,
     push_branch,
     repo_lock,
 )
 from . import prompts
 from .taskctx import (
+    DEV,
     READER,
-    coder_turn,
     lockdir,
     mark_seen,
     repo_dir,
@@ -39,161 +44,211 @@ from .taskctx import (
     workspace,
 )
 
-def _field(block: str, name: str) -> str:
-    m = re.search(rf"^{name}:\s*(.*)$", block, re.MULTILINE)
-    return m.group(1).strip() if m else ""
+
+def _ticket(ctx, key: str) -> dict:
+    """Тикет целиком (summary/status/description + комменты с авторами) или {key} без Jira."""
+    jira = ctx.services.jira
+    try:
+        if hasattr(jira, "issue"):
+            return {**jira.issue(key), "key": key}
+    except Exception as e:  # noqa: BLE001 — без Jira агент сам сходит jira_issue
+        ctx.log.info(f"task {key}: jira недоступна ({type(e).__name__})")
+    return {"key": key}
 
 
-def _parse_steps(text: str) -> list[dict]:
-    steps = []
-    for block in re.split(r"^===\s*step\s*===\s*$", text or "", flags=re.MULTILINE):
-        block = block.strip()
-        if block:
-            steps.append(
-                {
-                    "repo": _field(block, "repo"),
-                    "title": _field(block, "title"),
-                    "action": _field(block, "action"),
-                }
-            )
-    return steps
+def _comments(tk: dict, limit: int = 15) -> str:
+    out = []
+    for c in (tk.get("comments") or [])[-limit:]:
+        body = re.sub(r"\n{3,}", "\n\n", (c.get("body") or "").strip())
+        out.append(f"--- {c.get('author', '?')}:\n{body[:6000]}")
+    return "\n\n".join(out) or "(нет)"
 
 
-def _commit(wt: str, msg: str) -> list[str]:
-    """opencode не коммитит — коммитим правку сами (push отдаёт HEAD). [] если пусто."""
-
-    def g(*a):
-        return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout.strip()
-
-    if not g("status", "--porcelain"):
-        return []
-    g("add", "-A")
-    subprocess.run(["git", "-C", wt, "commit", "-q", "-m", msg, "--no-verify"], capture_output=True)
-    return g("diff", "--name-only", "HEAD~1..HEAD").split()
-
-
-@registry.agent("task.plan")
-def plan(ctx, ticket):
-    """Первый ход сессии задачи: план по шагам (повторный запуск — резюм той же сессии)."""
-    tk = ticket if isinstance(ticket, dict) else {"id": str(ticket)}
-    body = (f"{tk.get('id', '')}: {tk.get('summary', '')}\n{tk.get('description', '')}").strip()
-    key = session_key(ticket=tk.get("id", ""))
-    sid = task_session(ctx, key)
-    repos = "\n".join(
-        f"- {p} → {repo_dir_for(ctx, p)}/" for p in (ctx.settings.get("checkouts", {}) or {})
-    )
-    final, new = ctx.services.opencode.run(
-        prompts.render(
-            "task.plan",
-            tools=prompts.tools_note(sid),
-            replan=prompts.block(prompts.text("task.replan")) if sid else "",
-            ws=workspace(ctx),
-            repos=repos or "- (см. каталоги cwd)",
-            ticket=body,
-        ),
+def _turn(ctx, prompt, *, sid, agent, tag):
+    data, new = ctx.services.opencode.run_json(
+        prompt,
         cwd=workspace(ctx),
         resume=sid,
-        agent=READER,
-        stream_path=os.path.join(tracedir(ctx), f"oc-plan-{ctx.run_id}.jsonl"),
+        agent=agent,
+        stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"),
     )
-    save_session(ctx, key, new or sid, "plan")
-    steps = _parse_steps(final)
-    if not steps:
-        raise SkipItem(f"пустой план для {tk.get('id')}")
-    ctx.ledger.set_state(f"task.{tk.get('id', '')}.plan", (final or "")[:4000])
-    ctx.log.info(f"план {tk.get('id')}: {len(steps)} шаг(ов)")
-    return {"ticket": tk, "steps": steps}
+    return (data if isinstance(data, dict) else {}), (new or sid)
 
 
-def work(ctx, repo: str, task_desc: str, origin: str, ticket: str = "") -> str:
-    """Сделать правку в repo → MR-ref или ''. Ход кодера в сессии задачи, правка в каталоге репы."""
-    with repo_lock(lockdir(ctx), repo):
-        return _work(ctx, repo, task_desc, origin, ticket)
-
-
-def _work(ctx, repo: str, task_desc: str, origin: str, ticket: str) -> str:
-    gl = ctx.services.gitlab
-    existing = gl.mrs_for_ticket(ticket, repo) if ticket else []
-    if existing:  # уже есть MR задачи в репо → в его ветку
-        mr_ref, branch, new = existing[0]["id"], existing[0]["branch"], False
-        wt = ensure_repo(ctx.settings, gl, repo, branch, ctx.log)
-    else:  # первого MR нет → новая ветка/MR
-        branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", origin).strip("-"))[:48]
-        wt, new = (
-            fresh_worktree(ctx.settings, gl, repo, gl.default_branch(repo), branch, ctx.log),
-            True,
-        )
-        mr_ref = ""
-    if not wt:
-        return ""
-    key = session_key(ticket=ticket or repo.replace("/", "-"))
-    sid = task_session(ctx, key)
-    coder_msg = prompts.render(
-        "task.implement",
-        tools=prompts.tools_note(sid),
-        runbook=prompts.runbook(
-            ctx.services.usecase_runbooks.get("fix_pipeline"), ctx.services.runbooks.get(repo)
+def analyze_turn(ctx, tk: dict, sid: str) -> tuple[dict, str]:
+    """Ход 1: анализ и план → ({analysis, steps, needs, jira_comment}, sid)."""
+    checkouts = ctx.settings.get("checkouts", {}) or {}
+    repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/" for p in checkouts)
+    rb = getattr(ctx.services, "runbooks", None)
+    runbook = prompts.runbook(*(rb.get(p) for p in checkouts)) if rb else ""
+    data, sid = _turn(
+        ctx,
+        prompts.render(
+            "task.analyze",
+            tools=prompts.tools_note(sid),
+            runbook=runbook,
+            key=tk["key"],
+            status=tk.get("status", "?"),
+            summary=tk.get("summary", ""),
+            description=(tk.get("description") or "(пусто)").strip(),
+            comments=_comments(tk),
+            ws=workspace(ctx),
+            repos=repos or "- (см. каталоги cwd)",
         ),
-        step=ticket or origin,
-        task=task_desc,
-        repo=repo_dir(ctx, wt),
-        branch=branch,
+        sid=sid,
+        agent=READER,
+        tag="analyze",
     )
-    final, _ = coder_turn(ctx, coder_msg, key=key, sid=sid, repo_path=wt, tag="task")
-    files = _commit(wt, f"orc: {task_desc[:60]}")
-    if not files:
-        ctx.log.info(f"{repo}: кодер не дал правок — {final[:120]}")
-        return ""
-    precommit_fix(wt, files, ctx.log, amend=True)  # стиль репы, не блокирует
-    if not build_ok(ctx.settings, repo, wt, ctx.log):
-        return ""
-    if not ctx.acting("push cross-repo change", f"{repo} ({origin})"):
-        return ""  # dry — не пушим/не открываем
-    if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
-        return ""
-    head = subprocess.run(
-        ["git", "-C", wt, "rev-parse", "HEAD"], capture_output=True, text=True
-    ).stdout.strip()
-    if not new:
-        mark_seen(ctx, key, mr_ref, head)
-        return mr_ref  # та же MR задачи, +изменение
-    ref = gl.create_mr(
-        repo,
-        branch,
-        gl.default_branch(repo),
-        f"[{ticket}] {task_desc[:60]}" if ticket else f"[orc] {task_desc[:60]}",
-        f"{task_desc}\n\nЗадача: {ticket or origin}",
-    )
-    if ref:
-        mark_seen(ctx, key, ref, head)
-    return ref
+    steps = [
+        {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "action", "test")}
+        for s in (data.get("steps") or [])
+        if isinstance(s, dict)
+    ]
+    plan = {
+        "analysis": str(data.get("analysis", "") or "").strip(),
+        "steps": [s for s in steps if s["repo"] and s["action"]],
+        "needs": str(data.get("needs", "") or "").strip(),
+        "jira_comment": str(data.get("jira_comment", "") or "").strip(),
+    }
+    return plan, sid
+
+
+def _checkout(ctx, key: str, repo: str):
+    """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от дефолтной.
+    → (wt, branch, mr_ref); wt=None — чекаута нет."""
+    gl = ctx.services.gitlab
+    existing = gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else []
+    if existing:
+        branch = existing[0]["branch"]
+        return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, existing[0]["id"]
+    branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-"))[:48]
+    wt = fresh_worktree(ctx.settings, gl, repo, gl.default_branch(repo), branch, ctx.log)
+    return wt, branch, ""
+
+
+def _git(wt, *a):
+    return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
+
+
+def _discard(wt):
+    _git(wt, "add", "-A")
+    _git(wt, "reset", "-q", "--hard", "HEAD")  # снимает и новые (staged) файлы
+
+
+def work(ctx, key: str, step: dict, plan: dict, sid: str) -> tuple[dict, str]:
+    """Ход 2 по шагу → правка → стиль → сборка → push+MR (live) | патч (dry). → (итог, sid)."""
+    repo = step["repo"]
+    title = step["title"] or step["action"][:60]
+    with repo_lock(lockdir(ctx), repo):
+        wt, branch, mr_ref = _checkout(ctx, key, repo)
+        if not wt:
+            return {**step, "status": "нет чекаута"}, sid
+        data, sid = _turn(
+            ctx,
+            prompts.render(
+                "task.implement",
+                tools=prompts.tools_note(sid),
+                key=key,
+                repo=repo_dir(ctx, wt),
+                branch=branch,
+                title=title,
+                action=step["action"],
+                test=step["test"] or "(подбери сам)",
+            ),
+            sid=sid,
+            agent=DEV,
+            tag="implement",
+        )
+        if not data.get("done"):
+            _discard(wt)
+            reason = str(data.get("reason", "") or "кодер не отчитался")
+            return {**step, "status": f"не сделан: {reason}"}, sid
+        if not _git(wt, "status", "--porcelain").strip():
+            return {**step, "status": "кодер отчитался, но файлы не изменены"}, sid
+        summary = str(data.get("summary", "") or "")
+        precommit_fix(wt, log=ctx.log)  # стиль репы — до сборки, не блокирует
+        green = build_ok(ctx.settings, repo, wt, ctx.log, require=True)
+        if ctx.dry_run:
+            _git(wt, "add", "-A")
+            dest = os.path.join(
+                tracedir(ctx), f"oc-taskdiff-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch"
+            )
+            with open(dest, "w", encoding="utf-8") as f:
+                f.write(_git(wt, "diff", "--cached"))
+            _discard(wt)
+            ctx.log.info(f"[dry] {repo}: правка → {dest}; сборка {'зелёная' if green else 'КРАСНАЯ'}")
+            status = "dry: сборка зелёная" if green else "dry: сборка красная"
+            return {**step, "status": status, "summary": summary}, sid
+        if not green:
+            _discard(wt)
+            return {**step, "status": "сборка красная — не пушу"}, sid
+        _git(wt, "add", "-A")
+        _git(wt, "commit", "-q", "-m", f"{key}: {title}", "--no-verify")
+        if not ctx.acting("push branch", f"{repo} ({key})"):
+            return {**step, "status": "не запушено"}, sid
+        gl = ctx.services.gitlab
+        if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
+            return {**step, "status": "push не удался"}, sid
+        if not mr_ref:
+            body = f"{step['action']}\n\nТест: {step['test']}\n\n{plan['analysis'][:3000]}"
+            mr_ref = gl.create_mr(
+                repo, branch, gl.default_branch(repo), f"{key}: {title}", f"{body}\n\nЗадача: {key}"
+            ) or ""
+        if mr_ref:
+            mark_seen(ctx, session_key(ticket=key), mr_ref, _git(wt, "rev-parse", "HEAD").strip())
+        return {**step, "status": "запушено", "mr": mr_ref, "summary": summary}, sid
+
+
+def jira_comment(plan: dict, results: list[dict]) -> str:
+    """Ответ в тикет: текст модели + ссылки на MR, реально открытые/обновлённые в этом прогоне."""
+    body = plan["jira_comment"]
+    mrs = [f"- {r['mr']} — {r['title'] or r['action'][:60]}" for r in results if r.get("mr")]
+    if mrs:
+        body += "\n\nMR:\n" + "\n".join(mrs)
+    return body.strip()
 
 
 @registry.agent("task.run")
 def task_one(ctx, ticket):
-    """Явный запуск: тикет → план → по шагам work() → MR (под acting-гейтом)."""
+    """Тикет → анализ и план → правка по шагам → MR → ответ в тикет (под acting-гейтом)."""
     key = ticket["id"] if isinstance(ticket, dict) else str(ticket)
-    tk = {"id": key}
-    try:  # тело тикета в план (иначе план пустой)
-        rows = ctx.services.jira.search(f"key = {key}")
-        if rows:
-            tk.update(
-                summary=rows[0].get("summary", ""), description=rows[0].get("description", "")
-            )
-    except Exception as e:  # noqa: BLE001
-        ctx.log.info(f"task {key}: jira недоступна ({type(e).__name__}) — план по одному id")
-    try:
-        steps = plan(ctx, tk)["steps"]
-    except SkipItem as e:
-        ctx.log.info(f"task {key}: {e}")
-        return {"ticket": key, "steps": 0, "opened": 0, "note": str(e)}
+    tk = _ticket(ctx, key)
+    skey = session_key(ticket=key)
+    plan, sid = analyze_turn(ctx, tk, task_session(ctx, skey))
+    ctx.log.info(
+        f"task {key}: шагов {len(plan['steps'])}"
+        + "".join(f"\n  - {s['repo']}: {s['title'] or s['action'][:80]}" for s in plan["steps"])
+    )
     results = []
-    for s in steps:
-        mr = work(ctx, s["repo"], s["action"], origin=key, ticket=key)
-        results.append({"repo": s["repo"], "title": s["title"], "mr": mr or "(dry/не сделан)"})
-        ctx.log.info(f"task {key} / {s['repo']}: {mr or 'dry/не сделан'}")
-    opened = sum(1 for r in results if r["mr"] and not r["mr"].startswith("("))
-    return {"ticket": key, "steps": len(steps), "opened": opened, "details": results}
+    for step in plan["steps"]:
+        res, sid = work(ctx, key, step, plan, sid)
+        results.append(res)
+        ctx.log.info(f"task {key} / {step['repo']}: {res['status']}")
+    if sid:
+        if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
+            ctx.services.opencode.dump_session(
+                sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-task-{ctx.run_id}.md")
+            )
+            ctx.log.info(f"[dry] сессия {sid} (opencode -s {sid})")
+        else:
+            save_session(ctx, skey, sid, "task")
+            ctx.ledger.set_state(f"task.{key}.plan", str(plan)[:4000])
+    comment = jira_comment(plan, results)
+    if comment:
+        if ctx.dry_run:
+            dest = os.path.join(tracedir(ctx), f"oc-taskjira-{ctx.run_id}.md")
+            with open(dest, "w", encoding="utf-8") as f:
+                f.write(comment + "\n")
+            ctx.log.info(f"[dry] комментарий в {key} → {dest}:\n{comment}")
+        if ctx.acting("comment jira", key):
+            ctx.services.jira.add_comment(key, comment)
+    return {
+        "ticket": key,
+        "steps": len(plan["steps"]),
+        "opened": sum(1 for r in results if r.get("mr")),
+        "needs": plan["needs"],
+        "details": results,
+    }
 
 
 # Пайплайн над списком тикетов: падение одного не топит остальные (collect)

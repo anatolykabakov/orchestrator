@@ -50,8 +50,9 @@ class TestPromptFiles(unittest.TestCase):
         r("fix_comments.fix", repo="r", tasks="#1 x")
         r("fix_comments.description", mr="m", notes="-", done="-", body="b")
         r("fix_pipeline.fix_ci", tools="", context="", runbook="", mr="m", sha="s", trace="t", repo_dir="r")
-        r("task.plan", tools="", replan="", ws="w", repos="-", ticket="T")
-        r("task.implement", tools="", runbook="", step="s", task="t", repo="r", branch="b")
+        r("task.analyze", tools="", runbook="", key="K", status="s", summary="S", description="d",
+          comments="c", ws="w", repos="-")
+        r("task.implement", tools="", key="K", repo="r", branch="b", title="t", action="a", test="x")
         r("digest.status", tools="", context="", who="w", since="s", events="e", facts="f")
         r("chat.mm", ticket="", query="q")
         s = r("chat.mr", context="", readonly="", mr="m", url="u", ticket="", history="", query="q")

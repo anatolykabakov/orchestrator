@@ -220,7 +220,7 @@ class TaskSessionTest(unittest.TestCase):
         self.assertEqual(len(oc.calls), 2)
         self.assertIn("Ты не внёс", oc.calls[1]["prompt"])
         self.assertEqual(oc.calls[1]["resume"], "ses_new1")
-        self.assertEqual({c["agent"] for c in oc.calls}, {taskctx.CODER})
+        self.assertEqual({c["agent"] for c in oc.calls}, {taskctx.DEV})
 
     def test_coder_turn_no_nudge_when_edited(self):
         repo = os.path.join(self.ws, "lmb")

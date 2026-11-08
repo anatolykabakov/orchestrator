@@ -55,8 +55,8 @@ def resolve_ticket(ctx, text: str, mr: dict | None = None) -> str:
 # Сессия по тикету живёт в общем каталоге реп (workspace, ~/atom): opencode после резюма работает
 # в каталоге, где сессия создана, поэтому cwd у всех ходов задачи один. Роль хода — через --agent.
 # ---------------------------------------------------------------------------
-READER, CODER = "orc-reader", "orc-coder"
-DEV = "orc-dev"  # fix_comments: читает код (read/grep/git на чтение), правит, MCP
+READER = "orc-reader"
+DEV = "orc-dev"  # правки (fix_comments, task, fix_pipeline): читает код, git на чтение, MCP, правит
 
 _FRESHENED: set = set()  # (run_id, key): --fresh срабатывает один раз на ключ за прогон
 
@@ -238,14 +238,14 @@ def _has_changes(path: str) -> bool:
 
 
 def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str):
-    """Ход правки в сессии задачи (orc-coder, cwd=workspace) → (final, sid).
+    """Ход правки в сессии задачи (orc-dev, cwd=workspace) → (final, sid).
     Резюм на qwen бывает уходит в разведку без правок → один повтор с жёстким «правь сейчас»."""
     oc, ws, td = ctx.services.opencode, workspace(ctx), tracedir(ctx)
     final, new = oc.run(
         prompt,
         cwd=ws,
         resume=sid,
-        agent=CODER,
+        agent=DEV,
         stream_path=os.path.join(td, f"oc-{tag}-{ctx.run_id}.jsonl"),
     )
     sid = new or sid
@@ -255,7 +255,7 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
             prompts.render("session.coder_nudge", repo_dir=repo_dir(ctx, repo_path)),
             cwd=ws,
             resume=sid,
-            agent=CODER,
+            agent=DEV,
             stream_path=os.path.join(td, f"oc-{tag}-retry-{ctx.run_id}.jsonl"),
         )
         final, sid = again or final, new or sid

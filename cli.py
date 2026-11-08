@@ -45,9 +45,11 @@ def _env(args):
     )
 
 
-def _value_for(pipeline: str, env):
-    """Вход пайплайна: task берёт тикеты In Progress, остальные — None/params."""
+def _value_for(pipeline: str, env, tickets=None):
+    """Вход пайплайна: task — тикеты из --ticket, иначе In Progress из Jira; остальные — None."""
     if pipeline == "task":
+        if tickets:
+            return [{"id": t} for t in tickets]
         return [t for t in env.services.jira.poll() if t["status"] == "In Progress"]
     return None
 
@@ -64,7 +66,7 @@ def cmd_run(args):
     env = _env(args)
     agent = registry.resolve(args.name)
     runner = Runner(env.ctx_factory, env.ledger)
-    out = runner.run(agent, value=_value_for(args.name, env), dry_run=args.dry or getattr(args, "dry_live", False), job=args.name)
+    out = runner.run(agent, value=_value_for(args.name, env, getattr(args, "ticket", None)), dry_run=args.dry or getattr(args, "dry_live", False), job=args.name)
     print(f"\n== {out.name}: {out.status} (run {out.run_id}) ==")
     val = out.value
     if isinstance(val, dict) and isinstance(val.get("digest"), str):
@@ -196,6 +198,9 @@ def main(argv=None):
 
     r = sub.add_parser("run", help="запустить пайплайн/агент")
     r.add_argument("name")
+    r.add_argument(
+        "--ticket", action="append", help="тикет для task (ADAS-NNNNN, можно несколько)"
+    )
     r.add_argument(
         "--mr", action="append", help="URL/ref MR для боевого таргетинга (можно несколько)"
     )
