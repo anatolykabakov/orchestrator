@@ -38,6 +38,10 @@ services:
       # MCP-путь в opencode.json — через {env:HOME}, резолвится и на хосте, и здесь (/workspace/atom/...).
       - OPENCODE_BIN=/workspace/.opencode/bin/opencode
       - OPENCODE_DISABLE_AUTOUPDATE=1   # никаких внешних запросов: только модель (LAN) и внутренний GitLab
+      # gmktec сам в корп-меше NetBird (wt0, прямой маршрут+DNS до gitlab.int/jira) — демон ходит
+      # напрямую, без proxychains/asus-туннеля. Снять, если корп-доступа у хоста нет (тогда entrypoint
+      # сам возьмёт SOCKS:1080, если он поднят).
+      - ORC_NO_PROXYCHAINS=1
       # AIDER_BIN берётся из образа (/usr/local/bin/aider → /opt/aider, python контейнера).
       # Временный override на /workspace/.orc_aider/aider-run убран: файла нет, а после
       # ребилда образ сам ставит рабочий враппер (см. Dockerfile).
