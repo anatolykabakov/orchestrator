@@ -30,7 +30,9 @@ class Oc:
     def run_json(self, prompt, *, cwd, agent=None, resume="", **_):
         self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
         if agent == "orc-dev":
-            return ({"done": True, "summary": "сделал"} if self.done else {"done": False, "reason": "нет"}), resume
+            if self.done:
+                return {"addressed": [{"n": 1, "summary": "сделал"}], "skipped": []}, resume
+            return {"addressed": [], "skipped": [{"n": 1, "reason": "нет"}]}, resume
         return self.plan, "ses_new"
 
     def dump_session(self, *a):
@@ -82,8 +84,8 @@ class TestTask(unittest.TestCase):
             out = T.task_one(ctx, {"id": "ADAS-1"})
         dev = oc.runs[1]
         self.assertEqual((dev["agent"], dev["resume"]), ("orc-dev", "ses_new"))
-        self.assertIn("не прыгать на соседнюю: гейт", dev["prompt"])
-        self.assertIn("Тест: скачок −2.6→−1.09", dev["prompt"])
+        self.assertIn("#1 [lmb/, ветка orc/ADAS-1] не прыгать на соседнюю: гейт | Тест: скачок −2.6→−1.09",
+                      dev["prompt"])
         self.assertEqual(out["opened"], 1)
         self.assertIn("- g/lmb!7 — не прыгать на соседнюю", jira.commented[0][1])
 
@@ -96,8 +98,44 @@ class TestTask(unittest.TestCase):
              mock.patch.object(T, "push_branch") as push:
             out = T.task_one(ctx, {"id": "ADAS-1"})
         push.assert_not_called()
-        self.assertTrue(out["details"][0]["status"].startswith("не сделан: нет"))
+        self.assertEqual(out["details"][0]["status"], "пропущен: нет")
         self.assertEqual(jira.commented, [])  # пустой ответ модели — в тикет ничего
+
+
+    def test_one_coder_turn_for_all_steps_one_mr_per_repo(self):
+        plan = {"analysis": "a", "jira_comment": "ответ", "steps": [
+            {"repo": "g/lmb", "title": "t1", "action": "a1", "test": ""},
+            {"repo": "g/lmb", "title": "t2", "action": "a2", "test": ""},
+            {"repo": "g/soc", "title": "t3", "action": "a3", "test": ""}]}
+        oc = Oc(plan)
+        oc.run_json_orig = oc.run_json
+
+        def rj(prompt, **kw):
+            if kw.get("agent") == "orc-dev":
+                oc.runs.append({"prompt": prompt, "agent": "orc-dev", "resume": kw.get("resume")})
+                return {"addressed": [{"n": 1, "summary": "s1"}, {"n": 2, "summary": "s2"}],
+                        "skipped": [{"n": 3, "reason": "нет поля в спеке"}]}, kw.get("resume")
+            return oc.run_json_orig(prompt, **kw)
+
+        oc.run_json = rj
+        ctx, jira = self._ctx(oc)
+        gl = ctx.services.gitlab
+        gl.create_mr = mock.Mock(return_value="g/lmb!9")
+        co = {"g/lmb": ("/lmb", "orc/ADAS-1", ""), "g/soc": ("/soc", "orc/ADAS-1", "")}
+        with mock.patch.object(T, "_checkout", side_effect=lambda c, k, r: co[r]), \
+             mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
+             mock.patch.object(T, "precommit_fix"), mock.patch.object(T, "build_ok", return_value=True), \
+             mock.patch.object(T, "push_branch", return_value=True) as push, mock.patch.object(T, "git_authurl"), \
+             mock.patch.object(T, "repo_dir", side_effect=lambda c, wt: wt.strip("/")), \
+             mock.patch.object(gl, "default_branch", return_value="master", create=True):
+            out = T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-dev"])  # один ход правки
+        self.assertIn("#3 [soc/, ветка orc/ADAS-1] t3: a3", oc.runs[1]["prompt"])
+        self.assertEqual(push.call_count, 1)  # g/soc — всё пропущено, не пушим
+        self.assertEqual(gl.create_mr.call_count, 1)  # два шага в g/lmb — один MR
+        self.assertEqual(gl.create_mr.call_args[0][3], "ADAS-1: DA departed lane")  # >1 шага — summary
+        st = [r["status"] for r in out["details"]]
+        self.assertEqual(st, ["запушено", "запушено", "пропущен: нет поля в спеке"])
 
 
 class TestTaskPipeline(unittest.TestCase):

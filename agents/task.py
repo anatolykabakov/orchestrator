@@ -5,7 +5,8 @@ opencode.session.<тикет>; дальше по ней же идут ревью
 1. АНАЛИЗ (orc-reader: read/grep, git на чтение, MCP, рунбук проекта) — по тикету с комментариями:
    analysis, steps [{repo, title, action, test}] (может быть пусто — причина не доказана),
    needs, jira_comment.
-2. ПРАВКА (orc-dev) — ход на каждый шаг: правка в каталоге репы шага → {done, summary|reason}.
+2. ПРАВКА (orc-dev) — ОДИН ход на все шаги (как фикс в fix_comments): чекауты всех реп готовы
+   до хода → {addressed, skipped} по номерам шагов; приземление — по каждой репе отдельно.
 
 Страховка — в оркестраторе: ветка — MR задачи в репе (если есть) или новая orc/<тикет>; pre-commit
 (стиль, не блокирует) → сборка+тесты (без зелёной нет пуша) → коммит, push, MR. Ответ в тикет —
@@ -19,6 +20,7 @@ import hashlib
 import os
 import re
 import subprocess
+from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services import (
@@ -174,68 +176,120 @@ def _discard(wt):
     _git(wt, "reset", "-q", "--hard", "HEAD")  # снимает и новые (staged) файлы
 
 
-def work(ctx, key: str, step: dict, plan: dict, sid: str) -> tuple[dict, str]:
-    """Ход 2 по шагу → правка → стиль → сборка → push+MR (live) | патч (dry). → (итог, sid)."""
-    repo = step["repo"]
-    title = step["title"] or step["action"][:60]
-    with repo_lock(lockdir(ctx), repo):
-        wt, branch, mr_ref = _checkout(ctx, key, repo)
-        if not wt:
-            return {**step, "status": "нет чекаута"}, sid
+def _pick(data: dict, key: str, field: str) -> dict[int, str]:
+    out = {}
+    for it in data.get(key) or []:
+        try:
+            out[int(str(it.get("n", "")).lstrip("#"))] = str(it.get(field, "") or "").strip()
+        except (ValueError, AttributeError):
+            continue
+    return out
+
+
+def implement(ctx, key: str, plan: dict, sid: str) -> tuple[list[dict], str]:
+    """Ход 2 — ОДИН на все шаги (как фикс в fix_comments): чекауты всех реп до хода, правка, затем
+    по каждой репе отдельно стиль → сборка → push+MR (live) | патч (dry). → (итог по шагам, sid)."""
+    steps = plan["steps"]
+    repos = sorted({s["repo"] for s in steps})  # сортировка — один порядок локов у всех процессов
+    results = [dict(s) for s in steps]
+    with ExitStack() as stack:
+        for repo in repos:
+            stack.enter_context(repo_lock(lockdir(ctx), repo))
+        co = {repo: _checkout(ctx, key, repo) for repo in repos}
+        lines = []
+        for n, st in enumerate(steps, 1):
+            wt, branch, _ = co[st["repo"]]
+            if not wt:
+                results[n - 1]["status"] = "нет чекаута"
+                continue
+            title = st["title"] or st["action"][:60]
+            lines.append(
+                f"#{n} [{repo_dir(ctx, wt)}/, ветка {branch}] {title}: {st['action']}"
+                f" | Тест: {st['test'] or '(подбери сам)'}"
+            )
+        if not lines:
+            return results, sid
         data, sid = _turn(
             ctx,
             prompts.render(
-                "task.implement",
-                tools=prompts.tools_note(sid),
-                key=key,
-                repo=repo_dir(ctx, wt),
-                branch=branch,
-                title=title,
-                action=step["action"],
-                test=step["test"] or "(подбери сам)",
+                "task.implement", tools=prompts.tools_note(sid), key=key, steps="\n".join(lines)
             ),
             sid=sid,
             agent=DEV,
             tag="implement",
         )
-        if not data.get("done"):
-            _discard(wt)
-            reason = str(data.get("reason", "") or "кодер не отчитался")
-            return {**step, "status": f"не сделан: {reason}"}, sid
-        if not _git(wt, "status", "--porcelain").strip():
-            return {**step, "status": "кодер отчитался, но файлы не изменены"}, sid
-        summary = str(data.get("summary", "") or "")
-        precommit_fix(wt, log=ctx.log)  # стиль репы — до сборки, не блокирует
-        green = build_ok(ctx.settings, repo, wt, ctx.log, require=True)
-        if ctx.dry_run:
-            _git(wt, "add", "-A")
-            dest = os.path.join(
-                tracedir(ctx), f"oc-taskdiff-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch"
-            )
-            with open(dest, "w", encoding="utf-8") as f:
-                f.write(_git(wt, "diff", "--cached"))
-            _discard(wt)
-            ctx.log.info(f"[dry] {repo}: правка → {dest}; сборка {'зелёная' if green else 'КРАСНАЯ'}")
-            status = "dry: сборка зелёная" if green else "dry: сборка красная"
-            return {**step, "status": status, "summary": summary}, sid
-        if not green:
-            _discard(wt)
-            return {**step, "status": "сборка красная — не пушу"}, sid
+        addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
+        for repo in repos:
+            wt, branch, mr_ref = co[repo]
+            if wt:
+                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
+    return results, sid
+
+
+def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped):
+    """Правка одной репы → стиль → сборка → коммит+push+MR (live) | патч (dry). Пишет статусы в results."""
+    mine = [n for n, r in enumerate(results, 1) if r["repo"] == repo]
+    done = [n for n in mine if n in addressed]
+
+    def mark(status, ns=mine, **extra):
+        for n in ns:
+            results[n - 1].update(status=status, **extra)
+
+    for n in mine:
+        if n in skipped:
+            results[n - 1]["status"] = f"пропущен: {skipped[n]}"
+        elif n not in addressed:
+            results[n - 1]["status"] = "кодер не отчитался"
+    if not done:
+        _discard(wt)
+        return
+    for n in done:
+        results[n - 1]["summary"] = addressed[n]
+    if not _git(wt, "status", "--porcelain").strip():
+        mark("кодер отчитался, но файлы не изменены", done)
+        return
+    precommit_fix(wt, log=ctx.log)  # стиль репы — до сборки, не блокирует
+    green = build_ok(ctx.settings, repo, wt, ctx.log, require=True)
+    if ctx.dry_run:
         _git(wt, "add", "-A")
-        _git(wt, "commit", "-q", "-m", f"{key}: {title}", "--no-verify")
-        if not ctx.acting("push branch", f"{repo} ({key})"):
-            return {**step, "status": "не запушено"}, sid
-        gl = ctx.services.gitlab
-        if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
-            return {**step, "status": "push не удался"}, sid
-        if not mr_ref:
-            body = f"{step['action']}\n\nТест: {step['test']}\n\n{plan['analysis'][:3000]}"
-            mr_ref = gl.create_mr(
-                repo, branch, gl.default_branch(repo), f"{key}: {title}", f"{body}\n\nЗадача: {key}"
-            ) or ""
-        if mr_ref:
-            mark_seen(ctx, session_key(ticket=key), mr_ref, _git(wt, "rev-parse", "HEAD").strip())
-        return {**step, "status": "запушено", "mr": mr_ref, "summary": summary}, sid
+        dest = os.path.join(tracedir(ctx), f"oc-taskdiff-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
+        with open(dest, "w", encoding="utf-8") as f:
+            f.write(_git(wt, "diff", "--cached"))
+        _discard(wt)
+        ctx.log.info(f"[dry] {repo}: правка → {dest}; сборка {'зелёная' if green else 'КРАСНАЯ'}")
+        mark("dry: сборка зелёная" if green else "dry: сборка красная", done)
+        return
+    if not green:
+        _discard(wt)
+        mark("сборка красная — не пушу", done)
+        return
+    title = (
+        results[done[0] - 1]["title"] or results[done[0] - 1]["action"][:60]
+        if len(done) == 1
+        else plan.get("summary") or key
+    )
+    _git(wt, "add", "-A")
+    _git(wt, "commit", "-q", "-m", f"{key}: {title}", "--no-verify")
+    if not ctx.acting("push branch", f"{repo} ({key})"):
+        mark("не запушено", done)
+        return
+    gl = ctx.services.gitlab
+    if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
+        mark("push не удался", done)
+        return
+    if not mr_ref:
+        body = "\n\n".join(
+            f"- {results[n - 1]['title'] or results[n - 1]['action'][:60]}: {results[n - 1]['action']}"
+            f"\n  Тест: {results[n - 1]['test']}"
+            for n in done
+        )
+        mr_ref = gl.create_mr(
+            repo, branch, gl.default_branch(repo), f"{key}: {title}",
+            f"{body}\n\n{plan['analysis'][:3000]}\n\nЗадача: {key}",
+        ) or ""
+    if mr_ref:
+        mark_seen(ctx, session_key(ticket=key), mr_ref, _git(wt, "rev-parse", "HEAD").strip())
+    mark("запушено", done, mr=mr_ref)
 
 
 def jira_comment(plan: dict, results: list[dict]) -> str:
@@ -261,11 +315,10 @@ def task_one(ctx, ticket):
         f"task {key}: шагов {len(plan['steps'])}"
         + "".join(f"\n  - {s['repo']}: {s['title'] or s['action'][:80]}" for s in plan["steps"])
     )
-    results = []
-    for step in plan["steps"]:
-        res, sid = work(ctx, key, step, plan, sid)
-        results.append(res)
-        ctx.log.info(f"task {key} / {step['repo']}: {res['status']}")
+    plan["summary"] = tk.get("summary", "")
+    results, sid = implement(ctx, key, plan, sid) if plan["steps"] else ([], sid)
+    for r in results:
+        ctx.log.info(f"task {key} / {r['repo']}: {r.get('status', '?')}")
     if sid:
         if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
             ctx.services.opencode.dump_session(

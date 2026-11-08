@@ -52,7 +52,7 @@ class TestPromptFiles(unittest.TestCase):
         r("fix_pipeline.fix_ci", tools="", context="", runbook="", mr="m", sha="s", trace="t", repo_dir="r")
         r("task.analyze", tools="", runbook="", key="K", status="s", summary="S", description="d",
           comments="c", ws="w", repos="-")
-        r("task.implement", tools="", key="K", repo="r", branch="b", title="t", action="a", test="x")
+        r("task.implement", tools="", key="K", steps="#1 [r/, ветка b] t: a | Тест: x")
         r("digest.status", tools="", context="", who="w", since="s", events="e", facts="f")
         r("chat.mm", ticket="", query="q")
         s = r("chat.mr", context="", readonly="", mr="m", url="u", ticket="", history="", query="q")
