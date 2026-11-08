@@ -1,4 +1,4 @@
-"""GitService — git для правок орхестратора (паттерн orchestra autofix).
+"""GitService — git для правок оркестратора.
 
 Два режима: `worktree_at_branch` — одноразовый worktree на ветке MR (детерминированные правки,
 напр. lint-fix; `temporary()` выбрасывает его на выходе); `prepared_checkout` — базовый чекаут на

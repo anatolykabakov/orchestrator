@@ -19,7 +19,7 @@ model `local-server/halogen-qwen3.8-flash-next`, compaction.auto) и в headless
 
 Оставляем себе (этого opencode/aider не дают):
 - Оркестрация: триггеры, scheduler, ledger, трекинг MR/цепочек фиксов.
-- Гейты: fail-closed verify перед push (урок orchestra autofix).
+- Гейты: fail-closed verify перед push.
 - Политика решений: triage covered/fix/discuss, отбор что чинить.
 - Сервисы GitLab/Jira/Mattermost, publish/reply, push-with-lease, runbooks.
 

@@ -1,4 +1,4 @@
-"""OpencodeService — единый адаптер к opencode на `ctx.services.opencode` (как claude в orchestra).
+"""OpencodeService — единый адаптер к opencode на `ctx.services.opencode`.
 
 opencode = движок исполнения на локальном qwen (конфиг ~/.config/opencode/opencode.json).
 Формы вызова:

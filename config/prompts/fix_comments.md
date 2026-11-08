@@ -1,4 +1,4 @@
-<!-- fix_comments (схема orchestra): триаж → фикс → описание MR. Секции начинаются маркером «prompt: имя» в HTML-комментарии; в коде — prompts.render("fix_comments.имя", ...). -->
+<!-- fix_comments: триаж → фикс → описание MR. Секции начинаются маркером «prompt: имя» в HTML-комментарии; в коде — prompts.render("fix_comments.имя", ...). -->
 
 <!-- prompt: triage -->
 {context}{runbook}Ты автор MR {mr}{ticket}. Ветка MR {branch} вычекана в {repo}/ — код читай там (read/grep,

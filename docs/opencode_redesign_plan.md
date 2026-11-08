@@ -1,4 +1,4 @@
-# Редизайн: opencode-движок + зрелые паттерны orchestra, минимум своего кода
+# Редизайн: opencode-движок + зрелые паттерны, минимум своего кода
 
 ## Принципы
 1. **opencode — слой исполнения** (кодинг, tool-loop, сессии, компактизация, reasoning).
@@ -7,7 +7,7 @@
    СЛЕДСТВИЕ (не отдельная цель, получается бесплатно): можно `opencode -s <ses_id> --continue`
    в консоли — подключиться к сессии агента, посмотреть/вмешаться/перехватить управление.
 3. **Наши тулзы → MCP** (ci_health/mr_diff/gitlab_grep/jira): opencode-агент их вызывает.
-4. **Переиспользуем ПАТТЕРНЫ orchestra** (зрелый проект), меняя движок claude→opencode:
+4. **Переиспользуем проверенные ПАТТЕРНЫ**, меняя движок claude→opencode:
    stages triage/implement/verify/publish, fail-closed verify, одноразовый worktree, safety в
    one.py, resume-сессии с watermark (mention/handle.py).
 5. **Минимум своего кода**: оставить только оркестрацию, сервисы-источники и гейты. Весь
@@ -18,7 +18,7 @@
 - **Оркестрация (наше):** scheduler/triggers/loop, ledger, registry, pipeline-комбинаторы,
   трекинг MR/цепочек фиксов, политика отбора «что чинить».
 - **Источники (наше):** GitLab/Jira/Mattermost, git (worktree/rebase/push-with-lease), runbooks.
-- **Гейты (наше, паттерн orchestra):** fail-closed verify (build+test в docker) перед push.
+- **Гейты:** fail-closed verify (build+test в docker) перед push.
 - **Исполнение (opencode):** `opencode run` — diagnose (read-only+MCP) и implement (edit+bash+MCP);
   сессии/транскрипт/компактизация внутри opencode.
 - **Тулзы (MCP):** stdio-сервер с нашими GitLab/Jira-примитивами.
@@ -39,12 +39,12 @@
 - Тесты удалённого: test_agentloop, test_session, test_session_routing, test_multirepo,
   test_session_pilot, test_digest(session-часть) — переписать под новый тонкий слой.
 
-## Что ОСТАВИТЬ / АДАПТИРОВАТЬ ИЗ orchestra
+## Что ОСТАВИТЬ / АДАПТИРОВАТЬ
 Оставить наше: `core/agent.py` (комбинаторы), registry, context, ledger, settings, errors;
 `runtime/*` (с фиксами краша тика из первого ревью); `services/gitlab_live|jira_live|
 mattermost_live|repo|runbooks`; `config/verify/*` + `build_ok(require=True)`.
 
-Адаптировать из orchestra (портировать форму, движок — opencode):
+Адаптировать (портировать форму, движок — opencode):
 - `autofix/one.py` — safety (свой MR/ветка, не форк, rebase-first/abort, одноразовый worktree
   `git.temporary`, push-with-lease, на сбое — выбросить дерево).
 - `autofix/stages.py` — triage/implement как тонкие обёртки над движком.

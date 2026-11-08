@@ -35,7 +35,7 @@ def _set_identity(wt: str) -> None:
 def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -> bool:
     """Build-gate (сборка+тесты) перед пушем — команда из settings.builds.<project>.
 
-    require=True (как orcestra autofix.verify): нет команды → НЕ verified → False,
+    require=True: нет команды → НЕ verified → False,
     пуш невозможен, пока не сказано, как собирать. require=False — мягкий (fix_pipeline).
     """
     # verify-скрипт на репо (config/verify/<slug>.sh) — приоритет; иначе settings.builds
@@ -118,7 +118,7 @@ def git_authurl(gitlab, project: str) -> str | None:
 
 
 def rebase_onto(wt: str, target: str, log=None, remote: str | None = None) -> bool:
-    """Ребейз ветки на свежий <target> — проверяем код «как вольётся» (orcestra).
+    """Ребейз ветки на свежий <target> — проверяем код «как вольётся».
 
     remote — HTTPS+PAT URL (см. git_authurl); None → origin (офлайн/совместимость).
     Конфликт → abort (НЕ авторазрул). True = ребейз чист или не нужен.

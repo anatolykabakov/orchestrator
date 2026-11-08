@@ -48,7 +48,7 @@ runbooks:
   local_map_builder: config/runbooks/local_map_builder.md
   adas/software/feature_implementation/ldw: config/runbooks/ldw.md
   ldw: config/runbooks/ldw.md
-# Рунбук на ЮЗКЕЙС (контекст + граблы, как knowledge.md в orchestra) — читается первым,
+# Рунбук на ЮЗКЕЙС (контекст + граблы) — читается первым,
 # скармливается в т.ч. кодеру (anti-галлюцинация, кросс-репо: adcu_soc_sw).
 usecase_runbooks:
   mr_review: config/runbooks/usecases/mr_review.md

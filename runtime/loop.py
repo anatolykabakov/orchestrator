@@ -1,6 +1,6 @@
 """Scheduler (план §3): что/когда. Решает, какие job'ы due, и делегирует Runner'у.
 
-Loop НЕ агент (вывод из orchestra/local_coder): агент — чистый (ctx,value)->value,
+Loop НЕ агент: агент — чистый (ctx,value)->value,
 а планирование/lock/dry/бюджет — здесь. tick(now) отделён от исполнения → тестируемо.
 """
 
