@@ -24,7 +24,7 @@ paths:
 loop:
   max_concurrency: 2
 digest:
-  notify_channel: self       # куда постить дайджест (self=ЛС себе); пусто=не постить
+  notify_channel: oec8yhx4s78ifqnzzaw7dqz3pr  # канал ~orchestrator (team atom); self=ЛС себе; пусто=не постить
   triage_cap: 6
   sessions: true             # статус задачи с MR — ход в её сессии opencode (иначе только батч)
   turn_timeout: 600          # сек на ход сессии (восстановление контекста / статус)

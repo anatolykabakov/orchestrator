@@ -168,8 +168,8 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
             ctx.ledger.set_state(sk, cur)
     if mm is not None and hasattr(mm, "search"):
         posts = []
-        try:
-            posts += mm.search(f'"{key}"') if key else []
+        try:  # поиск MM режет «ADAS-52774» на слова — берём только посты, где ключ есть дословно
+            posts += [p for p in (mm.search(f'"{key}"') if key else []) if key in p["text"]]
         except Exception as e:  # noqa: BLE001
             ctx.log.warn(f"digest events mm search {key}: {type(e).__name__}")
         for pid in sorted(set(_PERMALINK.findall("\n".join(link_texts)))):

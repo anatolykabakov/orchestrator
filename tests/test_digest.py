@@ -268,6 +268,7 @@ class EvMM:
     def search(self, terms):
         return [
             {"post_id": "p1", "author": "dan", "at": NOW + 40, "text": "по ADAS-1 ок"},
+            {"post_id": "p0", "author": "x", "at": NOW + 42, "text": "про ADAS-54384 бамп"},
             {
                 "post_id": "p2",
                 "author": "me",
@@ -307,6 +308,7 @@ class TestEvents(unittest.TestCase):
         self.assertIn("[Jira] статус: Open → In Progress", text)
         self.assertIn("[MM] dan: по ADAS-1 ок", text)
         self.assertNotIn("СТАТУС ADAS-1", text)
+        self.assertNotIn("ADAS-54384", text)  # поиск MM вернул чужой тикет — отброшен
         self.assertEqual(mm.threads, ["18ipm3b8cxtps5mneeicbowdp1"])  # тред по ссылке из MR
         self.assertIn("[MM тред] zein: делаем в два этапа", text)
         self.assertEqual(self.ledger.get_state("task.ADAS-1.jira_status"), "In Progress")
