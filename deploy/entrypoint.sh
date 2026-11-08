@@ -8,6 +8,13 @@
 # Dev-хост с прямым доступом к корпу: SOCKS:1080 не слушает → демон стартует напрямую.
 set -e
 
+# claude/opencode приезжают HOME-маунтом (~/.local/bin, ~/.opencode/bin) — линкуем в /usr/local/bin,
+# чтобы в контейнере работали голые команды (claude -s …, opencode …) и для демона, и для docker exec.
+for _l in "$HOME/.local/bin/claude:claude" "$HOME/.opencode/bin/opencode:opencode"; do
+    src="${_l%%:*}"; name="${_l##*:}"
+    [ -x "$src" ] && sudo ln -sf "$src" "/usr/local/bin/$name" 2>/dev/null || true
+done
+
 _socks_up() { (exec 3<>/dev/tcp/127.0.0.1/1080) 2>/dev/null && return 0 || return 1; }
 
 if [ "${ORC_NO_PROXYCHAINS:-0}" != "1" ] && _socks_up; then
