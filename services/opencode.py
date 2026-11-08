@@ -87,6 +87,7 @@ class OpencodeService:
             return "", ""
         if stream_path:
             try:
+                os.makedirs(os.path.dirname(stream_path), exist_ok=True)
                 with open(stream_path, "w", encoding="utf-8") as f:
                     f.write(r.stdout or "")
             except OSError:
