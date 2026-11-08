@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.agents.digest import (
+    collect_events,
     classify_mr,
     extract_key,
     narrate,
@@ -204,6 +205,126 @@ class TestSessionNarrate(unittest.TestCase):
         oc = StatusOpencode()
         narrate(self.ctx(oc, digest={"max_cold_starts": 0}), self.units())
         self.assertEqual(oc.runs, [])  # бюджет 0 — холодных стартов нет, всё в батч
+
+
+NOW = 1_800_000_000.0
+LINK = "https://time.e-kama.com/atom/pl/18ipm3b8cxtps5mneeicbowdp1"
+
+
+class EvGitlab:
+    def me(self):
+        return "me"
+
+    def mr_notes(self, mr_id):
+        return [
+            {
+                "author": "nik",
+                "at": NOW - 900,
+                "agent": False,
+                "path": "a.cpp",
+                "line": 3,
+                "text": "старое",
+                "thread": "t",
+                "system": False,
+                "resolved": False,
+            },
+            {
+                "author": "nik",
+                "at": NOW + 10,
+                "agent": False,
+                "path": "a.cpp",
+                "line": 3,
+                "text": f"согласен, см. {LINK}",
+                "thread": "t",
+                "system": False,
+                "resolved": False,
+            },
+            {
+                "author": "me",
+                "at": NOW + 20,
+                "agent": True,
+                "path": "",
+                "line": 0,
+                "text": "Поправил <!-- orc:fix-comments -->",
+                "thread": "u",
+                "system": False,
+                "resolved": False,
+            },
+        ]
+
+
+class EvJira:
+    def comments_full(self, key):
+        return [
+            {"author": "GitLab Robot", "at": NOW + 5, "body": "mentioned this issue in commit"},
+            {"author": "Иван", "at": NOW + 30, "body": "перенесли на спринт 47"},
+        ]
+
+
+class EvMM:
+    def __init__(self):
+        self.threads = []
+
+    def search(self, terms):
+        return [
+            {"post_id": "p1", "author": "dan", "at": NOW + 40, "text": "по ADAS-1 ок"},
+            {
+                "post_id": "p2",
+                "author": "me",
+                "at": NOW + 41,
+                "text": "СТАТУС ADAS-1 ADAS-2 ADAS-3",
+            },  # сводка — не обсуждение
+        ]
+
+    def thread(self, pid):
+        self.threads.append(pid)
+        return [{"post_id": "p3", "author": "zein", "at": NOW + 50, "text": "делаем в два этапа"}]
+
+
+class TestEvents(unittest.TestCase):
+    def setUp(self):
+        self.ledger = Ledger(":memory:")
+        self.ledger.set_state("task.ADAS-1.jira_status", "Open")
+
+    def test_collects_new_events_from_all_sources(self):
+        mm = EvMM()
+        services = SimpleNamespace(gitlab=EvGitlab(), jira=EvJira(), mattermost=mm)
+        ctx = Context(Settings({}), services, self.ledger, Logger(quiet=True), dry_run=False)
+        u = {
+            "kind": "ticket",
+            "key": "ADAS-1",
+            "status": "In Progress",
+            "mrs": [{"id": "g/lmb!150", "mr": {"description": ""}}],
+        }
+        ev = collect_events(ctx, u, since=NOW)
+        text = "\n".join(ev)
+        self.assertNotIn("старое", text)  # до since
+        self.assertIn("[GitLab lmb!150 a.cpp:3] nik: согласен", text)
+        self.assertIn("агент (от тебя): Поправил", text)
+        self.assertNotIn("orc:fix-comments", text)
+        self.assertIn("[Jira] Иван: перенесли на спринт 47", text)
+        self.assertNotIn("GitLab Robot", text)
+        self.assertIn("[Jira] статус: Open → In Progress", text)
+        self.assertIn("[MM] dan: по ADAS-1 ок", text)
+        self.assertNotIn("СТАТУС ADAS-1", text)
+        self.assertEqual(mm.threads, ["18ipm3b8cxtps5mneeicbowdp1"])  # тред по ссылке из MR
+        self.assertIn("[MM тред] zein: делаем в два этапа", text)
+        self.assertEqual(self.ledger.get_state("task.ADAS-1.jira_status"), "In Progress")
+
+
+class TestMcpTools(unittest.TestCase):
+    def test_mr_discussions_groups_threads(self):
+        from orchestrator.services import mcp_gitlab as m
+
+        m._GL = EvGitlab()
+        try:
+            out = m._mr_discussions({"mr": "g/lmb!150"})
+        finally:
+            m._GL = None
+        self.assertIn("### тред t a.cpp:3 — открыт", out)
+        self.assertIn("nik: согласен", out)
+        self.assertIn("агент: Поправил", out)
+        self.assertNotIn("orc:fix-comments", out)
 
 
 if __name__ == "__main__":

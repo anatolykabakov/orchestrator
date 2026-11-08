@@ -47,8 +47,9 @@ TRIAGE_PROMPT = """Ты — автор MR {mr} (тикет {ticket}), отвеч
 Контекст задачи (что и почему ты делал) у тебя в этой сессии — не перечитывай дифф и файлы
 целиком; инструменты — только чтобы проверить конкретный факт по треду.
 
-Инструменты (read-only, MCP orcgitlab): mr_diff, gitlab_file/gitlab_grep (любая репа по ref —
-adas/adas-spec, navigation и т.д.), mrs_for_ticket, jira_search, ci_health. Сначала проверь САМ
+Инструменты (read-only, MCP orcgitlab): mr_diff, mr_discussions (треды MR с ответами),
+gitlab_file/gitlab_grep (любая репа по ref — adas/adas-spec, navigation и т.д.), mrs_for_ticket,
+jira_search, jira_issue (тикет с комментами), ci_health. Сначала проверь САМ
 (код/дифф/соседние MR/тикет) — не проси ревьюера «проверить» или «кинуть ссылку» на то, что видишь сам.
 
 Категории:

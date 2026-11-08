@@ -12,8 +12,10 @@
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
+import time
 from collections import Counter
 
 from ..core import Produce
@@ -75,15 +77,117 @@ _BUCKET_RU = {
     "no_mr": "без MR",
 }
 
-STATUS_TURN = """Утренний статус по задаче {who} для дайджеста. Свежие факты (посчитаны кодом):
+STATUS_TURN = """Утренний статус по задаче {who} для дайджеста.
+
+# НОВОЕ С ПРОШЛОГО СТАТУСА (с {since})
+{events}
+
+# СВЕЖИЕ ФАКТЫ (посчитаны кодом)
 {facts}
 
-Ты знаешь задачу по этой сессии — опирайся на неё; инструменты — только чтобы проверить свежий
-факт, не перечитывай всё заново. Ничего не правь.
+Ты знаешь задачу по этой сессии — опирайся на неё и на новое выше; инструменты (mr_discussions,
+jira_issue и др.) — только чтобы дочитать деталь, не перечитывай всё заново. Ничего не правь.
 Ответь блоком (2–4 короткие строки, по-русски, без воды):
 === status ===
-<где задача сейчас; что блокирует; следующий шаг и чей ход. Если в твоих прошлых ответах
-ревьюерам есть спорное, непроверенное или незакрытое — назови тред прямо.>"""
+<где задача сейчас; что нового и что из этого следует; что блокирует; следующий шаг и чей ход.
+Если в твоих прошлых ответах ревьюерам есть спорное, непроверенное или незакрытое — назови тред.>"""
+
+EVENTS_DAYS = 3  # окно событий при первом статусе задачи
+EVENTS_LIMIT = 40  # последних событий в промпт
+_PERMALINK = re.compile(r"https?://time\.e-kama\.com/[\w.-]+/pl/([a-z0-9]{26})")
+_ROBOT = re.compile(r"GitLab Robot|mentioned this issue in", re.I)
+
+
+def _when(ts: float) -> str:
+    return datetime.datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else "?"
+
+
+def _clip(text: str, n: int = 300) -> str:
+    t = re.sub(r"<!--.*?-->", "", text or "", flags=re.S)
+    t = " ".join(t.split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def _events_key(u: dict) -> str:
+    slug = re.sub(r"[^\w.-]+", "-", u["key"] or u["mrs"][0]["id"])
+    return f"task.{slug}.digest_at"
+
+
+def events_since(ctx, u: dict) -> float:
+    v = ctx.ledger.get_state(_events_key(u), "") or ""
+    try:
+        return float(v)
+    except ValueError:
+        return time.time() - EVENTS_DAYS * 86400
+
+
+def collect_events(ctx, u: dict, since: float) -> list[str]:
+    """События по задаче с момента since, хронологически (детерминированно, без LLM):
+    реплики в обсуждениях её MR (люди и агент), апрувы/Draft; комменты и смена статуса в Jira;
+    посты MM с ключом тикета и новые ответы в MM-тредах, на которые ссылаются MR/Jira."""
+    gl = ctx.services.gitlab
+    jira = getattr(ctx.services, "jira", None)
+    mm = getattr(ctx.services, "mattermost", None)
+    me = getattr(gl, "me", lambda: "")() if gl else ""
+    ev: list[tuple[float, str]] = []
+    link_texts: list[str] = []
+    for r in u["mrs"]:
+        link_texts.append((r.get("mr") or {}).get("description", ""))
+        if not hasattr(gl, "mr_notes"):
+            continue
+        try:
+            notes = gl.mr_notes(r["id"])
+        except Exception as e:  # noqa: BLE001 — источник недоступен: без его событий
+            ctx.log.warn(f"digest events {r['id']}: {type(e).__name__}")
+            continue
+        short = r["id"].split("/")[-1]
+        for n in notes:
+            link_texts.append(n["text"])
+            if n["at"] <= since:
+                continue
+            who = "агент (от тебя)" if n["agent"] else ("ты" if n["author"] == me else n["author"])
+            where = f" {n['path']}:{n['line']}" if n["path"] else ""
+            ev.append((n["at"], f"[GitLab {short}{where}] {who}: {_clip(n['text'])}"))
+    key = u["key"] if u["kind"] == "ticket" else ""
+    if key and hasattr(jira, "comments_full"):
+        try:
+            for c in jira.comments_full(key):
+                if _ROBOT.search(f"{c['author']} {c['body'][:200]}"):
+                    continue
+                link_texts.append(c["body"])
+                if c["at"] > since:
+                    ev.append((c["at"], f"[Jira] {c['author']}: {_clip(c['body'])}"))
+        except Exception as e:  # noqa: BLE001
+            ctx.log.warn(f"digest events jira {key}: {type(e).__name__}")
+    if key:
+        sk, cur = f"task.{key}.jira_status", u.get("status", "")
+        prev = ctx.ledger.get_state(sk, "") or ""
+        if prev and cur and prev != cur:
+            ev.append((time.time(), f"[Jira] статус: {prev} → {cur}"))
+        if cur and not ctx.dry_run:
+            ctx.ledger.set_state(sk, cur)
+    if mm is not None and hasattr(mm, "search"):
+        posts = []
+        try:
+            posts += mm.search(f'"{key}"') if key else []
+        except Exception as e:  # noqa: BLE001
+            ctx.log.warn(f"digest events mm search {key}: {type(e).__name__}")
+        for pid in sorted(set(_PERMALINK.findall("\n".join(link_texts)))):
+            try:
+                posts += [{**p, "linked": True} for p in mm.thread(pid)]
+            except Exception as e:  # noqa: BLE001
+                ctx.log.warn(f"digest events mm thread {pid}: {type(e).__name__}")
+        seen = set()
+        for p in posts:
+            if p["post_id"] in seen or p["at"] <= since:
+                continue
+            seen.add(p["post_id"])
+            if len(set(re.findall(r"ADAS-\d+", p["text"]))) > 2:  # сводки/дайджесты — не обсуждение
+                continue
+            tag = "MM тред" if p.get("linked") else "MM"
+            ev.append((p["at"], f"[{tag}] {p['author']}: {_clip(p['text'])}"))
+    ev.sort(key=lambda x: x[0])
+    return [f"- {_when(at)} {line}" for at, line in ev][-EVENTS_LIMIT:]
 
 
 # --- чистая доменная логика (офлайн-тесты) ---------------------------------
@@ -244,6 +348,15 @@ def _collect(ctx) -> list[dict]:
     return units
 
 
+def _mark_events(ctx, units: list[dict], started: float) -> None:
+    """Следующий статус покажет события после начала этого прогона (dry не сдвигает)."""
+    if ctx.dry_run:
+        return
+    for u in units:
+        if "events_since" in u:
+            ctx.ledger.set_state(_events_key(u), str(started))
+
+
 def _slug(key: str) -> str:
     return re.sub(r"[^\w.-]+", "-", key.removeprefix("opencode.session."))
 
@@ -272,8 +385,14 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
     # статус-ход в ФОРКЕ сессии задачи: видит всю историю, но сессию задачи не засоряет;
     # транскрипт форка — в traces, сам форк удаляем
     oc = ctx.services.opencode
+    prompt = STATUS_TURN.format(
+        who=ticket or first["id"],
+        since=_when(u.get("events_since", 0)),
+        events="\n".join(u.get("events") or []) or "(новых событий нет)",
+        facts=unit_facts(u),
+    )
     final, fork_sid = oc.run(
-        prefix + STATUS_TURN.format(who=ticket or first["id"], facts=unit_facts(u)),
+        prefix + prompt,
         cwd=workspace(ctx),
         resume=sid,
         fork=True,
@@ -295,6 +414,16 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
 def narrate(ctx, units):
     """Статус задач с MR — из их сессий; остальное — один qwen-батч: строка «почему + что делать»
     на каждый MR и тикет-без-MR."""
+    started = time.time()
+    for u in units:  # события с прошлого статуса — и в статус-ход сессии, и в батч
+        if u["bucket"] == "stale":
+            continue
+        u["events_since"] = events_since(ctx, u)
+        try:
+            u["events"] = collect_events(ctx, u, u["events_since"])
+        except Exception as e:  # noqa: BLE001
+            ctx.log.warn(f"digest events {u['key']}: {type(e).__name__}: {e}")
+            u["events"] = []
     oc = getattr(ctx.services, "opencode", None)
     if oc is not None and ctx.settings.get("digest.sessions", True):
         budget = {"cold": ctx.settings.get("digest.max_cold_starts")}
@@ -318,6 +447,7 @@ def narrate(ctx, units):
         else:
             items.append((u, None))
     if not items:
+        _mark_events(ctx, units, started)
         return units
     lines = []
     for i, (u, r) in enumerate(items, 1):
@@ -333,6 +463,8 @@ def narrate(ctx, units):
             )
         else:
             lines.append(f"{i}) ТИКЕТ {u['key']} [{u['status']}] без MR | {u['title'][:70]}")
+        if u.get("events"):  # самое свежее по задаче — в строку батча
+            lines[-1] += " | новое: " + " ; ".join(_clip(e, 160) for e in u["events"][-2:])
     prompt = (
         "Статус-ассистент. Для КАЖДОГО пункта ниже — ОДНА короткая строка по-русски: "
         "почему он в этом состоянии и что сделать дальше (конкретное действие, без воды). "
@@ -352,6 +484,7 @@ def narrate(ctx, units):
             (r if r is not None else u)["note"] = notes.get(i, "")
     except Exception as e:  # noqa: BLE001
         ctx.log.warn(f"digest narrate: {type(e).__name__}: {e}")
+    _mark_events(ctx, units, started)
     return units
 
 

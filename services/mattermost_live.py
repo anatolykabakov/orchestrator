@@ -44,10 +44,55 @@ class MattermostLive:
             self._cfg_cache = ensure_config()
         return self._cfg_cache
 
+    def team_id(self) -> str:
+        """team_id из конфига, иначе — команда пользователя (предпочтительно 'atom', как в
+        permalink'ах time.e-kama.com/atom/pl/…). Без команды поиск по каналам невозможен."""
+        if getattr(self, "_team", None) is None:
+            tid = (self._cfg().get("mattermost") or {}).get("team_id", "")
+            if not tid:
+                try:
+                    teams = self._c().list_teams(self.me().id)
+                    pick = next((t for t in teams if getattr(t, "name", "") == "atom"), None)
+                    tid = (pick or (teams[0] if teams else None)).id if teams else ""
+                except Exception:  # noqa: BLE001
+                    tid = ""
+            self._team = tid
+        return self._team
+
     def me(self):
         if self._me is None:
             self._me = self._c().get_me()
         return self._me
+
+    # --- чтение (события дайджеста) ----------------------------------------
+    def _post_dict(self, p) -> dict:
+        c = self._c()
+        try:
+            author = c.resolve_username(p.user_id)
+        except Exception:  # noqa: BLE001
+            author = p.user_id
+        return {
+            "post_id": p.id,
+            "root_id": p.root_id or p.id,
+            "channel_id": p.channel_id,
+            "author": author,
+            "at": (p.create_at or 0) / 1000.0,
+            "text": p.message or "",
+        }
+
+    def search(self, terms: str, limit: int = 30) -> list[dict]:
+        """Поиск постов по каналам команды (напр. '"ADAS-52774"'), хронологически."""
+        team = self.team_id()
+        if not team:
+            return []
+        posts = self._c().search_posts(team, terms, per_page=limit)
+        return sorted((self._post_dict(p) for p in posts), key=lambda x: x["at"])
+
+    def thread(self, post_id: str) -> list[dict]:
+        """Весь тред по любому его посту (permalink /pl/<id>), хронологически."""
+        c = self._c()
+        root = c.get_post(post_id).root_id or post_id
+        return sorted((self._post_dict(p) for p in c.get_thread(root).posts), key=lambda x: x["at"])
 
     # --- доставка --------------------------------------------------------
     def post(self, target: str, text: str):
@@ -89,6 +134,8 @@ class MattermostLive:
                     "ts": p.create_at,
                 }
 
+        # только team_id из конфига: автоопределение команды тут включило бы поиск по каналам,
+        # которых чат раньше не видел, → ответы на старые @qwen (дедуп их не знает)
         team = (self._cfg().get("mattermost") or {}).get("team_id", "")
         if team:  # 1) каналы команды — server-side поиск
             try:

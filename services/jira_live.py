@@ -105,6 +105,26 @@ class JiraLive:
         """Тела комментов тикета (для дедупа бэклога)."""
         return [getattr(c, "body", "") or "" for c in self._c().list_comments(key)]
 
+    def comments_full(self, key: str) -> list[dict]:
+        """Комменты тикета с автором и временем, хронологически (события дайджеста, MCP)."""
+        from .gitlab_live import iso_ts
+
+        out = [
+            {
+                "author": getattr(c, "author", "") or "",
+                "at": iso_ts(getattr(c, "created", "") or ""),
+                "body": getattr(c, "body", "") or "",
+            }
+            for c in self._c().list_comments(key)
+        ]
+        return sorted(out, key=lambda x: x["at"])
+
+    def issue(self, key: str) -> dict:
+        """Тикет целиком: summary/status/assignee/description + комменты (MCP jira_issue)."""
+        rows = self.search(f"key = {key}", limit=1)
+        row = rows[0] if rows else {"key": key}
+        return {**row, "comments": self.comments_full(key)}
+
     def create(self, project: str, issue_type: str, summary: str, description: str = "") -> str:
         """Создать задачу; вернуть ключ (ADAS-NNNNN)."""
         fields = {"description": description} if description else None

@@ -19,6 +19,22 @@ import urllib.request
 GITLAB = "https://gitlab.int.e-kama.com"
 
 
+def iso_ts(iso: str) -> float:
+    """ISO-таймстемп (GitLab/Jira: ...Z, +03:00, +0300) → unix-время; 0 если не разобрать."""
+    if not iso:
+        return 0.0
+    s = iso.replace("Z", "+00:00")
+    s = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", s)  # +0300 → +03:00 (Jira)
+    try:
+        return datetime.datetime.fromisoformat(s).timestamp()
+    except ValueError:
+        return 0.0
+
+
+# системные ноты GitLab, значимые для статуса (апрув, Draft/Ready, мерж/закрытие)
+_SYS_KEEP = re.compile(r"approved|marked .*(draft|ready)|merged|closed|reopened", re.I)
+
+
 def _days_since(iso: str) -> int:
     """Дней с момента ISO-таймстемпа GitLab (updated_at)."""
     if not iso:
@@ -274,6 +290,37 @@ class GitlabLive:
 
     def get_mr(self, mr_id: str) -> dict:
         return self._mr_dict(mr_id)
+
+    def mr_notes(self, mr_id: str) -> list[dict]:
+        """Все заметки обсуждений MR хронологически: реплики людей и агента + значимые системные
+        (апрув, Draft/Ready, мерж). Для событий дайджеста и MCP mr_discussions."""
+        proj, iid = self._parts(mr_id)
+        disc = self._disc.get(mr_id) or self._discussions(proj, iid)
+        out = []
+        for d in disc:
+            ns = d.get("notes") or []
+            if not ns:
+                continue
+            pos = ns[0].get("position") or {}
+            resolved = bool(ns[0].get("resolvable")) and any(n.get("resolved") for n in ns)
+            for n in ns:
+                body = (n.get("body") or "").strip()
+                if n.get("system") and not _SYS_KEEP.search(body):
+                    continue
+                out.append(
+                    {
+                        "thread": d["id"],
+                        "author": (n.get("author") or {}).get("username", ""),
+                        "at": iso_ts(n.get("created_at", "")),
+                        "system": bool(n.get("system")),
+                        "agent": self.AGENT_MARK in body or "orc:fix-comments" in body,
+                        "path": pos.get("new_path") or pos.get("old_path") or "",
+                        "line": pos.get("new_line") or pos.get("old_line") or 0,
+                        "resolved": resolved,
+                        "text": body,
+                    }
+                )
+        return sorted(out, key=lambda x: x["at"])
 
     def unresolved_threads(self, mr_id: str) -> list[dict]:
         if mr_id not in self._disc:

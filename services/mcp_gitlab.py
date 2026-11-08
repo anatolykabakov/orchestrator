@@ -105,6 +105,46 @@ def _jira_search(a):
     )
 
 
+def _when(ts: float) -> str:
+    import datetime
+
+    return datetime.datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else "?"
+
+
+def _mr_discussions(a):
+    """Треды MR с ответами: кто, когда, что; открыт/решён; где (файл:строка)."""
+    notes = _gl().mr_notes(a["mr"])
+    if a.get("open_only", "") in ("1", "true", "yes"):
+        notes = [n for n in notes if not n["resolved"]]
+    by_thread: dict = {}
+    for n in notes:
+        by_thread.setdefault(n["thread"], []).append(n)
+    out = []
+    for tid, ns in by_thread.items():
+        head = ns[0]
+        where = f" {head['path']}:{head['line']}" if head["path"] else ""
+        state = "решён" if head["resolved"] else "открыт"
+        out.append(f"### тред {tid[:8]}{where} — {state}")
+        for n in ns:
+            who = "агент" if n["agent"] else n["author"]
+            body = n["text"].replace("<!-- orc:fix-comments -->", "").strip()
+            out.append(f"- {_when(n['at'])} {who}: {body[:1500]}")
+    return "\n".join(out) or "обсуждений нет"
+
+
+def _jira_issue(a):
+    """Тикет с описанием и комментами (автор, дата)."""
+    it = _jira().issue(a["key"])
+    out = [
+        f"[{it.get('key', a['key'])}](https://jira.e-kama.com/browse/{a['key']}): "
+        f"{it.get('summary', '')} [{it.get('status', '')}] исполнитель: {it.get('assignee', '')}",
+        (it.get("description") or "").strip(),
+        "## Комментарии",
+    ]
+    out += [f"- {_when(c['at'])} {c['author']}: {c['body'][:1500]}" for c in it["comments"]]
+    return "\n".join(out if it["comments"] else out[:-1] + ["(комментариев нет)"])
+
+
 def _create_mr(a):
     return str(
         _gl().create_mr(
@@ -146,6 +186,19 @@ TOOLS = {
         ["ticket"],
         "MR задачи ADAS-NNNNN по всем репам.",
         _mrs_for_ticket,
+    ),
+    "mr_discussions": (
+        {"mr": _STR, "open_only": _STR},
+        ["mr"],
+        "Треды обсуждения MR с ответами (кто/когда/что, файл:строка, открыт/решён). "
+        "open_only=true — только открытые.",
+        _mr_discussions,
+    ),
+    "jira_issue": (
+        {"key": _STR},
+        ["key"],
+        "Тикет Jira целиком: статус, исполнитель, описание и комментарии (автор, дата).",
+        _jira_issue,
     ),
     "jira_search": (
         {"jql": _STR, "limit": _STR},
