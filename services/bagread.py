@@ -181,10 +181,11 @@ def _mask_re(masks: list[str]):
 
 
 def _select(flat: dict, masks: list[str] | None) -> dict:
+    """Поля по маскам; маска без индексов («host_line.confi») подходит ко всем элементам массива."""
     if not masks:
         return flat
     rx = _mask_re(masks)
-    return {k: v for k, v in flat.items() if rx.match(k)}
+    return {k: v for k, v in flat.items() if rx.match(k) or rx.match(re.sub(r"\[\d+\]", "", k))}
 
 
 # --- безопасное условие ----------------------------------------------------------------------

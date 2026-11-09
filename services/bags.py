@@ -231,13 +231,18 @@ def bag_day(bag: str) -> dt.date:
 
 
 def parse_time(spec: str | float | int, bag: str, start_ms: int | None) -> int:
-    """Момент → UTC epoch-мс. «10:30:37.905» — UTC в день бэга; «+195.2» — секунды от первого
-    сообщения бэга; число > 1e12 — epoch-мс, > 1e9 — epoch-с."""
+    """Момент → UTC epoch-мс. «10:30:37.905» — UTC в день бэга; «2026-09-03T10:30:37.9Z» — ISO UTC;
+    «+195.2» — секунды от первого сообщения бэга; число > 1e12 — epoch-мс, > 1e9 — epoch-с."""
     s = str(spec).strip()
     if s.startswith("+"):
         if start_ms is None:
             raise BagError("относительное время: сначала скачайте хоть один топик (нужен старт бэга)")
         return start_ms + int(float(s) * 1000)
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]00:?00)?$", s)
+    if m:  # ISO «2026-09-03T10:30:28.5Z» — UTC
+        day = dt.datetime.fromisoformat(m.group(1)).replace(tzinfo=dt.timezone.utc)
+        hms = [float(x) for x in m.group(2).split(":")]
+        return int(day.timestamp() * 1000 + (hms[0] * 3600 + hms[1] * 60 + (hms[2] if len(hms) > 2 else 0)) * 1000)
     if re.match(r"^\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?$", s):
         parts = [float(x) for x in s.split(":")]
         h, m_, sec = parts[0], parts[1], parts[2] if len(parts) > 2 else 0.0

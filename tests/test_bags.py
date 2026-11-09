@@ -23,6 +23,10 @@ class TestTime(unittest.TestCase):
         with self.assertRaises(BagError):
             parse_time("+1", BAG, None)
 
+    def test_iso(self):
+        self.assertEqual(parse_time("2026-09-03T10:30:28", BAG, None), _ms("10:30:28"))
+        self.assertEqual(parse_time("2026-09-03T10:30:28.5Z", BAG, None), _ms("10:30:28") + 500)
+
     def test_epoch(self):
         self.assertEqual(parse_time("1788431437905", BAG, None), 1788431437905)
         self.assertEqual(parse_time("1788431437.905", BAG, None), 1788431437905)
@@ -54,6 +58,10 @@ class TestMasksAndWhere(unittest.TestCase):
         flat = {"host_line[0].confi": 99, "host_line[1].confi": 75, "host_line.len": 2}
         self.assertEqual(R._select(flat, ["host_line[*].confi"]),
                          {"host_line[0].confi": 99, "host_line[1].confi": 75})
+
+    def test_mask_without_index_matches_all_elements(self):
+        flat = {"host_line[0].confi": 99, "host_line[1].confi": 75, "host_line.len": 2}
+        self.assertEqual(R._select(flat, ["host_line.confi"]), {"host_line[0].confi": 99, "host_line[1].confi": 75})
 
     def test_where_allows_fields_and_math(self):
         R.compile_where("abs(d('host_line[1].curve_info.poly_coeff.const_coeff')) > 0.3 and f('x') == 'A'")
