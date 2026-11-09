@@ -101,7 +101,7 @@ class TestRebase(unittest.TestCase):
         g(self.repo, "commit", "-qam", "feature")
         target = self._target(**{"conan/conan.lock": lock(rcta="rcta/0.5.5"), "src/a.cpp": "int a = 3;\n"})
         wt = self._wt()
-        ok, code, deleted, note = self.git.merge_start(wt, target)
+        ok, code, deleted, locks, note = self.git.merge_start(wt, target)
         self.assertTrue(ok, note)
         self.assertEqual(code, ["src/a.cpp"])
         self.assertEqual(self.git.conflict_markers(wt, code), ["src/a.cpp"])
@@ -113,12 +113,23 @@ class TestRebase(unittest.TestCase):
         self.assertIn("rcta/0.5.5", got)
         self.assertIn("local_map_builder/0.4.13", got)
 
+    def test_merge_unmergeable_lockfile_goes_to_lock_update(self):
+        write(self.repo, "conan/conan.lock", lock(rcta="rcta/0.5.6"))
+        g(self.repo, "commit", "-qam", "feature bumps rcta")
+        target = self._target(**{"conan/conan.lock": lock(rcta="rcta/0.5.5")})
+        wt = self._wt()
+        ok, code, deleted, locks, _ = self.git.merge_start(wt, target)
+        self.assertTrue(ok)
+        self.assertEqual((code, deleted, locks), ([], [], ["conan/conan.lock"]))
+        self.assertEqual(self.git.conflict_markers(wt, locks), [])  # сторона MR, без маркеров
+        self.assertIn("rcta/0.5.6", open(os.path.join(self.repo, "conan/conan.lock")).read())
+
     def test_merge_deleted_in_mr_is_removed(self):
         g(self.repo, "rm", "-q", "src/a.cpp")
         g(self.repo, "commit", "-qm", "drop a")
         target = self._target(**{"src/a.cpp": "int a = 9;\n"})
         wt = self._wt()
-        ok, code, deleted, _ = self.git.merge_start(wt, target)
+        ok, code, deleted, locks, _ = self.git.merge_start(wt, target)
         self.assertTrue(ok)
         self.assertEqual((code, deleted), ([], ["src/a.cpp"]))
         self.assertTrue(self.git.merge_finish(wt, "Merge", remove=deleted))

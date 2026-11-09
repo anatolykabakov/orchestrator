@@ -29,6 +29,12 @@ class Worktree:
 LOCKFILES = ("conan.lock", "*.lock", "package-lock.json", "uv.lock", "poetry.lock")
 
 
+def _is_lockfile(path: str, patterns) -> bool:
+    import fnmatch
+
+    return any(fnmatch.fnmatch(os.path.basename(path), p) for p in patterns)
+
+
 def _merge_lockfile(repo: str, path: str, patterns) -> bool:
     """Конфликтный lockfile → трёхстороннее слияние текста из стадий индекса; чисто и (для JSON)
     валидно — пишем результат. False — не lockfile или не сливается чисто."""
@@ -177,23 +183,26 @@ class GitService:
 
     def merge_start(self, wt: "Worktree", target_ref: str, lockfiles=LOCKFILES):
         """`git merge --no-commit target_ref` в ветку MR. lockfile'ы — механически (как в rebase).
-        → (ok, конфликты в коде, удалённые в MR файлы, правленные в target, note). Без конфликтов
-        в коде — слияние готово к коммиту."""
+        → (ok, конфликты в коде, удалённые в MR файлы, правленные в target, lockfile'ы, которые не
+        слились (оставлена сторона MR — их перегенерирует lock-update), note)."""
         git = ["git", "-c", "core.hooksPath=/dev/null", "-C", wt.path]
         r = _run([*git, "merge", "--no-ff", "--no-commit", target_ref])
         conflicted = _run([*git, "diff", "--name-only", "--diff-filter=U"]).stdout.split()
         if r.returncode != 0 and not conflicted:
             _run([*git, "merge", "--abort"])
-            return False, [], [], f"merge упал: {(r.stderr or r.stdout).strip()[-200:]}"
-        code, deleted = [], []
+            return False, [], [], [], f"merge упал: {(r.stderr or r.stdout).strip()[-200:]}"
+        code, deleted, locks = [], [], []
         for f in conflicted:
             if _merge_lockfile(wt.path, f, lockfiles):
                 _run([*git, "add", f])
+            elif _is_lockfile(f, lockfiles):
+                _run([*git, "checkout", "--ours", "--", f])  # без маркеров; затем lock-update
+                locks.append(f)
             elif _run([*git, "cat-file", "-e", f":2:{f}"]).returncode != 0:
                 deleted.append(f)  # нет «ours» — MR файл удалил (modify/delete)
             else:
                 code.append(f)
-        return True, code, deleted, ""
+        return True, code, deleted, locks, ""
 
     def conflict_markers(self, wt: "Worktree", files) -> list[str]:
         """Файлы, где остались маркеры конфликта."""

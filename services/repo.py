@@ -30,6 +30,21 @@ def _set_identity(wt: str) -> None:
     _run(["git", "-C", wt, "config", "user.email", "anatoly.kabakov@mail.ru"])
 
 
+def lock_update(project: str, wt: str, log=None) -> bool | None:
+    """Перегенерировать lockfile репы скриптом config/lock/<slug>.sh (как lock-джоба CI).
+    None — скрипта для репы нет; True/False — получилось или нет."""
+    root = os.path.dirname(os.path.dirname(__file__))
+    script = os.path.join(root, "config", "lock", project.replace("/", "__") + ".sh")
+    if not os.path.isfile(script):
+        return None
+    if log:
+        log.info(f"lock-update {project}: перегенерация lockfile…")
+    r = subprocess.run(["bash", script], cwd=wt, capture_output=True, text=True)
+    if r.returncode != 0 and log:
+        log.info(f"lock-update {project}: упал — {(r.stderr or r.stdout)[-300:].strip()}")
+    return r.returncode == 0
+
+
 def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -> bool:
     """Build-gate (сборка+тесты) перед пушем — команда из settings.builds.<project>.
 

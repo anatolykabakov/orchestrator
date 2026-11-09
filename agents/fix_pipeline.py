@@ -24,7 +24,7 @@ import sys
 from ..core import ForEach, Limit, Produce
 from ..core import registry
 from ..core.errors import SkipItem
-from ..services import build_ok, precommit_fix, repo_lock
+from ..services import build_ok, lock_update, precommit_fix, repo_lock
 from ..services.gitlab_live import trace_errors
 from . import prompts
 from .taskctx import (
@@ -302,9 +302,15 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
     # сессию — ДО merge: ход восстановления контекста должен видеть чистый чекаут
     sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "merge-ctx", eng=eng)
     base = git._git(wt.path, "merge-base", "HEAD", tsha).stdout.strip()
-    ok, files, deleted, note = git.merge_start(wt, tsha)
+    ok, files, deleted, locks, note = git.merge_start(wt, tsha)
     if not ok:
         return False, note
+    regen = bool(locks) and os.path.isfile(
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "lock",
+                     mr["project"].replace("/", "__") + ".sh")
+    )
+    if locks and not regen:
+        files = files + locks  # перегенерировать нечем — разрешает модель
     preview = "orc/merge-" + mr["id"].rsplit("!", 1)[-1]
     pushed = False
     try:
@@ -313,6 +319,9 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
             rd = repo_dir(ctx, wt.path)
             lines = [f"- {rd}/{f}" for f in files]
             lines += [f"- {rd}/{f} — MR его удалил, а в {target} правили" for f in deleted]
+            if regen:
+                lines += [f"- {rd}/{f} — НЕ трогай: оркестратор перегенерирует его после твоих правок "
+                          "(как lock-джоба CI)" for f in locks]
             msg = prompts.render(
                 "fix_pipeline.merge",
                 tools=prompts.tools_note(resumed(eng, sid)),
@@ -342,6 +351,11 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
                 return False, f"модель: {verdict[:300]}; итог — {preview}"
         else:
             git.merge_finish(wt, f"Merge branch '{target}' into {mr.get('branch', '')}")
+            git._git(wt.path, "branch", "-f", preview, "HEAD")
+        if regen:
+            if not lock_update(mr["project"], wt.path, ctx.log):
+                return False, f"lockfile не перегенерировался; итог — {preview}"
+            git.commit_all(wt, "Update conan lockfile")
             git._git(wt.path, "branch", "-f", preview, "HEAD")
         ctx.log.info(f"{mr['id']}: слияние {target} — {verdict[:200]}")
         if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
