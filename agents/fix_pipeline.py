@@ -187,6 +187,9 @@ def fix_pipeline_one(ctx, mr):
     #    сливается механически. Конфликт в коде → merge target в ветку, конфликты разрешает модель
     #    (автор MR) одним ходом, затем обязательный build-gate; не вышло — к человеку. После этого
     #    ход по MR закончен: CI перезапустится на новом head.
+    # Пустой MR (ветка совпала с target): ребейзить и чинить нечего — пуш только гонял бы CI.
+    if getattr(gl, "is_empty", None) and gl.is_empty(mr["id"]):
+        raise SkipItem(f"{mr['id']}: в MR нет изменений — пропуск (закрыть или наполнить — человеку)")
     if gl.is_behind(mr["id"]):
         with repo_lock(lockdir(ctx), mr["project"]):
             done, note = _rebase(ctx, mr)
@@ -268,6 +271,9 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
     if not tsha:
         return False, f"не зафетчился {target}"
     ok, note = git.rebase_onto(wt, tsha)
+    if ok and note.startswith("0 коммит"):  # после ребейза ветка = target: изменений MR не осталось
+        git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)
+        return False, "после rebase в ветке не осталось коммитов — не пушу"
     if not ok:
         if note.startswith("конфликт не в lockfile") and ctx.settings.get(
             "fix_pipeline.resolve_conflicts", True

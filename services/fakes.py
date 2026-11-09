@@ -76,6 +76,9 @@ class FakeGitlab:
     def is_behind(self, mr_id: str) -> bool:
         return bool((self.get_mr(mr_id) or {}).get("behind"))
 
+    def is_empty(self, mr_id: str) -> bool:
+        return bool((self.get_mr(mr_id) or {}).get("empty"))
+
     def rebase(self, mr_id: str):
         m = self.get_mr(mr_id)
         if m:

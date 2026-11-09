@@ -585,6 +585,14 @@ class GitlabLive:
         )
         return bool(mr.get("diverged_commits_count"))
 
+    def is_empty(self, mr_id: str) -> bool:
+        """В MR нет изменений: последняя версия диффа — head == base (ветка совпала с target)."""
+        proj, iid = self._parts(mr_id)
+        vs = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/versions?per_page=1"
+        ) or []
+        return bool(vs) and vs[0].get("head_commit_sha") == vs[0].get("base_commit_sha")
+
     def trace(self, mr_id: str) -> str:
         pl = self._latest_pipeline(mr_id)
         if not pl:
