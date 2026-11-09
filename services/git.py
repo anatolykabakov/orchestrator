@@ -138,7 +138,12 @@ class GitService:
     def fetch_ref(self, wt: "Worktree", branch: str) -> str:
         """Зафетчить ветку (по HTTPS+PAT, как ensure_repo) → её sha или ''."""
         remote = git_authurl(self.gitlab, wt.project) or "origin"
-        if self._git(wt.path, "fetch", "-q", remote, branch).returncode != 0:
+        args = ["fetch", "-q", remote, branch]
+        # clone-on-demand — depth 1: без общей истории rebase сравнивает деревья целиком и
+        # «конфликтует» во всех файлах, где ветки разошлись. Для rebase история нужна полная.
+        if self._git(wt.path, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+            args.insert(2, "--unshallow")
+        if self._git(wt.path, *args).returncode != 0:
             return ""
         return self.rev_parse(wt.path, "FETCH_HEAD")
 

@@ -77,6 +77,24 @@ class TestRebase(unittest.TestCase):
         self.assertEqual(g(self.repo, "rev-parse", "HEAD").strip(), before)
         self.assertEqual(g(self.repo, "status", "--porcelain").strip(), "")
 
+    def test_shallow_clone_gets_history_before_rebase(self):
+        """clone-on-demand — depth 1: без общей истории rebase «конфликтует» во всех файлах."""
+        write(self.repo, "src/b.cpp", "int b;\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "add b")
+        self._target(**{"src/a.cpp": "int a = 5;\n"})
+        clone = tempfile.mkdtemp(prefix="rbs_")
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", "feature",
+                        f"file://{self.repo}", clone], check=True)
+        g(clone, "config", "user.email", "t@t")
+        g(clone, "config", "user.name", "t")
+        wt = Worktree(path=clone, branch="feature", repo=clone, remote_sha=g(clone, "rev-parse", "HEAD").strip())
+        tsha = self.git.fetch_ref(wt, "master")
+        self.assertEqual(g(clone, "rev-parse", "--is-shallow-repository").strip(), "false")
+        ok, note = self.git.rebase_onto(wt, tsha)
+        self.assertTrue(ok, note)
+        self.assertEqual(g(clone, "rev-list", "--count", f"{tsha}..HEAD").strip(), "1")
+
     def test_clean_rebase(self):
         write(self.repo, "src/b.cpp", "int b;\n")
         g(self.repo, "add", "-A")
