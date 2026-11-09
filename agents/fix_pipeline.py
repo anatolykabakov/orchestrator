@@ -1,14 +1,15 @@
 """fix_pipeline — довести СВОЙ MR до мёржабл (план §13; local_coder fix-pipeline).
 
 Упорядоченные действия ближайшего MR:
-  1. rebase — ВСЕГДА, если отстаёт от target, детерминированно, без LLM: без конфликтов — GitLab
-     API; с конфликтом — локально, конфликт только в lockfile (conan.lock, merge=binary) сливается
-     механически, в коде — откат и к человеку; push --force-with-lease. После rebase ход окончен;
+  1. rebase — ВСЕГДА, если отстаёт от target: без конфликтов — GitLab API; с конфликтом в
+     lockfile (conan.lock, merge=binary) — локально, механически, push --force-with-lease; конфликт
+     в коде — merge target в ветку, конфликты разрешает модель одним ходом, build-gate, обычный push
+     (чужая история не переписывается). После этого ход окончен;
   2. красный CI:
        • инфра-флейк → retry — детерминированно;
        • код-поломка → ход кодера в СЕССИИ ЗАДАЧИ (она знает, что меняла): причина по трейсу
          и правка одним ходом → build-gate → push. Чужой MR (--mr) — своя сессия по MR.
-Инфра-ветка/rebase — 0 LLM. Дорогой кодер — только на код-поломку.
+Инфра-ветка/механический rebase — 0 LLM. Дорогой кодер — только на код-поломку.
 Всё наружу — под acting-гейтом.
 """
 
@@ -182,14 +183,14 @@ def fix_pipeline_one(ctx, mr):
     diagnose_steps = 0
 
     # 1. rebase — ВСЕГДА, если MR отстал от target. Без модели: без конфликтов — серверный
-    #    (GitLab API); с конфликтом — локальный, и конфликт разрешается только механически и
-    #    только в lockfile'ах (conan.lock: merge=binary). Конфликт в коде → откат, к человеку —
-    #    агента в чужие конфликты не пускаем (инцидент !2841). После rebase ход по MR закончен:
-    #    CI перезапустится на новом head.
+    #    (GitLab API); с конфликтом — локальный, конфликт в lockfile'ах (conan.lock: merge=binary)
+    #    сливается механически. Конфликт в коде → merge target в ветку, конфликты разрешает модель
+    #    (автор MR) одним ходом, затем обязательный build-gate; не вышло — к человеку. После этого
+    #    ход по MR закончен: CI перезапустится на новом head.
     if gl.is_behind(mr["id"]):
         with repo_lock(lockdir(ctx), mr["project"]):
             done, note = _rebase(ctx, mr)
-        actions.append("rebase" if done else "rebase-conflict")
+        actions.append(("merge" if note.startswith("merge") else "rebase") if done else "rebase-conflict")
         ctx.ledger.audit(
             "fix_pipeline.rebase", mr["id"], "ok" if done and not ctx.dry_run else ("dry" if done else "human"),
             note[:80], run_id=ctx.run_id,
@@ -268,6 +269,10 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
         return False, f"не зафетчился {target}"
     ok, note = git.rebase_onto(wt, tsha)
     if not ok:
+        if note.startswith("конфликт не в lockfile") and ctx.settings.get(
+            "fix_pipeline.resolve_conflicts", True
+        ):
+            return _merge_resolve(ctx, mr, wt, target, tsha, note)
         return False, note
     ctx.log.info(f"{mr['id']}: локальный rebase — {note}")
     if not ctx.acting("push rebased branch", mr["id"]):
@@ -276,6 +281,81 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
     if not git.push_with_lease(wt, mr.get("branch", "")):
         return False, "push с lease отклонён (ветку двигали?)"
     return True, f"локальный rebase: {note}"
+
+
+def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
+    """Конфликт в коде: rebase не годится (по ходу на каждый коммит, переписывает чужую историю) —
+    вливаем target в ветку (`merge`, обычный push), конфликты разрешает модель одним ходом в
+    сессии задачи (автор MR), затем обязательный build-gate. Не пушим — итог слияния остаётся
+    в локальной ветке orc/merge-<iid> (посмотреть: git show --remerge-diff)."""
+    git = ctx.services.git
+    # Попытка на пару (head MR, head target) — одна за cooldown: проваленное слияние (к человеку)
+    # демон не повторяет каждый цикл (ход модели + сборка — десятки минут).
+    tag = f"{mr['id']}@{mr.get('sha', '')[:12]}+{tsha[:12]}"
+    if not ctx.dry_run:
+        age = ctx.ledger.age("fp_merge", tag)
+        if age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600):
+            return False, f"слияние этой пары head уже пробовали {int(age // 60)} мин назад"
+        ctx.ledger.mark("fp_merge", tag)
+    eng = engine(ctx, "fix_pipeline")
+    key = session_key(mr)
+    # сессию — ДО merge: ход восстановления контекста должен видеть чистый чекаут
+    sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "merge-ctx", eng=eng)
+    base = git._git(wt.path, "merge-base", "HEAD", tsha).stdout.strip()
+    ok, files, deleted, note = git.merge_start(wt, tsha)
+    if not ok:
+        return False, note
+    preview = "orc/merge-" + mr["id"].rsplit("!", 1)[-1]
+    pushed = False
+    try:
+        verdict = "конфликтов в коде нет"
+        if files or deleted:
+            rd = repo_dir(ctx, wt.path)
+            lines = [f"- {rd}/{f}" for f in files]
+            lines += [f"- {rd}/{f} — MR его удалил, а в {target} правили" for f in deleted]
+            msg = prompts.render(
+                "fix_pipeline.merge",
+                tools=prompts.tools_note(resumed(eng, sid)),
+                context=prefix,
+                runbook=prompts.runbook(
+                    ctx.services.usecase_runbooks.get("fix_pipeline"),
+                    ctx.services.runbooks.get(mr["project"]),
+                ),
+                mr=mr["id"],
+                target=target,
+                base=base[:12],
+                tsha=tsha[:12],
+                files="\n".join(lines),
+                repo_dir=rd,
+            )
+            final, sid = coder_turn(ctx, msg, key=key, sid=sid, repo_path=wt.path, tag="merge", eng=eng)
+            if sid:
+                ctx.ledger.audit("fix_pipeline.merge", mr["id"], "session", sid, run_id=ctx.run_id)
+            tail = [ln.strip() for ln in (final or "").strip().splitlines() if ln.strip()]
+            verdict = tail[-1] if tail else "(пустой ответ)"
+            left = git.conflict_markers(wt, files)
+            git.merge_finish(wt, f"Merge branch '{target}' into {mr.get('branch', '')}", remove=deleted)
+            git._git(wt.path, "branch", "-f", preview, "HEAD")
+            if left:
+                return False, f"маркеры конфликта остались: {', '.join(left)}; итог — {preview}"
+            if verdict.lower().startswith("human"):
+                return False, f"модель: {verdict[:300]}; итог — {preview}"
+        else:
+            git.merge_finish(wt, f"Merge branch '{target}' into {mr.get('branch', '')}")
+            git._git(wt.path, "branch", "-f", preview, "HEAD")
+        ctx.log.info(f"{mr['id']}: слияние {target} — {verdict[:200]}")
+        if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
+            return False, f"сборка/тесты после слияния красные; итог — {preview}"
+        if not ctx.acting("push merged branch", mr["id"]):
+            return True, f"merge {target} (dry): {verdict[:200]}; итог — {preview}"
+        if not git.push_with_lease(wt, mr.get("branch", "")):
+            return False, "push с lease отклонён (ветку двигали?)"
+        pushed = True
+        return True, f"merge {target}: {verdict[:200]}"
+    finally:
+        git.merge_abort(wt)
+        if not pushed:  # чекаут — как в origin; итог (если был) — в preview-ветке
+            git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)
 
 
 def _code_fix(ctx, mr, actions):

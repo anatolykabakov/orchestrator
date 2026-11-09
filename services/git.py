@@ -175,6 +175,52 @@ class GitService:
         _run([*git, "rebase", "--abort"])
         return False, "rebase не сошёлся"
 
+    def merge_start(self, wt: "Worktree", target_ref: str, lockfiles=LOCKFILES):
+        """`git merge --no-commit target_ref` в ветку MR. lockfile'ы — механически (как в rebase).
+        → (ok, конфликты в коде, удалённые в MR файлы, правленные в target, note). Без конфликтов
+        в коде — слияние готово к коммиту."""
+        git = ["git", "-c", "core.hooksPath=/dev/null", "-C", wt.path]
+        r = _run([*git, "merge", "--no-ff", "--no-commit", target_ref])
+        conflicted = _run([*git, "diff", "--name-only", "--diff-filter=U"]).stdout.split()
+        if r.returncode != 0 and not conflicted:
+            _run([*git, "merge", "--abort"])
+            return False, [], [], f"merge упал: {(r.stderr or r.stdout).strip()[-200:]}"
+        code, deleted = [], []
+        for f in conflicted:
+            if _merge_lockfile(wt.path, f, lockfiles):
+                _run([*git, "add", f])
+            elif _run([*git, "cat-file", "-e", f":2:{f}"]).returncode != 0:
+                deleted.append(f)  # нет «ours» — MR файл удалил (modify/delete)
+            else:
+                code.append(f)
+        return True, code, deleted, ""
+
+    def conflict_markers(self, wt: "Worktree", files) -> list[str]:
+        """Файлы, где остались маркеры конфликта."""
+        import re
+
+        mark = re.compile(r"^(<{7}|>{7})( |$)", re.M)
+        left = []
+        for f in files:
+            p = os.path.join(wt.path, f)
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    if mark.search(fh.read()):
+                        left.append(f)
+        return left
+
+    def merge_finish(self, wt: "Worktree", message: str, remove=()) -> bool:
+        """Закоммитить слияние: удалить `remove` (удалённые в MR), add -A, commit."""
+        for f in remove:
+            self._git(wt.path, "rm", "-q", "-f", "--", f)
+        self._git(wt.path, "add", "-A")
+        r = self._git(wt.path, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", message)
+        return r.returncode == 0
+
+    def merge_abort(self, wt: "Worktree") -> None:
+        if os.path.exists(os.path.join(self.rev_parse(wt.path, "--absolute-git-dir"), "MERGE_HEAD")):
+            self._git(wt.path, "merge", "--abort")
+
     def push_with_lease(self, wt: "Worktree", source_branch: str) -> bool:
         """Запушить worktree в ветку MR с --force-with-lease на fetched-sha (чужой пуш не затираем)."""
         remote = git_authurl(self.gitlab, wt.project) or "origin"

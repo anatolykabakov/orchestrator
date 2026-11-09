@@ -95,6 +95,36 @@ class TestRebase(unittest.TestCase):
         self.assertTrue(ok, note)
         self.assertEqual(g(clone, "rev-list", "--count", f"{tsha}..HEAD").strip(), "1")
 
+    def test_merge_start_splits_lockfile_code_and_deleted(self):
+        write(self.repo, "conan/conan.lock", lock(local_map_builder="local_map_builder/0.4.13"))
+        write(self.repo, "src/a.cpp", "int a = 2;\n")
+        g(self.repo, "commit", "-qam", "feature")
+        target = self._target(**{"conan/conan.lock": lock(rcta="rcta/0.5.5"), "src/a.cpp": "int a = 3;\n"})
+        wt = self._wt()
+        ok, code, deleted, note = self.git.merge_start(wt, target)
+        self.assertTrue(ok, note)
+        self.assertEqual(code, ["src/a.cpp"])
+        self.assertEqual(self.git.conflict_markers(wt, code), ["src/a.cpp"])
+        write(self.repo, "src/a.cpp", "int a = 23;\n")  # «модель» разрешила
+        self.assertEqual(self.git.conflict_markers(wt, code), [])
+        self.assertTrue(self.git.merge_finish(wt, "Merge"))
+        self.assertEqual(g(self.repo, "rev-list", "--parents", "-n1", "HEAD").count(" "), 2)  # merge-коммит
+        got = json.loads(open(os.path.join(self.repo, "conan/conan.lock")).read())["requires"]
+        self.assertIn("rcta/0.5.5", got)
+        self.assertIn("local_map_builder/0.4.13", got)
+
+    def test_merge_deleted_in_mr_is_removed(self):
+        g(self.repo, "rm", "-q", "src/a.cpp")
+        g(self.repo, "commit", "-qm", "drop a")
+        target = self._target(**{"src/a.cpp": "int a = 9;\n"})
+        wt = self._wt()
+        ok, code, deleted, _ = self.git.merge_start(wt, target)
+        self.assertTrue(ok)
+        self.assertEqual((code, deleted), ([], ["src/a.cpp"]))
+        self.assertTrue(self.git.merge_finish(wt, "Merge", remove=deleted))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "src/a.cpp")))
+        self.assertEqual(g(self.repo, "status", "--porcelain").strip(), "")
+
     def test_clean_rebase(self):
         write(self.repo, "src/b.cpp", "int b;\n")
         g(self.repo, "add", "-A")
