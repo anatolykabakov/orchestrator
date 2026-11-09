@@ -138,7 +138,42 @@ def _git_read(a):
     if any(x == b or x.startswith(b + "=") for x in args[1:] for b in _GIT_BAD):
         return "ERROR: флаг записи/запуска программ запрещён"
     r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
+    if r.returncode and _MISSING_REV.search(r.stderr or "") and _fetch_missing(path, args):
+        r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
     return (r.stdout or "") + (f"\n[stderr] {r.stderr[-500:]}" if r.returncode else "") or "(пусто)"
+
+
+_MISSING_REV = __import__("re").compile(r"unknown revision|Not a valid object name|bad object|bad revision")
+
+
+def _fetch_missing(path: str, args: list[str]) -> bool:
+    """Коммиты, которых нет в чекауте (пины пакетов `…-g<hash>@atom/mr-*` собраны из merge-ref MR —
+    в ветках их нет): короткий хеш → полный через API GitLab → `git fetch <url> <sha>`. → догрузили ли."""
+    import re
+    import subprocess
+
+    from .repo import git_authurl
+
+    url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
+    m = re.search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url)
+    if not m:
+        return False
+    project, gl = m.group(1), _gl()
+    shas = []
+    for tok in args[1:]:
+        for h in re.findall(r"(?<![\w/])([0-9a-f]{7,40})(?![\w])", tok):
+            if subprocess.run(["git", "-C", path, "cat-file", "-e", h + "^{commit}"], capture_output=True).returncode:
+                try:
+                    c = gl.cli.json("GET", f"/api/v4/projects/{gl._enc(project)}/repository/commits/{h}")
+                    shas.append(c["id"])
+                except Exception:  # noqa: BLE001 — не коммит этого проекта
+                    continue
+    if not shas:
+        return False
+    remote = git_authurl(gl, project) or "origin"
+    r = subprocess.run(["git", "-C", path, "fetch", "-q", "--no-tags", remote, *shas],
+                       capture_output=True, text=True, timeout=300)
+    return r.returncode == 0
 
 
 def _mr_info(a):

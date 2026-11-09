@@ -56,6 +56,12 @@
   `/metrics/features/acc_da`. В коде AW-топики — `/vehicle/atom/adcu/navigation_api/<Type>` (`da_config.hpp:133-176`).
 - Входы: `/vehicle/atom/adcu/ChassisPacket`, `…/LocalMapBuilder/LocalMap`, `…/Localization/{Odometry,FusedOdometry}`.
 - Внутренние TW-топики (`navigation/chassis_command` и т.п.) в бэг не попадают.
+- `navigation/DaDebug` — бинарный payload (не proto `DaDebugSnapshot`), `bag_read` его не декодирует.
+  Переходы состояний DA/ACC — текстом в `/engineering/adcu/debug/ZMQ/DADebugMessages` (поле `text`,
+  «[DA] Switched to Active…»).
+- `/engineering/adcu/debug/ZMQ/node_health/NodeHealth` (AW) — по нодам и подпискам: `p95_cb_us`,
+  `window_max_cb_us`, `max_interval_misses_total`, `dropped_total`, `conflated_total` — прямые метрики
+  тайминга/перегрузки AW-нод.
 
 ## Сборка и тесты
 - `conan build conan --build=missing -o "&:build_testing=True" -s build_type=Release`,

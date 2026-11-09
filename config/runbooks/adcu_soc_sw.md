@@ -39,8 +39,14 @@
 - метрики: `/metrics/features/acc_da`.
 
 ## Сборка, версии, бэги
-- **Сборка бэга:** `meta/versions_adas/*.json` → `root.commit` = коммит adcu_soc_sw (имя файла — время
-  записи версий, не начало бэга). Приходит с любым `bag_fetch` вместе с `params.json`.
+- **Сборка бэга:** `meta/versions_adas/*.json` → `root.commit` = коммит adcu_soc_sw. **Ненадёжно:** файл
+  пишется при выгрузке, а не при записи (имя файла — время выгрузки); бывает коммит, сделанный ПОЗЖЕ начала
+  бэга (ADAS-54494: бэги 10:12–10:52 с `0faf0f4b` от 10:40). Сверяй:
+  - сеанс ПО — время старта процессов в `meta/logs/*/tmp_logs/redirected/<proc>_<ISO>.log` (бэги одного
+    сеанса = одна сборка; перезапуск между бэгами = возможна смена сборки);
+  - набор топиков: `navigation_api/PlanningMode`, `VehicleControlsStatus` публикуют только AW-ноды navigation
+    (сборки после !2841), в TW-сборках их нет.
+  Метаданные приходят с любым `bag_fetch` вместе с `params.json`.
 - **Версии пакетов по коммиту:** `conan/conanfile.py` (`self.requires(...)`: navigation, appware, tlr,
   parking_node, …) и `conan/conan.lock` — `git_read show <commit>:conan/conanfile.py` или `gitlab_file` по ref.
   Пины вида `navigation/0.14.1-20-geebca02@atom/mr-254` — `g<hash>` = коммит в репе пакета (сборка MR —

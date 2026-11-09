@@ -88,5 +88,29 @@ class TestFlatten(unittest.TestCase):
         self.assertEqual(flat["message_type[0].field[0].type"], "TYPE_DOUBLE")
 
 
+@unittest.skipUnless(__import__("importlib").util.find_spec("google"), "нет protobuf")
+class TestFlattenMap(unittest.TestCase):
+    def test_map_fields(self):
+        from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+
+        fdp = descriptor_pb2.FileDescriptorProto(name="m.proto", package="t", syntax="proto3")
+        m = fdp.message_type.add(name="M")
+        e = m.nested_type.add(name="StatsEntry")
+        e.options.map_entry = True
+        e.field.add(name="key", number=1, type=9, label=1)
+        e.field.add(name="value", number=2, type=1, label=1)
+        m.field.add(name="stats", number=1, type=11, label=3, type_name=".t.M.StatsEntry")
+        pool = descriptor_pool.DescriptorPool()
+        pool.Add(fdp)
+        cls = message_factory.GetMessageClass(pool.FindMessageTypeByName("t.M"))
+        msg = cls()
+        msg.stats["control"] = 9.5
+        msg.stats["planner"] = 20.0
+        flat = R.flatten(msg)
+        self.assertEqual(flat["stats.len"], 2)
+        self.assertEqual(flat["stats[control]"], 9.5)
+        self.assertEqual(flat["stats[planner]"], 20.0)
+
+
 if __name__ == "__main__":
     unittest.main()

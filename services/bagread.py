@@ -106,12 +106,28 @@ def _from_bag(root: str, bag: str, topic: str):
         return None
     t = dir_topic(topic_dir(topic))
     tname = types.get(t) or types.get(topic) or ""
+    if tname in ("string", "std::string", "text"):  # текстовый топик (DADebugMessages)
+        return TextMessage
+    ov = next((v for k, v in _overrides().items() if t.endswith(k)), None)
+    if ov and by_name.get(ov):  # имя типа в params не совпадает с proto (DaDebug → DaDebugSnapshot)
+        tname = ov
     descs = {d.full_name: d for d in by_name.get(tname, [])}
     if len(descs) != 1:  # типа нет в дескрипторах бэга: тот же тип в adas_spec, потом обёртки protobuf
         return _by_type_name(tname)
     desc = next(iter(descs.values()))
     get = getattr(mf, "GetMessageClass", None)
     return get(desc) if get else mf.MessageFactory(desc.file.pool).GetPrototype(desc)
+
+
+class TextMessage:
+    """Топик с типом string: payload — текст, отдаём полем `text`."""
+
+    def __init__(self, text: str):
+        self.text = text
+
+    @classmethod
+    def FromString(cls, data: bytes):  # noqa: N802 — интерфейс protobuf-класса
+        return cls(data.decode("utf-8", "replace") if isinstance(data, (bytes, bytearray)) else str(data))
 
 
 def _by_type_name(tname: str):
@@ -148,9 +164,20 @@ def proto_for(topic: str, root: str | None = None, bag: str | None = None):
 # --- плоские поля -----------------------------------------------------------------------------
 def flatten(msg, prefix: str = "", out: dict | None = None, max_rep: int = 64) -> dict[str, Any]:
     out = {} if out is None else out
+    if isinstance(msg, TextMessage):
+        out[f"{prefix}text"] = msg.text
+        return out
     for fd, val in msg.ListFields():
         key = f"{prefix}{fd.name}"
-        if fd.label == fd.LABEL_REPEATED and not (fd.message_type and fd.message_type.GetOptions().map_entry):
+        if fd.message_type and fd.message_type.GetOptions().map_entry:  # map<k, v> → key[k]
+            vfd = fd.message_type.fields_by_name["value"]
+            out[f"{key}.len"] = len(val)
+            for k in sorted(val, key=str)[:max_rep]:
+                if vfd.message_type:
+                    flatten(val[k], f"{key}[{k}].", out, max_rep)
+                else:
+                    out[f"{key}[{k}]"] = _scalar(vfd, val[k])
+        elif fd.label == fd.LABEL_REPEATED:
             out[f"{key}.len"] = len(val)
             for i, v in enumerate(list(val)[:max_rep]):
                 if fd.message_type:
