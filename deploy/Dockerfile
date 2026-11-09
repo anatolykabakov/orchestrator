@@ -44,6 +44,12 @@ RUN wget https://apt.llvm.org/llvm.sh && chmod +x llvm.sh \
     && ln -s /usr/bin/clang-format-20 /usr/bin/clang-format \
     && clang-tidy --version && clang-format --version \
     && apt clean && rm -rf /var/lib/apt/lists/* llvm.sh
+# Бэги проездов (services/bags.py, MCP orcbags): чтение .bin — player-api-py (+ libva/vdpau для
+# видеодекодера внутри), proto — adas-spec; оба из Nexus ADAS.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y libva-drm2 libva2 libva-x11-2 libvdpau1 \
+    && apt-get clean && rm -rf /var/lib/apt/lists/* \
+    && pip3 install --extra-index-url https://nexus.adas.e-kama.com/repository/adas-pypi/simple/ \
+       player-api-py adas-spec
 # Setup workspace and install zsh
 RUN sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v1.2.1/zsh-in-docker.sh)" -- \
     -p git -p ssh-agent -p 'history-substring-search' \

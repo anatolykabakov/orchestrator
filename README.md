@@ -80,6 +80,19 @@ doxygen, spec-writer); opencode берёт их из `~/.config/opencode/skills`
 `ln -sfn ../../atom/orchestrator/config/skills ~/.config/opencode/skills` (относительный — работает и
 в контейнере). Агентам `orc-reader`/`orc-dev` разрешены только наши скиллы (`permission.skill`).
 
+## Бэги проездов (MCP orcbags)
+
+Агенты читают реальные проезды инструментами `orcbags` (`services/mcp_bags.py`): `bag_find`, `bag_topics`
+(без скачивания, из индекса архива), `bag_fetch` (только нужные топики и окно), `bag_read`, `bag_grep`
+(кадры по условию: `abs(d('поле'))>0.3`), `bag_stats`. Бэг (3–7 ГБ tar в S3 через bag-navigator)
+целиком не качается: индекс tar обходится Range-запросами один раз (`~/atom/bags/.index/`), дальше —
+отдельные члены архива: `params.json`, `meta/` и сегменты топиков, пересекающие окно (по именам
+сегментов). Кэш — `~/atom/bags/<BAG>/` в формате бэга (открывает `player_api_py.BinaryBag`); окно
+инцидента — единицы МБ, ~30 с. Типы сообщений бэг несёт сам (`params.json`: тип топика и
+дескрипторы proto его версии adas-spec). Время — UTC «ЧЧ:ММ:СС.ммм», «+сек» от первого сообщения или
+epoch. Скилл `bag-analysis` — порядок разбора. Регистрация в opencode — как `orcgitlab`:
+`mcp.servers.orcbags = {type: local, command: [python3, {env:HOME}/atom/orchestrator/services/mcp_bags.py]}`.
+
 ## Пайплайны (джобы)
 
 | Пайплайн | Что делает | Боевой триггер |

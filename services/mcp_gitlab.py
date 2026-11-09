@@ -244,18 +244,20 @@ TOOLS = {
 }
 
 
-def _tool_list():
+def _tool_list(tools=None):
+    tools = TOOLS if tools is None else tools
     return [
         {
             "name": n,
             "description": d,
             "inputSchema": {"type": "object", "properties": props, "required": req},
         }
-        for n, (props, req, d, _h) in TOOLS.items()
+        for n, (props, req, d, _h) in tools.items()
     ]
 
 
-def main():
+def serve(tools: dict, server_name: str):
+    """stdio JSON-RPC цикл MCP над словарём {имя: (props, required, описание, обработчик)}."""
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -273,19 +275,19 @@ def main():
                     "result": {
                         "protocolVersion": params.get("protocolVersion", "2024-11-05"),
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "orc-gitlab", "version": "0.1"},
+                        "serverInfo": {"name": server_name, "version": "0.1"},
                     },
                 }
             )
         elif method == "notifications/initialized":
             pass
         elif method == "tools/list":
-            _send({"jsonrpc": "2.0", "id": mid, "result": {"tools": _tool_list()}})
+            _send({"jsonrpc": "2.0", "id": mid, "result": {"tools": _tool_list(tools)}})
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
             try:
-                text = TOOLS[name][3](args)
+                text = tools[name][3](args)
             except Exception as e:  # noqa: BLE001 — ошибка тулзы = текст агенту, не краш
                 text = f"ERROR: {type(e).__name__}: {e}"
             _send(
@@ -306,6 +308,10 @@ def main():
                     "error": {"code": -32601, "message": "method not found"},
                 }
             )
+
+
+def main():
+    serve(TOOLS, "orc-gitlab")
 
 
 if __name__ == "__main__":

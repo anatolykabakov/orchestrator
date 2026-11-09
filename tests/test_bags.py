@@ -1,0 +1,84 @@
+"""Бэги: окно по именам сегментов, время, имена топиков, маски полей, безопасное условие grep."""
+
+import datetime as dt
+import unittest
+
+from orchestrator.services import bagread as R
+from orchestrator.services.bags import BagError, BagStore, parse_time, topic_dir
+
+BAG = "BAG_2026_09_03_10_27_23"
+
+
+def _ms(hhmmss: str) -> int:
+    t = dt.datetime.strptime(f"2026-09-03 {hhmmss}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+    return int(t.timestamp() * 1000)
+
+
+class TestTime(unittest.TestCase):
+    def test_utc_clock_in_bag_day(self):
+        self.assertEqual(parse_time("10:30:37.905", BAG, None), _ms("10:30:37") + 905)
+
+    def test_relative_needs_start(self):
+        self.assertEqual(parse_time("+195.5", BAG, _ms("10:27:23")), _ms("10:27:23") + 195_500)
+        with self.assertRaises(BagError):
+            parse_time("+1", BAG, None)
+
+    def test_epoch(self):
+        self.assertEqual(parse_time("1788431437905", BAG, None), 1788431437905)
+        self.assertEqual(parse_time("1788431437.905", BAG, None), 1788431437905)
+
+
+class TestNames(unittest.TestCase):
+    def test_topic_dir(self):
+        self.assertEqual(topic_dir("objects/VisionLaneMarkList"),
+                         "__engineering__adcu__debug__ZMQ__objects__VisionLaneMarkList")
+        self.assertEqual(topic_dir("/metrics/features/acc_da"), "__metrics__features__acc_da")
+        self.assertEqual(topic_dir("__J3__debug__ZMQ__camera"), "__J3__debug__ZMQ__camera")
+
+
+class TestWindow(unittest.TestCase):
+    """Сегменты — по местному времени начала в имени (пояс +3); конец — начало следующего."""
+
+    def test_picks_overlapping_segments_bin_and_idx(self):
+        d = "__engineering__adcu__debug__ZMQ__Sys_time"
+        names = ["2026_09_03_13_30_10", "2026_09_03_13_30_20", "2026_09_03_13_30_30", "2026_09_03_13_30_40"]
+        seg = [(f"{d}/{n}.{ext}", 0, 1) for n in names for ext in ("bin", "idx")]
+        keep = BagStore._window(seg, _ms("10:30:25"), _ms("10:30:33"), zone_h=3)
+        got = sorted({m[0].split("/")[1].split(".")[0] for m in keep})
+        self.assertEqual(got, ["2026_09_03_13_30_20", "2026_09_03_13_30_30"])
+        self.assertEqual(len(keep), 4)  # .bin и .idx каждого
+
+
+class TestMasksAndWhere(unittest.TestCase):
+    def test_mask_brackets_are_literal(self):
+        flat = {"host_line[0].confi": 99, "host_line[1].confi": 75, "host_line.len": 2}
+        self.assertEqual(R._select(flat, ["host_line[*].confi"]),
+                         {"host_line[0].confi": 99, "host_line[1].confi": 75})
+
+    def test_where_allows_fields_and_math(self):
+        R.compile_where("abs(d('host_line[1].curve_info.poly_coeff.const_coeff')) > 0.3 and f('x') == 'A'")
+
+    def test_where_rejects_code(self):
+        for bad in ("__import__('os').system('id')", "f('a').__class__", "open('/etc/passwd')",
+                    "[x for x in (1,)]", "lambda: 1"):
+            with self.assertRaises(BagError, msg=bad):
+                R.compile_where(bad)
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("google"), "нет protobuf")
+class TestFlatten(unittest.TestCase):
+    def test_nested_repeated_enum(self):
+        from google.protobuf import descriptor_pb2
+
+        fdp = descriptor_pb2.FileDescriptorProto(name="a.proto")
+        m = fdp.message_type.add(name="M")
+        m.field.add(name="x", number=1, type=1, label=1)
+        flat = R.flatten(fdp)
+        self.assertEqual(flat["name"], "a.proto")
+        self.assertEqual(flat["message_type.len"], 1)
+        self.assertEqual(flat["message_type[0].field[0].name"], "x")
+        self.assertEqual(flat["message_type[0].field[0].type"], "TYPE_DOUBLE")
+
+
+if __name__ == "__main__":
+    unittest.main()

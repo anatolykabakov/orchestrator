@@ -1,0 +1,310 @@
+"""Чтение скачанных бэгов: proto по топику, плоские поля, read / grep / stats по окну.
+
+Нужны `player_api_py` и `adas_spec` (ставятся в образ). Сообщение раскладывается в плоские поля
+`current_lane.right.line.a0` (повторяющиеся — с индексом `objects[3].x`); выбор полей — маски
+со звёздочкой (`host_line[*].confi`, `*.const_coeff`). Условие grep — маленькое выражение над полями: `f('a.b')` — значение,
+`d('a.b')` — изменение с прошлого кадра, `abs/min/max`, сравнения и арифметика. Выражение
+разбирается по AST — только эти конструкции, никаких атрибутов/импортов/вызовов кода.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import importlib
+import json
+import os
+import pkgutil
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Iterator
+
+from .bags import BagError, dir_topic, fmt_ms, parse_time, topic_dir
+
+_OVERRIDES = Path(__file__).resolve().parents[1] / "config" / "bags" / "topics.json"
+
+
+# --- proto по топику --------------------------------------------------------------------------
+@lru_cache(maxsize=1)
+def _messages() -> dict[str, list]:
+    """Все сообщения adas_spec: имя → [классы] (вложенные — тоже, по полному имени и короткому)."""
+    import adas_spec
+
+    out: dict[str, list] = {}
+    for mod in pkgutil.walk_packages(adas_spec.__path__, "adas_spec."):
+        if not mod.name.endswith("_pb2"):
+            continue
+        try:
+            m = importlib.import_module(mod.name)
+        except Exception:  # noqa: BLE001 — битый/лишний модуль не мешает остальным
+            continue
+        for name in dir(m):
+            cls = getattr(m, name)
+            if hasattr(cls, "DESCRIPTOR") and hasattr(cls, "FromString"):
+                out.setdefault(name, []).append(cls)
+                out.setdefault(cls.DESCRIPTOR.full_name, []).append(cls)
+    return out
+
+
+def _overrides() -> dict[str, str]:
+    try:
+        return json.loads(_OVERRIDES.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+@lru_cache(maxsize=8)
+def _bag_pool(params_path: str, mtime: float):
+    """Классы сообщений из самого бэга: params.json несёт FileDescriptorProto своей версии
+    adas-spec (descriptor_blobs) и тип каждого топика (config.topicsConfig.<topic>.type)."""
+    import base64
+
+    from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+
+    d = json.loads(Path(params_path).read_text())
+    pool = descriptor_pool.DescriptorPool()
+    pending = []
+    for blob in (d.get("descriptor_blobs") or {}).values():
+        fdp = descriptor_pb2.FileDescriptorProto()
+        fdp.ParseFromString(base64.b64decode(blob))
+        pending.append(fdp)
+    for _ in range(len(pending) + 1):  # зависимости — в любом порядке: добавляем, пока добавляется
+        rest = []
+        for fdp in pending:
+            try:
+                pool.Add(fdp)
+            except Exception:  # noqa: BLE001 — зависимость ещё не в пуле
+                rest.append(fdp)
+        if not rest or len(rest) == len(pending):
+            break
+        pending = rest
+    by_name: dict[str, list] = {}
+
+    def walk(msgs):
+        for m in msgs:
+            by_name.setdefault(m.name, []).append(m)
+            by_name.setdefault(m.full_name, []).append(m)
+            walk(m.nested_types)
+
+    for fdp in [descriptor_pb2.FileDescriptorProto.FromString(base64.b64decode(b))
+                for b in (d.get("descriptor_blobs") or {}).values()]:
+        try:
+            walk(pool.FindFileByName(fdp.name).message_types_by_name.values())
+        except KeyError:
+            continue
+    types = {t: (c or {}).get("type", "") for t, c in ((d.get("config") or {}).get("topicsConfig") or {}).items()}
+    return by_name, types, message_factory
+
+
+def _from_bag(root: str, bag: str, topic: str):
+    pp = Path(root) / bag / "params.json"
+    if not pp.is_file():
+        return None
+    try:
+        by_name, types, mf = _bag_pool(str(pp), pp.stat().st_mtime)
+    except Exception:  # noqa: BLE001 — нет/битые дескрипторы — к adas_spec
+        return None
+    t = dir_topic(topic_dir(topic))
+    tname = types.get(t) or types.get(topic) or ""
+    descs = {d.full_name: d for d in by_name.get(tname, [])}
+    if len(descs) != 1:  # типа нет в дескрипторах бэга: тот же тип в adas_spec, потом обёртки protobuf
+        return _by_type_name(tname)
+    desc = next(iter(descs.values()))
+    get = getattr(mf, "GetMessageClass", None)
+    return get(desc) if get else mf.MessageFactory(desc.file.pool).GetPrototype(desc)
+
+
+def _by_type_name(tname: str):
+    if not tname:
+        return None
+    uniq = {c.DESCRIPTOR.full_name: c for c in _messages().get(tname, [])}
+    if len(uniq) == 1:
+        return next(iter(uniq.values()))
+    from google.protobuf import wrappers_pb2
+
+    return getattr(wrappers_pb2, tname, None)  # FloatValue, DoubleValue, Int64Value…
+
+
+def proto_for(topic: str, root: str | None = None, bag: str | None = None):
+    """Класс сообщения для топика: из самого бэга (params.json — типы и дескрипторы его версии) →
+    переопределение (config/bags/topics.json) → последний сегмент имени среди adas_spec."""
+    if root and bag:
+        cls = _from_bag(root, bag, topic)
+        if cls is not None:
+            return cls
+    t = dir_topic(topic_dir(topic))
+    msgs = _messages()
+    ov = _overrides()
+    want = next((v for k, v in ov.items() if t.endswith(k)), None) or t.rsplit("/", 1)[-1]
+    cands = msgs.get(want) or []
+    uniq = {c.DESCRIPTOR.full_name: c for c in cands}
+    if len(uniq) == 1:
+        return next(iter(uniq.values()))
+    if not uniq:
+        raise BagError(f"не знаю proto для {t}: добавь в config/bags/topics.json «суффикс топика: Message»")
+    raise BagError(f"неоднозначно для {t}: {sorted(uniq)} — уточни в config/bags/topics.json")
+
+
+# --- плоские поля -----------------------------------------------------------------------------
+def flatten(msg, prefix: str = "", out: dict | None = None, max_rep: int = 64) -> dict[str, Any]:
+    out = {} if out is None else out
+    for fd, val in msg.ListFields():
+        key = f"{prefix}{fd.name}"
+        if fd.label == fd.LABEL_REPEATED and not (fd.message_type and fd.message_type.GetOptions().map_entry):
+            out[f"{key}.len"] = len(val)
+            for i, v in enumerate(list(val)[:max_rep]):
+                if fd.message_type:
+                    flatten(v, f"{key}[{i}].", out, max_rep)
+                else:
+                    out[f"{key}[{i}]"] = _scalar(fd, v)
+        elif fd.message_type:
+            flatten(val, key + ".", out, max_rep)
+        else:
+            out[key] = _scalar(fd, val)
+    return out
+
+
+def _scalar(fd, v):
+    if fd.enum_type is not None:
+        ev = fd.enum_type.values_by_number.get(v)
+        return ev.name if ev else v
+    if isinstance(v, float):
+        return round(v, 4)
+    if isinstance(v, bytes):
+        return f"<{len(v)} bytes>"
+    return v
+
+
+def _mask_re(masks: list[str]):
+    """Маска поля: `*` — любая подстрока, остальное буквально (`host_line[*].confi`)."""
+    return re.compile("|".join("^" + re.escape(m).replace(r"\*", ".*") + "$" for m in masks))
+
+
+def _select(flat: dict, masks: list[str] | None) -> dict:
+    if not masks:
+        return flat
+    rx = _mask_re(masks)
+    return {k: v for k, v in flat.items() if rx.match(k)}
+
+
+# --- безопасное условие ----------------------------------------------------------------------
+_ALLOWED = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.USub, ast.UAdd,
+            ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Compare, ast.Eq, ast.NotEq,
+            ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn, ast.Call, ast.Name, ast.Load,
+            ast.Constant, ast.Tuple, ast.List)
+_FUNCS = {"f", "d", "abs", "min", "max", "len"}
+
+
+def compile_where(expr: str):
+    tree = ast.parse(expr, mode="eval")
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED):
+            raise BagError(f"в условии нельзя: {type(node).__name__}")
+        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in _FUNCS):
+            raise BagError("в условии можно звать только f, d, abs, min, max, len")
+        if isinstance(node, ast.Name) and node.id not in _FUNCS and node.id not in ("True", "False", "None"):
+            raise BagError(f"неизвестное имя {node.id}: поля — через f('путь.к.полю')")
+    return compile(tree, "<where>", "eval")
+
+
+# --- чтение окна ------------------------------------------------------------------------------
+def _bag(root: str, bag: str):
+    import player_api_py as p
+
+    p.disable_logging()
+    if not (Path(root) / bag / "params.json").is_file():
+        raise BagError(f"{bag} не скачан: сначала bag_fetch")
+    return p.BinaryBag(bag, str(Path(root)) + "/")
+
+
+def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | None = None) -> Iterator[tuple[int, dict]]:
+    """(epoch-мс, плоские поля) по кадрам топика в окне."""
+    from .bags import BagStore
+
+    b = _bag(root, bag)
+    name = next((t for t in b.get_topics() if topic_dir(t) == topic_dir(topic)), None)
+    if not name:
+        raise BagError(f"топика {topic} нет в скачанном {bag} — bag_fetch его")
+    cls = proto_for(name, root, bag)
+    start = BagStore(root).start_ms(bag)
+    lo = parse_time(t0, bag, start) if t0 else None
+    hi = parse_time(t1, bag, start) if t1 else None
+    ts = [int(x) for x in b.topic_timestamps(name)]
+    sel = [x for x in ts if (lo is None or x // 1_000_000 >= lo) and (hi is None or x // 1_000_000 <= hi)]
+    for _read_ts, pub_ts, data in b.single_type_generator_by_ts(name, sel):
+        ms = int(pub_ts.total_seconds() * 1000) if hasattr(pub_ts, "total_seconds") else int(pub_ts) // 1_000_000
+        try:
+            yield ms, flatten(cls.FromString(data))
+        except Exception as e:  # noqa: BLE001 — битая запись не роняет окно
+            yield ms, {"_error": str(e)[:80]}
+
+
+def read(root, bag, topic, t0=None, t1=None, fields=None, every=1, limit=60, offset=0) -> str:
+    out, n = [], 0
+    for i, (ms, flat) in enumerate(frames(root, bag, topic, t0, t1)):
+        if i % max(1, int(every)):
+            continue
+        if n < offset:
+            n += 1
+            continue
+        sel = _select(flat, fields)
+        out.append(f"{fmt_ms(ms)}  " + " ".join(f"{k}={v}" for k, v in sel.items()))
+        n += 1
+        if len(out) >= limit:
+            out.append(f"... ещё есть — offset={n}")
+            break
+    return "\n".join(out) or "кадров в окне нет"
+
+
+def grep(root, bag, topic, where, t0=None, t1=None, fields=None, limit=60) -> str:
+    code = compile_where(where)
+    prev: dict = {}
+    out, hits = [], 0
+    for ms, flat in frames(root, bag, topic, t0, t1):
+        def f(k, _flat=flat):
+            return _flat.get(k)
+
+        def d(k, _flat=flat):
+            a, b = _flat.get(k), prev.get(k)
+            return a - b if isinstance(a, (int, float)) and isinstance(b, (int, float)) else 0
+
+        try:
+            ok = eval(code, {"__builtins__": {}}, {"f": f, "d": d, "abs": abs, "min": min, "max": max, "len": len})
+        except Exception:  # noqa: BLE001 — нет поля/тип — кадр не подходит
+            ok = False
+        if ok:
+            hits += 1
+            if len(out) < limit:
+                sel = _select(flat, fields) if fields else {}
+                out.append(f"{fmt_ms(ms)}  " + " ".join(f"{k}={v}" for k, v in sel.items()))
+        prev = flat
+    return (f"совпадений: {hits}\n" + "\n".join(out)) if hits else "совпадений нет"
+
+
+def stats(root, bag, topic, fields, t0=None, t1=None) -> str:
+    agg: dict[str, dict] = {}
+    times, prev = [], {}
+    for ms, flat in frames(root, bag, topic, t0, t1):
+        times.append(ms)
+        for k, v in _select(flat, fields).items():
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                continue
+            a = agg.setdefault(k, {"n": 0, "min": v, "max": v, "sum": 0.0, "jump": 0.0, "at": ms})
+            a["n"] += 1
+            a["min"], a["max"], a["sum"] = min(a["min"], v), max(a["max"], v), a["sum"] + v
+            if isinstance(prev.get(k), (int, float)) and abs(v - prev[k]) > abs(a["jump"]):
+                a["jump"], a["at"] = v - prev[k], ms
+        prev = flat
+    if not times:
+        return "кадров в окне нет"
+    gaps = sorted(((b - a, a) for a, b in zip(times, times[1:])), reverse=True)[:3]
+    lines = [f"кадров {len(times)}, {fmt_ms(times[0])}–{fmt_ms(times[-1])}, макс. дыры: "
+             + ", ".join(f"{g} мс @ {fmt_ms(t)}" for g, t in gaps)]
+    for k, a in sorted(agg.items()):
+        lines.append(f"{k}: min={a['min']} max={a['max']} mean={round(a['sum'] / a['n'], 4)} "
+                     f"скачок={round(a['jump'], 4)} @ {fmt_ms(a['at'])}")
+    return "\n".join(lines[:200])
+
+
+def env_root() -> str:
+    return os.path.expanduser(os.environ.get("ORC_BAGS_ROOT", "~/atom/bags"))

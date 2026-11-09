@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""stdio-MCP «orcbags»: бэги проездов для opencode-агентов — найти, скачать нужное, прочитать.
+
+Бэг целиком не качается: только params.json, meta/ и сегменты нужных топиков в окне (services/bags.py).
+Читаются скачанные — read / grep / stats по полям proto (services/bagread.py). Время: «10:30:37.9»
+(UTC, день бэга), «+195» (секунды от первого сообщения) или epoch.
+
+Запуск (регистрируется в opencode): python3 orchestrator/services/mcp_bags.py
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import sys
+
+sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортировать orchestrator вне cwd
+
+from orchestrator.services import bagread  # noqa: E402
+from orchestrator.services.bags import BagStore, fmt_ms  # noqa: E402
+from orchestrator.services.mcp_gitlab import serve  # noqa: E402
+
+ROOT = bagread.env_root()
+MAX_FETCH_MB = int(os.environ.get("ORC_BAGS_MAX_FETCH_MB", "4096"))
+
+
+def _store():
+    return BagStore(ROOT)
+
+
+def _list(a, key):
+    v = a.get(key) or []
+    if isinstance(v, str):
+        v = [x.strip() for x in v.replace(",", " ").split() if x.strip()]
+    return v
+
+
+def _find(a):
+    name = (a.get("name") or "").strip()
+    if name:
+        from orchestrator.services.bags import DEFAULT_API, find
+
+        r = find(DEFAULT_API, name)
+        rows = [r]
+    else:
+        from orchestrator.services.bags import DEFAULT_API, catalog
+
+        since = dt.date.fromisoformat(a.get("since") or dt.date.today().isoformat())
+        until = dt.date.fromisoformat(a.get("until") or since.isoformat()) + dt.timedelta(days=1)
+        rows = catalog(DEFAULT_API, since, until, a.get("vehicle", ""), int(a.get("limit") or 30))
+    return "\n".join(
+        f"{r.get('bag_name')}  {r.get('vehicle', '')}  {r.get('start_time', '')}–{r.get('stop_time', '')}"
+        f"  {int(r.get('duration') or 0)} с  {int(r.get('bag_size') or 0) >> 20} МБ"
+        for r in rows
+    ) or "не найдено"
+
+
+def _topics(a):
+    rows = _store().topics(a["bag"])
+    q = (a.get("filter") or "").lower()
+    rows = [r for r in rows if q in r["topic"].lower()] if q else rows
+    return "\n".join(
+        f"{r['topic']}  {r['files']} файлов  {_mb(r['bytes'])}"
+        + (f"  [скачано {_mb(r['local_bytes'])}]" if r["local_bytes"] else "")
+        for r in rows
+    ) or "топиков нет"
+
+
+def _mb(n: int) -> str:
+    return f"{n / 2**20:.1f} МБ" if n >= 2**20 else f"{max(1, n >> 10)} КБ"
+
+
+def _fetch(a):
+    w = (a.get("t0"), a.get("t1"))
+    s = _store().fetch(
+        a["bag"], _list(a, "topics"), window=w if all(w) else None,
+        pad_s=float(a.get("pad_s") or 10), max_bytes=MAX_FETCH_MB << 20,
+    )
+    return (
+        f"{s['bag']} → {s['path']}: топики {', '.join(s['topics'])}; сегментов {s['segments']}, "
+        f"скачано {s['downloaded_mb']} МБ; первое сообщение бэга {s['start']} UTC"
+        + (f"\nнет в бэге: {', '.join(s['missing'])}" if s["missing"] else "")
+    )
+
+
+def _read(a):
+    return bagread.read(ROOT, a["bag"], a["topic"], a.get("t0"), a.get("t1"), _list(a, "fields") or None,
+                        int(a.get("every") or 1), int(a.get("limit") or 60), int(a.get("offset") or 0))
+
+
+def _grep(a):
+    return bagread.grep(ROOT, a["bag"], a["topic"], a["where"], a.get("t0"), a.get("t1"),
+                        _list(a, "fields") or None, int(a.get("limit") or 60))
+
+
+def _stats(a):
+    return bagread.stats(ROOT, a["bag"], a["topic"], _list(a, "fields") or None, a.get("t0"), a.get("t1"))
+
+
+_S = {"type": "string"}
+TOOLS = {
+    "bag_find": ({"name": _S, "since": _S, "until": _S, "vehicle": _S, "limit": _S}, [],
+                 "Бэги в каталоге: по имени (BAG_YYYY_MM_DD_HH_MM_SS) или за даты since/until (YYYY-MM-DD), "
+                 "опц. машина. → имя, машина, время, длительность, размер.", _find),
+    "bag_topics": ({"bag": _S, "filter": _S}, ["bag"],
+                   "Топики бэга БЕЗ скачивания (из индекса архива): размер, сколько уже скачано. "
+                   "filter — подстрока имени.", _topics),
+    "bag_fetch": ({"bag": _S, "topics": _S, "t0": _S, "t1": _S, "pad_s": _S}, ["bag", "topics"],
+                  "Скачать только нужные топики (через запятую; «objects/VisionLaneMarkList» или полный путь) "
+                  "и только окно t0..t1 (+pad_s, деф. 10 с). Время: «10:30:37.9» UTC, «+195» с от начала "
+                  "бэга, epoch. Повторно не качает скачанное.", _fetch),
+    "bag_read": ({"bag": _S, "topic": _S, "t0": _S, "t1": _S, "fields": _S, "every": _S, "limit": _S,
+                  "offset": _S}, ["bag", "topic"],
+                 "Кадры топика в окне: время UTC + поля в плоском виде (a.b[0].c=…). fields — маски через "
+                 "запятую (*.right.*, current_lane.*); every=N — каждый N-й; limit/offset — страницы.", _read),
+    "bag_grep": ({"bag": _S, "topic": _S, "where": _S, "t0": _S, "t1": _S, "fields": _S, "limit": _S},
+                 ["bag", "topic", "where"],
+                 "Кадры по условию: f('поле') — значение, d('поле') — изменение с прошлого кадра, abs/min/max, "
+                 "сравнения: abs(d('current_lane.right.line.a0'))>1. fields — что показать в совпадениях.",
+                 _grep),
+    "bag_stats": ({"bag": _S, "topic": _S, "fields": _S, "t0": _S, "t1": _S}, ["bag", "topic"],
+                  "Сводка по полям в окне: min/max/mean, наибольший скачок и когда, дыры во времени — "
+                  "быстро понять, где смотреть.", _stats),
+}
+
+
+if __name__ == "__main__":
+    serve(TOOLS, "orc-bags")
