@@ -3,6 +3,8 @@
 > Ориентир, не истина. При расхождении с кодом — верь коду и скажи об этом.
 > Выжимка из `doc/claude_generated/adcu_soc_sw/*.md` (подробности там; baseline 2026-07 — ДО миграции
 > на appware 2.7 / AW-ноды navigation, сверяй с кодом ветки).
+> Справочник по нодам `atom_app` ДО миграции (TW, в т.ч. старый `da_node`) — `docs/atom/<нода>.md` в ветке
+> `ai-docs` (MR !1317, март 2026, не влит; в master нет): `gitlab_file` с ref `ai-docs`.
 
 ## Где что
 - **A72/Linux** — ADAS-приложения (~19 процессов под execution-manager), **R5F** — сенсоры/CAN (FreeRTOS),
