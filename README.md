@@ -143,6 +143,10 @@ Compose (`deploy/docker-compose.yml`) минимально отличается 
 (тогда PAT из `~/.services_data_cache/tokens.json`, conan из `~/.conan2`, secrets — всё из
 смонтированной домашней), `command: … daemon`, host-сеть (qwen на localhost:8080,
 резолв gitlab.int/nexus). conan-home с remote `atom` лежит в `~/.conan2` на хосте.
+Verify-гейт (сборка+тесты перед пушем правки бота) — `config/verify/<group__proj>.sh`, запуск в рабочем
+дереве MR: conan-репы (local_map_builder, navigation, appware) — `_conan.sh` (`conan build … -o
+build_testing=True` + `ctest -LE flaky`), adcu_soc_sw — как джоба `.unit_tests` CI (`apmhelper.sh -b all`,
+`-b tests`, `ctest` в `out/tests`). Образ несёт `time` и CMake ≥ 3.25 для сборки adcu.
 Расписание — `config/jobs.yaml`; `deploy/orchestrator.service` — systemd-вариант (не используется, docker сам рестартит).
 
 ## NetBird (корп-доступ gmktec) — переподключить руками

@@ -44,6 +44,12 @@ RUN wget https://apt.llvm.org/llvm.sh && chmod +x llvm.sh \
     && ln -s /usr/bin/clang-format-20 /usr/bin/clang-format \
     && clang-tidy --version && clang-format --version \
     && apt clean && rm -rf /var/lib/apt/lists/* llvm.sh
+# Сборки реп в verify-гейте: adcu_soc_sw — makerules зовут /usr/bin/time при линковке R5F, а
+# CMakePresets.json версии 6 требует CMake ≥ 3.25 (в apt Ubuntu 22.04 — 3.22); <4 — CMake 4 убрал
+# совместимость со старыми cmake_minimum_required в зависимостях.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y time \
+    && apt-get clean && rm -rf /var/lib/apt/lists/* \
+    && pip3 install "cmake>=3.25,<4"
 # Бэги проездов (services/bags.py, MCP orcbags): чтение .bin — player-api-py (+ libva/vdpau для
 # видеодекодера внутри), proto — adas-spec; оба из Nexus ADAS.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y libva-drm2 libva2 libva-x11-2 libvdpau1 \
