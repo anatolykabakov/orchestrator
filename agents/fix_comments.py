@@ -26,12 +26,14 @@ from . import prompts
 from .taskctx import (
     DEV,
     READER,
+    engine,
     delta_note,
     lockdir,
     mark_seen,
     parent_ticket,
     repo_dir,
     repo_dir_for,
+    resumed,
     save_session,
     session_key,
     task_session,
@@ -103,8 +105,8 @@ def _norm(item: dict) -> dict:
     return {"verdict": verdict, **out}
 
 
-def _turn(ctx, prompt, *, sid, agent, tag):
-    data, new = ctx.services.opencode.run_json(
+def _turn(ctx, prompt, *, sid, agent, tag, eng):
+    data, new = eng.run_json(
         prompt,
         cwd=workspace(ctx),
         resume=sid,
@@ -114,8 +116,9 @@ def _turn(ctx, prompt, *, sid, agent, tag):
     return (data if isinstance(data, dict) else {}), (new or sid)
 
 
-def triage_turn(ctx, mr, threads, repo, sid):
+def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     """Ход 1: вердикт по каждому треду → ([norm по порядку тредов], sid)."""
+    eng = eng or ctx.services.opencode
     ticket = parent_ticket(mr)
     rb = getattr(ctx.services, "runbooks", None)  # карта кода проекта — быстрее ориентироваться
     prompt = prompts.render(
@@ -126,12 +129,12 @@ def triage_turn(ctx, mr, threads, repo, sid):
         ticket=f" (задача {ticket})" if ticket else "",
         branch=mr.get("branch", ""),
         repo=repo,
-        resume=" " + prompts.text("session.tools_resume") if sid else "",
+        resume=" " + prompts.text("session.tools_resume") if resumed(eng, sid) else "",
         title=mr.get("title", ""),
         description=_clean(mr.get("description", "")) or "(пусто)",
         threads=render_threads(threads),
     )
-    data, sid = _turn(ctx, prompt, sid=sid, agent=READER, tag="triage")
+    data, sid = _turn(ctx, prompt, sid=sid, agent=READER, tag="triage", eng=eng)
     by_n = {}
     for it in data.get("items") or []:
         try:
@@ -142,14 +145,15 @@ def triage_turn(ctx, mr, threads, repo, sid):
     return [by_n.get(n, empty) for n in range(1, len(threads) + 1)], sid
 
 
-def fix_turn(ctx, mr, threads, verdicts, repo, sid):
+def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
+    eng = eng or ctx.services.opencode
     """Ход 2 (та же сессия): правки по fix → ({n: summary} addressed, {n: reason} skipped, sid)."""
     tasks = "\n".join(
         f"#{n} [{t['path']}:{t.get('line', 0)}] {v['task']}" if t.get("path") else f"#{n} {v['task']}"
         for n, (t, v) in enumerate(zip(threads, verdicts), 1)
         if v["verdict"] == FIX
     )
-    data, sid = _turn(ctx, prompts.render("fix_comments.fix", repo=repo, tasks=tasks), sid=sid, agent=DEV, tag="fix")
+    data, sid = _turn(ctx, prompts.render("fix_comments.fix", repo=repo, tasks=tasks), sid=sid, agent=DEV, tag="fix", eng=eng)
 
     def pick(key, field):
         out = {}
@@ -163,7 +167,7 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid):
     return pick("addressed", "summary"), pick("skipped", "reason"), sid
 
 
-def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = ()) -> bool:
+def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (), eng=None) -> bool:
     """Ход той же сессии (orc-reader) → исправленное описание → PUT через API. True — обновлено.
     notes — что поправить по замечаниям; done — что правка этого хода изменила в коде."""
     gl = ctx.services.gitlab
@@ -171,7 +175,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     if not (notes or done) or not body or not hasattr(gl, "set_description"):
         return False
     lst = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (нет)"  # noqa: E731
-    final, _ = ctx.services.opencode.run(
+    final, _ = (eng or ctx.services.opencode).run(
         prompts.render("fix_comments.description", mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
         cwd=workspace(ctx),
         resume=sid,
@@ -210,12 +214,13 @@ def fix_comments_one(ctx, mr):
     if not threads:
         raise SkipItem(f"{mr['id']}: нет тредов, ждущих меня")
     key = session_key(mr)
+    eng = engine(ctx, "fix_comments")
     addressed, skipped = {}, {}
     with repo_lock(lockdir(ctx), mr["project"]):
         # ветка MR — в постоянном чекауте внутри workspace ДО триажа: модель читает код там
         wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
         repo = repo_dir(ctx, wt.path) if wt else repo_dir_for(ctx, mr["project"])
-        verdicts, sid = triage_turn(ctx, mr, threads, repo, task_session(ctx, key))
+        verdicts, sid = triage_turn(ctx, mr, threads, repo, task_session(ctx, key, eng), eng)
         if wt and git.dirty(wt.path):  # триаж только читает: что-то изменил — не в коммит
             ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
             git._git(wt.path, "add", "-A")
@@ -223,24 +228,24 @@ def fix_comments_one(ctx, mr):
         for t, v in zip(threads, verdicts):
             ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
         if wt and any(v["verdict"] == FIX for v in verdicts):
-            addressed, skipped, sid = fix_turn(ctx, mr, threads, verdicts, repo, sid)
+            addressed, skipped, sid = fix_turn(ctx, mr, threads, verdicts, repo, sid, eng)
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
         pushed, sha = _land(ctx, mr, wt, bool(addressed)) if wt else (False, "")
         if sid:
             if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
-                ctx.services.opencode.dump_session(
+                eng.dump_session(
                     sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-fixcomments-{ctx.run_id}.md")
                 )
-                ctx.log.info(f"[dry] сессия {sid} (opencode -s {sid})")
+                ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
             else:
-                save_session(ctx, key, sid, "fixcomments")
+                save_session(ctx, key, sid, "fixcomments", eng)
             ctx.ledger.audit("fix_comments.session", mr["id"], "ok", sid, run_id=ctx.run_id)
     # описание — до ответов: ответ упоминает правку описания, только если она реально прошла
     notes = [v["desc"] for v in verdicts if v["desc"]]
     landed = pushed or (ctx.dry_run and bool(sha))  # правка реально в ветке (dry — зелёная)
     done = [addressed[n] for n in sorted(addressed)] if landed else []
-    desc_done = _update_description(ctx, mr, notes, sid, done) if (notes or done) and sid else False
+    desc_done = _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False
 
     me = getattr(gl, "me", lambda: "")()
     last = {t["id"]: t.get("last_author") for t in gl.unresolved_threads(mr["id"])}

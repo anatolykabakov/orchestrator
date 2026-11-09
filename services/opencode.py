@@ -30,6 +30,8 @@ def _env() -> dict:
 
 
 class OpencodeService:
+    name = "opencode"
+
     def __init__(
         self, model: str = "local-server/halogen-qwen3.8-flash-next", timeout: int = 3000, log=None
     ):
@@ -184,6 +186,8 @@ class OpencodeService:
 
 class FakeOpencode:
     """Заглушка движка для офлайна/тестов (ctx.services.opencode без реального opencode)."""
+
+    name = "opencode"
 
     def run(
         self,

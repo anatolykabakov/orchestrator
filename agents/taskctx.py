@@ -106,24 +106,45 @@ def _fresh_requested(ctx, key: str) -> bool:
     return True
 
 
-def task_session(ctx, key: str) -> str:
-    """Тёплый sid (есть в ledger и opencode его знает) или '' — тогда старт холодный."""
-    if _fresh_requested(ctx, key):
-        return ""
-    sid = ctx.ledger.get_state(key, "") or ""
-    if not sid.startswith("ses_"):
-        return ""
-    return sid if ctx.services.opencode.session_exists(sid, workspace(ctx)) else ""
+def engine(ctx, usecase: str):
+    """Движок ходов юзкейса (тонкий роутер): settings engines.<юзкейс> → engines.default →
+    opencode. Юзкейс целиком на одном движке — сессия задачи не переходит между движками."""
+    name = ctx.settings.get(f"engines.{usecase}") or ctx.settings.get("engines.default") or "opencode"
+    return getattr(ctx.services, str(name), None) or ctx.services.opencode
 
 
-def save_session(ctx, key: str, sid: str, tag: str) -> None:
-    """sid → ledger (резюм + ручное `opencode -s <sid>`) и человекочитаемый транскрипт в traces."""
+def _eng(ctx, eng):
+    return eng if eng is not None else ctx.services.opencode
+
+
+def ekey(eng, key: str) -> str:
+    """Ключ сессии в ledger у движка: opencode.session.X → claude.session.X (сессии не смешиваются)."""
+    name = getattr(eng, "name", "opencode")
+    return key if name == "opencode" else key.replace("opencode.session.", f"{name}.session.", 1)
+
+
+def resumed(eng, sid: str) -> str:
+    """sid для пометки «инструменты при резюме»: нужна только opencode (артефакт Code Mode)."""
+    return sid if getattr(eng, "name", "opencode") == "opencode" else ""
+
+
+def task_session(ctx, key: str, eng=None) -> str:
+    """Тёплый sid (есть в ledger и движок его знает) или '' — тогда старт холодный."""
+    eng = _eng(ctx, eng)
+    k = ekey(eng, key)
+    if _fresh_requested(ctx, k):
+        return ""
+    sid = ctx.ledger.get_state(k, "") or ""
+    return sid if sid and eng.session_exists(sid, workspace(ctx)) else ""
+
+
+def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
+    """sid → ledger (резюм + ручное подключение) и человекочитаемый транскрипт в traces."""
     if not sid:
         return
-    ctx.ledger.set_state(key, sid)
-    ctx.services.opencode.dump_session(
-        sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md")
-    )
+    eng = _eng(ctx, eng)
+    ctx.ledger.set_state(ekey(eng, key), sid)
+    eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md"))
 
 
 def mark_seen(ctx, key: str, mr_id: str, sha: str) -> None:
@@ -200,20 +221,22 @@ def open_task_session(
     *,
     sid: str | None = None,
     timeout: int | None = None,
+    eng=None,
 ) -> tuple[str, str]:
     """Сессия задачи для хода юзкейса → (sid, префикс промпта).
     Тёплая: sid + дельта «что изменилось с прошлого хода». Холодная: отдельный ход восстановления
     контекста (orc-reader) → чекпоинт === context === в ledger. Не вышло — sid '' и бриф префиксом.
     sid — уже вычисленный task_session (не звать второй раз: --fresh срабатывает однократно).
     """
-    sid = task_session(ctx, key) if sid is None else sid
+    eng = _eng(ctx, eng)
+    sid = task_session(ctx, key, eng) if sid is None else sid
     if sid:
         note = delta_note(ctx, key, mr) if mr else ""
         if mr:
             mark_seen(ctx, key, mr["id"], mr.get("sha", ""))
         return sid, note
     brief = task_brief(ctx, ticket, mr)
-    final, sid = ctx.services.opencode.run(
+    final, sid = eng.run(
         brief,
         cwd=workspace(ctx),
         agent=READER,
@@ -222,7 +245,7 @@ def open_task_session(
     )
     if not sid:
         return "", brief + "\n\n"
-    save_session(ctx, key, sid, "context")
+    save_session(ctx, key, sid, "context", eng)
     ctx.ledger.audit("session.bootstrap", key, "ok", sid, run_id=ctx.run_id)
     m = re.search(r"===\s*context\s*===\s*(.+)", final or "", re.S)
     if m:
@@ -237,10 +260,10 @@ def _has_changes(path: str) -> bool:
     return bool(r.stdout.strip())
 
 
-def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str):
+def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str, eng=None):
     """Ход правки в сессии задачи (orc-dev, cwd=workspace) → (final, sid).
     Резюм на qwen бывает уходит в разведку без правок → один повтор с жёстким «правь сейчас»."""
-    oc, ws, td = ctx.services.opencode, workspace(ctx), tracedir(ctx)
+    oc, ws, td = _eng(ctx, eng), workspace(ctx), tracedir(ctx)
     final, new = oc.run(
         prompt,
         cwd=ws,
@@ -259,5 +282,5 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
             stream_path=os.path.join(td, f"oc-{tag}-retry-{ctx.run_id}.jsonl"),
         )
         final, sid = again or final, new or sid
-    save_session(ctx, key, sid, tag)
+    save_session(ctx, key, sid, tag, oc)
     return final, sid

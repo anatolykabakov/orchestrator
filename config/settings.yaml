@@ -55,6 +55,15 @@ usecase_runbooks:
   fix_comments: config/runbooks/usecases/fix_comments.md
   fix_pipeline: config/runbooks/usecases/fix_pipeline.md
   chat: config/runbooks/usecases/chat.md
+# Движок ходов по юзкейсу (тонкий роутер, agents/taskctx.engine): opencode — qwen локально,
+# claude — Claude Code по подписке `claude`. Юзкейс целиком на одном движке (одна сессия задачи).
+engines:
+  default: opencode
+  # task: claude
+  # fix_comments: claude
+# модель Claude Code: пусто — по умолчанию (opus); напр. claude-sonnet-5-5 — дешевле по лимитам
+claude:
+  model: ""
 # Боевой LLM/кодер — qwen (halogen-flash-server на gmktec EVO X2, OpenAI-совместимый).
 # Порт 8080 наружу закрыт NAT → через SSH-туннель (см. README «Туннель к qwen»).
 qwen:

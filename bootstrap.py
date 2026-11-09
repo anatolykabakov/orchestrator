@@ -63,15 +63,25 @@ def build_environment(
             log=log,
         )
         git = GitService(settings, gitlab, log=log)
+        from .services.claude_code import ClaudeCodeService
+
+        # второй движок ходов (роутер: settings engines.<юзкейс>; Claude Code по подписке `claude`)
+        claude = ClaudeCodeService(
+            model=settings.get("claude.model") or None,
+            timeout=int(settings.get("coder.timeout", 3000)),
+            log=log,
+        )
     else:
         gitlab = gitlab or FakeGitlab()
         jira = jira or FakeJira()
         mattermost = None
         opencode = opencode or FakeOpencode()
         git = None
+        claude = None
 
     services = SimpleNamespace(
-        opencode=opencode,  # движок исполнения — ctx.services.opencode
+        opencode=opencode,  # движок по умолчанию — ctx.services.opencode
+        claude=claude,  # второй движок; выбор по юзкейсу — taskctx.engine(ctx, usecase)
         git=git,  # одноразовые worktree'ы — ctx.services.git
         gitlab=gitlab,
         jira=jira,

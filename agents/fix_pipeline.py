@@ -25,6 +25,7 @@ from ..services import build_ok, precommit_fix, repo_lock
 from ..services.gitlab_live import trace_errors
 from . import prompts
 from .taskctx import (
+    engine,
     coder_turn,
     lockdir,
     mark_seen,
@@ -32,6 +33,7 @@ from .taskctx import (
     parent_ticket,
     repo_dir,
     session_key,
+    resumed,
 )
 
 def _fix_msg(diagnosis: str) -> str:
@@ -251,10 +253,11 @@ def _code_fix(ctx, mr, actions):
     # цельный трейс не влазит в окно — отфильтрованные строки ошибок.
     trace = trace_errors(raw) if raw else "(трейс пуст)"
     key = session_key(mr)  # свой MR → сессия задачи; чужой (--mr) → своя по MR
-    sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "pipeline-ctx")
+    eng = engine(ctx, "fix_pipeline")
+    sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "pipeline-ctx", eng=eng)
     coder_msg = prompts.render(
         "fix_pipeline.fix_ci",
-        tools=prompts.tools_note(sid),
+        tools=prompts.tools_note(resumed(eng, sid)),
         context=prefix,
         runbook=prompts.runbook(
             ctx.services.usecase_runbooks.get("fix_pipeline"),
@@ -265,7 +268,7 @@ def _code_fix(ctx, mr, actions):
         trace=trace,
         repo_dir=repo_dir(ctx, wt.path),
     )
-    final, sid = coder_turn(ctx, coder_msg, key=key, sid=sid, repo_path=wt.path, tag="pipeline")
+    final, sid = coder_turn(ctx, coder_msg, key=key, sid=sid, repo_path=wt.path, tag="pipeline", eng=eng)
     if sid:
         ctx.ledger.audit("fix_pipeline.opencode", mr["id"], "ok", sid, run_id=ctx.run_id)
     diagnosis = (final or "").strip()

@@ -3,7 +3,7 @@
 <!-- prompt: triage -->
 {context}{runbook}Ты автор MR {mr}{ticket}. Ветка MR {branch} вычекана в {repo}/ — код читай там (read/grep,
 git log/diff/show). Соседние репы и MR — gitlab_file (файл целиком по ref), gitlab_grep, gitlab_tree,
-mr_diff, mr_info; тикет — jira_issue (MCP orcgitlab).{resume} Ничего не правь.
+mr_diff, mr_info, git в чекауте — git_read; тикет — jira_issue (MCP orcgitlab).{resume} Ничего не правь.
 
 Описание MR ({title}):
 {description}

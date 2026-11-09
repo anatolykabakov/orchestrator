@@ -116,6 +116,31 @@ def _when(ts: float) -> str:
     return datetime.datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else "?"
 
 
+_GIT_READ = {"log", "show", "diff", "blame", "status", "grep", "ls-files", "ls-tree", "rev-parse",
+             "merge-base", "describe", "rev-list", "branch", "cat-file", "shortlog"}
+_GIT_BAD = ("--output", "--exec", "--upload-pack", "--receive-pack", "--ext-diff", "-D", "-d", "-m", "-M",
+            "--delete", "--move", "--set-upstream", "--edit-description", "--force")
+
+
+def _git_read(a):
+    """git на чтение в чекауте репы из workspace: подкоманда — из белого списка, флаги записи — нет."""
+    import shlex
+    import subprocess
+
+    repo = (a.get("repo") or "").strip().strip("/")
+    ws = os.path.realpath(os.path.expanduser(os.environ.get("ORC_WORKSPACE", "~/atom")))
+    path = os.path.realpath(os.path.join(ws, repo))
+    if not repo or not path.startswith(ws + os.sep) or not os.path.isdir(os.path.join(path, ".git")):
+        return f"ERROR: {repo!r} — не чекаут репы в {ws}"
+    args = shlex.split(a.get("args") or "")
+    if not args or args[0] not in _GIT_READ:
+        return f"ERROR: подкоманда {args[:1]} не из {sorted(_GIT_READ)}"
+    if any(x == b or x.startswith(b + "=") for x in args[1:] for b in _GIT_BAD):
+        return "ERROR: флаг записи/запуска программ запрещён"
+    r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
+    return (r.stdout or "") + (f"\n[stderr] {r.stderr[-500:]}" if r.returncode else "") or "(пусто)"
+
+
 def _mr_info(a):
     m = _gl().get_mr(a["mr"]) or {}
     if not m:
@@ -209,6 +234,13 @@ TOOLS = {
         ["ticket"],
         "MR задачи ADAS-NNNNN по всем репам.",
         _mrs_for_ticket,
+    ),
+    "git_read": (
+        {"repo": _STR, "args": _STR},
+        ["repo", "args"],
+        "git на чтение в локальном чекауте репы (repo — каталог в workspace, напр. local_map_builder): "
+        "args — «log -5 --oneline», «show HEAD:path», «diff master...HEAD -- path», «blame -L 10,20 f».",
+        _git_read,
     ),
     "mr_info": (
         {"mr": _STR},

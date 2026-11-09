@@ -36,10 +36,12 @@ from . import prompts
 from .taskctx import (
     DEV,
     READER,
+    engine,
     lockdir,
     mark_seen,
     repo_dir,
     repo_dir_for,
+    resumed,
     save_session,
     session_key,
     task_session,
@@ -105,8 +107,8 @@ def _comments(tk: dict, limit: int = 15) -> str:
     return "\n\n".join(out) or "(нет)"
 
 
-def _turn(ctx, prompt, *, sid, agent, tag):
-    data, new = ctx.services.opencode.run_json(
+def _turn(ctx, prompt, *, sid, agent, tag, eng):
+    data, new = eng.run_json(
         prompt,
         cwd=workspace(ctx),
         resume=sid,
@@ -116,7 +118,7 @@ def _turn(ctx, prompt, *, sid, agent, tag):
     return (data if isinstance(data, dict) else {}), (new or sid)
 
 
-def analyze_turn(ctx, tk: dict, sid: str) -> tuple[dict, str]:
+def analyze_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     """Ход 1: анализ и план → ({analysis, steps, needs, jira_comment}, sid)."""
     checkouts = ctx.settings.get("checkouts", {}) or {}
     repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/" for p in checkouts)
@@ -126,7 +128,7 @@ def analyze_turn(ctx, tk: dict, sid: str) -> tuple[dict, str]:
         ctx,
         prompts.render(
             "task.analyze",
-            tools=prompts.tools_note(sid),
+            tools=prompts.tools_note(resumed(eng, sid)),
             runbook=runbook,
             key=tk["key"],
             status=tk.get("status", "?"),
@@ -139,6 +141,7 @@ def analyze_turn(ctx, tk: dict, sid: str) -> tuple[dict, str]:
         sid=sid,
         agent=READER,
         tag="analyze",
+        eng=eng,
     )
     steps = [
         {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "action", "test")}
@@ -186,7 +189,7 @@ def _pick(data: dict, key: str, field: str) -> dict[int, str]:
     return out
 
 
-def implement(ctx, key: str, plan: dict, sid: str) -> tuple[list[dict], str]:
+def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str]:
     """Ход 2 — ОДИН на все шаги (как фикс в fix_comments): чекауты всех реп до хода, правка, затем
     по каждой репе отдельно стиль → сборка → push+MR (live) | патч (dry). → (итог по шагам, sid)."""
     steps = plan["steps"]
@@ -212,11 +215,12 @@ def implement(ctx, key: str, plan: dict, sid: str) -> tuple[list[dict], str]:
         data, sid = _turn(
             ctx,
             prompts.render(
-                "task.implement", tools=prompts.tools_note(sid), key=key, steps="\n".join(lines)
+                "task.implement", tools=prompts.tools_note(resumed(eng, sid)), key=key, steps="\n".join(lines)
             ),
             sid=sid,
             agent=DEV,
             tag="implement",
+            eng=eng,
         )
         addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
         for repo in repos:
@@ -310,23 +314,24 @@ def task_one(ctx, ticket):
     else:
         key, tk = str(ticket), _ticket(ctx, str(ticket))
     skey = session_key(ticket=key)
-    plan, sid = analyze_turn(ctx, tk, task_session(ctx, skey))
+    eng = engine(ctx, "task")
+    plan, sid = analyze_turn(ctx, tk, task_session(ctx, skey, eng), eng)
     ctx.log.info(
         f"task {key}: шагов {len(plan['steps'])}"
         + "".join(f"\n  - {s['repo']}: {s['title'] or s['action'][:80]}" for s in plan["steps"])
     )
     plan["summary"] = tk.get("summary", "")
-    results, sid = implement(ctx, key, plan, sid) if plan["steps"] else ([], sid)
+    results, sid = implement(ctx, key, plan, sid, eng) if plan["steps"] else ([], sid)
     for r in results:
         ctx.log.info(f"task {key} / {r['repo']}: {r.get('status', '?')}")
     if sid:
         if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
-            ctx.services.opencode.dump_session(
+            eng.dump_session(
                 sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-task-{ctx.run_id}.md")
             )
-            ctx.log.info(f"[dry] сессия {sid} (opencode -s {sid})")
+            ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
         else:
-            save_session(ctx, skey, sid, "task")
+            save_session(ctx, skey, sid, "task", eng)
             ctx.ledger.set_state(f"task.{key}.plan", str(plan)[:4000])
     comment = jira_comment(plan, results)
     if comment:
