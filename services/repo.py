@@ -1,14 +1,12 @@
 """ensure_repo — рабочее дерево на ветке MR для пишущих джоб (fix-comments/fix-pipeline).
 
-Две стратегии, одна точка входа:
-  • persistent-чекаут из settings.checkouts — fetch+checkout ветки MR в нём (тёплый,
-    с build-кешем; для больших ADAS-репо);
-  • clone-on-demand для репо без чекаута — shallow `git clone --depth 1 --branch <ветка>`
-    (без истории) + `submodule update --depth 1 --recursive` (если сборке нужны сабмодули).
+Все репы живут в workspace (~/atom/<имя>, или явный путь из settings.checkouts): есть —
+fetch+checkout ветки MR в ней (тёплый build-кеш); нет — полный клон туда же. Сеть — HTTPS+PAT
+через `-c url…insteadOf` на команду (в контейнере нет SSH), PAT в конфиг репы не пишется.
 
 Всегда возвращает дерево, ВЫВЕРЕННОЕ на ветке MR (дефолтные ветки у нас не
 стандартизированы — navigation=dev, adcu/lmb=master — и могут устареть). None — если
-не удалось. Clone-кеш держит PAT в origin-URL, поэтому лежит под chmod 700.
+не удалось.
 """
 
 from __future__ import annotations
@@ -151,13 +149,30 @@ def push_branch(wt: str, branch: str, log=None, remote: str | None = None) -> bo
     return r.returncode == 0
 
 
+def _ws(settings) -> str:
+    return os.path.realpath(os.path.expanduser(settings.get("workspace", "~/atom")))
+
+
+def _origin_is(dest: str, project: str) -> bool:
+    url = _run(["git", "-C", dest, "remote", "get-url", "origin"]).stdout.strip()
+    return url.removesuffix(".git").removesuffix("/").endswith("/" + project) or url.removesuffix(
+        ".git"
+    ).endswith(":" + project)
+
+
 def checkout_path(settings, project: str) -> str:
-    """Где лежит чекаут репы (без git-операций): постоянный из `checkouts` или клон в clone_cache."""
+    """Где лежит чекаут репы (без git-операций): явный из `checkouts`, иначе `<workspace>/<имя>`
+    (как ~/atom/navigation). Каталог с таким именем занят другой репой → `<workspace>/<group__имя>`."""
     base = (settings.get("checkouts", {}) or {}).get(project)
     if base:
         return os.path.realpath(os.path.expanduser(base))
-    cache = os.path.realpath(os.path.expanduser(settings.get("clone_cache", "~/.cache/orc_clones")))
-    return os.path.join(cache, project.replace("/", "__"))
+    ws = _ws(settings)
+    dest = os.path.join(ws, project.rsplit("/", 1)[-1])
+    if os.path.isdir(os.path.join(dest, ".git")) and not _origin_is(dest, project):
+        dest = os.path.join(ws, project.replace("/", "__"))
+    elif os.path.exists(dest) and not os.path.isdir(os.path.join(dest, ".git")):
+        dest = os.path.join(ws, project.replace("/", "__"))
+    return dest
 
 
 def _dirty_elsewhere(dest: str, branch: str) -> str:
@@ -170,83 +185,67 @@ def _dirty_elsewhere(dest: str, branch: str) -> str:
     return cur if dirty.strip() else ""
 
 
+def _auth(gitlab) -> list[str]:
+    """`-c url.<https+PAT>.insteadOf=…` на одну команду: SSH-адреса (origin, сабмодули) идут по
+    HTTPS+PAT — в контейнере SSH нет. PAT в конфиг репы не пишем (git передаёт -c и в дочерние
+    git сабмодулей)."""
+    host, pat = gitlab.host(), gitlab.token()
+    out = []
+    for rw in (f"git@{host}:", f"ssh://git@{host}/", f"https://{host}/"):
+        out += ["-c", f"url.https://oauth2:{pat}@{host}/.insteadOf={rw}"]
+    return out
+
+
 def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | None:
-    # live = боевой GitlabLive (есть host/token для clone); fake = офлайн-тест (git не трогаем)
+    """Рабочее дерево репы на ветке MR в состоянии origin. Репы живут в workspace (~/atom):
+    есть — fetch+checkout в ней (тёплый build-кеш); нет — полный клон туда же (origin — SSH,
+    как у ручных чекаутов). Чужие незакоммиченные правки на другой ветке — не трогаем (None)."""
+    # live = боевой GitlabLive (есть host/token); fake = офлайн-тест (git не трогаем)
     live = hasattr(gitlab, "host") and hasattr(gitlab, "token")
-    base = (settings.get("checkouts", {}) or {}).get(project)
-    if base:
-        dest = os.path.realpath(os.path.expanduser(base))
-        if live and branch and os.path.isdir(os.path.join(dest, ".git")):
-            other = _dirty_elsewhere(dest, branch)
-            if other:
-                if log:
-                    log.warn(
-                        f"{project}: незакоммиченные правки на ветке {other} — не переключаю "
-                        f"на {branch} и не сношу (общий workspace, к человеку)"
-                    )
-                return None
-            # чистый чекаут без re-clone: сносим правки рабочего дерева и build, затем
-            # переключаемся на ветку MR в состоянии origin (локальное состояние затирается)
-            # чистый чекаут без re-clone (ДО кодера): сносим правки рабочего дерева и build,
-            # фетчим и переключаемся на ветку MR в состоянии origin (локальное затирается)
-            _run(["git", "-C", dest, "checkout", "--", "."])
-            _run(["rm", "-rf", os.path.join(dest, "build")])
-            # фетчим по HTTPS+PAT, НЕ через origin: у постоянных чекаутов origin обычно SSH
-            # (git@…), а из сборочного контейнера SSH недоступен (nc/ключей нет) → fetch падал
-            # молча и ensure_repo возвращал None («нет рабочего дерева»). HTTPS+PAT доходит.
-            authurl = f"https://oauth2:{gitlab.token()}@{gitlab.host()}/{project}.git"
-            if _run(["git", "-C", dest, "fetch", authurl, branch]).returncode != 0:
-                return None
-            if _run(["git", "-C", dest, "checkout", "-B", branch, "FETCH_HEAD"]).returncode != 0:
-                return None
-            _set_identity(dest)
-            _submodules(dest)
-        return dest  # фейк/не-git — отдаём путь из checkouts как есть
+    dest = checkout_path(settings, project)
     if not live:
+        if (settings.get("checkouts", {}) or {}).get(project):
+            return dest  # фейк — путь из checkouts как есть
         return f"/worktree/{project}"  # офлайн-фейк: символ. путь (фейк-кодер); lint отсеет сам
     if not branch:
         return None
-
-    # clone-on-demand (depth 1) — боевой репо без постоянного чекаута
-    host, pat = gitlab.host(), gitlab.token()
-    dest = checkout_path(settings, project)
-    os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
-    authurl = f"https://oauth2:{pat}@{host}/{project}.git"
-    if os.path.isdir(os.path.join(dest, ".git")):
-        other = _dirty_elsewhere(dest, branch)
-        if other:
+    auth = _auth(gitlab)
+    if not os.path.isdir(os.path.join(dest, ".git")):
+        if os.path.exists(dest) and os.listdir(dest):
             if log:
-                log.warn(f"{project}: незакоммиченные правки на ветке {other} — не переключаю")
+                log.warn(f"{project}: {dest} занят и это не git-репа")
             return None
-        if _run(["git", "-C", dest, "fetch", "--depth", "1", "origin", branch]).returncode != 0:
-            return None
-        _run(["git", "-C", dest, "checkout", "-B", branch, "FETCH_HEAD"])
-    else:
-        r = _run(
-            ["git", "clone", "--depth", "1", "--branch", branch, "--single-branch", authurl, dest]
-        )
+        url = f"git@{gitlab.host()}:{project}.git"
+        r = _run(["git", *auth, "clone", "-q", "--branch", branch, url, dest])
         if r.returncode != 0:
             if log:
                 log.info(
                     f"clone {project}@{branch} упал: "
-                    f"{(r.stderr or '').replace(pat, '***')[:160]}"
+                    f"{(r.stderr or '').replace(gitlab.token(), '***')[:160]}"
                 )
             return None
-        # сабмодули по любому URL-стилю получат PAT через insteadOf (PAT уже в origin)
-        for rw in (f"https://{host}/", f"git@{host}:", f"ssh://git@{host}/"):
-            _run(
-                [
-                    "git",
-                    "-C",
-                    dest,
-                    "config",
-                    "--add",
-                    f"url.https://oauth2:{pat}@{host}/.insteadOf",
-                    rw,
-                ]
-            )
+        if log:
+            log.info(f"{project}: склонирован в {dest}")
+    else:
+        other = _dirty_elsewhere(dest, branch)
+        if other:
+            if log:
+                log.warn(
+                    f"{project}: незакоммиченные правки на ветке {other} — не переключаю "
+                    f"на {branch} и не сношу (общий workspace, к человеку)"
+                )
+            return None
+        # чистое дерево без re-clone (ДО кодера): сносим правки рабочего дерева и build, фетчим
+        # и переключаемся на ветку MR в состоянии origin (локальное затирается)
+        _run(["git", "-C", dest, "checkout", "--", "."])
+        _run(["rm", "-rf", os.path.join(dest, "build")])
+        if _run(["git", *auth, "-C", dest, "fetch", "origin", branch]).returncode != 0:
+            return None
+        if _run(["git", "-C", dest, "checkout", "-B", branch, "FETCH_HEAD"]).returncode != 0:
+            return None
     _set_identity(dest)
-    _submodules(dest)
+    if os.path.exists(os.path.join(dest, ".gitmodules")):
+        _run(["git", *auth, "-C", dest, "submodule", "update", "--init", "--recursive", "--depth", "1"])
     return dest
 
 
@@ -263,11 +262,6 @@ def fresh_worktree(
     if _run(["git", "-C", wt, "checkout", "-B", new_branch]).returncode != 0:
         return None
     return wt
-
-
-def _submodules(dest: str) -> None:
-    if os.path.exists(os.path.join(dest, ".gitmodules")):
-        _run(["git", "-C", dest, "submodule", "update", "--init", "--recursive", "--depth", "1"])
 
 
 @contextmanager

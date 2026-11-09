@@ -57,9 +57,8 @@
 
 ### 0. `config/settings.yaml`, `agents/taskctx.py`
 - `workspace: ~/atom`.
-- `clone_cache` → внутрь workspace: `~/atom/orc_clones` (НЕ скрытый каталог — ripgrep скрытые
-  пропускает), чтобы клоны по запросу (adas-spec) были видны сессии.
-- Починить `checkouts` для navigation (каталога `~/atom/navigation` нет — склонировать или убрать).
+- Репы — в workspace: `<group>/<имя>` → `~/atom/<имя>`; недостающие оркестратор клонирует туда же
+  (полная история), отдельного clone_cache нет.
 - `.ignore` в корне `~/atom` — исключить orchestrator/orchestra/local_coder и build из поиска.
 - В `taskctx.py` хелперы рядом с `parent_ticket`:
   - `session_key(mr=None, ticket="")` → `opencode.session.<тикет>`, без тикета `…mr-<id>`;
