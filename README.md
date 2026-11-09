@@ -80,6 +80,16 @@ doxygen, spec-writer); opencode берёт их из `~/.config/opencode/skills`
 `ln -sfn ../../atom/orchestrator/config/skills ~/.config/opencode/skills` (относительный — работает и
 в контейнере). Агентам `orc-reader`/`orc-dev` разрешены только наши скиллы (`permission.skill`).
 
+## Движки ходов: opencode (qwen) и Claude Code
+
+Тонкий роутер `agents/taskctx.engine(ctx, usecase)`: движок юзкейса — `settings.yaml engines.<юзкейс>`
+(по умолчанию `opencode` — qwen локально). `claude` — Claude Code (`claude -p`) по подписке, под которой
+залогинен `claude` в контейнере; модель — `claude.model`. Юзкейс целиком на одном движке: ходы задачи
+остаются одной сессией (`claude.session.<тикет>` отдельно от `opencode.session.<тикет>`). У Claude Code —
+те же MCP (`orcgitlab`, `orcbags`, через `--mcp-config`), роли через `--allowedTools`, скиллы — из
+`~/atom/.claude/skills` (симлинк на `config/skills`). Разово, без правки конфига:
+`ORC_ENGINES__TASK=claude python3 -m orchestrator.cli --dry-live run task --ticket ADAS-NNNNN`.
+
 ## Бэги проездов (MCP orcbags)
 
 Агенты читают реальные проезды инструментами `orcbags` (`services/mcp_bags.py`): `bag_find`, `bag_topics`
