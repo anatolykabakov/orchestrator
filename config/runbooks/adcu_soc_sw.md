@@ -30,7 +30,10 @@
   VehicleControlsStatus,PlanningMode,NavigationProcessedData,LaneDepartureStatus,NavigationSlowExitRequest}`,
   `/engineering/adcu/debug/ZMQ/navigation/{DaDebug,DALaneCurvature}`, `/engineering/adcu/debug/ZMQ/DADebugMessages`.
 - шасси/CAN: `/engineering/adcu/debug/ZMQ/ChassisPacket`, `/engineering/adcu/debug/ZMQ/ch/{ADCUDA,VCUChassis01,VCUAccPedal}`.
-- CPU: `/engineering/adcu/debug/ZMQ/LinuxStats` (per-thread `atom_app`), `/engineering/adcu/debug/ZMQ/PerfStats`.
+- CPU и здоровье нод: `/engineering/adcu/debug/ZMQ/LinuxStats` (per-thread `atom_app`, 1 Гц),
+  `/engineering/adcu/debug/ZMQ/PerfStats` (SoC), `/engineering/adcu/debug/ZMQ/node_health/NodeHealth`.
+- Набор топиков зависит от сборки (`navigation_api/PlanningMode`, `VehicleControlsStatus` — только в сборках на
+  AW-нодах): сравнивая сборки, бери топики, которые есть в обеих (`bag_topics`).
 - метрики: `/metrics/features/acc_da`.
 
 ## Сборка, версии, бэги
