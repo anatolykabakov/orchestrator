@@ -5,7 +5,8 @@
 Код читай в каталогах реп (cwd {ws}; read/grep, git log/diff/show):
 {repos}
 Соседние репы и MR — gitlab_file (файл целиком по ref), gitlab_grep, gitlab_tree, mr_diff, mrs_for_ticket;
-связанные тикеты — jira_issue (MCP orcgitlab). Ничего не правь. Скиллы: баг-тикет — ticket-fix (тикет →
+связанные тикеты — jira_issue (MCP orcgitlab); проезд из тикета — бэг: bag_topics/bag_fetch (только окно)/
+bag_stats/bag_read/bag_grep (MCP orcbags) — проверяй гипотезу числами из бэга. Ничего не правь. Скиллы: баг-тикет — ticket-fix (тикет →
 требование → критерий → тест), разбор проезда по бэгу — bag-analysis.
 
 # ЗАДАЧА {key} [{status}]: {summary}
