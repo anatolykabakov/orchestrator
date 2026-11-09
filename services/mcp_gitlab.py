@@ -152,7 +152,7 @@ def _fetch_missing(path: str, args: list[str]) -> bool:
     import re
     import subprocess
 
-    from .repo import git_authurl
+    from orchestrator.services.repo import git_authurl
 
     url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
     m = re.search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url)

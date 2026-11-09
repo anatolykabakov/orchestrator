@@ -267,6 +267,18 @@ def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | Non
             yield ms, {"_error": str(e)[:80]}
 
 
+FRAME_CAP = 6000  # символов на кадр в bag_read
+
+
+def _shape(flat: dict) -> str:
+    """Структура полей без индексов — чтобы выбрать маску fields: `nodes[*].name` (31) …"""
+    from collections import Counter
+
+    c = Counter(re.sub(r"\[[^\]]*\]", "[*]", k) for k in flat)
+    top = sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[:25]
+    return "задай fields=маска; поля: " + ", ".join(f"{k} ({n})" if n > 1 else k for k, n in top)
+
+
 def read(root, bag, topic, t0=None, t1=None, fields=None, every=1, limit=60, offset=0) -> str:
     out, n = [], 0
     for i, (ms, flat) in enumerate(frames(root, bag, topic, t0, t1)):
@@ -276,7 +288,10 @@ def read(root, bag, topic, t0=None, t1=None, fields=None, every=1, limit=60, off
             n += 1
             continue
         sel = _select(flat, fields)
-        out.append(f"{fmt_ms(ms)}  " + " ".join(f"{k}={v}" for k, v in sel.items()))
+        line = f"{fmt_ms(ms)}  " + " ".join(f"{k}={v}" for k, v in sel.items())
+        if len(line) > FRAME_CAP:  # большой кадр (NodeHealth — сотни КБ): обрезать и подсказать маску
+            line = line[:FRAME_CAP] + f" … обрезано ({len(sel)} полей): {_shape(sel)}"
+        out.append(line)
         n += 1
         if len(out) >= limit:
             out.append(f"... ещё есть — offset={n}")
