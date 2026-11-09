@@ -1,0 +1,91 @@
+"""GitService.rebase_onto: конфликт в lockfile (merge=binary) — механически; в коде — откат."""
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+
+from orchestrator.services.git import GitService, Worktree
+
+LOCK = {"requires": ["a/1.0", "rcta/0.5.4", "x/1", "y/1", "z/1", "local_map_builder/0.4.11", "b/2.0"]}
+
+
+def g(repo, *a):
+    return subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True).stdout
+
+
+def write(repo, name, text):
+    p = os.path.join(repo, name)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write(text)
+
+
+def lock(**repl):
+    d = json.loads(json.dumps(LOCK))
+    d["requires"] = [repl.get(x.split("/")[0], x) for x in d["requires"]]
+    return json.dumps(d, indent=4) + "\n"
+
+
+class TestRebase(unittest.TestCase):
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="rb_")
+        g(self.repo, "init", "-q", "-b", "master")
+        g(self.repo, "config", "user.email", "t@t")
+        g(self.repo, "config", "user.name", "t")
+        write(self.repo, ".gitattributes", "conan/conan.lock merge=binary\n")
+        write(self.repo, "conan/conan.lock", lock())
+        write(self.repo, "src/a.cpp", "int a = 1;\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "base")
+        g(self.repo, "checkout", "-qb", "feature")
+        self.git = GitService(settings=None, gitlab=None)
+
+    def _target(self, **files):
+        g(self.repo, "checkout", "-q", "master")
+        for name, text in files.items():
+            write(self.repo, name, text)
+        g(self.repo, "commit", "-qam", "master moves")
+        sha = g(self.repo, "rev-parse", "HEAD").strip()
+        g(self.repo, "checkout", "-q", "feature")
+        return sha
+
+    def _wt(self):
+        return Worktree(path=self.repo, branch="feature", repo=self.repo,
+                        remote_sha=g(self.repo, "rev-parse", "HEAD").strip())
+
+    def test_lockfile_conflict_is_merged_both_sides_kept(self):
+        write(self.repo, "conan/conan.lock", lock(local_map_builder="local_map_builder/0.4.13"))
+        g(self.repo, "commit", "-qam", "bump lmb")
+        target = self._target(**{"conan/conan.lock": lock(rcta="rcta/0.5.5")})
+        ok, note = self.git.rebase_onto(self._wt(), target)
+        self.assertTrue(ok, note)
+        got = json.loads(open(os.path.join(self.repo, "conan/conan.lock")).read())["requires"]
+        self.assertIn("rcta/0.5.5", got)
+        self.assertIn("local_map_builder/0.4.13", got)
+        self.assertEqual(g(self.repo, "rev-list", "--count", f"{target}..HEAD").strip(), "1")
+
+    def test_code_conflict_aborts_branch_untouched(self):
+        write(self.repo, "src/a.cpp", "int a = 2;\n")
+        g(self.repo, "commit", "-qam", "feature edit")
+        before = g(self.repo, "rev-parse", "HEAD").strip()
+        target = self._target(**{"src/a.cpp": "int a = 3;\n"})
+        ok, note = self.git.rebase_onto(self._wt(), target)
+        self.assertFalse(ok)
+        self.assertIn("src/a.cpp", note)
+        self.assertEqual(g(self.repo, "rev-parse", "HEAD").strip(), before)
+        self.assertEqual(g(self.repo, "status", "--porcelain").strip(), "")
+
+    def test_clean_rebase(self):
+        write(self.repo, "src/b.cpp", "int b;\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "add b")
+        target = self._target(**{"src/a.cpp": "int a = 5;\n"})
+        ok, note = self.git.rebase_onto(self._wt(), target)
+        self.assertTrue(ok, note)
+        self.assertEqual(open(os.path.join(self.repo, "src/a.cpp")).read(), "int a = 5;\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -26,6 +26,45 @@ class Worktree:
     remote_sha: str = ""  # tip ветки MR на момент fetch — для --force-with-lease
 
 
+LOCKFILES = ("conan.lock", "*.lock", "package-lock.json", "uv.lock", "poetry.lock")
+
+
+def _merge_lockfile(repo: str, path: str, patterns) -> bool:
+    """Конфликтный lockfile → трёхстороннее слияние текста из стадий индекса; чисто и (для JSON)
+    валидно — пишем результат. False — не lockfile или не сливается чисто."""
+    import fnmatch
+    import json as _json
+    import tempfile
+
+    if not any(fnmatch.fnmatch(os.path.basename(path), p) for p in patterns):
+        return False
+    stages = []
+    for n in (2, 1, 3):  # ours (target), base, theirs (коммит ветки)
+        r = _run(["git", "-C", repo, "show", f":{n}:{path}"])
+        if r.returncode != 0:
+            return False
+        stages.append(r.stdout)
+    with tempfile.TemporaryDirectory() as d:
+        files = []
+        for name, text in zip(("ours", "base", "theirs"), stages):
+            f = os.path.join(d, name)
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            files.append(f)
+        r = _run(["git", "merge-file", "-p", *files])
+    if r.returncode != 0:  # >0 — число конфликтов, <0 — ошибка
+        return False
+    merged = r.stdout
+    if merged.lstrip().startswith(("{", "[")):
+        try:
+            _json.loads(merged)
+        except ValueError:
+            return False
+    with open(os.path.join(repo, path), "w", encoding="utf-8") as fh:
+        fh.write(merged)
+    return True
+
+
 def _run(args, cwd=None, timeout=600):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
@@ -95,6 +134,41 @@ class GitService:
         self._git(wt.path, "add", "-A")
         self._git(wt.path, "commit", "-q", "-m", message, "--no-verify")
         return self._git(wt.path, "diff", "--name-only", "HEAD~1..HEAD").stdout.split()
+
+    def fetch_ref(self, wt: "Worktree", branch: str) -> str:
+        """Зафетчить ветку (по HTTPS+PAT, как ensure_repo) → её sha или ''."""
+        remote = git_authurl(self.gitlab, wt.project) or "origin"
+        if self._git(wt.path, "fetch", "-q", remote, branch).returncode != 0:
+            return ""
+        return self.rev_parse(wt.path, "FETCH_HEAD")
+
+    def rebase_onto(self, wt: "Worktree", target_ref: str, lockfiles=LOCKFILES) -> tuple[bool, str]:
+        """Локальный rebase ветки MR на target_ref (уже зафетченный sha/ref). Конфликты — ТОЛЬКО
+        механически и ТОЛЬКО в lockfile'ах (conan.lock и т.п.; в .gitattributes часто merge=binary —
+        git не сливает их построчно): трёхстороннее слияние текста, проверка JSON. Любой другой
+        конфликт или несливающийся lockfile → rebase --abort, (False, список файлов).
+        → (True, «N коммитов на <sha>») | (False, причина)."""
+        git = ["git", "-c", "core.hooksPath=/dev/null", "-C", wt.path]
+        r = _run([*git, "rebase", target_ref])
+        for _ in range(200):  # шаги rebase: по коммиту ветки
+            if r.returncode == 0:
+                n = _run([*git, "rev-list", "--count", f"{target_ref}..HEAD"]).stdout.strip()
+                return True, f"{n} коммит(ов) на {target_ref[:12]}"
+            conflicted = _run([*git, "diff", "--name-only", "--diff-filter=U"]).stdout.split()
+            if not conflicted:  # правка стала пустой после разрешения — коммит не нужен
+                if "nothing to commit" in (r.stdout + r.stderr) or "empty" in (r.stdout + r.stderr):
+                    r = _run([*git, "rebase", "--skip"])
+                    continue
+                _run([*git, "rebase", "--abort"])
+                return False, f"rebase упал: {(r.stderr or r.stdout).strip()[-200:]}"
+            bad = [f for f in conflicted if not _merge_lockfile(wt.path, f, lockfiles)]
+            if bad:
+                _run([*git, "rebase", "--abort"])
+                return False, "конфликт не в lockfile: " + ", ".join(bad)
+            _run([*git, "add", *conflicted])
+            r = _run([*git, "-c", "core.editor=true", "rebase", "--continue"])
+        _run([*git, "rebase", "--abort"])
+        return False, "rebase не сошёлся"
 
     def push_with_lease(self, wt: "Worktree", source_branch: str) -> bool:
         """Запушить worktree в ветку MR с --force-with-lease на fetched-sha (чужой пуш не затираем)."""

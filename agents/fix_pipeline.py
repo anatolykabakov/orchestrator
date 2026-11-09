@@ -1,7 +1,9 @@
 """fix_pipeline — довести СВОЙ MR до мёржабл (план §13; local_coder fix-pipeline).
 
 Упорядоченные действия ближайшего MR:
-  1. rebase-если-отстаёт — детерминированно, без LLM;
+  1. rebase — ВСЕГДА, если отстаёт от target, детерминированно, без LLM: без конфликтов — GitLab
+     API; с конфликтом — локально, конфликт только в lockfile (conan.lock, merge=binary) сливается
+     механически, в коде — откат и к человеку; push --force-with-lease. После rebase ход окончен;
   2. красный CI:
        • инфра-флейк → retry — детерминированно;
        • код-поломка → ход кодера в СЕССИИ ЗАДАЧИ (она знает, что меняла): причина по трейсу
@@ -179,18 +181,23 @@ def fix_pipeline_one(ctx, mr):
     actions: list[str] = []
     diagnose_steps = 0
 
-    # 1. rebase — ТОЛЬКО по явному запросу (тулза fix_pipeline rebase=true): «почини
-    #    пайплайн» ≠ «ребейзи» — пайплайн крутится и в конфликте, а ребейз без просьбы
-    #    закапывает агента в чужие конфликты (инцидент !2841, 2026-11-07).
-    if mr.get("rebase") and gl.is_behind(mr["id"]) and not mr.get("has_conflicts"):
-        rb = ctx.acting("rebase", mr["id"])
-        if rb:
-            gl.rebase(mr["id"])
-        actions.append("rebase")
+    # 1. rebase — ВСЕГДА, если MR отстал от target. Без модели: без конфликтов — серверный
+    #    (GitLab API); с конфликтом — локальный, и конфликт разрешается только механически и
+    #    только в lockfile'ах (conan.lock: merge=binary). Конфликт в коде → откат, к человеку —
+    #    агента в чужие конфликты не пускаем (инцидент !2841). После rebase ход по MR закончен:
+    #    CI перезапустится на новом head.
+    if gl.is_behind(mr["id"]):
+        with repo_lock(lockdir(ctx), mr["project"]):
+            done, note = _rebase(ctx, mr)
+        actions.append("rebase" if done else "rebase-conflict")
         ctx.ledger.audit(
-            "fix_pipeline.rebase", mr["id"], "ok" if rb else "dry", "", run_id=ctx.run_id
+            "fix_pipeline.rebase", mr["id"], "ok" if done and not ctx.dry_run else ("dry" if done else "human"),
+            note[:80], run_id=ctx.run_id,
         )
-        _note(ctx, mr, "rebase", mr["id"])
+        _note(ctx, mr, "rebase", f"{mr['id']}: {note}")
+        if not done:
+            raise SkipItem(f"{mr['id']}: rebase — {note}; к человеку")
+        return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": not ctx.dry_run}
 
     # 2. CI
     ci = gl.ci(mr["id"])
@@ -242,6 +249,33 @@ def fix_pipeline_one(ctx, mr):
     # Конфликт с target НЕ блокирует: CI гоняет на head ветки.
     with repo_lock(lockdir(ctx), mr["project"]):
         return _code_fix(ctx, mr, actions)
+
+
+def _rebase(ctx, mr) -> tuple[bool, str]:
+    """→ (сделан, что). Без конфликтов — GitLab API; конфликт — локально с lockfile-слиянием и
+    push --force-with-lease на fetched-sha (чужой пуш не затираем). dry — локально и откат."""
+    gl, git = ctx.services.gitlab, ctx.services.git
+    target = mr.get("target") or gl.default_branch(mr["project"])
+    if not mr.get("has_conflicts"):
+        if ctx.acting("rebase (GitLab API)", mr["id"]):
+            gl.rebase(mr["id"])
+        return True, f"серверный rebase на {target}"
+    wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
+    if not wt:
+        return False, "нет чекаута для локального rebase"
+    tsha = git.fetch_ref(wt, target)
+    if not tsha:
+        return False, f"не зафетчился {target}"
+    ok, note = git.rebase_onto(wt, tsha)
+    if not ok:
+        return False, note
+    ctx.log.info(f"{mr['id']}: локальный rebase — {note}")
+    if not ctx.acting("push rebased branch", mr["id"]):
+        git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)  # dry — без следа в чекауте
+        return True, f"локальный rebase (dry): {note}"
+    if not git.push_with_lease(wt, mr.get("branch", "")):
+        return False, "push с lease отклонён (ветку двигали?)"
+    return True, f"локальный rebase: {note}"
 
 
 def _code_fix(ctx, mr, actions):
