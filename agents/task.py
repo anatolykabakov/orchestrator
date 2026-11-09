@@ -33,6 +33,8 @@ from ..services import (
     repo_lock,
 )
 from . import prompts
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # корень оркестратора (config/…)
 from .taskctx import (
     DEV,
     READER,
@@ -118,12 +120,27 @@ def _turn(ctx, prompt, *, sid, agent, tag, eng):
     return (data if isinstance(data, dict) else {}), (new or sid)
 
 
+def _runbook_index(ctx) -> str:
+    """Список рунбуков реп с путями от cwd сессии — модель читает нужный сама. Текстом в промпт их
+    не вставляем: репа задачи заранее неизвестна, чужие рунбуки — шум (6 КБ LMB в каждой задаче)."""
+    ws = workspace(ctx)
+    seen, items = set(), []
+    for project, rel in (ctx.settings.get("runbooks", {}) or {}).items():
+        if "/" not in project:
+            continue  # короткие алиасы (local_map_builder: …) — дубли
+        path = os.path.realpath(rel if os.path.isabs(rel) else os.path.join(_ROOT, rel))
+        if path in seen or not os.path.exists(path):
+            continue
+        seen.add(path)
+        items.append(f"- {project}: {os.path.relpath(path, ws)}")
+    return prompts.render("task.runbooks", items="\n".join(items)) + "\n\n" if items else ""
+
+
 def analyze_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     """Ход 1: анализ и план → ({analysis, steps, needs, jira_comment}, sid)."""
     checkouts = ctx.settings.get("checkouts", {}) or {}
     repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/" for p in checkouts)
-    rb = getattr(ctx.services, "runbooks", None)
-    runbook = prompts.runbook(*(rb.get(p) for p in checkouts)) if rb else ""
+    runbook = _runbook_index(ctx)
     data, sid = _turn(
         ctx,
         prompts.render(

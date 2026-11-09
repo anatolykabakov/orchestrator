@@ -43,9 +43,10 @@ chat:
 # Дублируем ключ полным путём (MR) и коротким именем (task-шаг из спеки).
 runbooks:
   adas/software/appware: config/runbooks/appware.md
-  adas/software/local_map_builder: config/runbooks/local_map_builder.md
   adas/software/calibration-and-mapping/local_map_builder: config/runbooks/local_map_builder.md
   local_map_builder: config/runbooks/local_map_builder.md
+  adas/mw/adcu/adcu_soc_sw: config/runbooks/adcu_soc_sw.md
+  adas/software/navigation/navigation: config/runbooks/navigation.md
   adas/software/feature_implementation/ldw: config/runbooks/ldw.md
   ldw: config/runbooks/ldw.md
 # Рунбук на ЮЗКЕЙС (контекст + граблы) — читается первым,
