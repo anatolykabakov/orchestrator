@@ -112,5 +112,44 @@ class TestFlattenMap(unittest.TestCase):
         self.assertEqual(flat["stats[planner]"], 20.0)
 
 
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("google"), "нет protobuf")
+class TestFlattenLong(unittest.TestCase):
+    def test_more_than_64_elements(self):
+        """LinuxStats: у atom_app >64 потоков — потоки за 64-м тоже должны быть видны."""
+        from google.protobuf import descriptor_pb2
+
+        fdp = descriptor_pb2.FileDescriptorProto(name="a.proto")
+        for i in range(100):
+            fdp.message_type.add(name=f"M{i}")
+        flat = R.flatten(fdp)
+        self.assertEqual(flat["message_type.len"], 100)
+        self.assertEqual(flat["message_type[99].name"], "M99")
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("numpy"), "нет numpy")
+class TestSpectrum(unittest.TestCase):
+    def test_finds_sine_in_band(self):
+        import math
+        import random
+
+        random.seed(1)
+        ts = [i * 10 for i in range(6000)]  # 60 с, 100 Гц, с джиттером меток ниже
+        ts = [t + random.choice((0, 0, 0, 3, -2)) for t in ts]
+        vals = [1.0 * math.sin(2 * math.pi * 0.45 * t / 1000) + 0.02 * t / 1000 + random.gauss(0, 0.1) for t in ts]
+        out = R.spectrum(ts, vals, 0.2, 3)
+        self.assertIn("пик 0.45 Гц", out)
+        amp = float(out.split("амплитуда ")[1].split(",")[0])
+        self.assertAlmostEqual(amp, 1.0, delta=0.15)
+
+    def test_short_window_refused(self):
+        self.assertIn("короче двух периодов", R.spectrum(list(range(0, 5000, 10)), [0.0] * 500, 0.2, 3))
+
+    def test_band_parse(self):
+        self.assertEqual(R.parse_band("0.2-3"), (0.2, 3.0))
+        with self.assertRaises(BagError):
+            R.parse_band("3-0.2")
+
+
 if __name__ == "__main__":
     unittest.main()

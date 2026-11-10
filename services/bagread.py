@@ -162,7 +162,12 @@ def proto_for(topic: str, root: str | None = None, bag: str | None = None):
 
 
 # --- плоские поля -----------------------------------------------------------------------------
-def flatten(msg, prefix: str = "", out: dict | None = None, max_rep: int = 64) -> dict[str, Any]:
+# Предел элементов повторяющегося поля. Был 64 — у atom_app в LinuxStats >64 потоков, потоки navigation
+# и пула AW оказывались за границей. Объём вывода режут маска fields и FRAME_CAP, не этот предел.
+MAX_REP = 4096
+
+
+def flatten(msg, prefix: str = "", out: dict | None = None, max_rep: int = MAX_REP) -> dict[str, Any]:
     out = {} if out is None else out
     if isinstance(msg, TextMessage):
         out[f"{prefix}text"] = msg.text
@@ -324,14 +329,59 @@ def grep(root, bag, topic, where, t0=None, t1=None, fields=None, limit=60) -> st
     return (f"совпадений: {hits}\n" + "\n".join(out)) if hits else "совпадений нет"
 
 
-def stats(root, bag, topic, fields, t0=None, t1=None) -> str:
+def parse_band(band: str) -> tuple[float, float]:
+    m = re.fullmatch(r"\s*([\d.]+)\s*[-–:]\s*([\d.]+)\s*", str(band or ""))
+    if not m or not 0 <= float(m.group(1)) < float(m.group(2)):
+        raise BagError(f"band — полоса в Гц «0.2-3», получено {band!r}")
+    return float(m.group(1)), float(m.group(2))
+
+
+def spectrum(ts_ms: list[int], vals: list[float], lo: float, hi: float) -> str:
+    """Доминирующая частота поля в полосе lo..hi Гц. Ряд → равномерная сетка (медианный шаг) →
+    минус линейный тренд → окно Ханна → БПФ. Амплитуда — синусоиды (половина размаха)."""
+    import numpy as np
+
+    t = (np.asarray(ts_ms, dtype=float) - ts_ms[0]) / 1000.0
+    v = np.asarray(vals, dtype=float)
+    keep = np.concatenate(([True], np.diff(t) > 0))  # одинаковые метки (пачки) — первая
+    t, v = t[keep], v[keep]
+    if len(t) < 16:
+        return "мало кадров для спектра"
+    dt = float(np.median(np.diff(t)))
+    dur = t[-1] - t[0]
+    if dur < 2.0 / max(lo, 1e-3):
+        return f"окно {dur:.1f} с короче двух периодов {lo} Гц — расширь окно"
+    grid = np.arange(t[0], t[-1], dt)
+    y = np.interp(grid, t, v)
+    y = y - np.polyval(np.polyfit(grid, y, 1), grid)
+    w = np.hanning(len(y))
+    spec = np.fft.rfft(y * w)
+    fr = np.fft.rfftfreq(len(y), dt)
+    pw = np.abs(spec) ** 2
+    inb = (fr >= lo) & (fr <= hi)
+    if not inb.any() or pw[1:].sum() == 0:
+        return "в полосе нет бинов (окно короткое или ряд постоянный)"
+    i = int(np.argmax(np.where(inb, pw, -1)))
+    amp = 2 * abs(spec[i]) / w.sum()
+    share = pw[inb].sum() / pw[1:].sum()
+    return (f"пик {fr[i]:.2f} Гц (период {1 / fr[i]:.1f} с), амплитуда {amp:.3g}, "
+            f"доля мощности в {lo:g}–{hi:g} Гц {share:.0%}, разрешение {1 / dur:.2f} Гц")
+
+
+def stats(root, bag, topic, fields, t0=None, t1=None, band=None) -> str:
     agg: dict[str, dict] = {}
     times, prev = [], {}
+    rng = parse_band(band) if band else None
+    series: dict[str, tuple[list, list]] = {}
     for ms, flat in frames(root, bag, topic, t0, t1):
         times.append(ms)
         for k, v in _select(flat, fields).items():
             if not isinstance(v, (int, float)) or isinstance(v, bool):
                 continue
+            if rng:
+                s_t, s_v = series.setdefault(k, ([], []))
+                s_t.append(ms)
+                s_v.append(float(v))
             a = agg.setdefault(k, {"n": 0, "min": v, "max": v, "sum": 0.0, "jump": 0.0, "at": ms})
             a["n"] += 1
             a["min"], a["max"], a["sum"] = min(a["min"], v), max(a["max"], v), a["sum"] + v
@@ -345,7 +395,8 @@ def stats(root, bag, topic, fields, t0=None, t1=None) -> str:
              + ", ".join(f"{g} мс @ {fmt_ms(t)}" for g, t in gaps)]
     for k, a in sorted(agg.items()):
         lines.append(f"{k}: min={a['min']} max={a['max']} mean={round(a['sum'] / a['n'], 4)} "
-                     f"скачок={round(a['jump'], 4)} @ {fmt_ms(a['at'])}")
+                     f"скачок={round(a['jump'], 4)} @ {fmt_ms(a['at'])}"
+                     + (f"; спектр: {spectrum(*series[k], *rng)}" if rng and k in series else ""))
     return "\n".join(lines[:200])
 
 

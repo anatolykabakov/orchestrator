@@ -94,7 +94,8 @@ def _grep(a):
 
 
 def _stats(a):
-    return bagread.stats(ROOT, a["bag"], a["topic"], _list(a, "fields") or None, a.get("t0"), a.get("t1"))
+    return bagread.stats(ROOT, a["bag"], a["topic"], _list(a, "fields") or None, a.get("t0"), a.get("t1"),
+                         a.get("band") or None)
 
 
 _S = {"type": "string"}
@@ -118,9 +119,11 @@ TOOLS = {
                  "Кадры по условию: f('поле') — значение, d('поле') — изменение с прошлого кадра, abs/min/max, "
                  "сравнения: abs(d('current_lane.right.line.a0'))>1. fields — что показать в совпадениях.",
                  _grep),
-    "bag_stats": ({"bag": _S, "topic": _S, "fields": _S, "t0": _S, "t1": _S}, ["bag", "topic"],
+    "bag_stats": ({"bag": _S, "topic": _S, "fields": _S, "t0": _S, "t1": _S, "band": _S}, ["bag", "topic"],
                   "Сводка по полям в окне: min/max/mean, наибольший скачок и когда, дыры во времени — "
-                  "быстро понять, где смотреть.", _stats),
+                  "быстро понять, где смотреть. band=«0.2-3» (Гц) — ещё спектр каждого поля: доминирующая "
+                  "частота в полосе, амплитуда, доля мощности в полосе (колебания руля/рыскания; окно — "
+                  "не меньше двух периодов нижней частоты).", _stats),
 }
 
 
