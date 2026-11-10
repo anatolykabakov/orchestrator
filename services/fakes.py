@@ -95,6 +95,15 @@ class FakeGitlab:
     def raw_file(self, project: str, path: str, ref: str) -> str:
         return getattr(self, "files", {}).get((project, path, ref), "")
 
+    def mr_state(self, project: str, iid: int) -> dict:
+        return getattr(self, "states", {}).get(f"{project}!{iid}", {"state": "opened", "merge_sha": ""})
+
+    def tags_containing(self, project: str, sha: str) -> list[str]:
+        return getattr(self, "tags", {}).get((project, sha), [])
+
+    def tag_published(self, project: str, tag: str, names) -> dict:
+        return getattr(self, "tag_pubs", {}).get((project, tag), {"status": "none", "refs": [], "job_url": ""})
+
     def published(self, mr_id: str, names) -> list[dict]:
         return list((self.get_mr(mr_id) or {}).get("published", []))
 

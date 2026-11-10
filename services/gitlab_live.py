@@ -582,6 +582,44 @@ class GitlabLive:
         except Exception:  # noqa: BLE001 — 404: файла нет в этой репе/ветке
             return ""
 
+    def mr_state(self, project: str, iid: int) -> dict:
+        """Состояние MR (без тредов): {state, merge_sha, web_url}. merge_sha — мерж- или squash-коммит."""
+        m = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/merge_requests/{iid}") or {}
+        return {"state": m.get("state", ""), "web_url": m.get("web_url", ""),
+                "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""}
+
+    def tags_containing(self, project: str, sha: str) -> list[str]:
+        """Теги репы, в истории которых есть коммит sha."""
+        refs = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(project)}/repository/commits/{sha}/refs?type=tag&per_page=100"
+        ) or []
+        return [r["name"] for r in refs if r.get("type") == "tag"]
+
+    def tag_published(self, project: str, tag: str, names) -> dict:
+        """Публикация пакета пайплайном тега: {status: success|running|failed|none, refs, job_url}."""
+        from urllib.parse import quote
+
+        from .bump import parse_uploads
+
+        pls = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(project)}/pipelines?ref={quote(tag, safe='')}&per_page=5"
+        ) or []
+        if not pls:
+            return {"status": "none", "refs": [], "job_url": ""}
+        jobs = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(project)}/pipelines/{pls[0]['id']}/jobs?per_page=100"
+        ) or []
+        pub = [j for j in jobs if j.get("name") in names]
+        if not pub:
+            return {"status": "none", "refs": [], "job_url": ""}
+        j = pub[0]
+        st = j.get("status", "")
+        if st != "success":
+            return {"status": "failed" if st in ("failed", "canceled") else "running", "refs": [],
+                    "job_url": j.get("web_url", "")}
+        trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(project)}/jobs/{j['id']}/trace") or ""
+        return {"status": "success", "refs": [r for r, _ in parse_uploads(trace)], "job_url": j.get("web_url", "")}
+
     def published(self, mr_id: str, names) -> list[dict]:
         """Пакеты, загруженные успешными джобами публикации (names) последнего пайплайна MR:
         ссылки из лога conan upload. → [{ref, rev, job_id, job_url}]."""

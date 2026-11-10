@@ -141,5 +141,65 @@ class TestFlow(unittest.TestCase):
         self.assertTrue(any("lockfile не перегенерировался" in r for r in ctx.reports))
 
 
+
+STABLE_CONAN = '''        self.requires("ldw/0.2.0-4-g01f9150@atom/mr-29")
+'''
+
+
+class TestStable(unittest.TestCase):
+    """Пин на сборку MR, MR влит → стабильный пакет тега (тег и его пайплайн — человек)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="stab_")
+        os.makedirs(os.path.join(self.tmp, "traces"))
+        mr = {**CONSUMER, "ci": {"status": "success"}}
+        self.gl = FakeGitlab([mr])
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"): STABLE_CONAN}
+        self.gl.states = {"g/ldw!29": {"state": "merged", "merge_sha": "m1"}}
+        BD._RUN_CACHE.clear()
+
+    def _ctx(self):
+        return Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {"ldw": "g/ldw"}}}),
+                       SimpleNamespace(gitlab=self.gl, git=None),
+                       Ledger(os.path.join(self.tmp, "ledger.sqlite3")), Logger(quiet=True), dry_run=False,
+                       run_id="r1")
+
+    def test_no_tag_yet_reports_once_and_waits(self):
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(len(ctx.reports), 1)
+        self.assertIn("ldw!29 влит, стабильного тега с ним ещё нет", ctx.reports[0])
+
+    def test_tag_published_bumps_to_stable(self):
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.2", "0.2.1"]}
+        self.gl.tag_pubs = {("g/ldw", "0.2.1"): {"status": "success", "refs": ["ldw/0.2.1@atom/stable"],
+                                                 "job_url": "j"}}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["new_ver"], x["new_chan"], x["why"]) for x in b],
+                         [("0.2.1", "atom/stable", "ldw!29 влит, тег 0.2.1")])  # самый ранний тег с мержем
+
+    def test_tag_pipeline_running_waits_failed_reports(self):
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.1"]}
+        self.gl.tag_pubs = {("g/ldw", "0.2.1"): {"status": "running", "refs": [], "job_url": ""}}
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(ctx.reports, [])
+        self.gl.tag_pubs[("g/ldw", "0.2.1")] = {"status": "failed", "refs": [], "job_url": "j"}
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertIn("публикация ldw по тегу 0.2.1 упала", ctx.reports[0])
+
+    def test_tag_without_pipeline_asks_to_run_it(self):
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.1"]}
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertIn("тег 0.2.1 с ldw!29 есть, но пакет ldw не опубликован", ctx.reports[0])
+
+    def test_open_source_mr_not_touched(self):
+        self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": ""}}
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(ctx.reports, [])
+
 if __name__ == "__main__":
     unittest.main()

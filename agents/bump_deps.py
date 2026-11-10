@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from ..core.errors import SkipItem
 from ..services import lock_update
-from ..services.bump import is_forward, pins, replace_pin, split_ref
+from ..services.bump import is_forward, pins, replace_pin, split_ref, version_key
 from .taskctx import parent_ticket
 
 CONANFILES = ("conan/conanfile.py", "conanfile.py")
@@ -65,17 +66,67 @@ def _conanfile(ctx, mr) -> tuple[str, str]:
     return "", ""
 
 
-def plan(ctx, mr) -> list[dict]:
-    """Что поднять в MR: [{name, old_ver, old_chan, ref, new_ver, new_chan, why, producer, job_url}]."""
-    pkgs = [p for p in fresh_packages(ctx) if p["producer"]["id"] != mr["id"]]
-    if not pkgs:
+def _stable(ctx, mr, path: str, text: str) -> list[dict]:
+    """Пины на сборку MR (`@atom/mr-N`), чей MR-источник влит → стабильный пакет из тега, если вышел.
+    Тег ставит и пайплайн тега запускает человек; пока пакета нет — одна строка в канал и ждём."""
+    gl = ctx.services.gitlab
+    packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
+    if not getattr(gl, "mr_state", None):
         return []
+    names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
+    out = []
+    for name, project in packages.items():
+        for old_ver, old_chan in pins(text, name):
+            m = re.fullmatch(r"atom/mr-(\d+)", old_chan)
+            if not m:
+                continue
+            src = f"{project}!{m.group(1)}"
+            st = gl.mr_state(project, int(m.group(1)))
+            if st["state"] == "closed":
+                ctx.report(mr, f"❗ к тебе: {name} пинится на сборку закрытого без мержа {_short(src)}",
+                           once=f"bump-closed:{mr['id']}:{src}")
+                continue
+            if st["state"] != "merged" or not st["merge_sha"]:
+                continue
+            tags = sorted(gl.tags_containing(project, st["merge_sha"]),
+                          key=lambda t: version_key(t.lstrip("v")) or ((999,), 0))
+            if not tags:
+                ctx.report(mr, f"{_short(src)} влит, стабильного тега с ним ещё нет — {name} стоит на сборке MR",
+                           once=f"bump-notag:{mr['id']}:{src}")
+                continue
+            pub = gl.tag_published(project, tags[0], names)
+            if pub["status"] == "failed":
+                ctx.report(mr, f"❗ к тебе: публикация {name} по тегу {tags[0]} упала {pub.get('job_url', '')}",
+                           once=f"bump-tagfail:{mr['id']}:{src}:{tags[0]}")
+                continue
+            if pub["status"] == "none":
+                ctx.report(mr, f"тег {tags[0]} с {_short(src)} есть, но пакет {name} не опубликован — "
+                               f"запусти пайплайн тега", once=f"bump-notpub:{mr['id']}:{src}:{tags[0]}")
+                continue
+            ref = next((r for r in pub["refs"] if split_ref(r)[0] == name), "")
+            if pub["status"] != "success" or not ref:
+                continue  # пайплайн тега идёт — ждём
+            _, new_ver, new_chan = split_ref(ref)
+            if not is_forward(old_ver, new_ver) or ctx.ledger.done("bump", f"{mr['id']}:{ref}"):
+                continue
+            out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": ref,
+                        "new_ver": new_ver, "new_chan": new_chan, "why": f"{_short(src)} влит, тег {tags[0]}",
+                        "path": path, "producer": src, "job_url": pub.get("job_url", "")})
+            break
+    return out
+
+
+def plan(ctx, mr) -> list[dict]:
+    """Что поднять в MR: [{name, old_ver, old_chan, ref, new_ver, new_chan, why, producer, job_url}].
+    Свежая сборка моего открытого MR (пин на его канал / тот же тикет) и стабильный пакет влитого."""
     path, text = _conanfile(ctx, mr)
     if not text:
         return []
+    out = _stable(ctx, mr, path, text)
+    taken = {b["name"] for b in out}
+    pkgs = [p for p in fresh_packages(ctx) if p["producer"]["id"] != mr["id"]]
     ticket = parent_ticket(mr)
     by_ticket = ctx.settings.get("fix_pipeline.bump_by_ticket", True)
-    out, taken = [], set()
     for p in pkgs:
         name, new_ver, new_chan = split_ref(p["ref"])
         if name in taken:
