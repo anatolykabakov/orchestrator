@@ -14,7 +14,7 @@ import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from .repo import ensure_repo, git_authurl, git_net
+from .repo import ensure_repo, git_authurl, git_net, stage_all
 
 
 @dataclass
@@ -138,7 +138,7 @@ class GitService:
         """Закоммитить правку в worktree (opencode не коммитит). [] если править нечего."""
         if not self.dirty(wt.path):
             return []
-        self._git(wt.path, "add", "-A")
+        stage_all(wt.path)
         self._git(wt.path, "commit", "-q", "-m", message, "--no-verify")
         return self._git(wt.path, "diff", "--name-only", "HEAD~1..HEAD").stdout.split()
 
@@ -223,7 +223,7 @@ class GitService:
         """Закоммитить слияние: удалить `remove` (удалённые в MR), add -A, commit."""
         for f in remove:
             self._git(wt.path, "rm", "-q", "-f", "--", f)
-        self._git(wt.path, "add", "-A")
+        stage_all(wt.path)
         r = self._git(wt.path, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", message)
         return r.returncode == 0
 

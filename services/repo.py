@@ -104,7 +104,7 @@ def precommit_fix(wt: str, files: list[str] | None = None, log=None, amend: bool
         return
     try:
         for _ in range(2):
-            git("add", "-A")
+            stage_all(wt)
             r = subprocess.run(
                 [exe, "run", "--files", *files], cwd=wt, capture_output=True, text=True, timeout=900
             )
@@ -118,8 +118,40 @@ def precommit_fix(wt: str, files: list[str] | None = None, log=None, amend: bool
         if log:
             log.info(f"precommit: не отработал (не блокирует) — {type(e).__name__}: {e}"[:300])
     if amend and git("status", "--porcelain").strip():
-        git("add", "-A")
+        stage_all(wt)
         git("commit", "-q", "--amend", "--no-edit", "--no-verify")
+
+
+_FOREIGN = "orc-foreign-untracked"  # внутри .git: в git status не виден, info/exclude не трогаем
+
+
+def _gitdir(wt: str) -> str:
+    return _run(["git", "-C", wt, "rev-parse", "--absolute-git-dir"]).stdout.strip()
+
+
+def remember_foreign(wt: str) -> list[str]:
+    """Неотслеживаемое, что уже лежит в общем чекауте (чужие каталоги, вложенные репы, worktree
+    Claude) — запомнить, чтобы `stage_all` не закоммитил его вместе с нашей правкой."""
+    out = _run(["git", "-C", wt, "ls-files", "--others", "--exclude-standard", "--directory"]).stdout
+    paths = [ln for ln in out.splitlines() if ln.strip()]
+    gd = _gitdir(wt)
+    if gd:
+        with open(os.path.join(gd, _FOREIGN), "w", encoding="utf-8") as f:
+            f.write("\n".join(paths))
+    return paths
+
+
+def stage_all(wt: str) -> None:
+    """`git add -A` без чужого неотслеживаемого (см. remember_foreign): наши новые файлы — в индекс,
+    то, что лежало в чекауте до нас, git даже не открывает (pathspec :(exclude) — вложенные репы и
+    чужие worktree не ломают add)."""
+    gd = _gitdir(wt)
+    path = os.path.join(gd, _FOREIGN) if gd else ""
+    foreign = []
+    if path and os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            foreign = [ln.rstrip("/") for ln in f.read().splitlines() if ln.strip()]
+    _run(["git", "-C", wt, "add", "-A", "--", ".", *(f":(exclude){p}" for p in foreign)])
 
 
 def git_authurl(gitlab, project: str) -> str | None:
@@ -297,6 +329,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
             return None
         if _run(["git", "-C", dest, "checkout", "-B", branch, "FETCH_HEAD"]).returncode != 0:
             return None
+    remember_foreign(dest)
     _set_identity(dest)
     if os.path.exists(os.path.join(dest, ".gitmodules")):
         _run(["git", *auth, "-C", dest, "submodule", "update", "--init", "--recursive", "--depth", "1"])

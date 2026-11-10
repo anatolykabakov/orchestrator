@@ -109,3 +109,27 @@ class TestGitNet(unittest.TestCase):
         r, calls = self._run((1, "! [rejected] HEAD -> b (stale info)"))
         self.assertEqual((r.returncode, len(calls)), (1, 1))
 
+
+class TestStageAll(unittest.TestCase):
+    """Общий workspace: чужое неотслеживаемое (каталоги, вложенные репы) не попадает в наш коммит."""
+
+    def test_foreign_untracked_not_committed_new_file_is(self):
+        from orchestrator.services.repo import remember_foreign, stage_all
+        d = tempfile.mkdtemp(prefix="stage_")
+        g = lambda *a: subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                      check=True, capture_output=True, text=True)
+        g("init", "-q")
+        open(os.path.join(d, "conanfile.py"), "w").write("a")
+        g("add", "-A"); g("commit", "-qm", "init")
+        os.makedirs(os.path.join(d, "app", "dms"))
+        open(os.path.join(d, "app", "dms", "x.cpp"), "w").write("чужое")
+        nested = os.path.join(d, ".claude", "worktrees", "wt")
+        os.makedirs(nested)
+        subprocess.run(["git", "init", "-q", nested], check=True)
+        remember_foreign(d)
+        open(os.path.join(d, "conanfile.py"), "w").write("b")
+        open(os.path.join(d, "new_test.cpp"), "w").write("моё")
+        stage_all(d)
+        staged = g("diff", "--cached", "--name-only").stdout.split()
+        self.assertEqual(sorted(staged), ["conanfile.py", "new_test.cpp"])
+

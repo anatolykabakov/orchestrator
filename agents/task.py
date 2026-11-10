@@ -30,6 +30,7 @@ from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services import (
+    stage_all,
     build_ok,
     ensure_repo,
     fresh_worktree,
@@ -297,7 +298,7 @@ def _git(wt, *a):
 
 
 def _discard(wt):
-    _git(wt, "add", "-A")
+    stage_all(wt)
     _git(wt, "reset", "-q", "--hard", "HEAD")  # снимает и новые (staged) файлы
 
 
@@ -379,7 +380,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
     precommit_fix(wt, log=ctx.log)  # стиль репы — до сборки, не блокирует
     green = build_ok(ctx.settings, repo, wt, ctx.log, require=True)
     if ctx.dry_run:
-        _git(wt, "add", "-A")
+        stage_all(wt)
         dest = os.path.join(tracedir(ctx), f"oc-taskdiff-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
         with open(dest, "w", encoding="utf-8") as f:
             f.write(_git(wt, "diff", "--cached"))
@@ -396,7 +397,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
         if len(done) == 1
         else plan.get("summary") or key
     )
-    _git(wt, "add", "-A")
+    stage_all(wt)
     _git(wt, "commit", "-q", "-m", f"{key}: {title}", "--no-verify")
     if not ctx.acting("push branch", f"{repo} ({key})"):
         mark("не запушено", done)

@@ -21,7 +21,7 @@ import re
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import build_ok, precommit_fix, repo_lock
+from ..services import build_ok, precommit_fix, repo_lock, stage_all
 from . import prompts
 from .taskctx import (
     DEV,
@@ -233,7 +233,7 @@ def fix_comments_one(ctx, mr):
         verdicts, sid = triage_turn(ctx, mr, threads, repo, task_session(ctx, key, eng), eng)
         if wt and git.dirty(wt.path):  # триаж только читает: что-то изменил — не в коммит
             ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
-            git._git(wt.path, "add", "-A")
+            stage_all(wt.path)
             git._git(wt.path, "reset", "-q", "--hard", "HEAD")
         for t, v in zip(threads, verdicts):
             ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
@@ -328,7 +328,7 @@ def _land(ctx, mr, wt, want_fix):
         return False, ""
     if not want_fix:  # правил, но ничего не addressed — не пушим непрошеное
         ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")
-        git._git(wt.path, "add", "-A")
+        stage_all(wt.path)
         git._git(wt.path, "reset", "-q", "--hard", "HEAD")
         return False, ""
     # стиль репы (pre-commit: clang-format…) — до сборки, чтобы собиралось то, что уйдёт в пуш;
@@ -336,7 +336,7 @@ def _land(ctx, mr, wt, want_fix):
     precommit_fix(wt.path, log=ctx.log)
     green = build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True)
     if ctx.dry_run:
-        git._git(wt.path, "add", "-A")
+        stage_all(wt.path)
         patch = git._git(wt.path, "diff", "--cached").stdout
         dest = os.path.join(tracedir(ctx), f"oc-fixdiff-{ctx.run_id}.patch")
         with open(dest, "w", encoding="utf-8") as f:
@@ -346,7 +346,7 @@ def _land(ctx, mr, wt, want_fix):
         return False, ("<sha>" if green else "")
     if not green:
         ctx.log.info(f"{mr['id']}: сборка красная/не настроена — НЕ пушу, откатываю, к человеку")
-        git._git(wt.path, "add", "-A")
+        stage_all(wt.path)
         git._git(wt.path, "reset", "-q", "--hard", "HEAD")
         return False, ""
     git.commit_all(wt, "fix: address review comments")
