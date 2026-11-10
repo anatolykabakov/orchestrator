@@ -35,8 +35,15 @@ class TestFixPipeline(unittest.TestCase):
         self.assertIn("нет изменений", str(e.exception))
         self.assertEqual(gl.rebased, [])
 
-    def test_behind_mr_is_rebased(self):
+    def test_behind_green_mr_not_rebased(self):
+        """Отстал, но конфликта нет, CI зелёный, мержу не мешает — ребейз не гоняем (новый CI + сборка)."""
         ctx, gl = self._ctx(MR)
+        with self.assertRaises(SkipItem):
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual(gl.rebased, [])
+
+    def test_behind_mr_is_rebased(self):
+        ctx, gl = self._ctx({**MR, "merge_status": "need_rebase"})
         with unittest.mock.patch.object(FP, "lockdir", return_value=tempfile.mkdtemp()):
             out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual(out["actions"], ["rebase"])

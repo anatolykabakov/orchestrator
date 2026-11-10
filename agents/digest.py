@@ -490,8 +490,22 @@ def _note_lines(note: str) -> list[str]:
     return ["     → " + line]
 
 
+STALE_DAYS = 2  # MR без движения дольше — пометка «N дн. без движения»
+
+
+def _idle_days(r: dict, now: float | None = None) -> int:
+    ts = (r.get("mr") or {}).get("updated_at") or r.get("updated_at") or ""
+    try:
+        t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
+    return int(((now or time.time()) - t) // 86400)
+
+
 def _mr_lines(r: dict, with_note: bool) -> list[str]:
-    out = [f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  {r.get('title', '')[:50]}"]
+    idle = _idle_days(r)
+    tail = f"   ⏸ {idle} дн. без движения" if idle >= STALE_DAYS else ""
+    out = [f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  {r.get('title', '')[:50]}{tail}"]
     tl = threads_line(r)
     if tl:
         out.append(f"       треды: {tl}")

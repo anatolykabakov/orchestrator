@@ -134,9 +134,11 @@ epoch. Скилл `bag-analysis` — порядок разбора. Регист
 | Событие на MR | Юзкейс | Решение | Действие | Гейт перед push |
 |---|---|---|---|---|
 | новый ревью-коммент | `fix_comments` | триаж по треду: fix / answer / human / ignore | правка (orc-dev) + ответ в тред | verify-сборка (`config/verify/<repo>.sh`) |
-| отстал от target | `fix_pipeline` | конфликт? без него — GitLab rebase; lockfile — механически; код — слияние target моделью как автором MR | push (`--force-with-lease` или обычный после merge) | после merge — verify; lockfile — перегенерация (`config/lock/<repo>.sh`) |
+| отстал от target (конфликт / красный CI / GitLab требует ребейз; `fix_pipeline.rebase: always` — всегда) | `fix_pipeline` | конфликт? без него — GitLab rebase; lockfile — механически; код — слияние target моделью как автором MR | push (`--force-with-lease` или обычный после merge) | после merge — verify; lockfile — перегенерация (`config/lock/<repo>.sh`) |
 | красный CI | `fix_pipeline` | вид падения: infra / lint / code | retry / clang-format / правка кодером | verify |
 | ручная джоба активна | `fix_pipeline` | есть в `fix_pipeline.play_manual` | нажать (сборка adcu_soc_sw, `cpp_publish` пакетов) | — |
+| мой MR опубликовал пакет (джоба `publish`/`cpp_publish`) | `fix_pipeline` → `bump_deps` | в связанном MR пин на канал этого MR или тот же тикет | пин в `conanfile.py` → свежая сборка `@atom/mr-N` | lock — только скриптом `config/lock/<repo>.sh` (нет скрипта — не пушим); сборку проверяет CI |
+| MR-источник влит, вышел тег | `fix_pipeline` → `bump_deps` | пин `@atom/mr-N` → тег с мерж-коммитом → пакет опубликован пайплайном тега | пин → `<пакет>/<тег>@atom/stable` | как выше; тега нет / пайплайн тега не запущен / упал — строка в канал (тег и пайплайн — человек) |
 
 **Инварианты:**
 - **Без зелёного verify не пушим.** Нет скрипта проверки для репы — правка не уезжает, тред идёт человеку.
@@ -161,7 +163,8 @@ epoch. Скилл `bag-analysis` — порядок разбора. Регист
 | `fix_pipeline` | мои MR → rebase (конфликт в коде — слияние моделью) / retry-флейка / lint-fix / код-фикс / нажать ручные джобы до мёржабл | 20м |
 | `chat` | мои `@qwen` в любом канале Mattermost → ответ тредом (дедуп по post_id) | 1м |
 | `task` | тикет → план → правка агентом → MR (один MR на репо) + ответ в тикет; открывает сессию задачи | вручную |
-| `digest` | статус-дайджест → Mattermost | 09:00 |
+| `digest` | статус-дайджест → Mattermost (строка на задачу, «⏸ N дн. без движения») | 09:00 |
+| `selfcheck` | тесты + чтение кадра бэга + версии Python-пакетов → ❗ в канал, если сломалось | 08:50 |
 
 Все джобы — под `ctx.acting`-гейтом (dry/live один код) и дедупом через SQLite-леджер:
 эффект помечается ПОСЛЕ факта, повторный прогон не делает то же дважды.
@@ -174,7 +177,13 @@ cmake+ninja+clang), docker держит его `restart: always`.
 ```bash
 cd ~/atom/orchestrator/deploy && docker compose up -d     # поднять демон
 docker compose logs -f                                       # или: tail -f ~/atom/orchestrator/var/orchestrator.log
+~/atom/orchestrator/deploy/restart.sh                        # перезапуск (НЕ пересоздаёт контейнер)
 ```
+
+Перезапуск — только `deploy/restart.sh`: ждёт конца ручных прогонов в контейнере (`cli run …`), потом
+`docker stop -t 3600` — демон по SIGTERM не берёт новых тиков и дорабатывает текущую джобу. Голый
+`docker restart` убивает джобу через 10 с. Git демона — свой глобальный конфиг `~/.orc_gitconfig`
+(entrypoint: твой `~/.gitconfig` без SOCKS-прокси к GitLab).
 
 Пересборка образа — `docker build`, не `docker compose build` (compose собирает через bake, а
 `network: host` в bake требует `--allow` — сборка молча не происходит):

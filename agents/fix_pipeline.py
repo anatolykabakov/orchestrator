@@ -199,6 +199,23 @@ def _play_manual(ctx, mr, jobs) -> list[str]:
     return played
 
 
+def _rebase_needed(ctx, gl, mr) -> str:
+    """Отстал от target — ребейзим не всегда: каждый ребейз — новый CI и сборка (~25 мин). Нужен, если
+    конфликт, CI красный, GitLab требует ребейз для мержа (need_rebase) или fix_pipeline.rebase=always.
+    → причина или ''."""
+    if not gl.is_behind(mr["id"]):
+        return ""
+    if ctx.settings.get("fix_pipeline.rebase", "needed") == "always":
+        return "отстал"
+    if mr.get("has_conflicts"):
+        return "конфликт с target"
+    if mr.get("merge_status") == "need_rebase":
+        return "GitLab требует ребейз для мержа"
+    if gl.ci(mr["id"])["status"] == "failed":
+        return "CI красный"
+    return ""
+
+
 @registry.agent("fix_pipeline.select")
 def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
@@ -210,7 +227,7 @@ def select_mrs(ctx, _params):
         m
         for m in gl.open_mrs(projects or None)
         if (targeted or m.get("mine"))
-        and (gl.is_behind(m["id"]) or gl.ci(m["id"])["status"] == "failed" or _to_play(ctx, m)
+        and (_rebase_needed(ctx, gl, m) or gl.ci(m["id"])["status"] == "failed" or _to_play(ctx, m)
              or BD.plan(ctx, m))
     ]
     ctx.log.info(f"MR к доводке: {len(cands)}")
@@ -231,7 +248,9 @@ def fix_pipeline_one(ctx, mr):
     # Пустой MR (ветка совпала с target): ребейзить и чинить нечего — пуш только гонял бы CI.
     if getattr(gl, "is_empty", None) and gl.is_empty(mr["id"]):
         raise SkipItem(f"{mr['id']}: в MR нет изменений — пропуск (закрыть или наполнить — человеку)")
-    if gl.is_behind(mr["id"]):
+    why = _rebase_needed(ctx, gl, mr)
+    if why:
+        ctx.log.info(f"{mr['id']}: ребейз — {why}")
         with repo_lock(lockdir(ctx), mr["project"]):
             done, note = _rebase(ctx, mr)
         actions.append(("merge" if note.startswith("merge") else "rebase") if done else "rebase-conflict")

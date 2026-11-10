@@ -341,3 +341,15 @@ class TestNoteLine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestIdle(unittest.TestCase):
+    def test_idle_mark(self):
+        from orchestrator.agents.digest import _idle_days, _mr_lines
+        import time as _t
+        old = {"id": "g/p!1", "bucket": "draft", "title": "t", "mr": {"updated_at": "2026-11-01T10:00:00Z"}}
+        self.assertGreaterEqual(_idle_days(old, _t.mktime((2026, 11, 10, 10, 0, 0, 0, 0, 0))), 8)
+        self.assertIn("дн. без движения", _mr_lines(old, False)[0])
+        fresh = {**old, "mr": {"updated_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime())}}
+        self.assertNotIn("без движения", _mr_lines(fresh, False)[0])
+

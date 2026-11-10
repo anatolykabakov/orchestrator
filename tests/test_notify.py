@@ -23,7 +23,7 @@ class MM:
 
 MR = {"id": "g/p!7", "iid": 7, "project": "g/p", "title": "t", "author": "me", "mine": True, "threads": [],
       "target": "master", "behind": True, "ci": {"status": "success"}, "diff": "", "sha": "abc",
-      "web_url": "https://gl/g/p/-/merge_requests/7"}
+      "web_url": "https://gl/g/p/-/merge_requests/7", "merge_status": "need_rebase"}
 
 
 class TestNotify(unittest.TestCase):
@@ -54,6 +54,7 @@ class TestNotify(unittest.TestCase):
         self.assertIn("**fix-pipeline**", text)
         self.assertIn("• [p!7](https://gl/g/p/-/merge_requests/7) — ребейз, push", text)
         self.assertIn("• ADAS-1 — комментарий в задаче", text)
+        self.assertIn("audit --run", text)
 
     def test_silent_when_dry_empty_or_skipped_job(self):
         r = self._runner()

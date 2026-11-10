@@ -220,6 +220,7 @@ class GitlabLive:
             "updated_at": mr.get("updated_at", ""),
             "sha": mr.get("sha", ""),
             "has_conflicts": bool(mr.get("has_conflicts")),
+            "merge_status": mr.get("detailed_merge_status", ""),
             "reviewers": [r.get("username") for r in (mr.get("reviewers") or [])],
         }
 
