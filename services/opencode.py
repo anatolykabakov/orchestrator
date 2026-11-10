@@ -288,8 +288,33 @@ def _extract_json(text: str):
         m = re.search(r"```(?:json)?\s*(.+?)```", s, re.DOTALL)
         if m:
             s = m.group(1).strip()
+    try:
+        return json.loads(s)
+    except (json.JSONDecodeError, ValueError):
+        pass
+    # Рассуждение перед JSON бывает со своими скобками (`x{true}`, `{}` в коде) — первая `{`
+    # тогда не начало ответа. Берём ПОСЛЕДНИЙ цельный объект верхнего уровня (raw_decode с
+    # каждой `{`; разобранный перескакиваем, чтобы не взять вложенный).
+    dec, k, last = json.JSONDecoder(), s.find("{"), None
+    while k >= 0:
+        try:
+            obj, end = dec.raw_decode(s, k)
+            if isinstance(obj, dict) and obj:
+                last = obj
+            k = s.find("{", end)
+        except (json.JSONDecodeError, ValueError):
+            try:  # ответ оборван (нет последних скобок) — объект с этой `{` до конца текста
+                obj = json.loads(_close_brackets(s[k:]))
+                if isinstance(obj, dict) and obj:
+                    last = obj
+                    break
+            except (json.JSONDecodeError, ValueError):
+                pass
+            k = s.find("{", k + 1)
+    if last is not None:
+        return last
     i, j = s.find("{"), s.rfind("}")
-    for cand in (s, s[i : j + 1] if 0 <= i < j else "", _close_brackets(s[i:]) if i >= 0 else ""):
+    for cand in (s[i : j + 1] if 0 <= i < j else "", _close_brackets(s[i:]) if i >= 0 else ""):
         if not cand:
             continue
         try:

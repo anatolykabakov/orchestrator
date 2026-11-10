@@ -95,6 +95,13 @@ def _mr():
 
 
 class TestParse(unittest.TestCase):
+    def test_extract_json_skips_braces_in_reasoning(self):
+        """ldw!29: рассуждение с `x{true}` и `{}` перед JSON — вердикт не должен теряться (→ human)."""
+        from orchestrator.services.opencode import _extract_json
+        d = _extract_json('поле `bool flag{true}` → `std::optional<bool> flag{}`; см. {см. node.h}\n\n'
+                          '{"items": [{"n": 1, "verdict": "fix", "task": "flag{true} → optional"}]}')
+        self.assertEqual(d["items"][0]["verdict"], "fix")
+
     def test_extract_json_tolerates_missing_last_brace(self):
         from orchestrator.services.opencode import _extract_json
         d = _extract_json('итог:\n{"items": [{"n": 1, "verdict": "fix", "task": "a {b}"}]')
