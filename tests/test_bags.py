@@ -195,5 +195,30 @@ class TestBuildInfo(unittest.TestCase):
         self.assertIn("LinuxStats есть", out)
 
 
+
+class TestNodeHealth(unittest.TestCase):
+    """bag_nodehealth: приращение счётчиков за окно, максимум gauges, сводка нод не в норме."""
+
+    def _fr(self, fired, missed, p95, status="STATUS_OK"):
+        return {"nodes[0].name": "Control", "nodes[0].status": status, "nodes[0].reasons[0]": "timer misses",
+                "nodes[0].timers[0].name": "Control/control", "nodes[0].timers[0].status": status,
+                "nodes[0].timers[0].counters[timer.fired_total]": fired,
+                "nodes[0].timers[0].counters[timer.missed_total]": missed,
+                "nodes[0].timers[0].gauges[timer.p95_cb_us]": p95,
+                "nodes[0].subscriptions[0].name": "Control//vehicle/atom/adcu/ChassisPacket",
+                "nodes[0].subscriptions[0].counters[sub.dropped_total]": 0,
+                "nodes[1].name": "Assistant", "nodes[1].status": "STATUS_OK"}
+
+    def test_window_deltas_and_overview(self):
+        from unittest import mock
+        frames = [(1000, self._fr(100, 5, 900.0)), (2000, self._fr(1100, 7, 1700.0, "STATUS_DEGRADED"))]
+        with mock.patch.object(R, "frames", return_value=iter(frames)):
+            out = R.nodehealth("/r", "B", "control")
+        self.assertIn("тиков 1000, пропущено 2 (0.20%)", out)
+        self.assertIn("p95_cb_us max 1700", out)
+        with mock.patch.object(R, "frames", return_value=iter(frames)):
+            self.assertIn("Control: timer misses", R.nodehealth("/r", "B"))
+
+
 if __name__ == "__main__":
     unittest.main()

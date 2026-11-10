@@ -89,6 +89,10 @@ def _build(a):
     return build_info(_store(), a["bag"], os.environ.get("ORC_ADCU_REPO", os.path.expanduser("~/atom/adcu_soc_sw")))
 
 
+def _nodehealth(a):
+    return bagread.nodehealth(ROOT, a["bag"], a.get("node") or "", a.get("t0"), a.get("t1"))
+
+
 def _read(a):
     return bagread.read(ROOT, a["bag"], a["topic"], a.get("t0"), a.get("t1"), _list(a, "fields") or None,
                         int(a.get("every") or 1), int(a.get("limit") or 60), int(a.get("offset") or 0))
@@ -122,6 +126,12 @@ TOOLS = {
                   "все meta/versions_adas с пометкой, какой до начала бэга и в текущем сеансе (meta пишется "
                   "при выгрузке и бывает от следующей установки), ключевые топики, включённые ноды, дата и "
                   "ветки коммита. Начинай разбор сборок с него.", _build),
+    "bag_nodehealth": ({"bag": _S, "node": _S, "t0": _S, "t1": _S}, ["bag"],
+                       "NodeHealth за окно без масок. Без node — какие ноды не в норме и почему. node — подстрока "
+                       "имени (Control, ACCPlanner, navigation_node): по каждому таймеру, подписке и публикации — "
+                       "приращение счётчиков за окно (пропущенные тики и их доля, dropped, conflated, "
+                       "max_interval_misses, published) и максимумы (p95 и максимум колбэка, дрейф таймера).",
+                       _nodehealth),
     "bag_read": ({"bag": _S, "topic": _S, "t0": _S, "t1": _S, "fields": _S, "every": _S, "limit": _S,
                   "offset": _S}, ["bag", "topic"],
                  "Кадры топика в окне: время UTC + поля в плоском виде (a.b[0].c=…). fields — маски через "

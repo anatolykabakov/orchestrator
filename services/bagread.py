@@ -453,3 +453,104 @@ def stats(root, bag, topic, fields, t0=None, t1=None, band=None, period=None, no
 
 def env_root() -> str:
     return os.path.expanduser(os.environ.get("ORC_BAGS_ROOT", "~/atom/bags"))
+
+
+# --- NodeHealth по ноде -----------------------------------------------------------------------
+NODE_HEALTH = "/engineering/adcu/debug/ZMQ/node_health/NodeHealth"
+_NH = re.compile(r"nodes\[(\d+)\]\.(self|(timers|subscriptions|publishers)\[(\d+)\])\.(name|status|"
+                 r"counters\[(.+)\]|gauges\[(.+)\])$")
+_KEY_COUNTERS = ("timer.fired_total", "timer.missed_total", "sub.received_total", "sub.delivered_total",
+                 "sub.dropped_total", "sub.conflated_total", "sub.max_interval_misses_total",
+                 "sub.lifespan_drops_total", "sub.callback_exceptions_total", "pub.published_total",
+                 "pub.failed_total", "node.callback_exceptions_total")
+_KEY_GAUGES = ("timer.interval_us", "timer.p95_cb_us", "timer.window_max_cb_us", "timer.max_drift_us",
+               "sub.p95_cb_us", "sub.window_max_cb_us", "sub.max_interval_in_gap")
+
+
+def _nh_frame(flat: dict) -> dict:
+    """Кадр NodeHealth → {нода: {"status","reasons", ents: {сущность: {status, counters, gauges}}}}."""
+    nodes: dict[str, dict] = {}
+    idx_name = {m.group(1): v for k, v in flat.items() if (m := re.fullmatch(r"nodes\[(\d+)\]\.name", k))}
+    for i, name in idx_name.items():
+        nodes[name] = {"status": flat.get(f"nodes[{i}].status", ""), "ents": {},
+                       "reasons": [v for k, v in flat.items() if re.fullmatch(rf"nodes\[{i}\]\.reasons\[\d+\]", k)]}
+    ents: dict[tuple, dict] = {}
+    for k, v in flat.items():
+        m = _NH.match(k)
+        if not m or m.group(1) not in idx_name:
+            continue
+        key = (idx_name[m.group(1)], m.group(2))
+        e = ents.setdefault(key, {"name": "", "kind": m.group(3) or "self", "status": "", "counters": {}, "gauges": {}})
+        if m.group(5) == "name":
+            e["name"] = v
+        elif m.group(5) == "status":
+            e["status"] = v
+        elif m.group(6):
+            e["counters"][m.group(6)] = v
+        elif m.group(7):
+            e["gauges"][m.group(7)] = v
+    for (node, _slot), e in ents.items():
+        nodes[node]["ents"][(e["kind"], e["name"] or "self")] = e
+    return nodes
+
+
+def nodehealth(root, bag, node: str = "", t0=None, t1=None, topic: str = NODE_HEALTH) -> str:
+    """NodeHealth за окно. Без node — какие ноды не в норме (статус, причины). С node (подстрока
+    имени) — по каждому таймеру/подписке/публикации: приращение счётчиков за окно (пропуски тиков,
+    потери, недоставки), максимум gauges (p95 и максимум колбэка, дрейф таймера)."""
+    first: dict = {}
+    last: dict = {}
+    gmax: dict = {}
+    bad: dict[str, set] = {}
+    n = 0
+    t_first = t_last = None
+    for ms, flat in frames(root, bag, topic, t0, t1):
+        fr = _nh_frame(flat)
+        if not fr:
+            continue
+        n += 1
+        t_first = t_first or ms
+        t_last = ms
+        for name, nd in fr.items():
+            if nd["status"] and nd["status"] != "STATUS_OK":
+                bad.setdefault(name, set()).update(nd["reasons"] or [nd["status"]])
+            if node and node.lower() not in name.lower():
+                continue
+            for ek, e in nd["ents"].items():
+                key = (name, ek)
+                first.setdefault(key, e)
+                last[key] = e
+                g = gmax.setdefault(key, {})
+                for gk, gv in e["gauges"].items():
+                    if isinstance(gv, (int, float)):
+                        g[gk] = max(g.get(gk, gv), gv)
+    if not n:
+        return "кадров NodeHealth в окне нет"
+    head = f"NodeHealth {fmt_ms(t_first)}–{fmt_ms(t_last)}, кадров {n}"
+    if not node:
+        if not bad:
+            return head + "\nвсе ноды STATUS_OK"
+        return head + "\nне в норме:\n" + "\n".join(f"  {k}: {', '.join(sorted(v))}" for k, v in sorted(bad.items()))
+    if not last:
+        return head + f"\nноды с «{node}» в имени нет"
+    out = [head]
+    for key in sorted(last, key=lambda k: (k[0], ("self", "timers", "subscriptions", "publishers").index(k[1][0]), k[1][1])):
+        nd, (kind, ename) = key
+        a, b = first[key]["counters"], last[key]["counters"]
+        d = {c: b[c] - a.get(c, 0) for c in _KEY_COUNTERS if isinstance(b.get(c), (int, float))}
+        g = {c: v for c, v in gmax[key].items() if c in _KEY_GAUGES}
+        short = ename.split("//", 1)[-1] if "//" in ename else ename
+        parts = []
+        if kind == "timers" and d.get("timer.fired_total"):
+            parts.append(f"тиков {d['timer.fired_total']}, пропущено {d.get('timer.missed_total', 0)} "
+                         f"({100 * d.get('timer.missed_total', 0) / max(1, d['timer.fired_total']):.2f}%)")
+        parts += [f"{c.split('.', 1)[1]} +{v}" for c, v in d.items()
+                  if v and c not in ("timer.fired_total", "timer.missed_total")]
+        parts += [f"{c.split('.', 1)[1]} max {v:g}" for c, v in g.items()]
+        st = last[key]["status"]
+        out.append(f"  {nd} · {kind if kind != 'self' else 'нода'} {short}"
+                   + (f" [{st}]" if st and st != "STATUS_OK" else "") + ": " + ("; ".join(parts) or "без событий"))
+    if bad:
+        out.append("не в норме за окно: " + "; ".join(f"{k}: {', '.join(sorted(v))}" for k, v in sorted(bad.items())
+                                                     if not node or node.lower() in k.lower()))
+    return "\n".join(out[:200])
