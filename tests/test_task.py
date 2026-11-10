@@ -138,6 +138,70 @@ class TestTask(unittest.TestCase):
         self.assertEqual(st, ["запушено", "запушено", "пропущен: нет поля в спеке"])
 
 
+class Seq:
+    """Ответы по очереди (план, решение, доводка…); пишет промпты, агентов, resume."""
+
+    def __init__(self, *answers):
+        self.answers, self.runs = list(answers), []
+
+    def run_json(self, prompt, *, cwd, agent=None, resume="", **_):
+        self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
+        return self.answers.pop(0), resume or "ses_new"
+
+    def dump_session(self, *a):
+        return ""
+
+
+PLAN = {"type": "analysis", "deliverable": "вердикт в Jira",
+        "context": {"сборка 10_32_27": "AW (PlanningMode есть)", "окно DA": "10:33:00–25"},
+        "steps": [{"n": 1, "do": "руль в окнах DA", "done_when": "таблица"},
+                  {"n": 2, "do": "CPU потоков", "done_when": "таблица CPU"}], "needs": ""}
+
+
+class TestTaskPlanSolve(unittest.TestCase):
+    setUp, _ctx = TestTask.setUp, TestTask._ctx
+
+    def test_analysis_plan_then_solve_in_same_session(self):
+        oc = Seq(PLAN, {"steps": [{"n": 1, "result": "размах 1.6°", "evidence": "10_32_27 10:33"},
+                                  {"n": 2, "result": "A72 87%", "evidence": "LinuxStats 10:33"}],
+                        "verdict": "H2", "jira_comment": "Вывод: H2"})
+        ctx, jira = self._ctx(oc)
+        out = T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-reader"])
+        self.assertEqual(oc.runs[1]["resume"], "ses_new")  # решение — та же сессия
+        self.assertIn("- окно DA: 10:33:00–25", oc.runs[1]["prompt"])  # факты плана в ходе решения
+        self.assertIn("#2 CPU потоков — готово, когда: таблица CPU", oc.runs[1]["prompt"])
+        self.assertEqual((out["type"], out["verdict"]), ("analysis", "H2"))
+        self.assertEqual(jira.commented, [("ADAS-1", "Вывод: H2")])
+
+    def test_unclosed_step_nudged_once_then_reported(self):
+        solve = {"steps": [{"n": 1, "result": "размах 1.6°", "evidence": "10_32_27"}],
+                 "verdict": "H2", "jira_comment": "Вывод: H2"}
+        oc = Seq(PLAN, solve, {"steps": [{"n": 2, "result": "посчитал", "evidence": ""}]})
+        ctx, jira = self._ctx(oc)
+        T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual(len(oc.runs), 3)  # план, решение, одна доводка
+        self.assertIn("Шаги #2 не закрыты", oc.runs[2]["prompt"])
+        self.assertIn("Не сделано: шаг 2 — CPU потоков", jira.commented[0][1])
+
+    def test_nudge_closes_step(self):
+        solve = {"steps": [{"n": 1, "result": "r", "evidence": "e"}], "verdict": "v", "jira_comment": "c"}
+        oc = Seq(PLAN, solve, {"steps": [{"n": 2, "result": "A72 87%", "evidence": "LinuxStats"}],
+                               "jira_comment": "c2"})
+        ctx, jira = self._ctx(oc)
+        T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual(jira.commented, [("ADAS-1", "c2")])
+
+    def test_plan_saved_to_ledger_live(self):
+        oc = Seq(PLAN, {"steps": [{"n": 1, "result": "r", "evidence": "e"}, {"n": 2, "result": "r", "evidence": "e"}],
+                        "verdict": "v", "jira_comment": "c"})
+        ctx, _ = self._ctx(oc)
+        T.task_one(ctx, {"id": "ADAS-1"})
+        import json
+        saved = json.loads(self.ledger.get_state("task.ADAS-1.plan"))
+        self.assertEqual((saved["type"], len(saved["steps"]), saved["verdict"]), ("analysis", 2, "v"))
+
+
 class TestTaskPipeline(unittest.TestCase):
     """select → Filter(не разобранные) → Limit → task_one → report; дедуп по состоянию тикета."""
 

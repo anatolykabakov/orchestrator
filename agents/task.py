@@ -1,12 +1,17 @@
-"""task — задача из Jira → анализ и план → правка по шагу → MR + ответ в тикет.
+"""task — задача из Jira → план → решение по плану → ответ в тикет (и MR, если это правка).
 
-Схема как у fix_comments: два коротких хода ОДНОЙ сессии задачи (ledger
-opencode.session.<тикет>; дальше по ней же идут ревью и CI):
-1. АНАЛИЗ (orc-reader: read/grep, git на чтение, MCP, рунбук проекта) — по тикету с комментариями:
-   analysis, steps [{repo, title, action, test}] (может быть пусто — причина не доказана),
-   needs, jira_comment.
-2. ПРАВКА (orc-dev) — ОДИН ход на все шаги (как фикс в fix_comments): чекауты всех реп готовы
-   до хода → {addressed, skipped} по номерам шагов; приземление — по каждой репе отдельно.
+Два хода ОДНОЙ сессии задачи (ledger opencode.session.<тикет>; дальше по ней же идут ревью и CI):
+1. ПЛАН (orc-reader: read/grep, git на чтение, MCP gitlab/jira/bags, рунбуки) — вся подготовка:
+   type (analysis/bugfix/feature), deliverable, context (опорные факты, проверенные по источнику:
+   сборки бэгов, версии, окна, path:line), steps [{do, done_when, repo/title/test для правки}], needs.
+   Граница: «что, где и с чем сравнивать» — здесь; метрики и выводы — во втором ходе.
+   Начать нельзя — steps пустой, jira_comment о том, чего не хватает.
+2. РЕШЕНИЕ по плану:
+   - analysis → solve (orc-reader): {steps: [{n, result, evidence}], verdict, jira_comment}. Шаги без
+     result/evidence — реплика «доделай» той же сессией (task.max_nudges, по умолчанию 1); не закрылось —
+     в ответ строкой «Не сделано».
+   - bugfix/feature → implement (orc-dev) — ОДИН ход на все шаги с репой: чекауты готовы до хода →
+     {addressed, skipped, jira_comment}; приземление — по каждой репе отдельно.
 
 Страховка — в оркестраторе: ветка — MR задачи в репе (если есть) или новая orc/<тикет>; pre-commit
 (стиль, не блокирует) → сборка+тесты (без зелёной нет пуша) → коммит, push, MR. Ответ в тикет —
@@ -17,6 +22,7 @@ jira_comment + ссылки на MR. dry (--dry-live): правка — патч
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -136,17 +142,24 @@ def _runbook_index(ctx) -> str:
     return prompts.render("task.runbooks", items="\n".join(items)) + "\n\n" if items else ""
 
 
-def analyze_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
-    """Ход 1: анализ и план → ({analysis, steps, needs, jira_comment}, sid)."""
+def _ctx_text(context) -> str:
+    """context плана (dict фактов или текст) → строки «- факт: значение»."""
+    if isinstance(context, dict):
+        return "\n".join(f"- {k}: {v}" for k, v in context.items())
+    return str(context or "").strip()
+
+
+def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
+    """Ход 1 (orc-reader): подготовка — тип, опорные факты, шаги с done_when.
+    → ({type, deliverable, context, analysis, steps, needs, jira_comment}, sid)."""
     checkouts = ctx.settings.get("checkouts", {}) or {}
     repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/" for p in checkouts)
-    runbook = _runbook_index(ctx)
     data, sid = _turn(
         ctx,
         prompts.render(
-            "task.analyze",
+            "task.plan",
             tools=prompts.tools_note(resumed(eng, sid)),
-            runbook=runbook,
+            runbook=_runbook_index(ctx),
             key=tk["key"],
             status=tk.get("status", "?"),
             summary=tk.get("summary", ""),
@@ -157,21 +170,113 @@ def analyze_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         ),
         sid=sid,
         agent=READER,
-        tag="analyze",
+        tag="plan",
         eng=eng,
     )
-    steps = [
-        {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "action", "test")}
-        for s in (data.get("steps") or [])
-        if isinstance(s, dict)
-    ]
+    steps = []
+    for i, s in enumerate(data.get("steps") or [], 1):
+        if not isinstance(s, dict):
+            continue
+        st = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when")}
+        st["action"] = str(s.get("do") or s.get("action") or "").strip()  # do — новое имя, action — старое
+        st["n"] = i
+        if st["action"]:
+            steps.append(st)
+    context = _ctx_text(data.get("context")) or str(data.get("analysis", "") or "").strip()
+    kind = str(data.get("type", "") or "").strip().lower()
+    if kind not in ("analysis", "bugfix", "feature"):  # не сказал — по шагам: есть репа → правка
+        kind = "bugfix" if any(s["repo"] for s in steps) else "analysis"
     plan = {
-        "analysis": str(data.get("analysis", "") or "").strip(),
-        "steps": [s for s in steps if s["repo"] and s["action"]],
+        "type": kind,
+        "deliverable": str(data.get("deliverable", "") or "").strip(),
+        "context": context,
+        "analysis": context,  # тело MR (_land)
+        "steps": steps,
         "needs": str(data.get("needs", "") or "").strip(),
         "jira_comment": str(data.get("jira_comment", "") or "").strip(),
+        "verdict": "",
     }
     return plan, sid
+
+
+def _unclosed(steps: list[dict], got: dict) -> list[int]:
+    """Номера шагов без result или evidence (или «не сделано» без причины)."""
+    out = []
+    for s in steps:
+        r = got.get(s["n"]) or {}
+        if not r.get("result") or not r.get("evidence"):
+            out.append(s["n"])
+    return out
+
+
+def _solve_parse(data: dict) -> dict:
+    got = {}
+    for it in data.get("steps") or []:
+        try:
+            n = int(str(it.get("n", "")).lstrip("#"))
+        except (ValueError, AttributeError):
+            continue
+        got[n] = {k: str(it.get(k, "") or "").strip() for k in ("result", "evidence")}
+    return got
+
+
+def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str]:
+    """Ход 2 для analysis (orc-reader, та же сессия): шаги плана → результаты, вердикт, ответ в тикет.
+    Незакрытые шаги — до task.max_nudges реплик «доделай» той же сессией; не закрылось — в ответ честно."""
+    steps = plan["steps"]
+    lines = "\n".join(
+        f"#{s['n']} {s['action']}" + (f" — готово, когда: {s['done_when']}" if s["done_when"] else "")
+        for s in steps
+    )
+    data, sid = _turn(
+        ctx,
+        prompts.render(
+            "task.solve",
+            tools=prompts.tools_note(resumed(eng, sid)),
+            key=key,
+            context=plan["context"] or "(см. первый ход)",
+            steps=lines,
+        ),
+        sid=sid,
+        agent=READER,
+        tag="solve",
+        eng=eng,
+    )
+    got = _solve_parse(data)
+    for i in range(int(ctx.settings.get("task.max_nudges", 1))):
+        missing = _unclosed(steps, got)
+        if not missing:
+            break
+        why = "; ".join(
+            f"#{n}: {'нет evidence' if (got.get(n) or {}).get('result') else 'нет результата'}" for n in missing
+        )
+        ctx.log.info(f"task {key}: шаги {missing} не закрыты — доводка ({i + 1})")
+        more, sid = _turn(
+            ctx,
+            prompts.render("task.nudge", missing=", ".join(f"#{n}" for n in missing), why=why),
+            sid=sid,
+            agent=READER,
+            tag=f"nudge{i + 1}",
+            eng=eng,
+        )
+        if more:
+            got.update({n: r for n, r in _solve_parse(more).items() if r.get("result")})
+            data = {**data, **{k: v for k, v in more.items() if k in ("verdict", "jira_comment") and v}}
+    plan["verdict"] = str(data.get("verdict", "") or "").strip()
+    comment = str(data.get("jira_comment", "") or "").strip()
+    missing = _unclosed(steps, got)
+    if missing and comment:
+        comment += "\n\nНе сделано: " + "; ".join(
+            f"шаг {n} — {next(s['action'] for s in steps if s['n'] == n)}" for n in missing
+        )
+    plan["jira_comment"] = comment
+    results = [
+        {"repo": "", "title": s["action"][:60], "action": s["action"], "test": "",
+         "status": "сделано" if s["n"] not in missing else "не закрыт",
+         **(got.get(s["n"]) or {})}
+        for s in steps
+    ]
+    return results, sid
 
 
 def _checkout(ctx, key: str, repo: str):
@@ -240,6 +345,8 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             eng=eng,
         )
         addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
+        if str(data.get("jira_comment", "") or "").strip():
+            plan["jira_comment"] = str(data["jira_comment"]).strip()
         for repo in repos:
             wt, branch, mr_ref = co[repo]
             if wt:
@@ -332,13 +439,21 @@ def task_one(ctx, ticket):
         key, tk = str(ticket), _ticket(ctx, str(ticket))
     skey = session_key(ticket=key)
     eng = engine(ctx, "task")
-    plan, sid = analyze_turn(ctx, tk, task_session(ctx, skey, eng), eng)
+    plan, sid = plan_turn(ctx, tk, task_session(ctx, skey, eng), eng)
     ctx.log.info(
-        f"task {key}: шагов {len(plan['steps'])}"
-        + "".join(f"\n  - {s['repo']}: {s['title'] or s['action'][:80]}" for s in plan["steps"])
+        f"task {key}: {plan['type']}, шагов {len(plan['steps'])}"
+        + "".join(f"\n  {s['n']}. {s['repo'] + ': ' if s['repo'] else ''}{s['title'] or s['action'][:100]}"
+                  for s in plan["steps"])
     )
     plan["summary"] = tk.get("summary", "")
-    results, sid = implement(ctx, key, plan, sid, eng) if plan["steps"] else ([], sid)
+    code = [s for s in plan["steps"] if s["repo"]]
+    if plan["type"] != "analysis" and code:
+        plan["steps"] = code  # правка: шаги без репы (проверки) — в рамках правки
+        results, sid = implement(ctx, key, plan, sid, eng)
+    elif plan["steps"]:
+        results, sid = solve_turn(ctx, key, plan, sid, eng)
+    else:
+        results = []
     for r in results:
         ctx.log.info(f"task {key} / {r['repo']}: {r.get('status', '?')}")
     if sid:
@@ -349,7 +464,9 @@ def task_one(ctx, ticket):
             ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
         else:
             save_session(ctx, skey, sid, "task", eng)
-            ctx.ledger.set_state(f"task.{key}.plan", str(plan)[:4000])
+            ctx.ledger.set_state(f"task.{key}.plan", json.dumps(
+                {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")},
+                ensure_ascii=False)[:8000])
     comment = jira_comment(plan, results)
     if comment:
         if ctx.dry_run:
@@ -360,15 +477,20 @@ def task_one(ctx, ticket):
         if ctx.acting("comment jira", key):
             ctx.services.jira.add_comment(key, comment)
             done_mrs = [r["mr"] for r in results if r.get("mr")]
-            ctx.report(key, "комментарий в задаче" + (f"; MR: {', '.join(done_mrs)}" if done_mrs else ""))
+            ctx.report(key, (f"вердикт: {plan['verdict'][:200]}; " if plan.get("verdict") else "")
+                       + "комментарий в задаче" + (f"; MR: {', '.join(done_mrs)}" if done_mrs else ""))
     for r in results:
         st = str(r.get("status", ""))
         if any(w in st for w in ("красн", "не удался", "не запушено", "нет чекаута")) and not ctx.dry_run:
             ctx.report(key, f"❗ к тебе: {r.get('repo', '')} — {st}", once=f"task:{key}:{r.get('repo', '')}:{st}")
     if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
         ctx.ledger.mark("task_seen", _seen_key(tk))
+    if plan.get("verdict"):
+        ctx.log.info(f"task {key}: вердикт — {plan['verdict']}")
     return {
         "ticket": key,
+        "type": plan["type"],
+        "verdict": plan.get("verdict", ""),
         "steps": len(plan["steps"]),
         "opened": sum(1 for r in results if r.get("mr")),
         "needs": plan["needs"],
