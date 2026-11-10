@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import time
 import os
 import pathlib
 import re
@@ -519,7 +520,29 @@ class GitlabLive:
         self.pushes.append(mr_id)
 
     # --- CI / pipeline (fix_pipeline) ------------------------------------
+    CACHE_TTL = 60  # с: один цикл джобы читает пайплайн MR несколько раз (отбор, ci, ручные джобы, пакеты)
+
+    def _cached(self, key, fn):
+        cache = self.__dict__.setdefault("_cache", {})
+        hit = cache.get(key)
+        if hit and time.time() - hit[0] < self.CACHE_TTL:
+            return hit[1]
+        val = fn()
+        cache[key] = (time.time(), val)
+        return val
+
+    def _invalidate(self):
+        """После действия, меняющего пайплайн (нажать джобу, retry, ребейз), — читать заново."""
+        self.__dict__.get("_cache", {}).clear()
+
+    def _pipeline_jobs(self, proj: str, pipeline_id) -> list[dict]:
+        return self._cached(("jobs", proj, pipeline_id), lambda: self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pipeline_id}/jobs?per_page=100") or [])
+
     def _latest_pipeline(self, mr_id: str) -> dict | None:
+        return self._cached(("pl", mr_id), lambda: self._latest_pipeline_fetch(mr_id))
+
+    def _latest_pipeline_fetch(self, mr_id: str) -> dict | None:
         """Пайплайн на ТЕКУЩЕМ head MR. После force-push новейший по дате пайплайн может
         висеть на уже удалённом коммите — поэтому фильтруем по head-sha MR, а не берём [0]."""
         proj, iid = self._parts(mr_id)
@@ -542,13 +565,7 @@ class GitlabLive:
         """Реально упавшие джобы пайплайна (не allow_failure). Агрегатный статус пайплайна
         бывает manual/running при manual-джобах в DAG, даже если ранний job уже упал — поэтому
         красноту определяем по джобам, а не по pl['status']."""
-        jobs = (
-            self.cli.json(
-                "GET",
-                f"/api/v4/projects/{self._enc(proj)}/pipelines/{pipeline_id}/jobs?per_page=100",
-            )
-            or []
-        )
+        jobs = self._pipeline_jobs(proj, pipeline_id)
         return [j for j in jobs if j.get("status") == "failed" and not j.get("allow_failure")]
 
     def ci(self, mr_id: str) -> dict:
@@ -607,9 +624,7 @@ class GitlabLive:
         ) or []
         if not pls:
             return {"status": "none", "refs": [], "job_url": ""}
-        jobs = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(project)}/pipelines/{pls[0]['id']}/jobs?per_page=100"
-        ) or []
+        jobs = self._pipeline_jobs(project, pls[0]["id"])
         pub = [j for j in jobs if j.get("name") in names]
         if not pub:
             return {"status": "none", "refs": [], "job_url": ""}
@@ -630,9 +645,7 @@ class GitlabLive:
         if not pl:
             return []
         proj, _ = self._parts(mr_id)
-        jobs = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pl['id']}/jobs?per_page=100"
-        ) or []
+        jobs = self._pipeline_jobs(proj, pl["id"])
         out = []
         for j in jobs:
             if j.get("name") not in names or j.get("status") != "success":
@@ -649,9 +662,7 @@ class GitlabLive:
         if not pl:
             return []
         proj, _ = self._parts(mr_id)
-        jobs = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pl['id']}/jobs?per_page=100"
-        ) or []
+        jobs = self._pipeline_jobs(proj, pl["id"])
         return [{"id": j["id"], "name": j["name"], "stage": j.get("stage", "")}
                 for j in jobs if j.get("status") == "manual"]
 
@@ -659,6 +670,7 @@ class GitlabLive:
         proj, _ = self._parts(mr_id)
         self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/jobs/{job_id}/play")
         self.played.append((mr_id, job_id))
+        self._invalidate()
 
     def retry_pipeline(self, mr_id: str, pipeline_id=None):
         proj, _ = self._parts(mr_id)
@@ -666,6 +678,7 @@ class GitlabLive:
         if pid:
             self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pid}/retry")
             self.retried.append(mr_id)
+            self._invalidate()
         return pid
 
     def is_behind(self, mr_id: str) -> bool:
@@ -708,6 +721,7 @@ class GitlabLive:
         proj, iid = self._parts(mr_id)
         self.cli.json("PUT", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/rebase")
         self.rebased.append(mr_id)
+        self._invalidate()
 
     def mr_signals(self, mr: dict) -> dict:
         """Сигналы для digest-классификатора (approvals/треды/конфликт/застой/CI)."""

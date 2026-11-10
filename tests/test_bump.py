@@ -84,7 +84,7 @@ class TestFlow(unittest.TestCase):
         self.gl = FakeGitlab([dict(PRODUCER), dict(CONSUMER)])
         self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"): CONAN}
         self.git = FakeGit(self.tmp)
-        BD._RUN_CACHE.clear()
+        BD._RUN_CACHE.clear(); BD._PLAN_CACHE.clear()
 
     def _ctx(self, dry=False, **st):
         ctx = Context(Settings({"workspace": self.tmp, "state_dir": self.tmp, **st}),
@@ -108,7 +108,7 @@ class TestFlow(unittest.TestCase):
         with open(os.path.join(self.tmp, "conan", "conanfile.py")) as f:
             self.assertIn('"ldw/0.2.0-4-g01f9150@atom/mr-29"', f.read())
         self.assertIn("тикет ADAS-52486", ctx.reports[0])
-        BD._RUN_CACHE.clear()
+        BD._RUN_CACHE.clear(); BD._PLAN_CACHE.clear()
         self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])  # одна попытка на (MR, пакет)
 
     def test_by_ticket_can_be_disabled(self):
@@ -156,7 +156,7 @@ class TestStable(unittest.TestCase):
         self.gl = FakeGitlab([mr])
         self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"): STABLE_CONAN}
         self.gl.states = {"g/ldw!29": {"state": "merged", "merge_sha": "m1"}}
-        BD._RUN_CACHE.clear()
+        BD._RUN_CACHE.clear(); BD._PLAN_CACHE.clear()
 
     def _ctx(self):
         return Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {"ldw": "g/ldw"}}}),
@@ -186,6 +186,7 @@ class TestStable(unittest.TestCase):
         self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
         self.assertEqual(ctx.reports, [])
         self.gl.tag_pubs[("g/ldw", "0.2.1")] = {"status": "failed", "refs": [], "job_url": "j"}
+        BD._PLAN_CACHE.clear()  # следующий цикл демона
         self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
         self.assertIn("публикация ldw по тегу 0.2.1 упала", ctx.reports[0])
 

@@ -216,144 +216,137 @@ def _rebase_needed(ctx, gl, mr) -> str:
     return ""
 
 
+def _done(mr, action, pushed=False, **kw) -> dict:
+    return {"mr": mr["id"], "actions": [action], "diagnose_steps": 0, "pushed": pushed, **kw}
+
+
+# --- шаги доводки MR: (имя, нужен(ctx, gl, mr) → причина/данные или пусто, сделать(..., данные)) -----
+# Отбор MR и выполнение — по одному списку: MR берём, если нужен хоть один шаг; делаем первый нужный.
+# Запросы к GitLab между «нужен» и «сделать» не дублируются — кэш в GitlabLive (CACHE_TTL).
+
+def _do_rebase(ctx, gl, mr, why):
+    """Отстал от target и ребейз нужен (_rebase_needed). Без конфликтов — серверный (GitLab API);
+    конфликт в lockfile — локально, механическое слияние; конфликт в коде — merge target в ветку,
+    конфликты разрешает модель (автор MR), затем build-gate; не вышло — к человеку."""
+    ctx.log.info(f"{mr['id']}: ребейз — {why}")
+    with repo_lock(lockdir(ctx), mr["project"]):
+        done, note = _rebase(ctx, mr)
+    ctx.ledger.audit("fix_pipeline.rebase", mr["id"],
+                     "ok" if done and not ctx.dry_run else ("dry" if done else "human"), note[:80], run_id=ctx.run_id)
+    _note(ctx, mr, "rebase", f"{mr['id']}: {note}")
+    if not done:
+        _human(ctx, mr, f"ребейз на {mr.get('target') or 'target'} не вышел — {note}")
+    ctx.report(mr, f"{'слил' if note.startswith('merge') else 'ребейз'}: {note}, push")
+    return _done(mr, "merge" if note.startswith("merge") else "rebase", pushed=not ctx.dry_run)
+
+
+def _do_bump(ctx, gl, mr, bumps):
+    """Свежий пакет из моего MR / стабильный тег влитого — пин, lock скриптом, push (bump_deps).
+    До разбора CI: красный CI часто лечится новой версией зависимости, не кодером."""
+    with repo_lock(lockdir(ctx), mr["project"]):
+        note = BD.apply(ctx, mr, bumps)
+    _note(ctx, mr, "bump", f"{mr['id']}: {note}")
+    return _done(mr, "bump", pushed=not ctx.dry_run)
+
+
+def _need_play(ctx, gl, mr):
+    return gl.ci(mr["id"])["status"] != "failed" and _to_play(ctx, mr)
+
+
+def _do_play(ctx, gl, mr, jobs):
+    """CI не красный, активна ручная джоба из play_manual (сборка adcu, cpp_publish) — нажать."""
+    names = _play_manual(ctx, mr, jobs)
+    _note(ctx, mr, "play", f"{mr['id']}: {', '.join(names)}")
+    ctx.report(mr, "нажал " + ", ".join(f"«{n}»" for n in names))
+    return _done(mr, "play")
+
+
+def _need_ci(ctx, gl, mr):
+    ci = gl.ci(mr["id"])
+    return ci if ci["status"] == "failed" else None
+
+
+def _do_ci(ctx, gl, mr, ci):
+    """Красный CI: упал lock-check → нажать lock-update; инфра → retry; lint → clang-format;
+    код → кодер в сессии задачи."""
+    lock_failed = [f for f in ci.get("failed") or []
+                   if fnmatch.fnmatch(f, ctx.settings.get("fix_pipeline.lock_check_job", "*lock-check*"))]
+    if lock_failed:
+        return _lock_update(ctx, gl, mr, lock_failed)
+    if ci.get("kind") == "infra":
+        rt = ctx.acting("retry pipeline", mr["id"])
+        if rt:
+            gl.retry_pipeline(mr["id"])
+        ctx.report(mr, f"перезапустил пайплайн (инфра: {', '.join(ci.get('failed') or [])[:120]})")
+        ctx.ledger.audit("fix_pipeline.retry", mr["id"], "ok" if rt else "dry", "infra flake", run_id=ctx.run_id)
+        return _done(mr, "retry")
+    # Дедуп по head-sha на cooldown (fix_pipeline.retry_after, 4ч): проваленная попытка (кодер, туннель,
+    # сборка) не сжигает head навсегда, но и не зацикливает пуши. Метка ДО попытки (live).
+    tag = f"{mr['id']}@{mr.get('sha', '')}"
+    if not ctx.dry_run:
+        age = ctx.ledger.age("fp_push", tag)
+        if age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600):
+            raise SkipItem(f"{mr['id']}: этот head уже пробовали фиксить {int(age // 60)} мин назад — жду новый push")
+        ctx.ledger.mark("fp_push", tag)
+    if ci.get("kind") == "lint":
+        changed = _lint_fix(ctx, mr)
+        _note(ctx, mr, "lint-fix", f"{mr['id']}: {', '.join(changed)}" if changed else mr["id"])
+        ctx.report(mr, f"lint-fix (clang-format): {len(changed)} файл(ов), push")
+        return _done(mr, "lint-fix", pushed=not ctx.dry_run, files=changed)
+    with repo_lock(lockdir(ctx), mr["project"]):  # код → кодер; конфликт с target не блокирует
+        return _code_fix(ctx, mr, [])
+
+
+def _lock_update(ctx, gl, mr, lock_failed):
+    """Упала проверка lockfile → нажать ручную lock-update: CI перегенерирует lock и закоммитит
+    (CI Robot), новый пайплайн. Раз на head MR; кнопки нет — к человеку."""
+    tag = f"{mr['id']}@{mr.get('sha', '')[:12]}"
+    if ctx.ledger.done("fp_lockupd", tag):
+        raise SkipItem(f"{mr['id']}: {', '.join(lock_failed)} упал, lock-update на этом head уже нажимал — жду")
+    pat = ctx.settings.get("fix_pipeline.lock_update_job", "*lock-update*")
+    upd = [j for j in (gl.manual_jobs(mr["id"]) if getattr(gl, "manual_jobs", None) else [])
+           if fnmatch.fnmatch(j["name"], pat)]
+    if not upd:
+        _human(ctx, mr, f"{', '.join(lock_failed)} упал, а ручной джобы обновления lock нет")
+    if ctx.acting(f"play manual job «{upd[0]['name']}»", mr["id"]):
+        gl.play_job(mr["id"], upd[0]["id"])
+        ctx.ledger.mark("fp_lockupd", tag)
+    _note(ctx, mr, "lock-update", f"{mr['id']}: {', '.join(lock_failed)} → {upd[0]['name']}")
+    ctx.report(mr, f"{', '.join(lock_failed)} упал — нажал «{upd[0]['name']}» (CI перегенерирует lock)")
+    return _done(mr, "lock-update")
+
+
+STEPS = (
+    ("rebase", _rebase_needed, _do_rebase),
+    ("bump", lambda ctx, gl, mr: BD.plan(ctx, mr), _do_bump),
+    ("play", _need_play, _do_play),
+    ("ci", _need_ci, _do_ci),
+)
+
+
 @registry.agent("fix_pipeline.select")
 def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
-    targeted = bool(
-        getattr(gl, "targets", None)
-    )  # явный --mr: чиним и чужой MR (не требуем авторства)
-    cands = [
-        m
-        for m in gl.open_mrs(projects or None)
-        if (targeted or m.get("mine"))
-        and (_rebase_needed(ctx, gl, m) or gl.ci(m["id"])["status"] == "failed" or _to_play(ctx, m)
-             or BD.plan(ctx, m))
-    ]
+    targeted = bool(getattr(gl, "targets", None))  # явный --mr: чиним и чужой MR (не требуем авторства)
+    cands = [m for m in gl.open_mrs(projects or None)
+             if (targeted or m.get("mine")) and any(need(ctx, gl, m) for _, need, _ in STEPS)]
     ctx.log.info(f"MR к доводке: {len(cands)}")
     return cands
 
 
 @registry.agent("fix_pipeline.one_mr")
 def fix_pipeline_one(ctx, mr):
+    """Первый нужный шаг из STEPS; после него ход по MR закончен (CI перезапустится на новом head)."""
     gl = ctx.services.gitlab
-    actions: list[str] = []
-    diagnose_steps = 0
-
-    # 1. rebase — ВСЕГДА, если MR отстал от target. Без модели: без конфликтов — серверный
-    #    (GitLab API); с конфликтом — локальный, конфликт в lockfile'ах (conan.lock: merge=binary)
-    #    сливается механически. Конфликт в коде → merge target в ветку, конфликты разрешает модель
-    #    (автор MR) одним ходом, затем обязательный build-gate; не вышло — к человеку. После этого
-    #    ход по MR закончен: CI перезапустится на новом head.
-    # Пустой MR (ветка совпала с target): ребейзить и чинить нечего — пуш только гонял бы CI.
+    # пустой MR (ветка совпала с target): ребейзить и чинить нечего — пуш только гонял бы CI
     if getattr(gl, "is_empty", None) and gl.is_empty(mr["id"]):
         raise SkipItem(f"{mr['id']}: в MR нет изменений — пропуск (закрыть или наполнить — человеку)")
-    why = _rebase_needed(ctx, gl, mr)
-    if why:
-        ctx.log.info(f"{mr['id']}: ребейз — {why}")
-        with repo_lock(lockdir(ctx), mr["project"]):
-            done, note = _rebase(ctx, mr)
-        actions.append(("merge" if note.startswith("merge") else "rebase") if done else "rebase-conflict")
-        ctx.ledger.audit(
-            "fix_pipeline.rebase", mr["id"], "ok" if done and not ctx.dry_run else ("dry" if done else "human"),
-            note[:80], run_id=ctx.run_id,
-        )
-        _note(ctx, mr, "rebase", f"{mr['id']}: {note}")
-        if not done:
-            _human(ctx, mr, f"ребейз на {mr.get('target') or 'target'} не вышел — {note}")
-        ctx.report(mr, f"{'слил' if note.startswith('merge') else 'ребейз'}: {note}, push")
-        return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": not ctx.dry_run}
-
-    # 2. свежий пакет из моего MR (пин на его канал или тот же тикет) → поднять пин, перегенерировать
-    #    lock, push. До разбора CI: красный CI часто лечится новой версией зависимости, не кодером.
-    bumps = BD.plan(ctx, mr)
-    if bumps:
-        with repo_lock(lockdir(ctx), mr["project"]):
-            note = BD.apply(ctx, mr, bumps)
-        actions.append("bump")
-        _note(ctx, mr, "bump", f"{mr['id']}: {note}")
-        return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": not ctx.dry_run}
-
-    # 3. CI
-    ci = gl.ci(mr["id"])
-    if ci["status"] != "failed":
-        # ручные джобы (сборка adcu, cpp_publish пакетов) — нажимаем, когда кнопка активна
-        jobs = _to_play(ctx, mr)
-        if jobs:
-            names = _play_manual(ctx, mr, jobs)
-            actions.append("play")
-            _note(ctx, mr, "play", f"{mr['id']}: {', '.join(names)}")
-            ctx.report(mr, "нажал " + ", ".join(f"«{n}»" for n in names))
-        if not actions:
-            raise SkipItem(f"{mr['id']}: зелёный и свежий — делать нечего")
-        return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": False}
-
-    # упала проверка lockfile (conan-lock-check) → нажать ручную conan-lock-update: CI сам перегенерирует
-    # lock и закоммитит (CI Robot) — новый пайплайн. Раз на head MR; кнопки нет — к человеку.
-    lock_failed = [f for f in ci.get("failed") or [] if fnmatch.fnmatch(f, ctx.settings.get(
-        "fix_pipeline.lock_check_job", "*lock-check*"))]
-    if lock_failed:
-        tag = f"{mr['id']}@{mr.get('sha', '')[:12]}"
-        upd_pat = ctx.settings.get("fix_pipeline.lock_update_job", "*lock-update*")
-        upd = [j for j in (gl.manual_jobs(mr["id"]) if getattr(gl, "manual_jobs", None) else [])
-               if fnmatch.fnmatch(j["name"], upd_pat)]
-        if ctx.ledger.done("fp_lockupd", tag):
-            raise SkipItem(f"{mr['id']}: {', '.join(lock_failed)} упал, lock-update на этом head уже нажимал — жду")
-        if not upd:
-            _human(ctx, mr, f"{', '.join(lock_failed)} упал, а ручной джобы обновления lock нет")
-        if ctx.acting(f"play manual job «{upd[0]['name']}»", mr["id"]):
-            gl.play_job(mr["id"], upd[0]["id"])
-            ctx.ledger.mark("fp_lockupd", tag)
-        actions.append("lock-update")
-        _note(ctx, mr, "lock-update", f"{mr['id']}: {', '.join(lock_failed)} → {upd[0]['name']}")
-        ctx.report(mr, f"{', '.join(lock_failed)} упал — нажал «{upd[0]['name']}» (CI перегенерирует lock)")
-        return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": False}
-
-    if ci.get("kind") == "infra":
-        # инфра-флейк → retry (детерминированно, без кодера)
-        rt = ctx.acting("retry pipeline", mr["id"])
-        if rt:
-            gl.retry_pipeline(mr["id"])
-        actions.append("retry")
-        ctx.report(mr, f"перезапустил пайплайн (инфра: {', '.join(ci.get('failed') or [])[:120]})")
-        ctx.ledger.audit(
-            "fix_pipeline.retry", mr["id"], "ok" if rt else "dry", "infra flake", run_id=ctx.run_id
-        )
-        return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": False}
-
-    # Дедуп по head-sha — но не навсегда, а на cooldown (fix_pipeline.retry_after, 4ч по
-    # умолчанию): проваленная попытка (кодер, туннель, сборка) не должна сжигать head
-    # до нового push — иначе транзиентный сбой (лёгший туннель qwen) блокирует MR на дни.
-    # Помечаем ДО попытки (live): застрявший MR не зациклит пуши внутри cooldown.
-    tag = f"{mr['id']}@{mr.get('sha', '')}"
-    if not ctx.dry_run:
-        cooldown = ctx.settings.get("fix_pipeline.retry_after", 4 * 3600)
-        age = ctx.ledger.age("fp_push", tag)
-        if age is not None and age < cooldown:
-            raise SkipItem(
-                f"{mr['id']}: этот head уже пробовали фиксить "
-                f"{int(age // 60)} мин назад — жду новый push"
-            )
-        ctx.ledger.mark("fp_push", tag)
-
-    if ci.get("kind") == "lint":
-        # линт (clang-format) → детерминированный формат-фикс, БЕЗ LLM
-        changed = _lint_fix(ctx, mr)
-        actions.append("lint-fix")
-        _note(ctx, mr, "lint-fix", f"{mr['id']}: {', '.join(changed)}" if changed else mr["id"])
-        ctx.report(mr, f"lint-fix (clang-format): {len(changed)} файл(ов), push")
-        return {
-            "mr": mr["id"],
-            "actions": actions,
-            "diagnose_steps": 0,
-            "pushed": not ctx.dry_run,
-            "files": changed,
-        }
-
-    # код-поломка → ход кодера в сессии задачи (диагноз и правка одним ходом); блокировка репы.
-    # Конфликт с target НЕ блокирует: CI гоняет на head ветки.
-    with repo_lock(lockdir(ctx), mr["project"]):
-        return _code_fix(ctx, mr, actions)
+    for _name, need, do in STEPS:
+        arg = need(ctx, gl, mr)
+        if arg:
+            return do(ctx, gl, mr, arg)
+    raise SkipItem(f"{mr['id']}: зелёный и свежий — делать нечего")
 
 
 def _rebase(ctx, mr) -> tuple[bool, str]:

@@ -116,9 +116,22 @@ def _stable(ctx, mr, path: str, text: str) -> list[dict]:
     return out
 
 
+_PLAN_CACHE: dict[tuple, list] = {}
+
+
 def plan(ctx, mr) -> list[dict]:
     """Что поднять в MR: [{name, old_ver, old_chan, ref, new_ver, new_chan, why, producer, job_url}].
-    Свежая сборка моего открытого MR (пин на его канал / тот же тикет) и стабильный пакет влитого."""
+    Свежая сборка моего открытого MR (пин на его канал / тот же тикет) и стабильный пакет влитого.
+    Раз на (прогон, MR, head): отбор MR и сам шаг fix_pipeline не читают conanfile дважды."""
+    key = (ctx.run_id, mr["id"], mr.get("sha", ""))
+    if key not in _PLAN_CACHE:
+        if len(_PLAN_CACHE) > 500:
+            _PLAN_CACHE.clear()
+        _PLAN_CACHE[key] = _plan(ctx, mr)
+    return [b for b in _PLAN_CACHE[key] if not ctx.ledger.done("bump", f"{mr['id']}:{b['ref']}")]
+
+
+def _plan(ctx, mr) -> list[dict]:
     path, text = _conanfile(ctx, mr)
     if not text:
         return []
