@@ -143,6 +143,40 @@ def _runbook_index(ctx) -> str:
     return prompts.render("task.runbooks", items="\n".join(items)) + "\n\n" if items else ""
 
 
+_BAG = re.compile(r"BAG_\d{4}(?:_\d\d){5}")
+
+
+def _prefetch_bags(ctx, tk: dict) -> list[str]:
+    """Бэги из тикета — индекс tar + meta параллельно ДО хода модели (первое обращение к бэгу ~10 мин:
+    обход индекса 3-ГБ архива; модель иначе ждёт их по одному)."""
+    text = " ".join([tk.get("summary", ""), tk.get("description", "") or "",
+                     *[(c.get("body") or "") for c in tk.get("comments") or []]])
+    bags = sorted(set(_BAG.findall(text)))
+    if not bags or not ctx.settings.get("task.prefetch_bags", True):
+        return []
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from ..services.bagread import env_root
+        from ..services.bags import BagStore
+    except Exception:  # noqa: BLE001 — нет зависимостей бэгов — модель сделает сама
+        return []
+    store = BagStore(env_root())
+
+    def one(b):
+        try:
+            store.fetch(b, [])
+            return b
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"prefetch {b}: {type(e).__name__}: {str(e)[:120]}")
+            return ""
+
+    with ThreadPoolExecutor(max_workers=min(4, len(bags))) as ex:
+        done = [b for b in ex.map(one, bags) if b]
+    ctx.log.info(f"task {tk.get('key', '')}: бэги проиндексированы заранее: {', '.join(done) or '—'}")
+    return done
+
+
 def _ctx_text(context) -> str:
     """context плана (dict фактов или текст) → строки «- факт: значение»."""
     if isinstance(context, dict):
@@ -440,6 +474,7 @@ def task_one(ctx, ticket):
         key, tk = str(ticket), _ticket(ctx, str(ticket))
     skey = session_key(ticket=key)
     eng = engine(ctx, "task")
+    _prefetch_bags(ctx, tk)
     plan, sid = plan_turn(ctx, tk, task_session(ctx, skey, eng), eng)
     ctx.log.info(
         f"task {key}: {plan['type']}, шагов {len(plan['steps'])}"

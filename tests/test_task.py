@@ -202,6 +202,19 @@ class TestTaskPlanSolve(unittest.TestCase):
         self.assertEqual((saved["type"], len(saved["steps"]), saved["verdict"]), ("analysis", 2, "v"))
 
 
+class TestPrefetch(unittest.TestCase):
+    def test_bags_from_ticket_prefetched_in_parallel(self):
+        tk = {"key": "ADAS-9", "summary": "x", "description": "До: BAG_2026_11_10_08_20_29, BAG_2026_11_10_08_40_29",
+              "comments": [{"body": "После BAG_2026_11_10_11_04_49"}]}
+        ctx = Context(Settings({}), SimpleNamespace(), None, Logger(quiet=True))
+        fetched = []
+        with mock.patch("orchestrator.services.bags.BagStore.fetch", side_effect=lambda b, t: fetched.append(b)):
+            done = T._prefetch_bags(ctx, tk)
+        self.assertEqual(sorted(fetched), ["BAG_2026_11_10_08_20_29", "BAG_2026_11_10_08_40_29",
+                                           "BAG_2026_11_10_11_04_49"])
+        self.assertEqual(len(done), 3)
+
+
 class TestTaskPipeline(unittest.TestCase):
     """select → Filter(не разобранные) → Limit → task_one → report; дедуп по состоянию тикета."""
 

@@ -1,6 +1,8 @@
 """Бэги: окно по именам сегментов, время, имена топиков, маски полей, безопасное условие grep."""
 
 import datetime as dt
+import os
+import tempfile
 import unittest
 
 from orchestrator.services import bagread as R
@@ -161,6 +163,36 @@ class TestSpectrum(unittest.TestCase):
         self.assertEqual(R.parse_band("0.2-3"), (0.2, 3.0))
         with self.assertRaises(BagError):
             R.parse_band("3-0.2")
+
+
+
+class TestBuildInfo(unittest.TestCase):
+    """bag_build: снимок в params.json в текущем сеансе — сборка; meta от следующей установки — нет."""
+
+    def test_pick_snapshot_in_session(self):
+        import json as _j
+        from unittest import mock
+        from orchestrator.services.bags import BagStore, build_info
+        root = tempfile.mkdtemp(prefix="bb_")
+        b = os.path.join(root, "BAG_2026_11_10_11_04_49")
+        os.makedirs(os.path.join(b, "meta", "versions_adas"))
+        os.makedirs(os.path.join(b, "meta", "logs", "x", "tmp_logs", "redirected"))
+        open(os.path.join(b, "meta", "logs", "x", "tmp_logs", "redirected", "bev_2026-11-10T14:01:10.log"), "w").close()
+        _j.dump({"root": {"commit": "614ac398", "date": "d2", "message": "later"}},
+                open(os.path.join(b, "meta", "versions_adas", "2026_11_10_11_49_03.json"), "w"))
+        _j.dump({"zone_delta_hours": 3, "start_time": 1794308689576230912, "stop_time": 1794309195130931968,
+                 "adas_version": {"source_fname": "/r/meta/versions_adas/2026_11_10_11_04_16.json",
+                                  "root": {"commit": "096a31c2", "date": "d1", "message": "rebase"}}},
+                open(os.path.join(b, "params.json"), "w"))
+        st = BagStore(root)
+        with mock.patch.object(st, "fetch"), mock.patch.object(st, "topics", return_value=[
+                {"topic": "/engineering/adcu/debug/ZMQ/LinuxStats"}]):
+            out = build_info(st, "BAG_2026_11_10_11_04_49")
+        self.assertIn("bev стартовал 11:01:10 UTC", out)
+        self.assertIn("СБОРКА: adcu_soc_sw 096a31c2", out)
+        self.assertIn("614ac398", out)
+        self.assertIn("после начала бэга (от следующей установки)", out)
+        self.assertIn("LinuxStats есть", out)
 
 
 if __name__ == "__main__":

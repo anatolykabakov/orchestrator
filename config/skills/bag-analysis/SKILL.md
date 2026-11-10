@@ -10,6 +10,9 @@ description: Отладка поведения машины по реально�
 
 1. **Найти бэг и момент.** Имя `BAG_YYYY_MM_DD_HH_MM_SS` и время — из тикета/комментов (UTC).
    `bag_find(name=…)` — машина, начало/конец, длительность. Нет имени — `bag_find(since, until, vehicle)`.
+   **Сборка бэга — сначала `bag_build(bag)`**: коммит adcu_soc_sw с доказательствами (снимок versions_adas
+   до начала бэга в текущем сеансе ПО; meta в каталоге бывает от следующей установки), ключевые топики,
+   включённые ноды, ветки коммита. Вручную по meta/logs — только если он пишет «не точно».
 2. **Что есть в бэге** — `bag_topics(bag, filter=…)` (без скачивания): LMB — `LocalMapBuilder/*`,
    вход J3 — `objects/VisionLaneMarkList`, поза — `Localization/FusedOdometry`, DA — `DALane*`,
    `/metrics/features/acc_da`, шасси — `ChassisPacket`, IMU — `imu/Imu`.

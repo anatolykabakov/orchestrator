@@ -83,6 +83,12 @@ def _fetch(a):
     )
 
 
+def _build(a):
+    from .bags import build_info
+
+    return build_info(_store(), a["bag"], os.environ.get("ORC_ADCU_REPO", os.path.expanduser("~/atom/adcu_soc_sw")))
+
+
 def _read(a):
     return bagread.read(ROOT, a["bag"], a["topic"], a.get("t0"), a.get("t1"), _list(a, "fields") or None,
                         int(a.get("every") or 1), int(a.get("limit") or 60), int(a.get("offset") or 0))
@@ -111,6 +117,11 @@ TOOLS = {
                   "Скачать только нужные топики (через запятую; «objects/VisionLaneMarkList» или полный путь) "
                   "и только окно t0..t1 (+pad_s, деф. 10 с). Время: «10:30:37.9» UTC, «+195» с от начала "
                   "бэга, epoch. Повторно не качает скачанное.", _fetch),
+    "bag_build": ({"bag": _S}, ["bag"],
+                  "Сборка ПО бэга одним вызовом, с доказательствами: время записи, старт сеанса ПО (bev), "
+                  "все meta/versions_adas с пометкой, какой до начала бэга и в текущем сеансе (meta пишется "
+                  "при выгрузке и бывает от следующей установки), ключевые топики, включённые ноды, дата и "
+                  "ветки коммита. Начинай разбор сборок с него.", _build),
     "bag_read": ({"bag": _S, "topic": _S, "t0": _S, "t1": _S, "fields": _S, "every": _S, "limit": _S,
                   "offset": _S}, ["bag", "topic"],
                  "Кадры топика в окне: время UTC + поля в плоском виде (a.b[0].c=…). fields — маски через "
