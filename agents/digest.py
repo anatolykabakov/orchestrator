@@ -477,9 +477,17 @@ def narrate(ctx, units):
     return units
 
 
+NOTE_MAX = 220  # дайджест читают с телефона: статус задачи — одна строка
+
+
 def _note_lines(note: str) -> list[str]:
-    lines = [ln for ln in (note or "").splitlines() if ln.strip()]
-    return [("     → " if i == 0 else "       ") + ln for i, ln in enumerate(lines)]
+    """Статус задачи → одна строка «→ …» (первая непустая, не длиннее NOTE_MAX)."""
+    line = next((ln.strip() for ln in (note or "").splitlines() if ln.strip()), "")
+    if not line:
+        return []
+    if len(line) > NOTE_MAX:
+        line = line[: NOTE_MAX - 1].rsplit(" ", 1)[0] + "…"
+    return ["     → " + line]
 
 
 def _mr_lines(r: dict, with_note: bool) -> list[str]:

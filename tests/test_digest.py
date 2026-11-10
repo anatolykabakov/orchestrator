@@ -191,7 +191,8 @@ class TestSessionNarrate(unittest.TestCase):
         self.assertIn("ADAS-2", oc.asks[0])
         self.assertNotIn("g/lmb!150", oc.asks[0])
         text = render(self.ctx(oc), units)["digest"]
-        self.assertIn("     → Ждём Никиту (2).\n       Спорное: тред про сброс.", text)
+        self.assertIn("     → Ждём Никиту (2).\n", text)  # статус — одна строка
+        self.assertNotIn("Спорное: тред про сброс.", text)
         self.assertIn("треды: 2 ждут ревьюера (nik 2)", text)
 
     def test_session_without_status_block_falls_back_to_batch(self):
@@ -327,6 +328,15 @@ class TestMcpTools(unittest.TestCase):
         self.assertIn("nik: согласен", out)
         self.assertIn("агент: Поправил", out)
         self.assertNotIn("orc:fix-comments", out)
+
+
+class TestNoteLine(unittest.TestCase):
+    def test_note_is_one_capped_line(self):
+        from orchestrator.agents.digest import NOTE_MAX, _note_lines
+        out = _note_lines("слово " * 100 + "\nвторая строка")
+        self.assertEqual(len(out), 1)
+        self.assertLessEqual(len(out[0]), NOTE_MAX + 8)
+        self.assertTrue(out[0].endswith("…"))
 
 
 if __name__ == "__main__":
