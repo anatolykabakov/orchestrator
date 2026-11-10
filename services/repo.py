@@ -196,8 +196,17 @@ def _dirty_elsewhere(dest: str, branch: str) -> str:
     cur = _run(["git", "-C", dest, "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
     if cur == branch:
         return ""
-    dirty = _run(["git", "-C", dest, "status", "--porcelain", "--untracked-files=no"]).stdout
-    return cur if dirty.strip() else ""
+    st = _run(["git", "-C", dest, "status", "--porcelain=v2", "--untracked-files=no"]).stdout
+    for ln in st.splitlines():
+        f = ln.split(" ")
+        if f[0] not in ("1", "2"):
+            continue
+        # сабмодуль (поле sub = S<commit><modified><untracked>): сдвинутый указатель — не ручная
+        # правка (checkout его не трогает, коммит лежит в сабмодуле); грязь — только правки внутри
+        if f[2].startswith("S") and f[2][2] != "M":
+            continue
+        return cur
+    return ""
 
 
 def _auth(gitlab) -> list[str]:

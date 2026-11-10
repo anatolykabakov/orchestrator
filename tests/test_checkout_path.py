@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services.repo import checkout_path
+from orchestrator.services.repo import _dirty_elsewhere, checkout_path
 
 
 def repo(path, origin):
@@ -36,6 +36,47 @@ class TestCheckoutPath(unittest.TestCase):
     def test_explicit_checkout_wins(self):
         s = {"workspace": self.ws, "checkouts": {"g/x": "/somewhere/x"}}
         self.assertEqual(checkout_path(s, "g/x"), "/somewhere/x")
+
+
+class TestDirtyElsewhere(unittest.TestCase):
+    """Общий workspace: ручные правки на другой ветке не сносим; сдвиг указателя сабмодуля — не правка."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp(prefix="dirty_")
+        g = lambda *a, cwd: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                                            "-c", "protocol.file.allow=always", *a], cwd=cwd, check=True,
+                                           capture_output=True)
+        self.g = g
+        self.sub, self.top = os.path.join(d, "sub"), os.path.join(d, "top")
+        for p in (self.sub, self.top):
+            os.makedirs(p)
+            g("init", "-q", "-b", "master", cwd=p)
+        open(os.path.join(self.sub, "a"), "w").write("1")
+        g("add", "a", cwd=self.sub); g("commit", "-qm", "s1", cwd=self.sub)
+        open(os.path.join(self.top, "f"), "w").write("1")
+        g("add", "f", cwd=self.top)
+        g("submodule", "add", "-q", self.sub, "m", cwd=self.top)
+        g("commit", "-qm", "t1", cwd=self.top)
+        g("checkout", "-qb", "manual", cwd=self.top)
+        self.m = os.path.join(self.top, "m")
+
+    def test_clean(self):
+        self.assertEqual(_dirty_elsewhere(self.top, "mr"), "")
+
+    def test_submodule_pointer_moved_is_not_dirty(self):
+        open(os.path.join(self.m, "a"), "w").write("2")
+        self.g("commit", "-qam", "s2", cwd=self.m)
+        open(os.path.join(self.top, "untracked"), "w").write("x")
+        self.assertEqual(_dirty_elsewhere(self.top, "mr"), "")
+
+    def test_edit_inside_submodule_is_dirty(self):
+        open(os.path.join(self.m, "a"), "w").write("3")
+        self.assertEqual(_dirty_elsewhere(self.top, "mr"), "manual")
+
+    def test_tracked_edit_is_dirty_but_not_on_same_branch(self):
+        open(os.path.join(self.top, "f"), "w").write("2")
+        self.assertEqual(_dirty_elsewhere(self.top, "mr"), "manual")
+        self.assertEqual(_dirty_elsewhere(self.top, "manual"), "")
 
 
 if __name__ == "__main__":
