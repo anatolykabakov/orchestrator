@@ -120,7 +120,14 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
         text = replace_pin(text, b["name"], b["old_ver"], b["old_chan"], b["new_ver"], b["new_chan"])
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
-    if lock_update(mr["project"], wt.path, ctx.log) is False:
+    regen = lock_update(mr["project"], wt.path, ctx.log)
+    has_lock = any(f.endswith(".lock") for f in os.listdir(os.path.join(wt.path, os.path.dirname(bumps[0]["path"]) or ".")))
+    if regen is None and has_lock:  # пин без lock — CI падает «not in lockfile» (LMB!150)
+        git._git(wt.path, "checkout", "--", ".")
+        ctx.report(mr, f"❗ к тебе: bump {what} — нет скрипта lock (config/lock/{mr['project'].replace('/', '__')}.sh)",
+                   once=f"bump-nolock:{mr['id']}:{what}")
+        raise SkipItem(f"{mr['id']}: bump {what} — в репе conan lock, а скрипта перегенерации нет; к человеку")
+    if regen is False:
         git._git(wt.path, "checkout", "--", ".")
         ctx.report(mr, f"❗ к тебе: bump {what} — lockfile не перегенерировался", once=f"bump-lock:{mr['id']}:{what}")
         raise SkipItem(f"{mr['id']}: bump {what} — lockfile не перегенерировался; к человеку")

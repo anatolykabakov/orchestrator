@@ -123,6 +123,15 @@ class TestFlow(unittest.TestCase):
         self.assertEqual([(x["name"], x["new_ver"], x["why"]) for x in b],
                          [("navigation", "0.14.1-25-gabc", "пин на этот MR")])
 
+    def test_lockfile_without_script_not_pushed(self):
+        open(os.path.join(self.tmp, "conan", "conan.lock"), "w").write("{}")
+        ctx = self._ctx()
+        with mock.patch.object(BD, "lock_update", return_value=None):
+            with self.assertRaises(FP.SkipItem):
+                BD.apply(ctx, self.gl.get_mr("g/soc!2819"), BD.plan(ctx, self.gl.get_mr("g/soc!2819")))
+        self.assertFalse(self.git.pushed)
+        self.assertTrue(any("нет скрипта lock" in r for r in ctx.reports))
+
     def test_lock_failure_goes_to_human(self):
         ctx = self._ctx()
         with mock.patch.object(BD, "lock_update", return_value=False):
