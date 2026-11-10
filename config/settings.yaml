@@ -93,8 +93,11 @@ builds:
 #  adas/software/feature_implementation/ldw: "docker run --rm -v $PWD:/w -w /w unified-dev-image bash -lc 'cmake --build build'"
 
 # fix_pipeline: ручные джобы MR, которые демон нажимает сам (когда кнопка активна, один раз на head).
-# Ключ — проект или glob, значение — имена джоб.
+# Ключ — проект или glob (fnmatch, `*` матчит и `/`), значение — имена джоб. Списки — блоком (свой парсер).
 fix_pipeline:
   play_manual:
-    adas/mw/adcu/adcu_soc_sw: ["build eng TDA4 SOC"]
-    "*": [cpp_publish]   # пакеты: экспериментальный conan-пакет <pkg>/<ver>@atom/mr-<iid>
+    adas/mw/adcu/adcu_soc_sw:
+      - build eng TDA4 SOC
+    # пакеты: экспериментальный conan-пакет <pkg>/<ver>@atom/mr-<iid>
+    adas/*:
+      - cpp_publish

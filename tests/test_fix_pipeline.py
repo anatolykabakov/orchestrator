@@ -10,7 +10,7 @@ from orchestrator.agents import fix_pipeline as FP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger
-from orchestrator.core.settings import Settings
+from orchestrator.core.settings import Settings, load_settings
 from orchestrator.services import FakeGitlab
 
 MR = {"id": "g/p!1", "project": "g/p", "title": "t", "author": "me", "mine": True, "threads": [], "target": "master",
@@ -59,6 +59,13 @@ class TestFixPipeline(unittest.TestCase):
         mr = {**MR, "id": "g/q!1", "project": "g/q", "behind": False, "manual": [{"id": 1, "name": "build"}]}
         ctx, gl = self._ctx(mr)
         self.assertEqual(FP.select_mrs(ctx, {}), [])
+
+    def test_settings_yaml_play_manual_parses(self):
+        """settings.yaml читает свой парсер (без [..] и кавычек) — правила должны дойти списками."""
+        path = os.path.join(os.path.dirname(__file__), "..", "config", "settings.yaml")
+        rules = load_settings(open(path).read()).get("fix_pipeline.play_manual")
+        self.assertEqual(rules["adas/mw/adcu/adcu_soc_sw"], ["build eng TDA4 SOC"])
+        self.assertEqual(rules["adas/*"], ["cpp_publish"])
 
 
 if __name__ == "__main__":
