@@ -16,8 +16,10 @@ dry (--dry-live): ходы и сборка идут, патч → traces, чек
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import time
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
@@ -116,15 +118,46 @@ def _turn(ctx, prompt, *, sid, agent, tag, eng):
     return (data if isinstance(data, dict) else {}), (new or sid)
 
 
+VERDICT_TTL = 24 * 3600  # решение триажа по треду живёт сутки (тред не менялся)
+
+
+def _verdict_key(mr, t) -> str:
+    return f"fc.verdict.{_seen_key(mr, t)}"  # тред + его последняя реплика: новая реплика — новый триаж
+
+
+def _cached_verdicts(ctx, mr, threads):
+    """Решения прошлого триажа по всем тредам (если тредов не трогали и не протухло) или None."""
+    out = []
+    for t in threads:
+        try:
+            d = json.loads(ctx.ledger.get_state(_verdict_key(mr, t), "") or "")
+        except (ValueError, TypeError):
+            return None
+        if not isinstance(d, dict) or time.time() - d.get("at", 0) > VERDICT_TTL:
+            return None
+        out.append(d["v"])
+    return out
+
+
+def _store_verdicts(ctx, mr, threads, verdicts) -> None:
+    if ctx.dry_run:
+        return
+    for t, v in zip(threads, verdicts):
+        ctx.ledger.set_state(_verdict_key(mr, t), json.dumps({"at": time.time(), "v": v}, ensure_ascii=False))
+
+
 def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     """Ход 1: вердикт по каждому треду → ([norm по порядку тредов], sid)."""
     eng = eng or ctx.services.opencode
     ticket = parent_ticket(mr)
     rb = getattr(ctx.services, "runbooks", None)  # карта кода проекта — быстрее ориентироваться
+    runbook, sent = prompts.runbooks_once(ctx, sid, [rb.item(mr["project"])] if rb else [])
+    rules, sent2 = prompts.rules(ctx, sid, "fix_comments.triage_rules", "Правила триажа тредов")
     prompt = prompts.render(
         "fix_comments.triage",
         context=delta_note(ctx, session_key(mr), mr) if sid else "",
-        runbook=prompts.runbook(rb.get(mr["project"])) if rb else "",
+        runbook=runbook,
+        rules=rules,
         mr=mr["id"],
         ticket=f" (задача {ticket})" if ticket else "",
         branch=mr.get("branch", ""),
@@ -135,6 +168,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
         threads=render_threads(threads),
     )
     data, sid = _turn(ctx, prompt, sid=sid, agent=READER, tag="triage", eng=eng)
+    prompts.mark_sent(ctx, sid, sent + sent2)
     by_n = {}
     for it in data.get("items") or []:
         try:
@@ -153,7 +187,10 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
         for n, (t, v) in enumerate(zip(threads, verdicts), 1)
         if v["verdict"] == FIX
     )
-    data, sid = _turn(ctx, prompts.render("fix_comments.fix", repo=repo, tasks=tasks), sid=sid, agent=DEV, tag="fix", eng=eng)
+    rules, sent = prompts.rules(ctx, sid, "fix_comments.fix_rules", "Правила правки по ревью")
+    data, sid = _turn(ctx, prompts.render("fix_comments.fix", repo=repo, tasks=tasks, rules=rules),
+                      sid=sid, agent=DEV, tag="fix", eng=eng)
+    prompts.mark_sent(ctx, sid, sent)
 
     def pick(key, field):
         out = {}
@@ -230,7 +267,14 @@ def fix_comments_one(ctx, mr):
         # ветка MR — в постоянном чекауте внутри workspace ДО триажа: модель читает код там
         wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
         repo = repo_dir(ctx, wt.path) if wt else repo_dir_for(ctx, mr["project"])
-        verdicts, sid = triage_turn(ctx, mr, threads, repo, task_session(ctx, key, eng), eng)
+        sid0 = task_session(ctx, key, eng)
+        cached = _cached_verdicts(ctx, mr, threads) if sid0 else None
+        if cached:  # прошлая попытка сорвалась не на модели (push/прокси/сборка), треды не менялись
+            verdicts, sid = cached, sid0
+            ctx.log.info(f"{mr['id']}: триаж из прошлой попытки (новых реплик нет) — сразу к правке")
+        else:
+            verdicts, sid = triage_turn(ctx, mr, threads, repo, sid0, eng)
+            _store_verdicts(ctx, mr, threads, verdicts)
         if wt and git.dirty(wt.path):  # триаж только читает: что-то изменил — не в коммит
             ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
             stage_all(wt.path)

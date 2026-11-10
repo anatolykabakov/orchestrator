@@ -204,5 +204,24 @@ class TestFlow(unittest.TestCase):
         self.assertNotIn("Описание MR поправлено", json.dumps(gl.replies, ensure_ascii=False))
 
 
+
+class TestVerdictCache(unittest.TestCase):
+    """Сорвавшаяся попытка (push/прокси) — повтор без триажа, пока в треде нет новых реплик."""
+
+    def test_cache_hit_until_new_reply(self):
+        from orchestrator.agents import fix_comments as FC
+        tmp = tempfile.mkdtemp(prefix="vc_")
+        ctx = Context(Settings({}), SimpleNamespace(), Ledger(os.path.join(tmp, "l.sqlite3")),
+                      Logger(quiet=True), dry_run=False)
+        mr = _mr()
+        threads = mr["threads"][:1]
+        v = [{"verdict": "fix", "task": "t", "deferred": "", "reply": "", "desc": ""}]
+        self.assertIsNone(FC._cached_verdicts(ctx, mr, threads))
+        FC._store_verdicts(ctx, mr, threads, v)
+        self.assertEqual(FC._cached_verdicts(ctx, mr, threads), v)
+        newer = [{**threads[0], "last_note_id": "новая-реплика"}]
+        self.assertIsNone(FC._cached_verdicts(ctx, mr, newer))
+
+
 if __name__ == "__main__":
     unittest.main()

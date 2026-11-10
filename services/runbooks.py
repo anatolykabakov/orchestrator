@@ -20,6 +20,15 @@ class Runbooks:
         self.mapping = mapping or {}  # project -> путь к md
         self.base = base_dir
 
+    def path(self, project: str) -> str:
+        """Абсолютный путь к рунбуку проекта или '' — модель перечитывает по нему (cwd у неё другой)."""
+        rel = self.mapping.get(project) or ""
+        return (rel if os.path.isabs(rel) else os.path.join(self.base, rel)) if rel else ""
+
+    def item(self, project: str) -> tuple[str, str, str]:
+        """(имя, текст, путь) — для prompts.runbooks_once."""
+        return project, self.get(project), self.path(project)
+
     def get(self, project: str) -> str:
         """Текст рунбука проекта или '' (чистая деградация без рунбука)."""
         rel = self.mapping.get(project)

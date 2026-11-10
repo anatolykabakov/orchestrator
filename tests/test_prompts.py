@@ -14,7 +14,9 @@ def _used_names() -> set[str]:
     """Имена md, на которые ссылаются код (render/text) и сами шаблоны ({p[...]})."""
     names = set()
     for f in glob.glob(os.path.join(ROOT, "agents", "*.py")):
-        names |= set(re.findall(r'prompts\.(?:render|text)\(\s*"([\w.]+)"', open(f, encoding="utf-8").read()))
+        src = open(f, encoding="utf-8").read()
+        names |= set(re.findall(r'prompts\.(?:render|text)\(\s*"([\w.]+)"', src))
+        names |= set(re.findall(r'prompts\.rules\(\s*\w+,\s*\w+,\s*"([\w.]+)"', src))
     names |= set(re.findall(r'(?:render|text)\(\s*"([\w.]+)"', open(prompts.__file__, encoding="utf-8").read()))
     for f in glob.glob(os.path.join(prompts._DIR, "*.md")):
         names |= set(re.findall(r"\{p\[([\w.]+)\]\}", open(f, encoding="utf-8").read()))
@@ -45,11 +47,11 @@ class TestPromptFiles(unittest.TestCase):
 
     def test_turn_templates_render(self):
         r = prompts.render
-        r("fix_comments.triage", context="", runbook="", mr="m", ticket="", branch="b", repo="r",
+        r("fix_comments.triage", context="", runbook="", rules="", mr="m", ticket="", branch="b", repo="r",
           resume="", title="t", description="d", threads="#1")
-        r("fix_comments.fix", repo="r", tasks="#1 x")
+        r("fix_comments.fix", repo="r", tasks="#1 x", rules="")
         r("fix_comments.description", mr="m", notes="-", done="-", body="b")
-        r("fix_pipeline.fix_ci", tools="", context="", runbook="", mr="m", sha="s", trace="t", repo_dir="r")
+        r("fix_pipeline.fix_ci", tools="", context="", runbook="", rules="", mr="m", sha="s", trace="t", repo_dir="r")
         r("task.plan", tools="", runbook="", key="K", status="s", summary="S", description="d",
           comments="c", ws="w", repos="-")
         r("task.solve", tools="", key="K", context="- f: v", steps="#1 x — готово, когда: y")
@@ -64,6 +66,41 @@ class TestPromptFiles(unittest.TestCase):
     def test_tools_note_only_when_resuming(self):
         self.assertEqual(prompts.tools_note(""), "")
         self.assertIn("no longer available", prompts.tools_note("ses_x"))
+
+
+
+class TestOncePerSession(unittest.TestCase):
+    """Правила хода и рунбуки — в сессию один раз; дальше ссылка; раз в REFRESH_TURNS — снова целиком."""
+
+    def _ctx(self):
+        import tempfile
+        from types import SimpleNamespace
+        from orchestrator.core.ledger import Ledger
+        return SimpleNamespace(ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")))
+
+    def test_rules_once_then_ref_then_refresh(self):
+        ctx = self._ctx()
+        full, sent = prompts.rules(ctx, "", "fix_comments.triage_rules", "Т")  # новая сессия
+        self.assertIn("По каждому треду реши", full)
+        prompts.mark_sent(ctx, "ses1", sent)
+        ref, sent = prompts.rules(ctx, "ses1", "fix_comments.triage_rules", "Т")
+        self.assertNotIn("По каждому треду реши", ref)
+        self.assertIn("те же, что выше", ref)
+        for _ in range(prompts.REFRESH_TURNS):
+            prompts.mark_sent(ctx, "ses1", [])
+        again, _ = prompts.rules(ctx, "ses1", "fix_comments.triage_rules", "Т")
+        self.assertIn("По каждому треду реши", again)
+
+    def test_runbooks_full_once_then_paths(self):
+        ctx = self._ctx()
+        items = [("g/ldw", "КАРТА LDW", "config/runbooks/ldw.md")]
+        body, sent = prompts.runbooks_once(ctx, "s", items)
+        self.assertIn("КАРТА LDW", body)
+        prompts.mark_sent(ctx, "s", sent)
+        body, sent = prompts.runbooks_once(ctx, "s", items)
+        self.assertNotIn("КАРТА LDW", body)
+        self.assertIn("config/runbooks/ldw.md", body)
+        self.assertEqual(sent, [])
 
 
 if __name__ == "__main__":

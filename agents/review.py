@@ -95,19 +95,16 @@ def review_one(ctx, mr):
     skey = f"opencode.review.{mr['id']}"
     resume = ctx.ledger.get_state(skey, "") or ""
 
-    prompt = prompts.render(
-        "review.mr",
-        runbook=prompts.runbook(
-            ctx.services.usecase_runbooks.get("mr_review"), ctx.services.runbooks.get(mr["project"])
-        ),
-        diff=diff,
-    )
+    runbook, sent = prompts.runbooks_once(ctx, resume, [
+        ctx.services.usecase_runbooks.item("mr_review"), ctx.services.runbooks.item(mr["project"])])
+    prompt = prompts.render("review.mr", runbook=runbook, diff=diff)
     final, sid = ctx.services.opencode.run(
         prompt,
         cwd=wt,
         resume=resume,
         stream_path=os.path.join(tracedir, f"oc-review-{ctx.run_id}.jsonl"),
     )
+    prompts.mark_sent(ctx, sid, sent)
     if sid:  # сессия ревью opencode: reuse + ручное подключение
         ctx.ledger.set_state(skey, sid)
         ctx.services.opencode.dump_session(

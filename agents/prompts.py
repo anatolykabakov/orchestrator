@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -60,3 +61,62 @@ def tools_note(sid: str) -> str:
     """Пометка про инструменты для хода, продолжающего сессию (sid непустой): Code Mode при резюме
     пишет модели «tools.orcgitlab.* no longer available» — ложь, MCP подключён (проверено на qwen)."""
     return block(render("session.tools_note")) if sid else ""
+
+
+# --- раз на сессию: правила хода и рунбуки -----------------------------------------------------------
+# Всё, что мы шлём в ход, оседает в истории сессии. Статичное (правила хода, рунбуки) шлём в сессию
+# один раз, дальше — строка-ссылка; раз в REFRESH_TURNS ходов — снова целиком (после сжатия контекста
+# старое могло выпасть). Отметки — в ledger по id сессии.
+REFRESH_TURNS = 12
+
+
+def _sent(ctx, sid: str) -> dict:
+    if not sid:
+        return {"n": 0, "k": {}}
+    try:
+        return json.loads(ctx.ledger.get_state(f"prompt.sent.{sid}", "") or "") or {"n": 0, "k": {}}
+    except (ValueError, TypeError):
+        return {"n": 0, "k": {}}
+
+
+def _need_full(ctx, sid: str, kind: str) -> bool:
+    st = _sent(ctx, sid)
+    n0 = st["k"].get(kind)
+    return not sid or n0 is None or st["n"] - n0 >= REFRESH_TURNS
+
+
+def mark_sent(ctx, sid: str, kinds) -> None:
+    """После хода (sid — итоговый): ход засчитан, kinds ушли в сессию целиком."""
+    if not sid:
+        return
+    st = _sent(ctx, sid)
+    st["n"] += 1
+    for k in kinds:
+        st["k"][k] = st["n"]
+    ctx.ledger.set_state(f"prompt.sent.{sid}", json.dumps(st))
+
+
+def rules(ctx, sid: str, name: str, title: str) -> tuple[str, list[str]]:
+    """Правила хода (секция name) целиком или ссылка «как выше». → (блок, [name] если целиком)."""
+    if _need_full(ctx, sid, name):
+        return block(text(name)), [name]
+    return block(render("session.rules_ref", title=title)), []
+
+
+def runbooks_once(ctx, sid: str, items) -> tuple[str, list[str]]:
+    """Рунбуки [(имя, текст, путь)] — целиком те, что ещё не были в сессии, остальные — путями."""
+    full, refs, kinds = [], [], []
+    for name, body, path in items:
+        if not (body and body.strip()):
+            continue
+        kind = f"runbook:{name}"
+        if _need_full(ctx, sid, kind):
+            full.append(body)
+            kinds.append(kind)
+        else:
+            refs.append(path or name)
+    out = runbook(*full) if full else ""
+    if refs:
+        out += block(render("session.runbook_ref", paths=", ".join(refs)))
+    return out, kinds
+

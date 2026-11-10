@@ -97,8 +97,8 @@ class TaskSessionTest(unittest.TestCase):
             jira=SimpleNamespace(
                 search=lambda q: [{"summary": "ковариация позиции", "description": "добавить cov"}]
             ),
-            usecase_runbooks=SimpleNamespace(get=lambda *_: ""),
-            runbooks=SimpleNamespace(get=lambda *_: ""),
+            usecase_runbooks=SimpleNamespace(get=lambda *_: "", item=lambda p: (p, "", "")),
+            runbooks=SimpleNamespace(get=lambda *_: "", item=lambda p: (p, "", "")),
         )
         return Context(
             settings=self.settings,

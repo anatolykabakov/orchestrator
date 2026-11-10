@@ -422,14 +422,13 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
             if regen:
                 lines += [f"- {rd}/{f} — НЕ трогай: оркестратор перегенерирует его после твоих правок "
                           "(как lock-джоба CI)" for f in locks]
+            runbook, sent = prompts.runbooks_once(ctx, sid, [
+                ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])])
             msg = prompts.render(
                 "fix_pipeline.merge",
                 tools=prompts.tools_note(resumed(eng, sid)),
                 context=prefix,
-                runbook=prompts.runbook(
-                    ctx.services.usecase_runbooks.get("fix_pipeline"),
-                    ctx.services.runbooks.get(mr["project"]),
-                ),
+                runbook=runbook,
                 mr=mr["id"],
                 target=target,
                 base=base[:12],
@@ -438,6 +437,7 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
                 repo_dir=rd,
             )
             final, sid = coder_turn(ctx, msg, key=key, sid=sid, repo_path=wt.path, tag="merge", eng=eng)
+            prompts.mark_sent(ctx, sid, sent)
             if sid:
                 ctx.ledger.audit("fix_pipeline.merge", mr["id"], "session", sid, run_id=ctx.run_id)
             tail = [ln.strip() for ln in (final or "").strip().splitlines() if ln.strip()]
@@ -483,20 +483,22 @@ def _code_fix(ctx, mr, actions):
     key = session_key(mr)  # свой MR → сессия задачи; чужой (--mr) → своя по MR
     eng = engine(ctx, "fix_pipeline")
     sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "pipeline-ctx", eng=eng)
+    runbook, sent = prompts.runbooks_once(ctx, sid, [
+        ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])])
+    rules, sent2 = prompts.rules(ctx, sid, "fix_pipeline.fix_ci_rules", "Правила починки CI")
     coder_msg = prompts.render(
         "fix_pipeline.fix_ci",
         tools=prompts.tools_note(resumed(eng, sid)),
         context=prefix,
-        runbook=prompts.runbook(
-            ctx.services.usecase_runbooks.get("fix_pipeline"),
-            ctx.services.runbooks.get(mr["project"]),
-        ),
+        rules=rules,
+        runbook=runbook,
         mr=mr["id"],
         sha=mr.get("sha", "")[:8],
         trace=trace,
         repo_dir=repo_dir(ctx, wt.path),
     )
     final, sid = coder_turn(ctx, coder_msg, key=key, sid=sid, repo_path=wt.path, tag="pipeline", eng=eng)
+    prompts.mark_sent(ctx, sid, sent + sent2)
     if sid:
         ctx.ledger.audit("fix_pipeline.opencode", mr["id"], "ok", sid, run_id=ctx.run_id)
     diagnosis = (final or "").strip()
