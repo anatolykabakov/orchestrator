@@ -22,6 +22,7 @@ class FakeGitlab:
         self.pushes: list[str] = []
         self.rebased: list[str] = []  # fix_pipeline
         self.retried: list[str] = []
+        self.played: list = []
 
     def open_mrs(self, projects: list[str] | None = None) -> list[dict]:
         if not projects:
@@ -90,6 +91,13 @@ class FakeGitlab:
         if m and "ci" in m:
             m["ci"] = {**m["ci"], "status": "passed"}  # флейк прошёл на ретрае
         self.retried.append(mr_id)
+
+    def manual_jobs(self, mr_id: str) -> list[dict]:
+        return [j for j in (self.get_mr(mr_id) or {}).get("manual", []) if j["id"] not in
+                {jid for _, jid in self.played}]
+
+    def play_job(self, mr_id: str, job_id):
+        self.played.append((mr_id, job_id))
 
     def mr_signals(self, mr: dict) -> dict:
         return {

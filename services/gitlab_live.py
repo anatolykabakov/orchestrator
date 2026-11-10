@@ -127,6 +127,7 @@ class GitlabLive:
         self.pushes: list[str] = []
         self.rebased: list[str] = []
         self.retried: list[str] = []
+        self.played: list = []
 
     # --- helpers ---------------------------------------------------------
     def me(self) -> str:
@@ -567,6 +568,24 @@ class GitlabLive:
             else:
                 out["kind"] = "infra"
         return out
+
+    def manual_jobs(self, mr_id: str) -> list[dict]:
+        """Джобы последнего пайплайна MR, ждущие ручного запуска (status=manual: предыдущие стейджи
+        прошли, кнопка активна). → [{id, name, stage}]."""
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return []
+        proj, _ = self._parts(mr_id)
+        jobs = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pl['id']}/jobs?per_page=100"
+        ) or []
+        return [{"id": j["id"], "name": j["name"], "stage": j.get("stage", "")}
+                for j in jobs if j.get("status") == "manual"]
+
+    def play_job(self, mr_id: str, job_id):
+        proj, _ = self._parts(mr_id)
+        self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/jobs/{job_id}/play")
+        self.played.append((mr_id, job_id))
 
     def retry_pipeline(self, mr_id: str, pipeline_id=None):
         proj, _ = self._parts(mr_id)

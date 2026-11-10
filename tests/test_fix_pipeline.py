@@ -22,7 +22,8 @@ class TestFixPipeline(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="fp_")
         os.makedirs(os.path.join(tmp, "traces"))
         gl = FakeGitlab([mr])
-        ctx = Context(Settings({"workspace": tmp, "state_dir": tmp}), SimpleNamespace(gitlab=gl, git=None),
+        ctx = Context(Settings({"workspace": tmp, "state_dir": tmp, "fix_pipeline": {"play_manual": {
+                          "g/p": ["build"], "*": ["cpp_publish"]}}}), SimpleNamespace(gitlab=gl, git=None),
                       Ledger(os.path.join(tmp, "ledger.sqlite3")), Logger(quiet=True))
         ctx.lockdir = tmp
         return ctx, gl
@@ -40,6 +41,24 @@ class TestFixPipeline(unittest.TestCase):
             out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual(out["actions"], ["rebase"])
 
+
+    def test_green_mr_plays_configured_manual_jobs_once(self):
+        mr = {**MR, "behind": False, "manual": [{"id": 1, "name": "build"}, {"id": 2, "name": "cpp_publish"},
+                                                {"id": 3, "name": "deploy"}]}
+        ctx, gl = self._ctx(mr)
+        ctx.dry_run = False
+        self.assertEqual(len(FP.select_mrs(ctx, {})), 1)
+        out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual(out["actions"], ["play"])
+        self.assertEqual(gl.played, [("g/p!1", 1), ("g/p!1", 2)])
+        self.assertEqual(FP.select_mrs(ctx, {}), [])  # нажато — не берём, пока head тот же
+        with self.assertRaises(SkipItem):
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+
+    def test_other_project_plays_only_wildcard(self):
+        mr = {**MR, "id": "g/q!1", "project": "g/q", "behind": False, "manual": [{"id": 1, "name": "build"}]}
+        ctx, gl = self._ctx(mr)
+        self.assertEqual(FP.select_mrs(ctx, {}), [])
 
 
 if __name__ == "__main__":

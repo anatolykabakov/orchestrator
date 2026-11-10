@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import shutil
@@ -159,6 +160,33 @@ def _lint_fix(ctx, mr) -> list[str]:
         return files
 
 
+def _to_play(ctx, mr) -> list[dict]:
+    """Ручные джобы MR, которые нажимаем сами (`fix_pipeline.play_manual`: проект/glob → имена
+    джоб; `*` — все проекты): adcu_soc_sw — сборка, пакеты — cpp_publish (экспериментальный
+    conan-пакет `@atom/mr-<iid>`). Только ставшие активными (status=manual) и один раз на head."""
+    rules = ctx.settings.get("fix_pipeline.play_manual", {}) or {}
+    names = {n for pat, ns in rules.items() if fnmatch.fnmatch(mr["project"], pat) for n in ns or []}
+    gl = ctx.services.gitlab
+    if not names or not getattr(gl, "manual_jobs", None):
+        return []
+    sha = mr.get("sha", "")[:12]
+    return [j for j in gl.manual_jobs(mr["id"])
+            if j["name"] in names and not ctx.ledger.done("fp_play", f"{mr['id']}@{sha}:{j['name']}")]
+
+
+def _play_manual(ctx, mr, jobs) -> list[str]:
+    gl, sha = ctx.services.gitlab, mr.get("sha", "")[:12]
+    played = []
+    for j in jobs:
+        if ctx.acting(f"play manual job «{j['name']}»", mr["id"]):
+            gl.play_job(mr["id"], j["id"])
+            ctx.ledger.mark("fp_play", f"{mr['id']}@{sha}:{j['name']}")
+        ctx.ledger.audit("fix_pipeline.play", mr["id"], "dry" if ctx.dry_run else "ok", j["name"],
+                         run_id=ctx.run_id)
+        played.append(j["name"])
+    return played
+
+
 @registry.agent("fix_pipeline.select")
 def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
@@ -170,7 +198,7 @@ def select_mrs(ctx, _params):
         m
         for m in gl.open_mrs(projects or None)
         if (targeted or m.get("mine"))
-        and (gl.is_behind(m["id"]) or gl.ci(m["id"])["status"] == "failed")
+        and (gl.is_behind(m["id"]) or gl.ci(m["id"])["status"] == "failed" or _to_play(ctx, m))
     ]
     ctx.log.info(f"MR к доводке: {len(cands)}")
     return cands
@@ -206,6 +234,12 @@ def fix_pipeline_one(ctx, mr):
     # 2. CI
     ci = gl.ci(mr["id"])
     if ci["status"] != "failed":
+        # ручные джобы (сборка adcu, cpp_publish пакетов) — нажимаем, когда кнопка активна
+        jobs = _to_play(ctx, mr)
+        if jobs:
+            names = _play_manual(ctx, mr, jobs)
+            actions.append("play")
+            _note(ctx, mr, "play", f"{mr['id']}: {', '.join(names)}")
         if not actions:
             raise SkipItem(f"{mr['id']}: зелёный и свежий — делать нечего")
         return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": False}

@@ -91,3 +91,10 @@ checkouts:
 # запускается в рабочем дереве; пусто = гейта нет. ADAS собирается в docker — впиши свою.
 builds:
 #  adas/software/feature_implementation/ldw: "docker run --rm -v $PWD:/w -w /w unified-dev-image bash -lc 'cmake --build build'"
+
+# fix_pipeline: ручные джобы MR, которые демон нажимает сам (когда кнопка активна, один раз на head).
+# Ключ — проект или glob, значение — имена джоб.
+fix_pipeline:
+  play_manual:
+    adas/mw/adcu/adcu_soc_sw: ["build eng TDA4 SOC"]
+    "*": [cpp_publish]   # пакеты: экспериментальный conan-пакет <pkg>/<ver>@atom/mr-<iid>
