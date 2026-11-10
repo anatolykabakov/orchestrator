@@ -92,6 +92,12 @@ class FakeGitlab:
             m["ci"] = {**m["ci"], "status": "passed"}  # флейк прошёл на ретрае
         self.retried.append(mr_id)
 
+    def raw_file(self, project: str, path: str, ref: str) -> str:
+        return getattr(self, "files", {}).get((project, path, ref), "")
+
+    def published(self, mr_id: str, names) -> list[dict]:
+        return list((self.get_mr(mr_id) or {}).get("published", []))
+
     def manual_jobs(self, mr_id: str) -> list[dict]:
         return [j for j in (self.get_mr(mr_id) or {}).get("manual", []) if j["id"] not in
                 {jid for _, jid in self.played}]

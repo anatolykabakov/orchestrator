@@ -569,6 +569,40 @@ class GitlabLive:
                 out["kind"] = "infra"
         return out
 
+    def raw_file(self, project: str, path: str, ref: str) -> str:
+        """Файл репозитория по ref как есть (без нумерации); нет файла — ''."""
+        from urllib.parse import quote
+
+        try:
+            return self.cli.raw(
+                "GET",
+                f"/api/v4/projects/{self._enc(project)}/repository/files/{quote(path, safe='')}/raw"
+                f"?ref={quote(ref, safe='')}",
+            ) or ""
+        except Exception:  # noqa: BLE001 — 404: файла нет в этой репе/ветке
+            return ""
+
+    def published(self, mr_id: str, names) -> list[dict]:
+        """Пакеты, загруженные успешными джобами публикации (names) последнего пайплайна MR:
+        ссылки из лога conan upload. → [{ref, rev, job_id, job_url}]."""
+        from .bump import parse_uploads
+
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return []
+        proj, _ = self._parts(mr_id)
+        jobs = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pl['id']}/jobs?per_page=100"
+        ) or []
+        out = []
+        for j in jobs:
+            if j.get("name") not in names or j.get("status") != "success":
+                continue
+            trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace") or ""
+            for ref, rev in parse_uploads(trace):
+                out.append({"ref": ref, "rev": rev, "job_id": j["id"], "job_url": j.get("web_url", "")})
+        return out
+
     def manual_jobs(self, mr_id: str) -> list[dict]:
         """Джобы последнего пайплайна MR, ждущие ручного запуска (status=manual: предыдущие стейджи
         прошли, кнопка активна). → [{id, name, stage}]."""

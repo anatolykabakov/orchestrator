@@ -27,6 +27,7 @@ from ..core import registry
 from ..core.errors import SkipItem
 from ..services import build_ok, lock_update, precommit_fix, repo_lock
 from ..services.gitlab_live import trace_errors
+from . import bump_deps as BD
 from . import prompts
 from .taskctx import (
     engine,
@@ -209,7 +210,8 @@ def select_mrs(ctx, _params):
         m
         for m in gl.open_mrs(projects or None)
         if (targeted or m.get("mine"))
-        and (gl.is_behind(m["id"]) or gl.ci(m["id"])["status"] == "failed" or _to_play(ctx, m))
+        and (gl.is_behind(m["id"]) or gl.ci(m["id"])["status"] == "failed" or _to_play(ctx, m)
+             or BD.plan(ctx, m))
     ]
     ctx.log.info(f"MR к доводке: {len(cands)}")
     return cands
@@ -243,7 +245,17 @@ def fix_pipeline_one(ctx, mr):
         ctx.report(mr, f"{'слил' if note.startswith('merge') else 'ребейз'}: {note}, push")
         return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": not ctx.dry_run}
 
-    # 2. CI
+    # 2. свежий пакет из моего MR (пин на его канал или тот же тикет) → поднять пин, перегенерировать
+    #    lock, push. До разбора CI: красный CI часто лечится новой версией зависимости, не кодером.
+    bumps = BD.plan(ctx, mr)
+    if bumps:
+        with repo_lock(lockdir(ctx), mr["project"]):
+            note = BD.apply(ctx, mr, bumps)
+        actions.append("bump")
+        _note(ctx, mr, "bump", f"{mr['id']}: {note}")
+        return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": not ctx.dry_run}
+
+    # 3. CI
     ci = gl.ci(mr["id"])
     if ci["status"] != "failed":
         # ручные джобы (сборка adcu, cpp_publish пакетов) — нажимаем, когда кнопка активна

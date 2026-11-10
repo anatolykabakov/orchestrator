@@ -1,0 +1,66 @@
+"""Пины conan-пакетов: что опубликовала джоба и где это пинится. Чистые функции, без сети и git.
+
+Схема имён сборок MR: `<имя>/<git describe>@atom/mr-<iid>`, ревизия рецепта — коммит head
+(`ldw/0.2.0-4-g01f9150@atom/mr-29#01f9150a…`). Источник правды — лог `conan upload` джобы публикации.
+"""
+
+from __future__ import annotations
+
+import re
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_UPLOAD = re.compile(r"Uploading recipe '([^'#\s]+)#([0-9a-f]+)'")
+_VER = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-(?:rc\.?\d+|[a-z]+\d*))?(?:-(\d+)-g[0-9a-f]+)?$")
+
+
+def parse_uploads(trace: str) -> list[tuple[str, str]]:
+    """Лог джобы → [(ref без ревизии, ревизия)] загруженных рецептов, без дублей; только если загрузка
+    завершилась («Upload completed»)."""
+    text = _ANSI.sub("", trace or "")
+    if "Upload completed" not in text:
+        return []
+    seen, out = set(), []
+    for ref, rev in _UPLOAD.findall(text):
+        if ref not in seen:
+            seen.add(ref)
+            out.append((ref, rev))
+    return out
+
+
+def split_ref(ref: str) -> tuple[str, str, str]:
+    """`ldw/0.2.0-4-g01f9150@atom/mr-29` → ('ldw', '0.2.0-4-g01f9150', 'atom/mr-29')."""
+    name, rest = ref.split("/", 1)
+    ver, _, chan = rest.partition("@")
+    return name, ver, chan
+
+
+def _pin_re(name: str):
+    return re.compile(r"""(["'])""" + re.escape(name) + r"""/([^"'@\s/]+)@([^"'\s#]+)(\1)""")
+
+
+def pins(conanfile: str, name: str) -> list[tuple[str, str]]:
+    """Пины пакета в conanfile.py → [(версия, канал)] («navigation/*» в options — не пин)."""
+    return [(m.group(2), m.group(3)) for m in _pin_re(name).finditer(conanfile or "")]
+
+
+def replace_pin(conanfile: str, name: str, old_ver: str, old_chan: str, new_ver: str, new_chan: str) -> str:
+    def sub(m):
+        if (m.group(2), m.group(3)) != (old_ver, old_chan):
+            return m.group(0)
+        return f"{m.group(1)}{name}/{new_ver}@{new_chan}{m.group(4)}"
+
+    return _pin_re(name).sub(sub, conanfile)
+
+
+def version_key(ver: str):
+    """`0.14.1-20-geebca02` → ((0,14,1), 20); `0.2.0` → ((0,2,0), 0). Нераспознанное — None."""
+    m = _VER.match(ver or "")
+    if not m:
+        return None
+    return tuple(int(x) for x in m.group(1).split(".")), int(m.group(2) or 0)
+
+
+def is_forward(old_ver: str, new_ver: str) -> bool:
+    """Новая версия не старее текущей пина (тег, затем число коммитов после тега)."""
+    a, b = version_key(old_ver), version_key(new_ver)
+    return a is not None and b is not None and b > a

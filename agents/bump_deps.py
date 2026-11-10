@@ -1,0 +1,140 @@
+"""bump_deps — шаг fix_pipeline: свежий пакет из моего MR → обновить пин в связанных MR.
+
+Источник: мои открытые MR, у которых в последнем пайплайне прошла джоба публикации
+(`fix_pipeline.publish_jobs`, деф. publish / cpp_publish) — ссылка на пакет из лога conan upload
+(`ldw/0.2.0-4-g01f9150@atom/mr-29`). Читается один раз на head MR (кэш в ledger).
+
+Связь MR-потребителя с пакетом:
+- по пину — в conanfile.py уже стоит канал этого MR (`navigation/…@atom/mr-254`);
+- по тикету — тот же ADAS-NNNNN в ветке/заголовке и пакет есть в conanfile.py (stable → сборка MR);
+  выключается `fix_pipeline.bump_by_ticket: false`.
+Только вперёд по версии (тег, затем число коммитов после тега); одна попытка на (MR, пакет).
+
+Применение — без модели: замена пина в conanfile.py → перегенерация lock (config/lock/<repo>.sh) →
+коммит «Bump …» → push. Сборку проверяет CI нового head; fix_pipeline дальше ведёт MR как обычно.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+
+from ..core.errors import SkipItem
+from ..services import lock_update
+from ..services.bump import is_forward, pins, replace_pin, split_ref
+from .taskctx import parent_ticket
+
+CONANFILES = ("conan/conanfile.py", "conanfile.py")
+_RUN_CACHE: dict[str, list[dict]] = {}
+
+
+def _short(mr_id: str) -> str:
+    proj, _, iid = mr_id.rpartition("!")
+    return f"{proj.rsplit('/', 1)[-1]}!{iid}"
+
+
+def fresh_packages(ctx) -> list[dict]:
+    """Пакеты, опубликованные моими открытыми MR (на их текущем head). Раз на прогон."""
+    if ctx.run_id in _RUN_CACHE:
+        return _RUN_CACHE[ctx.run_id]
+    gl = ctx.services.gitlab
+    names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
+    out = []
+    if getattr(gl, "published", None):
+        for m in gl.open_mrs(None):
+            if not m.get("mine", True):
+                continue
+            key = f"bump.pub.{m['id']}@{m.get('sha', '')[:12]}"
+            cached = ctx.ledger.get_state(key, "") if hasattr(ctx.ledger, "get_state") else ""
+            pubs = json.loads(cached) if cached else gl.published(m["id"], names)
+            if pubs and not cached and not ctx.dry_run:
+                ctx.ledger.set_state(key, json.dumps(pubs))
+            for p in pubs:
+                out.append({**p, "producer": m})
+    _RUN_CACHE.clear()
+    _RUN_CACHE[ctx.run_id] = out
+    return out
+
+
+def _conanfile(ctx, mr) -> tuple[str, str]:
+    gl = ctx.services.gitlab
+    for path in CONANFILES:
+        txt = gl.raw_file(mr["project"], path, mr.get("branch", "")) if getattr(gl, "raw_file", None) else ""
+        if txt:
+            return path, txt
+    return "", ""
+
+
+def plan(ctx, mr) -> list[dict]:
+    """Что поднять в MR: [{name, old_ver, old_chan, ref, new_ver, new_chan, why, producer, job_url}]."""
+    pkgs = [p for p in fresh_packages(ctx) if p["producer"]["id"] != mr["id"]]
+    if not pkgs:
+        return []
+    path, text = _conanfile(ctx, mr)
+    if not text:
+        return []
+    ticket = parent_ticket(mr)
+    by_ticket = ctx.settings.get("fix_pipeline.bump_by_ticket", True)
+    out, taken = [], set()
+    for p in pkgs:
+        name, new_ver, new_chan = split_ref(p["ref"])
+        if name in taken:
+            continue
+        for old_ver, old_chan in pins(text, name):
+            if (old_ver, old_chan) == (new_ver, new_chan):
+                break  # уже стоит
+            if old_chan == new_chan:
+                why = "пин на этот MR"
+            elif by_ticket and ticket and ticket == parent_ticket(p["producer"]):
+                why = f"тикет {ticket}"
+            else:
+                continue
+            if not is_forward(old_ver, new_ver):
+                ctx.log.info(f"{mr['id']}: {name} {old_ver}@{old_chan} → {p['ref']} не вперёд — не трогаю")
+                continue
+            if ctx.ledger.done("bump", f"{mr['id']}:{p['ref']}"):
+                continue
+            out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": p["ref"],
+                        "new_ver": new_ver, "new_chan": new_chan, "why": why, "path": path,
+                        "producer": p["producer"]["id"], "job_url": p.get("job_url", "")})
+            taken.add(name)
+            break
+    return out
+
+
+def apply(ctx, mr, bumps: list[dict]) -> str:
+    """Поднять пины в ветке MR, перегенерировать lock, закоммитить и запушить. → строка для отчёта.
+    Не вышло — SkipItem (к человеку; попытка на (MR, пакет) одна)."""
+    git = ctx.services.git
+    what = ", ".join(f"{b['name']} {b['old_ver']}@{b['old_chan']} → {b['new_ver']}@{b['new_chan']}" for b in bumps)
+    if not ctx.dry_run:
+        for b in bumps:
+            ctx.ledger.mark("bump", f"{mr['id']}:{b['ref']}")
+    wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
+    if not wt:
+        raise SkipItem(f"{mr['id']}: bump {what} — нет чекаута")
+    path = os.path.join(wt.path, bumps[0]["path"])
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    for b in bumps:
+        text = replace_pin(text, b["name"], b["old_ver"], b["old_chan"], b["new_ver"], b["new_chan"])
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    if lock_update(mr["project"], wt.path, ctx.log) is False:
+        git._git(wt.path, "checkout", "--", ".")
+        ctx.report(mr, f"❗ к тебе: bump {what} — lockfile не перегенерировался", once=f"bump-lock:{mr['id']}:{what}")
+        raise SkipItem(f"{mr['id']}: bump {what} — lockfile не перегенерировался; к человеку")
+    src = "; ".join(f"{b['name']} из {_short(b['producer'])}" for b in bumps)
+    msg = "Bump " + ", ".join(f"{b['name']} to {b['new_ver']}@{b['new_chan']}" for b in bumps) + f" ({src})"
+    files = git.commit_all(wt, msg)
+    if not files:
+        raise SkipItem(f"{mr['id']}: bump {what} — изменений нет")
+    if not ctx.acting("push bump", mr["id"]):
+        git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)
+        return f"bump (dry): {what}"
+    if not git.push_with_lease(wt, mr.get("branch", "")):
+        raise SkipItem(f"{mr['id']}: push bump отклонён (ветку двигали?)")
+    for b in bumps:
+        ctx.report(mr, f"{b['name']} {b['old_ver']}@{b['old_chan']} → {b['new_ver']}@{b['new_chan']} "
+                       f"({b['why']}, из {_short(b['producer'])}), push")
+    return f"bump: {what}"
