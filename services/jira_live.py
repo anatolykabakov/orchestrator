@@ -79,7 +79,7 @@ class JiraLive:
         except Exception:  # noqa: BLE001 — переход недоступен из текущего статуса
             pass
 
-    def search(self, jql: str, limit: int = 20) -> list[dict]:
+    def search(self, jql: str, limit: int = 20, desc_max: int = 2500) -> list[dict]:
         """Поиск задач по произвольному JQL (для чат-ассистента)."""
         page = self._c().search(jql, fields=["summary", "status", "assignee", "description"])
         out = []
@@ -91,7 +91,7 @@ class JiraLive:
                     "summary": getattr(it, "summary", "") or "",
                     "status": ((f.get("status") or {}).get("name", "")),
                     "assignee": ((f.get("assignee") or {}) or {}).get("displayName", ""),
-                    "description": str(f.get("description") or "")[:2500],
+                    "description": str(f.get("description") or "")[:desc_max],
                 }
             )
         return out
@@ -121,7 +121,8 @@ class JiraLive:
 
     def issue(self, key: str) -> dict:
         """Тикет целиком: summary/status/assignee/description + комменты (MCP jira_issue)."""
-        rows = self.search(f"key = {key}", limit=1)
+        # описание целиком: для задачи это главный вход (обрезка 2500 съедала «Как оценивать»/«Результат»)
+        rows = self.search(f"key = {key}", limit=1, desc_max=20000)
         row = rows[0] if rows else {"key": key}
         return {**row, "comments": self.comments_full(key)}
 
