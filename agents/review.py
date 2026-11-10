@@ -129,6 +129,8 @@ def review_one(ctx, mr):
         )
     if posted:
         ctx.report(mr, f"ревью: {posted} коммент(ов)")
+    elif not ctx.dry_run:
+        ctx.report(mr, "ревью: замечаний нет")
     if sha and not ctx.dry_run:  # отметить head отревьюенным (и при 0 findings)
         ctx.ledger.mark("reviewed", f"{mr['id']}@{sha}")
     ctx.ledger.audit(
