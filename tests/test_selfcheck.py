@@ -23,6 +23,7 @@ class TestSelfcheck(unittest.TestCase):
         ctx = self._ctx()
         with mock.patch.object(S, "_tests", return_value=(True, "OK")), \
              mock.patch.object(S, "_bag_frame", return_value=(True, "ok")), \
+             mock.patch("orchestrator.agents.netcheck.probe", return_value={"ok": True, "problems": []}), \
              mock.patch.object(S, "_versions", return_value={"protobuf": "6.30"}):
             S.run(ctx, None)
             S.run(ctx, None)
@@ -33,10 +34,57 @@ class TestSelfcheck(unittest.TestCase):
         ctx.ledger.set_state("selfcheck.versions", json.dumps({"protobuf": "6.30"}))
         with mock.patch.object(S, "_tests", return_value=(True, "OK")), \
              mock.patch.object(S, "_bag_frame", return_value=(False, "BAG_X t: кадр не читается")), \
+             mock.patch("orchestrator.agents.netcheck.probe", return_value={"ok": True, "problems": []}), \
              mock.patch.object(S, "_versions", return_value={"protobuf": "7.36.2"}):
             S.run(ctx, None)
         self.assertTrue(any("❗ чтение бэга: BAG_X" in r for r in ctx.reports))
         self.assertTrue(any("protobuf 6.30 → 7.36.2" in r for r in ctx.reports))
+
+
+
+class MM:
+    def __init__(self, up=True):
+        self.up, self.sent = up, []
+
+    def post(self, target, text):
+        if not self.up:
+            raise OSError("mm недоступен")
+        self.sent.append(text)
+
+
+class TestNetcheck(unittest.TestCase):
+    def _ctx(self, mm):
+        tmp = tempfile.mkdtemp(prefix="nc_")
+        return Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(mattermost=mm),
+                       Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False)
+
+    def test_down_notified_once_retried_until_delivered_then_recovery(self):
+        from orchestrator.agents import netcheck as N
+        mm = MM(up=False)
+        ctx = self._ctx(mm)
+        down = {"ok": False, "problems": ["GitLab: URLError: timed out"]}
+        with mock.patch.object(N, "probe", return_value=down):
+            N.run(ctx, None)                 # MM тоже лежит — не ушло
+            self.assertEqual(mm.sent, [])
+            mm.up = True
+            N.run(ctx, None)                 # ушло
+            N.run(ctx, None)                 # повторно не шлём
+        self.assertEqual(len(mm.sent), 1)
+        self.assertIn("❗ корп-сеть недоступна", mm.sent[0])
+        self.assertIn("netbird up", mm.sent[0])
+        with mock.patch.object(N, "probe", return_value={"ok": True, "problems": []}):
+            N.run(ctx, None)
+            N.run(ctx, None)
+        self.assertEqual(len(mm.sent), 2)
+        self.assertIn("восстановилась", mm.sent[1])
+
+    def test_all_ok_silent(self):
+        from orchestrator.agents import netcheck as N
+        mm = MM()
+        ctx = self._ctx(mm)
+        with mock.patch.object(N, "probe", return_value={"ok": True, "problems": []}):
+            N.run(ctx, None)
+        self.assertEqual(mm.sent, [])
 
 
 if __name__ == "__main__":

@@ -52,3 +52,10 @@ jobs:
     trigger:
       daily: "08:50"
     dry_run: false
+
+  # корп-сеть через NetBird (wt0): GitLab/Jira достижимы; сообщает только смену состояния
+  netcheck:
+    pipeline: netcheck
+    trigger:
+      interval: 5m
+    dry_run: false

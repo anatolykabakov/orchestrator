@@ -76,7 +76,11 @@ def _bag_frame() -> tuple[bool, str]:
 
 @registry.agent("selfcheck.run")
 def run(ctx, _v):
-    checks = {"тесты": _tests(), "чтение бэга": _bag_frame()}
+    from .netcheck import probe
+
+    net = probe()
+    checks = {"тесты": _tests(), "чтение бэга": _bag_frame(),
+              "корп-сеть (NetBird)": (net["ok"], "; ".join(net["problems"]) or "GitLab и Jira достижимы")}
     for name, (ok, detail) in checks.items():
         ctx.log.info(f"selfcheck {name}: {'ok' if ok else 'СЛОМАНО'} — {detail}")
         if not ok:
