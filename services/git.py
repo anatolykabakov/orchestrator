@@ -14,7 +14,7 @@ import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from .repo import ensure_repo, git_authurl
+from .repo import ensure_repo, git_authurl, git_net
 
 
 @dataclass
@@ -100,7 +100,7 @@ class GitService:
             return None
         remote = git_authurl(self.gitlab, project)
         wbranch = "orc/fix-" + name.replace("/", "-")
-        fetch = _run(
+        fetch = git_net(
             [
                 "git",
                 "-C",
@@ -109,7 +109,8 @@ class GitService:
                 remote or "origin",
                 f"+refs/heads/{source_branch}:refs/heads/{wbranch}",
                 f"+refs/heads/{target_branch}:refs/remotes/origin/{target_branch}",
-            ]
+            ],
+            log=self.log, what=f"fetch {project}",
         )
         if fetch.returncode != 0:
             if self.log:
@@ -149,7 +150,7 @@ class GitService:
         # «конфликтует» во всех файлах, где ветки разошлись. Для rebase история нужна полная.
         if self._git(wt.path, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
             args.insert(2, "--unshallow")
-        if self._git(wt.path, *args).returncode != 0:
+        if git_net(["git", "-C", wt.path, *args], log=self.log, what=f"fetch {branch}").returncode != 0:
             return ""
         return self.rev_parse(wt.path, "FETCH_HEAD")
 
@@ -237,7 +238,7 @@ class GitService:
         if wt.remote_sha:
             args.append(f"--force-with-lease=refs/heads/{source_branch}:{wt.remote_sha}")
         args += [remote, f"HEAD:refs/heads/{source_branch}"]
-        r = _run(args)
+        r = git_net(args, log=self.log, what=f"push {source_branch}")
         if r.returncode != 0 and self.log:
             self.log.info(f"push упал: {(r.stderr or r.stdout)[:160]}")
         return r.returncode == 0

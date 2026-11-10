@@ -81,3 +81,31 @@ class TestDirtyElsewhere(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGitNet(unittest.TestCase):
+    """Сетевая ошибка через прокси → повтор напрямую; отказ по существу (lease) — без повтора."""
+
+    def _run(self, *results):
+        from unittest import mock
+        from orchestrator.services import repo as R
+        calls = []
+
+        def fake(args, **_):
+            calls.append(args)
+            rc, err = results[len(calls) - 1]
+            return subprocess.CompletedProcess(args, rc, "", err)
+        with mock.patch.object(R, "_run", side_effect=fake):
+            r = R.git_net(["git", "-C", "/w", "push", "https://oauth2:tok@gl.example/g/p.git", "HEAD:b"])
+        return r, calls
+
+    def test_proxy_error_retries_direct(self):
+        r, calls = self._run((128, "fatal: unable to access 'https://gl.example/g/p.git/': Unable to receive "
+                                    "initial SOCKS5 response."), (0, ""))
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(calls[1][:5], ["git", "-c", "http.https://gl.example/.proxy=", "-c", "http.proxy="])
+
+    def test_lease_rejection_not_retried(self):
+        r, calls = self._run((1, "! [rejected] HEAD -> b (stale info)"))
+        self.assertEqual((r.returncode, len(calls)), (1, 1))
+
