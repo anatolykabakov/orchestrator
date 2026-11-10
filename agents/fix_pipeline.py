@@ -288,6 +288,27 @@ def fix_pipeline_one(ctx, mr):
             raise SkipItem(f"{mr['id']}: зелёный и свежий — делать нечего")
         return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": False}
 
+    # упала проверка lockfile (conan-lock-check) → нажать ручную conan-lock-update: CI сам перегенерирует
+    # lock и закоммитит (CI Robot) — новый пайплайн. Раз на head MR; кнопки нет — к человеку.
+    lock_failed = [f for f in ci.get("failed") or [] if fnmatch.fnmatch(f, ctx.settings.get(
+        "fix_pipeline.lock_check_job", "*lock-check*"))]
+    if lock_failed:
+        tag = f"{mr['id']}@{mr.get('sha', '')[:12]}"
+        upd_pat = ctx.settings.get("fix_pipeline.lock_update_job", "*lock-update*")
+        upd = [j for j in (gl.manual_jobs(mr["id"]) if getattr(gl, "manual_jobs", None) else [])
+               if fnmatch.fnmatch(j["name"], upd_pat)]
+        if ctx.ledger.done("fp_lockupd", tag):
+            raise SkipItem(f"{mr['id']}: {', '.join(lock_failed)} упал, lock-update на этом head уже нажимал — жду")
+        if not upd:
+            _human(ctx, mr, f"{', '.join(lock_failed)} упал, а ручной джобы обновления lock нет")
+        if ctx.acting(f"play manual job «{upd[0]['name']}»", mr["id"]):
+            gl.play_job(mr["id"], upd[0]["id"])
+            ctx.ledger.mark("fp_lockupd", tag)
+        actions.append("lock-update")
+        _note(ctx, mr, "lock-update", f"{mr['id']}: {', '.join(lock_failed)} → {upd[0]['name']}")
+        ctx.report(mr, f"{', '.join(lock_failed)} упал — нажал «{upd[0]['name']}» (CI перегенерирует lock)")
+        return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": False}
+
     if ci.get("kind") == "infra":
         # инфра-флейк → retry (детерминированно, без кодера)
         rt = ctx.acting("retry pipeline", mr["id"])

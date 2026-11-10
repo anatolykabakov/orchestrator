@@ -75,5 +75,28 @@ class TestFixPipeline(unittest.TestCase):
         self.assertEqual(rules["adas/*"], ["cpp_publish"])
 
 
+    def test_lock_check_failed_plays_lock_update_once(self):
+        mr = {**MR, "behind": False, "sha": "abc123",
+              "ci": {"status": "failed", "failed": ["conan-lock-check"], "kind": "lint"},
+              "manual": [{"id": 9, "name": "conan-lock-update"}, {"id": 8, "name": "build eng TDA4 SOC"}]}
+        ctx, gl = self._ctx(mr)
+        ctx.dry_run = False
+        self.assertEqual(len(FP.select_mrs(ctx, {})), 1)
+        out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual(out["actions"], ["lock-update"])
+        self.assertEqual(gl.played, [("g/p!1", 9)])
+        self.assertIn("нажал «conan-lock-update»", ctx.reports[0])
+        with self.assertRaises(SkipItem):  # на том же head второй раз не жмём
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+
+    def test_lock_check_failed_without_button_goes_to_human(self):
+        mr = {**MR, "behind": False, "ci": {"status": "failed", "failed": ["conan-lock-check"], "kind": "lint"}}
+        ctx, gl = self._ctx(mr)
+        ctx.dry_run = False
+        with self.assertRaises(SkipItem):
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertTrue(any("❗" in r for r in ctx.reports))
+
+
 if __name__ == "__main__":
     unittest.main()
