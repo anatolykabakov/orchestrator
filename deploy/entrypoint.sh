@@ -31,4 +31,10 @@ EOF
 fi
 
 echo "[entrypoint] прямой доступ к корпу — демон без proxychains"
+# ~/.gitconfig хоста (общий HOME-маунт) шлёт git к GitLab через SOCKS:1080 (http.<gitlab>.proxy) — туннель
+# с dev-хоста рвётся, а прямой доступ у демона есть. Свой глобальный конфиг: тот же ~/.gitconfig +
+# снятый прокси и без credential-хелпера VS Code (в контейнере его нет). Хостовый файл не трогаем.
+ORC_GITCONFIG="$HOME/.orc_gitconfig"
+printf '[include]\n\tpath = %s/.gitconfig\n[http "https://gitlab.int.e-kama.com/"]\n\tproxy =\n[http]\n\tproxy =\n[credential]\n\thelper =\n' "$HOME" > "$ORC_GITCONFIG"
+export GIT_CONFIG_GLOBAL="$ORC_GITCONFIG"
 exec python3 -m orchestrator.cli daemon

@@ -45,3 +45,10 @@ jobs:
     trigger:
       interval: 20m
     dry_run: false
+
+  # окружение не сломалось молча: тесты, чтение кадра бэга, версии Python-пакетов → ❗ в канал
+  selfcheck:
+    pipeline: selfcheck
+    trigger:
+      daily: "08:50"
+    dry_run: false
