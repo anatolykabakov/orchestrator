@@ -95,7 +95,8 @@ def _grep(a):
 
 def _stats(a):
     return bagread.stats(ROOT, a["bag"], a["topic"], _list(a, "fields") or None, a.get("t0"), a.get("t1"),
-                         a.get("band") or None)
+                         a.get("band") or None, a.get("period") or None,
+                         float(a["nominal_ms"]) if a.get("nominal_ms") else None)
 
 
 _S = {"type": "string"}
@@ -119,11 +120,15 @@ TOOLS = {
                  "Кадры по условию: f('поле') — значение, d('поле') — изменение с прошлого кадра, abs/min/max, "
                  "сравнения: abs(d('current_lane.right.line.a0'))>1. fields — что показать в совпадениях.",
                  _grep),
-    "bag_stats": ({"bag": _S, "topic": _S, "fields": _S, "t0": _S, "t1": _S, "band": _S}, ["bag", "topic"],
+    "bag_stats": ({"bag": _S, "topic": _S, "fields": _S, "t0": _S, "t1": _S, "band": _S, "period": _S,
+                   "nominal_ms": _S}, ["bag", "topic"],
                   "Сводка по полям в окне: min/max/mean, наибольший скачок и когда, дыры во времени — "
                   "быстро понять, где смотреть. band=«0.2-3» (Гц) — ещё спектр каждого поля: доминирующая "
                   "частота в полосе, амплитуда, доля мощности в полосе (колебания руля/рыскания; окно — "
-                  "не меньше двух периодов нижней частоты).", _stats),
+                  "не меньше двух периодов нижней частоты). period=«timestamp_us» — распределение интервалов между "
+                  "сообщениями по этому полю времени ADCU (не времени записи бэга): p1/p5/p50/p95/p99/max, "
+                  "гистограмма относительно номинала (nominal_ms, иначе медиана), пропуски и пачки в минуту — "
+                  "сравнивать такт нод между сборками.", _stats),
 }
 
 

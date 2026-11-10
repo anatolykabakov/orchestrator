@@ -145,6 +145,18 @@ class TestSpectrum(unittest.TestCase):
     def test_short_window_refused(self):
         self.assertIn("короче двух периодов", R.spectrum(list(range(0, 5000, 10)), [0.0] * 500, 0.2, 3))
 
+    def test_period_distribution(self):
+        """10 мс такт в мкс: 2 пропуска по 30 мс и пачка 2 мс → перцентили, гистограмма, счётчики."""
+        ts, t = [], 1_793_000_000_000_000
+        for i in range(1000):
+            t += 30_000 if i in (100, 500) else 2_000 if i == 700 else 10_000
+            ts.append(t)
+        out = R.period_stats(ts, 10)
+        self.assertIn("p50=10.00", out)
+        self.assertIn("max=30.00", out)
+        self.assertIn(">25 мс 0.2%", out)
+        self.assertIn("<5 мс 0.1%", out)
+
     def test_band_parse(self):
         self.assertEqual(R.parse_band("0.2-3"), (0.2, 3.0))
         with self.assertRaises(BagError):

@@ -162,6 +162,12 @@ def proto_for(topic: str, root: str | None = None, bag: str | None = None):
 
 
 # --- плоские поля -----------------------------------------------------------------------------
+def _repeated(fd) -> bool:
+    """protobuf ≥ 7 убрал FieldDescriptor.label — есть is_repeated; старые версии — через label."""
+    rep = getattr(fd, "is_repeated", None)
+    return bool(rep) if rep is not None else fd.label == fd.LABEL_REPEATED
+
+
 # Предел элементов повторяющегося поля. Был 64 — у atom_app в LinuxStats >64 потоков, потоки navigation
 # и пула AW оказывались за границей. Объём вывода режут маска fields и FRAME_CAP, не этот предел.
 MAX_REP = 4096
@@ -182,7 +188,7 @@ def flatten(msg, prefix: str = "", out: dict | None = None, max_rep: int = MAX_R
                     flatten(val[k], f"{key}[{k}].", out, max_rep)
                 else:
                     out[f"{key}[{k}]"] = _scalar(vfd, val[k])
-        elif fd.label == fd.LABEL_REPEATED:
+        elif _repeated(fd):
             out[f"{key}.len"] = len(val)
             for i, v in enumerate(list(val)[:max_rep]):
                 if fd.message_type:
@@ -368,13 +374,56 @@ def spectrum(ts_ms: list[int], vals: list[float], lo: float, hi: float) -> str:
             f"доля мощности в {lo:g}–{hi:g} Гц {share:.0%}, разрешение {1 / dur:.2f} Гц")
 
 
-def stats(root, bag, topic, fields, t0=None, t1=None, band=None) -> str:
+PERIOD_BINS_REL = (0.5, 0.9, 1.1, 1.5, 2.5)  # границы корзин в долях номинала: пачки | норма | пропуски
+
+
+def _unit_us(vals: list[float], name: str = "") -> float:
+    """Единица поля времени → множитель в мкс. По суффиксу имени (_us/_ms/_ns/_s): часы ADCU бывают
+    от загрузки (timestamp_us ~1e9), по величине их не отличить от epoch-секунд. Без суффикса —
+    по величине epoch."""
+    n = name.rsplit(".", 1)[-1].lower()
+    for suf, k in (("_ns", 1e-3), ("_us", 1.0), ("_ms", 1e3), ("_sec", 1e6), ("_s", 1e6)):
+        if n.endswith(suf):
+            return k
+    v = max(abs(x) for x in vals)
+    return 1e6 if v < 1e11 else 1e3 if v < 1e14 else 1.0 if v < 1e17 else 1e-3
+
+
+def period_stats(stamps: list[float], nominal_ms: float | None = None, name: str = "") -> str:
+    """Интервалы между соседними сообщениями по полю времени ADCU (не времени записи бэга):
+    перцентили, гистограмма относительно номинала (медиана, если не задан), пропуски и пачки."""
+    import numpy as np
+
+    if len(stamps) < 3:
+        return "мало сообщений для распределения"
+    us = np.asarray(stamps, dtype=float) * _unit_us(stamps, name)
+    d = np.diff(us) / 1000.0  # мс
+    back = int((d < 0).sum())
+    d = d[d >= 0]
+    nom = float(nominal_ms) if nominal_ms else float(np.median(d))
+    pct = np.percentile(d, [1, 5, 50, 95, 99])
+    edges = [0.0, *(nom * k for k in PERIOD_BINS_REL), float("inf")]
+    hist = np.histogram(d, bins=edges)[0]
+    names = [f"<{edges[1]:.0f}", *(f"{a:.0f}–{b:.0f}" for a, b in zip(edges[1:-2], edges[2:-1])), f">{edges[-2]:.0f}"]
+    share = ", ".join(f"{n} мс {c / len(d):.1%}" for n, c in zip(names, hist))
+    dur_min = (us[-1] - us[0]) / 6e7 or 1e-9
+    return (f"интервалы по полю ({len(d)} шт., номинал {nom:.1f} мс): p1={pct[0]:.2f} p5={pct[1]:.2f} "
+            f"p50={pct[2]:.2f} p95={pct[3]:.2f} p99={pct[4]:.2f} max={d.max():.2f} мс, std={d.std():.2f}; "
+            f"гистограмма: {share}; пропуски >{1.5 * nom:.0f} мс {(d > 1.5 * nom).sum() / dur_min:.1f}/мин, "
+            f"пачки <{0.5 * nom:.0f} мс {(d < 0.5 * nom).sum() / dur_min:.1f}/мин"
+            + (f"; назад во времени {back}" if back else ""))
+
+
+def stats(root, bag, topic, fields, t0=None, t1=None, band=None, period=None, nominal_ms=None) -> str:
     agg: dict[str, dict] = {}
     times, prev = [], {}
     rng = parse_band(band) if band else None
     series: dict[str, tuple[list, list]] = {}
+    stamps: list[float] = []
     for ms, flat in frames(root, bag, topic, t0, t1):
         times.append(ms)
+        if period and isinstance(flat.get(period), (int, float)):
+            stamps.append(float(flat[period]))
         for k, v in _select(flat, fields).items():
             if not isinstance(v, (int, float)) or isinstance(v, bool):
                 continue
@@ -393,6 +442,8 @@ def stats(root, bag, topic, fields, t0=None, t1=None, band=None) -> str:
     gaps = sorted(((b - a, a) for a, b in zip(times, times[1:])), reverse=True)[:3]
     lines = [f"кадров {len(times)}, {fmt_ms(times[0])}–{fmt_ms(times[-1])}, макс. дыры: "
              + ", ".join(f"{g} мс @ {fmt_ms(t)}" for g, t in gaps)]
+    if period:
+        lines.append(f"{period}: " + (period_stats(stamps, nominal_ms, period) if stamps else "поля нет в кадрах"))
     for k, a in sorted(agg.items()):
         lines.append(f"{k}: min={a['min']} max={a['max']} mean={round(a['sum'] / a['n'], 4)} "
                      f"скачок={round(a['jump'], 4)} @ {fmt_ms(a['at'])}"
