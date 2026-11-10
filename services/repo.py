@@ -220,6 +220,19 @@ def _auth(gitlab) -> list[str]:
     return out
 
 
+def _git_net(auth: list[str], gitlab, args: list[str], log=None, what: str = "") :
+    """Сетевая git-команда; упала — повтор напрямую, без прокси из ~/.gitconfig
+    (http.<gitlab>.proxy → SOCKS:1080 с dev-хоста; туннель рвётся, а прямой доступ у демона есть)."""
+    r = _run(["git", *auth, *args])
+    if r.returncode == 0:
+        return r
+    err = (r.stderr or "").replace(gitlab.token(), "***").strip().splitlines()[-1:] or [""]
+    if log:
+        log.warn(f"{what}: git упал ({err[0][:160]}) — повтор без прокси")
+    host = gitlab.host()
+    return _run(["git", *auth, "-c", f"http.https://{host}/.proxy=", "-c", "http.proxy=", *args])
+
+
 def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | None:
     """Рабочее дерево репы на ветке MR в состоянии origin. Репы живут в workspace (~/atom):
     есть — fetch+checkout в ней (тёплый build-кеш); нет — полный клон туда же (origin — SSH,
@@ -240,7 +253,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
                 log.warn(f"{project}: {dest} занят и это не git-репа")
             return None
         url = f"git@{gitlab.host()}:{project}.git"
-        r = _run(["git", *auth, "clone", "-q", "--branch", branch, url, dest])
+        r = _git_net(auth, gitlab, ["clone", "-q", "--branch", branch, url, dest], log, f"clone {project}")
         if r.returncode != 0:
             if log:
                 log.info(
@@ -263,7 +276,11 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
         # и переключаемся на ветку MR в состоянии origin (локальное затирается)
         _run(["git", "-C", dest, "checkout", "--", "."])
         _run(["rm", "-rf", os.path.join(dest, "build")])
-        if _run(["git", *auth, "-C", dest, "fetch", "origin", branch]).returncode != 0:
+        r = _git_net(auth, gitlab, ["-C", dest, "fetch", "origin", branch], log, f"fetch {project}@{branch}")
+        if r.returncode != 0:
+            if log:
+                log.warn(f"{project}: fetch {branch} не прошёл и без прокси — чекаута нет "
+                         f"({(r.stderr or '').replace(gitlab.token(), '***').strip()[-160:]})")
             return None
         if _run(["git", "-C", dest, "checkout", "-B", branch, "FETCH_HEAD"]).returncode != 0:
             return None

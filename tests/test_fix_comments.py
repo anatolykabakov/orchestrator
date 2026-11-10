@@ -184,6 +184,14 @@ class TestFlow(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "var", "traces")))
         self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_t")
 
+    def test_fix_desc_not_applied_when_fix_did_not_land(self):
+        """ldw!29: триаж fix с desc, правка не легла (нет чекаута) — описание не про несделанное."""
+        tri = {"items": [{"n": 1, "verdict": "fix", "task": "optional<bool>", "desc": "флаг — optional<bool>"}]}
+        oc = DevOpencode(triage=tri)
+        out, gl = self._run(oc, None)
+        self.assertNotIn("g/lmb!150", gl.descriptions)
+        self.assertFalse(any("=== description ===" in r["prompt"] for r in oc.runs))
+
     def test_skipped_by_coder_goes_to_human(self):
         oc = DevOpencode(fix={"addressed": [], "skipped": [{"n": 1, "reason": "дизайн"}]})
         out, gl = self._run(oc, FakeGit("/x"))

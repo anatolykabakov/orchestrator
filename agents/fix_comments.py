@@ -252,8 +252,13 @@ def fix_comments_one(ctx, mr):
                 save_session(ctx, key, sid, "fixcomments", eng)
             ctx.ledger.audit("fix_comments.session", mr["id"], "ok", sid, run_id=ctx.run_id)
     # описание — до ответов: ответ упоминает правку описания, только если она реально прошла
-    notes = [v["desc"] for v in verdicts if v["desc"]]
     landed = pushed or (ctx.dry_run and bool(sha))  # правка реально в ветке (dry — зелёная)
+    # описание правим только по тому, что реально в ветке: desc у fix — когда правка легла
+    # (иначе описание расходится с кодом), у answer/прочих — как есть
+    notes = [
+        v["desc"] for n, v in enumerate(verdicts, 1)
+        if v["desc"] and (v["verdict"] != FIX or (landed and n in addressed))
+    ]
     done = [addressed[n] for n in sorted(addressed)] if landed else []
     desc_done = _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False
 
