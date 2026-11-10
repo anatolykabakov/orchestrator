@@ -53,6 +53,17 @@ def _note(ctx, mr, kind, text):
     ctx.ledger.audit(f"fix_pipeline.{kind}", mr["id"], "note", text[:200], run_id=ctx.run_id)
 
 
+def _first_line(text: str, n: int = 140) -> str:
+    ln = next((x.strip() for x in (text or "").splitlines() if x.strip()), "")
+    return ln[:n] + ("…" if len(ln) > n else "")
+
+
+def _human(ctx, mr, why: str):
+    """Не смогли — к человеку: ❗ в уведомление (раз на head MR) и SkipItem."""
+    ctx.report(mr, f"❗ к тебе: {why}", once=f"fp:{mr['id']}@{mr.get('sha', '')[:12]}:{why[:40]}")
+    raise SkipItem(f"{mr['id']}: {why}; к человеку")
+
+
 _CXX = (".cpp", ".hpp", ".h", ".cc", ".cxx", ".hh")
 
 
@@ -228,7 +239,8 @@ def fix_pipeline_one(ctx, mr):
         )
         _note(ctx, mr, "rebase", f"{mr['id']}: {note}")
         if not done:
-            raise SkipItem(f"{mr['id']}: rebase — {note}; к человеку")
+            _human(ctx, mr, f"ребейз на {mr.get('target') or 'target'} не вышел — {note}")
+        ctx.report(mr, f"{'слил' if note.startswith('merge') else 'ребейз'}: {note}, push")
         return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": not ctx.dry_run}
 
     # 2. CI
@@ -240,6 +252,7 @@ def fix_pipeline_one(ctx, mr):
             names = _play_manual(ctx, mr, jobs)
             actions.append("play")
             _note(ctx, mr, "play", f"{mr['id']}: {', '.join(names)}")
+            ctx.report(mr, "нажал " + ", ".join(f"«{n}»" for n in names))
         if not actions:
             raise SkipItem(f"{mr['id']}: зелёный и свежий — делать нечего")
         return {"mr": mr["id"], "actions": actions, "diagnose_steps": 0, "pushed": False}
@@ -250,6 +263,7 @@ def fix_pipeline_one(ctx, mr):
         if rt:
             gl.retry_pipeline(mr["id"])
         actions.append("retry")
+        ctx.report(mr, f"перезапустил пайплайн (инфра: {', '.join(ci.get('failed') or [])[:120]})")
         ctx.ledger.audit(
             "fix_pipeline.retry", mr["id"], "ok" if rt else "dry", "infra flake", run_id=ctx.run_id
         )
@@ -275,6 +289,7 @@ def fix_pipeline_one(ctx, mr):
         changed = _lint_fix(ctx, mr)
         actions.append("lint-fix")
         _note(ctx, mr, "lint-fix", f"{mr['id']}: {', '.join(changed)}" if changed else mr["id"])
+        ctx.report(mr, f"lint-fix (clang-format): {len(changed)} файл(ов), push")
         return {
             "mr": mr["id"],
             "actions": actions,
@@ -443,15 +458,15 @@ def _code_fix(ctx, mr, actions):
     files = git.commit_all(wt, _fix_msg(diagnosis))  # opencode не коммитит — коммитим сами
     if not files:
         ctx.log.warn(f"{mr['id']}: кодер не дал правок — {final[:160]}")
-        raise SkipItem(f"{mr['id']}: фикс не озеленил")
+        _human(ctx, mr, "CI красный, кодер не дал правок")
     precommit_fix(wt.path, files, ctx.log, amend=True)  # стиль репы, не блокирует
     if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log):
-        raise SkipItem(f"{mr['id']}: сборка красная — фикс не пушу")
+        _human(ctx, mr, "CI красный, правка кодера не собирается — не пушу")
 
     pushed = False
     if ctx.acting("push branch", mr["id"]):
         if not git.push_with_lease(wt, mr.get("branch", "")):
-            raise SkipItem(f"{mr['id']}: push фикса не удался")
+            _human(ctx, mr, "push фикса CI отклонён (ветку двигали?)")
         pushed = True
         mark_seen(ctx, key, mr["id"], git.rev_parse(wt.path, "HEAD"))
     actions.append("code-fix")
@@ -463,6 +478,7 @@ def _code_fix(ctx, mr, actions):
         run_id=ctx.run_id,
     )
     _note(ctx, mr, "code-fix", diagnosis[:200])
+    ctx.report(mr, f"починил CI ({len(files)} файл(ов)), push: {_first_line(diagnosis)}")
     return {
         "mr": mr["id"],
         "actions": actions,

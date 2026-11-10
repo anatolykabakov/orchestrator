@@ -101,3 +101,12 @@ fix_pipeline:
     # пакеты: экспериментальный conan-пакет <pkg>/<ver>@atom/mr-<iid>
     adas/*:
       - cpp_publish
+
+# Уведомление «что сделал» — одно сообщение на прогон (строка на действие; ❗ — к человеку).
+notify:
+  channel: oec8yhx4s78ifqnzzaw7dqz3pr  # ~orchestrator (team atom); self — ЛС себе; пусто — не слать
+  skip_jobs:
+    - chat
+    - gitlab-chat
+    - gitlab_chat
+    - digest

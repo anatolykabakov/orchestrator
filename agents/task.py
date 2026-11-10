@@ -359,6 +359,12 @@ def task_one(ctx, ticket):
             ctx.log.info(f"[dry] комментарий в {key} → {dest}:\n{comment}")
         if ctx.acting("comment jira", key):
             ctx.services.jira.add_comment(key, comment)
+            done_mrs = [r["mr"] for r in results if r.get("mr")]
+            ctx.report(key, "комментарий в задаче" + (f"; MR: {', '.join(done_mrs)}" if done_mrs else ""))
+    for r in results:
+        st = str(r.get("status", ""))
+        if any(w in st for w in ("красн", "не удался", "не запушено", "нет чекаута")) and not ctx.dry_run:
+            ctx.report(key, f"❗ к тебе: {r.get('repo', '')} — {st}", once=f"task:{key}:{r.get('repo', '')}:{st}")
     if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
         ctx.ledger.mark("task_seen", _seen_key(tk))
     return {

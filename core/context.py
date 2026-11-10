@@ -54,6 +54,23 @@ class Context:
     dry_run: bool = True
     run_id: str = "-"
     agent: str = "-"
+    reports: list = field(default_factory=list)  # строки «что сделал» за прогон (общий список на bind)
+
+    def report(self, mr, text: str, *, once: str = ""):
+        """Строка в уведомление прогона: «<MR> — что сделал». Runner шлёт их одним сообщением
+        (`notify.channel`). once — ключ дедупа (❗ «к человеку» — раз на head/тред, не каждый тик);
+        в dry метку не ставим."""
+        if once:
+            if self.ledger.done("notify", once):
+                return
+            if not self.dry_run:
+                self.ledger.mark("notify", once)
+        if isinstance(mr, dict):
+            short = f"{mr.get('project', '').rsplit('/', 1)[-1]}!{mr.get('iid') or mr.get('id', '').rsplit('!', 1)[-1]}"
+            ref = f"[{short}]({mr['web_url']})" if mr.get("web_url") else short
+        else:
+            ref = str(mr or "")
+        self.reports.append(f"{ref} — {text}" if ref else text)
 
     def acting(self, action: str, target: str = "") -> bool:
         """Гейт побочных эффектов: dry → лог намерения + False; live → лог + True."""

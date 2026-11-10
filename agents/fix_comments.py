@@ -207,6 +207,16 @@ def select_my_mrs(ctx, _p):
     return ctx.services.gitlab.open_mrs(projects or None)
 
 
+def _who(t) -> str:
+    where = f" ({t['path']}:{t.get('line') or 0})" if t.get("path") else ""
+    return f"{t.get('last_author') or t.get('author') or '?'}{where}"
+
+
+def _short(text: str, n: int = 160) -> str:
+    one = " ".join((text or "").split())
+    return one[:n] + ("…" if len(one) > n else "")
+
+
 @registry.agent("fix_comments.one_mr")
 def fix_comments_one(ctx, mr):
     gl, git = ctx.services.gitlab, ctx.services.git
@@ -273,11 +283,17 @@ def fix_comments_one(ctx, mr):
             if ctx.acting("reply thread", _origin(mr, t["id"])):
                 _reply(gl, mr, t["id"], reply)
                 posted += 1
+                ctx.report(mr, f"тред {_who(t)}: " + (
+                    f"поправил в {sha} — {_short(addressed[n])}" if verdict == FIX else f"ответил — {_short(reply)}"
+                ))
                 ctx.ledger.audit(f"fix_comments.{verdict}", mr["id"], "ok", reply[:80], run_id=ctx.run_id)
             n_fix += verdict == FIX
             n_ans += verdict == ANSWER
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("fix_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
+            why = skipped.get(n) or (v["task"] and f"правка не легла: {v['task']}") or v["reply"] or "триаж: решать тебе"
+            ctx.report(mr, f"❗ к тебе: тред {_who(t)} — {_short(why)}",
+                       once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}")
             n_human += 1
         else:
             n_skip += 1

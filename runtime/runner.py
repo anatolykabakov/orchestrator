@@ -46,6 +46,24 @@ def _io_str(t: dict) -> str:
     return f"IN:\n{inp}\n\n===OUT===\n{t.get('out', '')}"
 
 
+def _notify(ctx, job: str, name: str, dry_run: bool):
+    """Что сделал прогон → одно сообщение в Mattermost (`notify.channel`; self — ЛС себе).
+    Только live, только если есть строки, не для джоб из `notify.skip_jobs` (чаты, дайджест).
+    Сбой доставки прогон не роняет."""
+    lines = getattr(ctx, "reports", None) or []
+    if dry_run or not lines:
+        return
+    st = ctx.settings
+    target = st.get("notify.channel")
+    mm = getattr(ctx.services, "mattermost", None)
+    if not target or not mm or job in (st.get("notify.skip_jobs", []) or []):
+        return
+    try:
+        mm.post(target, f"**{job if job != '-' else name}**\n" + "\n".join(f"• {ln}" for ln in lines))
+    except Exception as e:  # noqa: BLE001 — уведомление вторично
+        ctx.log.warn(f"notify: не отправилось ({type(e).__name__}: {e})")
+
+
 class Runner:
     def __init__(self, ctx_factory, ledger):
         """ctx_factory(run_id, dry_run) -> Context; ledger — общий SQLite-леджер."""
@@ -84,6 +102,7 @@ class Runner:
             self.ledger.finish_run(run_id, "ok")
             return RunOutcome(run_id, name, "ok", value=out)
         finally:
+            _notify(ctx, job, name, dry_run)
             # --verbose: весь диалог с моделью (IN/OUT) → audit (status=verbose), per-run,
             # даже на ошибке/skip. Смотреть: cli audit (или sqlite по run_id, action='llm').
             if be is not None and getattr(be, "verbose", False):
