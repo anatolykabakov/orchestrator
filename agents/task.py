@@ -139,7 +139,8 @@ def _runbook_index(ctx) -> str:
         if path in seen or not os.path.exists(path):
             continue
         seen.add(path)
-        items.append(f"- {project}: {os.path.relpath(path, ws)}")
+        skill = os.path.basename(os.path.dirname(path)) if path.endswith("/SKILL.md") else ""
+        items.append(f"- {project}: скилл `{skill}`" if skill else f"- {project}: {os.path.relpath(path, ws)}")
     return prompts.render("task.runbooks", items="\n".join(items)) + "\n\n" if items else ""
 
 

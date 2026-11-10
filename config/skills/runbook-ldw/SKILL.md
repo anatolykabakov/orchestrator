@@ -1,3 +1,8 @@
+---
+name: runbook-ldw
+description: Карта репы ldw (Lane Departure Warning): стейт-машина и appware-нода, источник линий (LocalMap / сырая камера), интеграция в adcu_soc_sw. Открой, когда задача или MR касаются ldw.
+---
+
 # ldw (LDW) — рунбук репозитория (ориентир; при расхождении верь коду)
 
 LDW - Lane Departure Warning: стейт-машина + Appware-нода (`src/node.cpp`). Берёт линии из `LocalMap.relevant_lanes` при живом LMB, фолбэк на сырую камеру при выключенном LMB.

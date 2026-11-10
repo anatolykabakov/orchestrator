@@ -41,14 +41,15 @@ chat:
   tool_truncate: 6000        # потолок текста одного tool-результата (списки Jira/MR длинные)
 # Рунбуки на проект — читаются первыми в run_analysis (re-read на каждый прогон).
 # Дублируем ключ полным путём (MR) и коротким именем (task-шаг из спеки).
+# Рунбук репы = скилл runbook-<репа> (config/skills): модель открывает его сама, когда нужна карта репы.
 runbooks:
-  adas/software/appware: config/runbooks/appware.md
-  adas/software/calibration-and-mapping/local_map_builder: config/runbooks/local_map_builder.md
-  local_map_builder: config/runbooks/local_map_builder.md
-  adas/mw/adcu/adcu_soc_sw: config/runbooks/adcu_soc_sw.md
-  adas/software/navigation/navigation: config/runbooks/navigation.md
-  adas/software/feature_implementation/ldw: config/runbooks/ldw.md
-  ldw: config/runbooks/ldw.md
+  adas/software/appware: config/skills/runbook-appware/SKILL.md
+  adas/software/calibration-and-mapping/local_map_builder: config/skills/runbook-local_map_builder/SKILL.md
+  local_map_builder: config/skills/runbook-local_map_builder/SKILL.md
+  adas/mw/adcu/adcu_soc_sw: config/skills/runbook-adcu_soc_sw/SKILL.md
+  adas/software/navigation/navigation: config/skills/runbook-navigation/SKILL.md
+  adas/software/feature_implementation/ldw: config/skills/runbook-ldw/SKILL.md
+  ldw: config/skills/runbook-ldw/SKILL.md
 # Рунбук на ЮЗКЕЙС (контекст + граблы) — читается первым,
 # скармливается в т.ч. кодеру (anti-галлюцинация, кросс-репо: adcu_soc_sw).
 usecase_runbooks:

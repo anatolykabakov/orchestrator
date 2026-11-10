@@ -91,6 +91,13 @@ class TestOncePerSession(unittest.TestCase):
         again, _ = prompts.rules(ctx, "ses1", "fix_comments.triage_rules", "Т")
         self.assertIn("По каждому треду реши", again)
 
+    def test_skill_runbook_is_one_line(self):
+        ctx = self._ctx()
+        body, sent = prompts.runbooks_once(ctx, "", [("g/ldw", "КАРТА LDW", "/x/SKILL.md", "runbook-ldw")])
+        self.assertNotIn("КАРТА LDW", body)
+        self.assertIn("скилл `runbook-ldw`", body)
+        self.assertEqual(sent, [])
+
     def test_runbooks_full_once_then_paths(self):
         ctx = self._ctx()
         items = [("g/ldw", "КАРТА LDW", "config/runbooks/ldw.md")]

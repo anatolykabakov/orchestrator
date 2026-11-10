@@ -1,3 +1,8 @@
+---
+name: runbook-local_map_builder
+description: Карта репы local_map_builder (LMB): построение LocalMap из детекций J3 и одометрии, полосы, горизонт, конфиги, тесты, грабли. Открой, когда задача или MR касаются LMB или LocalMap.
+---
+
 # local_map_builder (LMB) — рунбук
 
 > Ориентир, не истина. При расхождении с кодом — верь коду и скажи об этом.

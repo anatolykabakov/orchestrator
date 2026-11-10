@@ -1,3 +1,8 @@
+---
+name: runbook-adcu_soc_sw
+description: Карта репы adcu_soc_sw (ADCU, TI TDA4VH): atom_app и ноды, потоки и планирование, топики в бэгах, сборка бэга и версии пакетов (conan, lock), сборка/тесты, грабли appware 2.7. Открой, когда задача или MR касаются adcu_soc_sw.
+---
+
 # adcu_soc_sw (ADCU, TI TDA4VH) — рунбук
 
 > Ориентир, не истина. При расхождении с кодом — верь коду и скажи об этом.

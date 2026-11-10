@@ -1,3 +1,8 @@
+---
+name: runbook-navigation
+description: Карта репы navigation (DA/ACC): control, ACC-солверы, local_planner, state machine, мост TW/AW, потоки и таймеры, топики, симптом → куда смотреть, сборка и тесты. Открой, когда задача или MR касаются navigation или поведения DA/ACC.
+---
+
 # navigation (DA/ACC: control · planner · state machine · bridge) — рунбук
 
 > Ориентир, не истина. При расхождении с кодом — верь коду и скажи об этом.

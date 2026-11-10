@@ -25,9 +25,14 @@ class Runbooks:
         rel = self.mapping.get(project) or ""
         return (rel if os.path.isabs(rel) else os.path.join(self.base, rel)) if rel else ""
 
-    def item(self, project: str) -> tuple[str, str, str]:
-        """(имя, текст, путь) — для prompts.runbooks_once."""
-        return project, self.get(project), self.path(project)
+    def skill(self, project: str) -> str:
+        """Имя скилла, если рунбук — скилл (config/skills/<имя>/SKILL.md), иначе ''."""
+        p = self.path(project)
+        return os.path.basename(os.path.dirname(p)) if p.endswith("/SKILL.md") else ""
+
+    def item(self, project: str) -> tuple[str, str, str, str]:
+        """(имя, текст, путь, скилл) — для prompts.runbooks_once."""
+        return project, self.get(project), self.path(project), self.skill(project)
 
     def get(self, project: str) -> str:
         """Текст рунбука проекта или '' (чистая деградация без рунбука)."""

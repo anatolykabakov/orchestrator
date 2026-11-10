@@ -104,9 +104,14 @@ def rules(ctx, sid: str, name: str, title: str) -> tuple[str, list[str]]:
 
 
 def runbooks_once(ctx, sid: str, items) -> tuple[str, list[str]]:
-    """Рунбуки [(имя, текст, путь)] — целиком те, что ещё не были в сессии, остальные — путями."""
-    full, refs, kinds = [], [], []
-    for name, body, path in items:
+    """Рунбуки [(имя, текст, путь[, скилл])]: рунбук-скилл — одной строкой (модель откроет сам скилл);
+    остальные (рунбуки юзкейсов) — целиком, если ещё не были в сессии, иначе путями."""
+    full, refs, kinds, skills = [], [], [], []
+    for item in items:
+        name, body, path = item[:3]
+        if len(item) > 3 and item[3]:  # рунбук-скилл: модель откроет сама, в ход — только имя
+            skills.append(item[3])
+            continue
         if not (body and body.strip()):
             continue
         kind = f"runbook:{name}"
@@ -118,5 +123,7 @@ def runbooks_once(ctx, sid: str, items) -> tuple[str, list[str]]:
     out = runbook(*full) if full else ""
     if refs:
         out += block(render("session.runbook_ref", paths=", ".join(refs)))
+    if skills:
+        out += block(render("session.runbook_skill", skills=", ".join(f"`{x}`" for x in skills)))
     return out, kinds
 
