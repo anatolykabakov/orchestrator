@@ -223,6 +223,36 @@ def checkout_path(settings, project: str) -> str:
     return dest
 
 
+def daemon_path(settings, project: str) -> str:
+    """Где демон держит СВОЙ чекаут репы. По умолчанию (`workspace_mode: isolated`) — отдельный клон
+    `<workspace>/.orc/<имя>`: ручные чекауты в ~/atom демон не переключает и не коммитит из них
+    (10.11: переключение веток, чужие dms/ и .claude/worktrees в коммитах, брошенные коммиты кодера).
+    `workspace_mode: shared` — по-старому, прямо в ручном чекауте."""
+    user = checkout_path(settings, project)
+    if settings.get("workspace_mode", "isolated") != "isolated":
+        return user
+    return os.path.join(_ws(settings), ".orc", os.path.basename(user))
+
+
+def _link_ignored(settings, project: str, user: str, dest: str, log=None) -> None:
+    """Каталоги вне git, нужные сборке/lock (adcu: depend/sdk, fuze, …), — симлинки на ручной чекаут.
+    `checkout_links.<project>`: маски путей; ссылаем только то, что git игнорирует и чего в клоне нет."""
+    import glob
+
+    for pat in (settings.get("checkout_links", {}) or {}).get(project, []) or []:
+        for src in glob.glob(os.path.join(user, pat)):
+            rel = os.path.relpath(src, user)
+            dst = os.path.join(dest, rel)
+            if os.path.lexists(dst):
+                continue
+            if _run(["git", "-C", user, "check-ignore", "-q", rel]).returncode != 0:
+                continue  # в git (сабмодуль и т.п.) — придёт своим путём
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.symlink(src, dst)
+            if log:
+                log.info(f"{project}: {rel} → ссылка на ручной чекаут")
+
+
 def _dirty_elsewhere(dest: str, branch: str) -> str:
     """Незакоммиченные правки в отслеживаемых файлах на ДРУГОЙ ветке → её имя, иначе ''.
     Общий workspace (~/atom): это чужая (ручная) работа — не сносим её `checkout -- .`."""
@@ -284,10 +314,12 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
     как у ручных чекаутов). Чужие незакоммиченные правки на другой ветке — не трогаем (None)."""
     # live = боевой GitlabLive (есть host/token); fake = офлайн-тест (git не трогаем)
     live = hasattr(gitlab, "host") and hasattr(gitlab, "token")
-    dest = checkout_path(settings, project)
+    user = checkout_path(settings, project)
+    dest = daemon_path(settings, project)
+    isolated = dest != user
     if not live:
         if (settings.get("checkouts", {}) or {}).get(project):
-            return dest  # фейк — путь из checkouts как есть
+            return user  # фейк — путь из checkouts как есть
         return f"/worktree/{project}"  # офлайн-фейк: символ. путь (фейк-кодер); lint отсеет сам
     if not branch:
         return None
@@ -298,17 +330,26 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
                 log.warn(f"{project}: {dest} занят и это не git-репа")
             return None
         url = f"git@{gitlab.host()}:{project}.git"
-        r = _git_net(auth, gitlab, ["clone", "-q", "--branch", branch, url, dest], log, f"clone {project}")
+        if isolated and os.path.isdir(os.path.join(user, ".git")):
+            # локальный клон ручного чекаута: объекты — жёсткими ссылками (места не занимает, gc в
+            # ручной репе клону не вредит), origin — как у ручного (SSH), дальше fetch с GitLab
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            r = _run(["git", "clone", "-q", "--no-checkout", user, dest])
+            origin = _run(["git", "-C", user, "remote", "get-url", "origin"]).stdout.strip() or url
+            _run(["git", "-C", dest, "remote", "set-url", "origin", origin])
+        else:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            r = _git_net(auth, gitlab, ["clone", "-q", "--no-checkout", url, dest], log, f"clone {project}")
         if r.returncode != 0:
             if log:
                 log.info(
-                    f"clone {project}@{branch} упал: "
+                    f"clone {project} → {dest} упал: "
                     f"{(r.stderr or '').replace(gitlab.token(), '***')[:160]}"
                 )
             return None
         if log:
-            log.info(f"{project}: склонирован в {dest}")
-    else:
+            log.info(f"{project}: свой чекаут демона {dest}" if isolated else f"{project}: склонирован в {dest}")
+    elif not isolated:
         other = _dirty_elsewhere(dest, branch)
         if other:
             if log:
@@ -317,18 +358,22 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
                     f"на {branch} и не сношу (общий workspace, к человеку)"
                 )
             return None
-        # чистое дерево без re-clone (ДО кодера): сносим правки рабочего дерева и build, фетчим
-        # и переключаемся на ветку MR в состоянии origin (локальное затирается)
-        _run(["git", "-C", dest, "checkout", "--", "."])
-        _run(["rm", "-rf", os.path.join(dest, "build")])
-        r = _git_net(auth, gitlab, ["-C", dest, "fetch", "origin", branch], log, f"fetch {project}@{branch}")
-        if r.returncode != 0:
-            if log:
-                log.warn(f"{project}: fetch {branch} не прошёл и без прокси — чекаута нет "
-                         f"({(r.stderr or '').replace(gitlab.token(), '***').strip()[-160:]})")
-            return None
-        if _run(["git", "-C", dest, "checkout", "-B", branch, "FETCH_HEAD"]).returncode != 0:
-            return None
+    # чистое дерево (ДО кодера): сносим правки рабочего дерева и build, фетчим и переключаемся на ветку
+    # MR в состоянии origin (локальное затирается). Свой клон демона — чистим и неотслеживаемое.
+    _run(["git", "-C", dest, "checkout", "--", "."])
+    if isolated:
+        _run(["git", "-C", dest, "clean", "-ffdq"])
+    _run(["rm", "-rf", os.path.join(dest, "build")])
+    r = _git_net(auth, gitlab, ["-C", dest, "fetch", "origin", branch], log, f"fetch {project}@{branch}")
+    if r.returncode != 0:
+        if log:
+            log.warn(f"{project}: fetch {branch} не прошёл и без прокси — чекаута нет "
+                     f"({(r.stderr or '').replace(gitlab.token(), '***').strip()[-160:]})")
+        return None
+    if _run(["git", "-C", dest, "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"]).returncode != 0:
+        return None
+    if isolated:
+        _link_ignored(settings, project, user, dest, log)
     remember_foreign(dest)
     _set_identity(dest)
     if os.path.exists(os.path.join(dest, ".gitmodules")):

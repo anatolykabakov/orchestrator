@@ -83,6 +83,13 @@ coder:
 # <workspace>/<имя>; нет — оркестратор клонирует её туда же (полная история).
 workspace: ~/atom
 # Репы в фокусе задач (список в промпте task) и нестандартные пути.
+# Чекауты демона — свои клоны <workspace>/.orc/<имя> (ручные ~/atom/<имя> не трогает); shared — по-старому.
+workspace_mode: isolated
+# Каталоги вне git, нужные сборке/lock, — симлинками из ручного чекаута в клон демона.
+checkout_links:
+  adas/mw/adcu/adcu_soc_sw:
+    - depend/*
+
 checkouts:
   adas/software/navigation/navigation: ~/atom/navigation
   adas/software/calibration-and-mapping/local_map_builder: ~/atom/local_map_builder

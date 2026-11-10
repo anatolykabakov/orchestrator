@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 from orchestrator.services.repo import _dirty_elsewhere, checkout_path
 
@@ -132,4 +133,41 @@ class TestStageAll(unittest.TestCase):
         stage_all(d)
         staged = g("diff", "--cached", "--name-only").stdout.split()
         self.assertEqual(sorted(staged), ["conanfile.py", "new_test.cpp"])
+
+
+class TestIsolatedCheckout(unittest.TestCase):
+    """Демон работает в своём клоне <ws>/.orc/<имя>: ручной чекаут не переключается, его неотслеживаемое
+    не попадает к демону; игнорируемые каталоги из checkout_links — ссылками."""
+
+    def test_daemon_clone_leaves_manual_checkout_alone(self):
+        from orchestrator.services.repo import daemon_path, ensure_repo
+        ws = tempfile.mkdtemp(prefix="iso_")
+        g = lambda d, *a: subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                         check=True, capture_output=True, text=True)
+        origin = os.path.join(ws, "origin.git")
+        subprocess.run(["git", "init", "-q", "--bare", origin], check=True)
+        user = os.path.join(ws, "proj")
+        subprocess.run(["git", "clone", "-q", origin, user], check=True, capture_output=True)
+        open(os.path.join(user, ".gitignore"), "w").write("depend/**\n")
+        open(os.path.join(user, "a.txt"), "w").write("1")
+        g(user, "add", "-A"); g(user, "commit", "-qm", "init"); g(user, "push", "-q", "origin", "HEAD:master")
+        g(user, "checkout", "-qb", "feature"); open(os.path.join(user, "a.txt"), "w").write("2")
+        g(user, "commit", "-qam", "f"); g(user, "push", "-q", "origin", "feature")
+        g(user, "checkout", "-q", "master")
+        os.makedirs(os.path.join(user, "depend", "sdk")); os.makedirs(os.path.join(user, "mine"))
+        open(os.path.join(user, "mine", "x"), "w").write("ручное")
+        gl = SimpleNamespace(host=lambda: "gl.invalid", token=lambda: "tok")
+        st = {"workspace": ws, "checkouts": {"g/proj": user}, "checkout_links": {"g/proj": ["depend/*"]}}
+        wt = ensure_repo(st, gl, "g/proj", "feature")
+        self.assertEqual(wt, daemon_path(st, "g/proj"))
+        self.assertEqual(wt, os.path.join(ws, ".orc", "proj"))
+        self.assertEqual(open(os.path.join(wt, "a.txt")).read(), "2")
+        self.assertTrue(os.path.islink(os.path.join(wt, "depend", "sdk")))
+        self.assertFalse(os.path.exists(os.path.join(wt, "mine")))
+        self.assertEqual(g(user, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "master")  # не тронут
+        self.assertEqual(open(os.path.join(user, "a.txt")).read(), "1")
+        open(os.path.join(wt, "junk"), "w").write("остаток прошлого хода")
+        ensure_repo(st, gl, "g/proj", "master")  # повторно: свой клон чистится
+        self.assertFalse(os.path.exists(os.path.join(wt, "junk")))
+        self.assertTrue(os.path.islink(os.path.join(wt, "depend", "sdk")))
 
