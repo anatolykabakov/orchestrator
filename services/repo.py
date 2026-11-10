@@ -224,14 +224,10 @@ def checkout_path(settings, project: str) -> str:
 
 
 def daemon_path(settings, project: str) -> str:
-    """Где демон держит СВОЙ чекаут репы. По умолчанию (`workspace_mode: isolated`) — отдельный клон
-    `<workspace>/.orc/<имя>`: ручные чекауты в ~/atom демон не переключает и не коммитит из них
-    (10.11: переключение веток, чужие dms/ и .claude/worktrees в коммитах, брошенные коммиты кодера).
-    `workspace_mode: shared` — по-старому, прямо в ручном чекауте."""
-    user = checkout_path(settings, project)
-    if settings.get("workspace_mode", "isolated") != "isolated":
-        return user
-    return os.path.join(_ws(settings), ".orc", os.path.basename(user))
+    """Где демон держит СВОЙ чекаут репы: отдельный клон `<workspace>/.orc/<имя>`. Ручные чекауты в
+    ~/atom демон не переключает и не коммитит из них (10.11 в общем workspace: переключение веток,
+    чужие dms/ и .claude/worktrees в коммитах, брошенные коммиты кодера)."""
+    return os.path.join(_ws(settings), ".orc", os.path.basename(checkout_path(settings, project)))
 
 
 def _link_ignored(settings, project: str, user: str, dest: str, log=None) -> None:
@@ -251,25 +247,6 @@ def _link_ignored(settings, project: str, user: str, dest: str, log=None) -> Non
             os.symlink(src, dst)
             if log:
                 log.info(f"{project}: {rel} → ссылка на ручной чекаут")
-
-
-def _dirty_elsewhere(dest: str, branch: str) -> str:
-    """Незакоммиченные правки в отслеживаемых файлах на ДРУГОЙ ветке → её имя, иначе ''.
-    Общий workspace (~/atom): это чужая (ручная) работа — не сносим её `checkout -- .`."""
-    cur = _run(["git", "-C", dest, "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
-    if cur == branch:
-        return ""
-    st = _run(["git", "-C", dest, "status", "--porcelain=v2", "--untracked-files=no"]).stdout
-    for ln in st.splitlines():
-        f = ln.split(" ")
-        if f[0] not in ("1", "2"):
-            continue
-        # сабмодуль (поле sub = S<commit><modified><untracked>): сдвинутый указатель — не ручная
-        # правка (checkout его не трогает, коммит лежит в сабмодуле); грязь — только правки внутри
-        if f[2].startswith("S") and f[2][2] != "M":
-            continue
-        return cur
-    return ""
 
 
 def _auth(gitlab) -> list[str]:
@@ -309,14 +286,13 @@ def _git_net(auth: list[str], gitlab, args: list[str], log=None, what: str = "")
 
 
 def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | None:
-    """Рабочее дерево репы на ветке MR в состоянии origin. Репы живут в workspace (~/atom):
-    есть — fetch+checkout в ней (тёплый build-кеш); нет — полный клон туда же (origin — SSH,
-    как у ручных чекаутов). Чужие незакоммиченные правки на другой ветке — не трогаем (None)."""
+    """Рабочее дерево репы на ветке MR в состоянии origin — в своём клоне демона (daemon_path).
+    Клона нет — локальный клон ручного чекаута (объекты жёсткими ссылками) или, если ручного нет,
+    клон с GitLab; дальше fetch + checkout ветки, чистка дерева (тёплый кэш сборки между MR)."""
     # live = боевой GitlabLive (есть host/token); fake = офлайн-тест (git не трогаем)
     live = hasattr(gitlab, "host") and hasattr(gitlab, "token")
     user = checkout_path(settings, project)
     dest = daemon_path(settings, project)
-    isolated = dest != user
     if not live:
         if (settings.get("checkouts", {}) or {}).get(project):
             return user  # фейк — путь из checkouts как есть
@@ -330,7 +306,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
                 log.warn(f"{project}: {dest} занят и это не git-репа")
             return None
         url = f"git@{gitlab.host()}:{project}.git"
-        if isolated and os.path.isdir(os.path.join(user, ".git")):
+        if os.path.isdir(os.path.join(user, ".git")):
             # локальный клон ручного чекаута: объекты — жёсткими ссылками (места не занимает, gc в
             # ручной репе клону не вредит), origin — как у ручного (SSH), дальше fetch с GitLab
             os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -348,21 +324,11 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
                 )
             return None
         if log:
-            log.info(f"{project}: свой чекаут демона {dest}" if isolated else f"{project}: склонирован в {dest}")
-    elif not isolated:
-        other = _dirty_elsewhere(dest, branch)
-        if other:
-            if log:
-                log.warn(
-                    f"{project}: незакоммиченные правки на ветке {other} — не переключаю "
-                    f"на {branch} и не сношу (общий workspace, к человеку)"
-                )
-            return None
+            log.info(f"{project}: свой чекаут демона {dest}")
     # чистое дерево (ДО кодера): сносим правки рабочего дерева и build, фетчим и переключаемся на ветку
-    # MR в состоянии origin (локальное затирается). Свой клон демона — чистим и неотслеживаемое.
+    # MR в состоянии origin (локальное затирается, клон — только демона).
     _run(["git", "-C", dest, "checkout", "--", "."])
-    if isolated:
-        _run(["git", "-C", dest, "clean", "-ffdq"])
+    _run(["git", "-C", dest, "clean", "-ffdq"])
     _run(["rm", "-rf", os.path.join(dest, "build")])
     r = _git_net(auth, gitlab, ["-C", dest, "fetch", "origin", branch], log, f"fetch {project}@{branch}")
     if r.returncode != 0:
@@ -372,8 +338,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
         return None
     if _run(["git", "-C", dest, "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"]).returncode != 0:
         return None
-    if isolated:
-        _link_ignored(settings, project, user, dest, log)
+    _link_ignored(settings, project, user, dest, log)
     remember_foreign(dest)
     _set_identity(dest)
     if os.path.exists(os.path.join(dest, ".gitmodules")):

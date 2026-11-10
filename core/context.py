@@ -45,6 +45,12 @@ class Logger:
 Services = SimpleNamespace
 
 
+def mr_short(mr_id: str) -> str:
+    """`group/sub/ldw!29` → `ldw!29` — ссылка на MR в уведомлениях и коммитах."""
+    proj, _, iid = str(mr_id).rpartition("!")
+    return f"{proj.rsplit('/', 1)[-1]}!{iid}" if proj else str(mr_id)
+
+
 @dataclass
 class Context:
     settings: Any  # Settings
@@ -66,7 +72,7 @@ class Context:
             if not self.dry_run:
                 self.ledger.mark("notify", once)
         if isinstance(mr, dict):
-            short = f"{mr.get('project', '').rsplit('/', 1)[-1]}!{mr.get('iid') or mr.get('id', '').rsplit('!', 1)[-1]}"
+            short = mr_short(mr.get("id") or f"{mr.get('project', '')}!{mr.get('iid', '')}")
             ref = f"[{short}]({mr['web_url']})" if mr.get("web_url") else short
         else:
             ref = str(mr or "")

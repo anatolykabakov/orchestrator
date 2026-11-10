@@ -241,9 +241,11 @@ class TaskSessionTest(unittest.TestCase):
         with open(os.path.join(repo, "src.txt"), "w") as f:
             f.write("value = manual\n")  # ручная работа на master
         gl = SimpleNamespace(host=lambda: "gl", token=lambda: "pat")
-        self.assertIsNone(ensure_repo(self.settings, gl, "g/lmb", "fix/ADAS-1"))
+        ensure_repo(self.settings, gl, "g/lmb", "fix/ADAS-1")  # демон — в своём клоне .orc/lmb
         with open(os.path.join(repo, "src.txt")) as f:
             self.assertEqual(f.read(), "value = manual\n")
+        head = subprocess.run(["git", "-C", repo, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True)
+        self.assertEqual(head.stdout.strip(), "master")
 
 
 if __name__ == "__main__":

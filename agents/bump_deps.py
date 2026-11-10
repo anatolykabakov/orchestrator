@@ -23,15 +23,13 @@ import re
 from ..core.errors import SkipItem
 from ..services import lock_update
 from ..services.bump import is_forward, pins, replace_pin, split_ref, version_key
+from ..core.context import mr_short as _short
 from .taskctx import parent_ticket
 
 CONANFILES = ("conan/conanfile.py", "conanfile.py")
 _RUN_CACHE: dict[str, list[dict]] = {}
 
 
-def _short(mr_id: str) -> str:
-    proj, _, iid = mr_id.rpartition("!")
-    return f"{proj.rsplit('/', 1)[-1]}!{iid}"
 
 
 def fresh_packages(ctx) -> list[dict]:
