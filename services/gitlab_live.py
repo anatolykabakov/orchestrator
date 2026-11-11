@@ -16,7 +16,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from .disclosure import mark
+from .disclosure import is_ai, mark, voice
 
 GITLAB = "https://gitlab.int.e-kama.com"
 
@@ -163,19 +163,40 @@ class GitlabLive:
         mr_id = f"{proj}!{iid}"
         disc = self._discussions(proj, iid)
         self._disc[mr_id] = disc
-        threads = []
+        threads, my_threads = [], []
         me = self.me()
+        mine = me in {mr["author"]["username"], *(a.get("username") for a in (mr.get("assignees") or []))}
         for d in disc:
             ns = d.get("notes") or []
             if not ns:
                 continue
             first = ns[0]
-            if first.get("system") or first["author"]["username"] == me:
-                continue  # системные ноты и свои — мимо
+            if first.get("system"):
+                continue
+            human_all = [n for n in ns if not n.get("system")]
+            v_first = voice(first["author"]["username"], first.get("body") or "", me)
+            if first.get("resolvable") and (v_first == "ai:review" or (v_first == "me" and not mine)):
+                # мои треды ревью (ассистент ревью; в чужом MR — и мои ручные замечания) — сопровождение
+                pos = first.get("position") or {}
+                my_threads.append({
+                    "id": d["id"], "resolved": any(n.get("resolved") for n in ns),
+                    "path": pos.get("new_path") or pos.get("old_path", ""),
+                    "line": pos.get("new_line") or pos.get("old_line") or 0,
+                    "last_author": human_all[-1]["author"]["username"],
+                    "last_voice": voice(human_all[-1]["author"]["username"], human_all[-1].get("body") or "", me),
+                    "notes": [{"author": n["author"]["username"], "body": (n.get("body") or "").strip(),
+                               "voice": voice(n["author"]["username"], n.get("body") or "", me)}
+                              for n in human_all],
+                })
+            # для fix_comments: реплики людей, мои без подписи ИИ (кроме команд чату) и ассистента ревью;
+            # треды других ассистентов (свои ответы правок, чат, задача) — мимо
+            if v_first.startswith("ai:") and v_first != "ai:review":
+                continue
+            if v_first == "me" and (not mine or "@qwen" in (first.get("body") or "").lower()):
+                continue
             resolvable = bool(first.get("resolvable"))
-            # берём и инлайн-резолвабл треды, и общие ревью-комменты людей (individual notes,
-            # напр. код-ревью без привязки к строке) — триаж сам отсеет информационные в ignore.
-            # Отсечены только системные ноты и свои (выше).
+            # берём и инлайн-резолвабл треды, и общие ревью-комменты (individual notes) — триаж сам
+            # отсеет информационные в ignore
             resolved = resolvable and any(n.get("resolved") for n in ns)
             pos = first.get("position") or {}
             line = pos.get("new_line") or pos.get("old_line") or 0
@@ -195,6 +216,9 @@ class GitlabLive:
                     ),  # общий коммент: нельзя thread-reply
                     "author": first["author"]["username"],
                     "last_author": (human or ns)[-1]["author"]["username"],
+                    "last_voice": voice((human or ns)[-1]["author"]["username"],
+                                        (human or ns)[-1].get("body") or "", me),
+                    "voice": v_first,
                     # id последней человеческой ноты — состояние треда для дедупа
                     # вердиктов без ответа (fc_seen): новый ответ ревьюера меняет его
                     "last_note_id": (human or ns)[-1].get("id", ""),
@@ -214,8 +238,7 @@ class GitlabLive:
             "description": mr.get("description") or "",
             "author": mr["author"]["username"],
             # мой — автор или исполнитель (Assignees): MR, за который отвечаю, ведём одинаково
-            "mine": self.me() in {mr["author"]["username"],
-                                  *(a.get("username") for a in (mr.get("assignees") or []))},
+            "mine": mine,
             "branch": mr["source_branch"],
             "target": mr.get("target_branch", ""),
             "web_url": mr["web_url"],
@@ -224,6 +247,10 @@ class GitlabLive:
             "updated_at": mr.get("updated_at", ""),
             "sha": mr.get("sha", ""),
             "has_conflicts": bool(mr.get("has_conflicts")),
+            "my_threads": my_threads,
+            "blocking_resolved": mr.get("blocking_discussions_resolved", True) is not False,
+            "pipeline": {"status": (mr.get("head_pipeline") or {}).get("status", ""),
+                         "sha": (mr.get("head_pipeline") or {}).get("sha", "")},
             "merge_status": mr.get("detailed_merge_status", ""),
             "reviewers": [r.get("username") for r in (mr.get("reviewers") or [])],
         }
@@ -274,6 +301,7 @@ class GitlabLive:
                     n
                     for n in ns
                     if not n.get("system") and self.AGENT_MARK not in (n.get("body") or "")
+                    and not is_ai(n.get("body") or "")
                 ]
                 if not human:
                     continue
@@ -302,7 +330,10 @@ class GitlabLive:
             "GET",
             f"/api/v4/merge_requests?reviewer_username={me}" "&state=opened&scope=all&per_page=50",
         )
-        return [self._mr_dict(m["web_url"]) for m in (mrs or [])]
+        out = [self._mr_dict(m["web_url"]) for m in (mrs or [])]
+        seen = {m["web_url"] for m in out}
+        # мои MR (автор/исполнитель) тоже ревьюит ассистент ревью; замечания разбирает ассистент правок
+        return out + [m for m in self.open_mrs() if m["web_url"] not in seen]
 
     def get_mr(self, mr_id: str) -> dict:
         return self._mr_dict(mr_id)
@@ -329,7 +360,7 @@ class GitlabLive:
                         "author": (n.get("author") or {}).get("username", ""),
                         "at": iso_ts(n.get("created_at", "")),
                         "system": bool(n.get("system")),
-                        "agent": self.AGENT_MARK in body or "orc:fix-comments" in body,
+                        "agent": is_ai(body),
                         "path": pos.get("new_path") or pos.get("old_path") or "",
                         "line": pos.get("new_line") or pos.get("old_line") or 0,
                         "resolved": resolved,
@@ -438,7 +469,7 @@ class GitlabLive:
         return (p or {}).get("default_branch", "master")
 
     def create_mr(
-        self, project: str, source: str, target: str, title: str, description: str = ""
+        self, project: str, source: str, target: str, title: str, description: str = "", role: str = "task"
     ) -> str:
         r = self.cli.json(
             "POST",
@@ -447,7 +478,7 @@ class GitlabLive:
                 "source_branch": source,
                 "target_branch": target,
                 "title": title,
-                "description": mark(description),
+                "description": mark(description, role),
             },
         )
         return f"{project}!{r['iid']}" if r and r.get("iid") else ""
@@ -496,8 +527,8 @@ class GitlabLive:
         return [c["new_path"] for c in (ch or {}).get("changes", []) if not c.get("deleted_file")]
 
     # --- контракт FakeGitlab (write) — зовётся агентом под acting --------
-    def reply_thread(self, mr_id: str, thread_id: str, text: str):
-        text = mark(text)
+    def reply_thread(self, mr_id: str, thread_id: str, text: str, role: str = "assistant"):
+        text = mark(text, role)
         proj, iid = self._parts(mr_id)
         base = f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}"
         try:  # обычный тред: добавить ноту в дискуссию
@@ -515,10 +546,10 @@ class GitlabLive:
         )
         self.resolved.append((mr_id, thread_id))
 
-    def post_comment(self, mr_id: str, line: int, note: str, path: str = ""):
+    def post_comment(self, mr_id: str, line: int, note: str, path: str = "", role: str = "review"):
         """Комментарий ревью: на строку диффа (path:line новой версии), иначе — общим комментом MR
         со ссылкой path:line (строка вне диффа / без пути GitLab позицию не примет)."""
-        note = mark(note)
+        note = mark(note, role)
         proj, iid = self._parts(mr_id)
         base = f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}"
         if path and line:
@@ -535,8 +566,31 @@ class GitlabLive:
         where = f"`{path}:{line}` — " if path else ""
         self.cli.json("POST", f"{base}/discussions", body={"body": where + note})
 
-    def set_description(self, mr_id: str, body: str):
-        body = mark(body)
+    def post_note(self, mr_id: str, text: str, role: str = "assistant"):
+        """Общий комментарий MR (не тред на строке)."""
+        proj, iid = self._parts(mr_id)
+        self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes",
+                      body={"body": mark(text, role)})
+
+    def approvals(self, mr_id: str) -> dict:
+        """{user_has_approved, user_can_approve} для меня; {} — не прочиталось."""
+        proj, iid = self._parts(mr_id)
+        a = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approvals") or {}
+        return {"user_has_approved": bool(a.get("user_has_approved")),
+                "user_can_approve": a.get("user_can_approve")} if a else {}
+
+    def approve(self, mr_id: str, sha: str = "") -> bool:
+        """Апрув от моего имени; sha — только если head не сдвинулся (GitLab отклонит иначе)."""
+        proj, iid = self._parts(mr_id)
+        try:
+            self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approve",
+                          body={"sha": sha} if sha else {})
+            return True
+        except urllib.error.HTTPError:
+            return False
+
+    def set_description(self, mr_id: str, body: str, role: str = "fix_comments"):
+        body = mark(body, role)
         proj, iid = self._parts(mr_id)
         self.cli.json(
             "PUT",

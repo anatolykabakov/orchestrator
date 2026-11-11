@@ -34,6 +34,9 @@ class RecOpencode:
         self.known.add(sid)
         return sid
 
+    def ask(self, prompt, *, model=None, timeout=None):
+        return '{"findings": []}'
+
     def run(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path=""):
         self.calls.append({"prompt": prompt, "cwd": cwd, "agent": agent, "resume": resume})
         if self.on_run:
@@ -187,8 +190,7 @@ class TaskSessionTest(unittest.TestCase):
         gl = FakeGitlab([{**MR, "diff": "+++ b/ekf.cpp\n+x", "mine": False}])
         review_one(self.ctx(oc, gl, dry=True), gl.mrs[0])
         self.assertEqual(oc.calls[0]["resume"], "")
-        self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_task")
-        self.assertTrue(self.ledger.get_state("opencode.review.g/lmb!151", "").startswith("ses_"))
+        self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_task")  # ревью — не в сессии задачи
 
     def _chat_item(self, mr):
         return {"mr": mr, "id": "d1", "text": "@qwen почему float?", "last_note_id": "n1"}

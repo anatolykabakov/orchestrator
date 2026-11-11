@@ -223,5 +223,16 @@ class TestVerdictCache(unittest.TestCase):
         self.assertIsNone(FC._cached_verdicts(ctx, mr, newer))
 
 
+
+class TestVoices(unittest.TestCase):
+    def test_answered_by_voice(self):
+        from orchestrator.agents.fix_comments import _answered
+
+        self.assertTrue(_answered({"last_voice": "ai:fix_comments"}, "me"))
+        self.assertFalse(_answered({"last_voice": "me"}, "me"))          # мой ответ без подписи — реагируем
+        self.assertFalse(_answered({"last_voice": "ai:review"}, "me"))   # ассистент ревью — реагируем
+        self.assertFalse(_answered({"last_voice": "zein"}, "me"))
+        self.assertTrue(_answered({"last_author": "me"}, "me"))          # без разметки — как раньше
+
 if __name__ == "__main__":
     unittest.main()

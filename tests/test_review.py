@@ -1,0 +1,166 @@
+"""mr_review по схеме orchestra: первое ревью (review → filter → комменты), сопровождение тредов, апрув."""
+
+import json
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from orchestrator.agents import review as R
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.errors import SkipItem
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import FakeGitlab
+
+DIFF = """--- a/src/x.cpp
++++ b/src/x.cpp
+@@ -10,3 +10,4 @@ void f()
+ int a = 1;
+-int b = 2;
++int b = 3;
++int c = b / 0;
+ return;
+"""
+
+
+class Eng:
+    name = "opencode"
+
+    def __init__(self, run_out="", ask_out=""):
+        self.run_out, self.ask_out, self.prompts = run_out, ask_out, []
+
+    def run(self, prompt, **kw):
+        self.prompts.append(prompt)
+        return self.run_out, "sid"
+
+    def ask(self, prompt, **kw):
+        self.prompts.append(prompt)
+        return self.ask_out
+
+
+def mr(**kw):
+    base = {"id": "g/p!5", "iid": 5, "project": "g/p", "title": "Fix", "description": "", "branch": "b",
+            "target": "master", "mine": False, "sha": "h1", "diff": DIFF, "threads": [], "my_threads": [],
+            "draft": False, "has_conflicts": False, "blocking_resolved": True,
+            "pipeline": {"status": "success", "sha": "h1"}}
+    return {**base, **kw}
+
+
+class TestAnchors(unittest.TestCase):
+    def test_added_lines_new_numbers(self):
+        self.assertEqual(R.anchors(DIFF), {"src/x.cpp": [11, 12]})
+
+
+class TestReview(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="rev_")
+
+    def _ctx(self, gl, eng):
+        svc = SimpleNamespace(gitlab=gl, opencode=eng,
+                              usecase_runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")),
+                              runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")))
+        return Context(Settings({"workspace": self.tmp}), svc, Ledger(os.path.join(self.tmp, "l.sqlite3")),
+                       Logger(quiet=True), dry_run=False, run_id="r1")
+
+    def _run(self, ctx, m):
+        with mock.patch.object(R, "ensure_repo", return_value=self.tmp), \
+             mock.patch.object(R, "_git", return_value=SimpleNamespace(stdout="", returncode=1)), \
+             mock.patch.object(R.prompts, "runbooks_once", return_value=("", [])):
+            return R.review_one(ctx, ctx.services.gitlab.get_mr(m["id"]))
+
+    def test_first_review_posts_filtered_and_no_approve_with_findings(self):
+        gl = FakeGitlab([mr()])
+        eng = Eng(run_out="report: деление на ноль в src/x.cpp:12",
+                  ask_out=json.dumps({"findings": [
+                      {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "Тут деление на ноль"},
+                      {"severity": "nit", "file": "src/x.cpp", "line": 99, "comment": "имя"}]}))
+        ctx = self._ctx(gl, eng)
+        out = self._run(ctx, mr())
+        self.assertEqual(out["posted"], 2)
+        self.assertEqual([(p["path"], p["line"]) for p in gl.posted], [("src/x.cpp", 12), ("src/x.cpp", 0)])
+        self.assertEqual(out["approval"], "")  # есть замечания — не апрувим
+        self.assertIn("ревью: 2 замечаний", ctx.reports[0])
+
+    def test_clean_first_review_approves(self):
+        gl = FakeGitlab([mr()])
+        ctx = self._ctx(gl, Eng(run_out="ничего", ask_out='{"findings": []}'))
+        out = self._run(ctx, mr())
+        self.assertEqual(out["approval"], "approved")
+        self.assertEqual(gl.approved, ["g/p!5"])
+        self.assertIn("Апрувлю", gl.notes[0]["text"])
+
+    def test_red_pipeline_or_open_thread_blocks_approve(self):
+        for kw in ({"pipeline": {"status": "failed", "sha": "h1"}},
+                   {"my_threads": [{"id": "t1", "resolved": False, "last_author": "me", "notes": []}]},
+                   {"blocking_resolved": False}, {"draft": True}):
+            gl = FakeGitlab([mr(**kw)])
+            ctx = self._ctx(gl, Eng(ask_out='{"findings": []}'))
+            ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))
+            with self.assertRaises(SkipItem):
+                self._run(ctx, mr(**kw))
+            self.assertFalse(getattr(gl, "approved", []), kw)
+
+    def test_followup_closes_fixed_thread_with_poprav_and_approves(self):
+        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "dev",
+              "notes": [{"author": "me", "body": "деление на ноль"}, {"author": "dev", "body": "поправил"}]}
+        gl = FakeGitlab([mr(sha="h2", my_threads=[th], pipeline={"status": "success", "sha": "h2"})])
+        eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved", "reply": None}],
+                                      "findings": []}))
+        ctx = self._ctx(gl, eng)
+        ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1", "comments": 1}))
+        with mock.patch.object(R, "_delta", return_value=("commits", "diff h1..h2")):
+            out = self._run(ctx, mr())
+        self.assertEqual(out["closed"], 1)
+        self.assertTrue(gl.replies[0]["text"].startswith("Ок, вижу — поправлено."))
+        self.assertIn(("g/p!5", "t1"), gl.resolved)
+        self.assertEqual(out["approval"], "approved")
+        self.assertIn("Все мои замечания закрыты", gl.notes[0]["text"])
+
+    def test_rebase_unknown_blocks_approve(self):
+        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "dev",
+              "notes": [{"author": "me", "body": "x"}, {"author": "dev", "body": "поправил"}]}
+        gl = FakeGitlab([mr(sha="h2", my_threads=[th], pipeline={"status": "success", "sha": "h2"})])
+        ctx = self._ctx(gl, Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved"}]})))
+        ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))
+        out = self._run(ctx, mr())  # _git → не предок: rebase с неизвестным содержанием
+        self.assertEqual((out["closed"], out["approval"]), (1, ""))
+
+    def test_reply_round_limit_hands_over(self):
+        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "dev",
+              "notes": [{"author": "me", "body": "x"}, {"author": "dev", "body": "нет"},
+                        {"author": "me", "body": "да"}, {"author": "dev", "body": "всё равно нет"}]}
+        gl = FakeGitlab([mr(sha="h2", my_threads=[th])])
+        eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "reply", "reply": "ещё раз", "why": "спор"}]}))
+        ctx = self._ctx(gl, eng)
+        ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))
+        out = self._run(ctx, mr())
+        self.assertEqual(out["handed"], 1)
+        self.assertEqual(gl.replies, [])
+        self.assertTrue(any("❗ к тебе: тред ревью" in r for r in ctx.reports))
+
+
+    def test_my_mr_reviewed_but_not_approved(self):
+        gl = FakeGitlab([mr(mine=True)])
+        ctx = self._ctx(gl, Eng(run_out="ничего", ask_out='{"findings": []}'))
+        out = self._run(ctx, mr(mine=True))
+        self.assertEqual(out["approval"], "")
+        self.assertFalse(getattr(gl, "approved", []))
+
+    def test_voices_fix_assistant_reply_triggers_followup(self):
+        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "me",
+              "notes": [{"author": "me", "body": "деление", "voice": "ai:review"},
+                        {"author": "me", "body": "Поправил в abc", "voice": "ai:fix_comments"}]}
+        gl = FakeGitlab([mr(mine=True, my_threads=[th])])
+        eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved"}]}))
+        ctx = self._ctx(gl, eng)
+        ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))  # head тот же, но ответ есть
+        with mock.patch.object(R, "_delta", return_value=("none", "")):
+            out = self._run(ctx, mr())
+        self.assertEqual(out["closed"], 1)
+        self.assertIn("автор MR (ассистент правок)", eng.prompts[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

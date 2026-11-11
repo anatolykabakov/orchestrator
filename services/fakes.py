@@ -49,13 +49,33 @@ class FakeGitlab:
         return []
 
     # --- запись (гейтится ctx.acting в агентах) --------------------------
-    def post_comment(self, mr_id: str, line: int, note: str, path: str = ""):
+    def post_comment(self, mr_id: str, line: int, note: str, path: str = "", role: str = "review"):
         self.posted.append({"mr": mr_id, "line": line, "note": note, "path": path})
 
-    def reply_thread(self, mr_id: str, thread_id: str, text: str):
+    def reply_thread(self, mr_id: str, thread_id: str, text: str, role: str = "assistant"):
         self.replies.append({"mr": mr_id, "thread": thread_id, "text": text})
+        for t in (self.get_mr(mr_id) or {}).get("my_threads", []):
+            if t.get("id") == thread_id:
+                t.setdefault("notes", []).append({"author": "me", "body": text, "voice": f"ai:{role}"})
+                t["last_author"], t["last_voice"] = "me", f"ai:{role}"
+
+    def post_note(self, mr_id: str, text: str, role: str = "assistant"):
+        getattr(self, "notes", self.__dict__.setdefault("notes", [])).append({"mr": mr_id, "text": text})
+
+    def approvals(self, mr_id: str) -> dict:
+        return dict((self.get_mr(mr_id) or {}).get("approvals", {"user_has_approved": False,
+                                                                   "user_can_approve": True}))
+
+    def approve(self, mr_id: str, sha: str = "") -> bool:
+        m = self.get_mr(mr_id) or {}
+        m.setdefault("approvals", {"user_can_approve": True})["user_has_approved"] = True
+        self.__dict__.setdefault("approved", []).append(mr_id)
+        return True
 
     def resolve_thread(self, mr_id: str, thread_id: str):
+        for t in (self.get_mr(mr_id) or {}).get("my_threads", []):
+            if t.get("id") == thread_id:
+                t["resolved"] = True
         for t in (self.get_mr(mr_id) or {}).get("threads", []):
             if t.get("id") == thread_id:
                 t["resolved"] = True

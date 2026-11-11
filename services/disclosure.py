@@ -1,25 +1,69 @@
-"""Пометка «ответ дан ИИ-ассистентом» на всём, что оркестратор публикует людям от имени пользователя.
+"""Подпись ИИ-ассистента на всём, что оркестратор публикует людям от имени пользователя, — по юзкейсу.
 
-Ставится в сервисах на выходе (GitLab: ответы в тредах, комментарии ревью, описание MR; Jira:
-комментарии; Mattermost: ответы в чате) — любой юзкейс получает её без своей логики. Уведомления
-в собственный канал оркестратора (runner, digest, netcheck) — служебные, без пометки.
-Текст меняется переменной окружения ORC_AI_NOTE (пустая строка — выключить).
+Под одним аккаунтом говорят несколько голосов: сам пользователь (без подписи) и ассистенты юзкейсов
+(ревью, фикс комментов, чат, задача, пайплайн). Подпись — видимая строка-футер + невидимый тег роли
+`<!-- orc:role:<роль> -->`. По тегу юзкейсы разводят реплики: ассистент правок отвечает людям, самому
+пользователю (реплика без подписи) и ассистенту ревью; ассистент ревью сопровождает свои треды и видит
+ответы автора/ассистента правок.
+
+Ставится в сервисах на выходе (GitLab: треды, ревью, описание MR, общие комментарии; Jira; ответы в чате
+Mattermost). Служебные уведомления в канал оркестратора — без подписи.
+Видимый текст — ORC_AI_NOTE (шаблон с {role}; пустая строка — без видимой строки, тег остаётся).
 """
 
 from __future__ import annotations
 
 import os
+import re
 
-DEFAULT = "🤖 _Ответ подготовлен ИИ-ассистентом · AI-generated_"
+ROLES = {
+    "review": "ИИ-ассистент ревью",
+    "fix_comments": "ИИ-ассистент правок по ревью",
+    "chat": "ИИ-ассистент (чат)",
+    "task": "ИИ-ассистент задачи",
+    "pipeline": "ИИ-ассистент пайплайна",
+    "assistant": "ИИ-ассистент",
+}
+DEFAULT = "🤖 _Ответ подготовлен: {role} · AI-generated_"
+_TAG = "<!-- orc:role:{} -->"
+_TAG_RE = re.compile(r"<!--\s*orc:role:([\w-]+)\s*-->")
+# метки до подписей по ролям — те же голоса
+_LEGACY = (("<!-- orc:fix-comments -->", "fix_comments"), ("<!--qwen-agent-->", "chat"),
+           ("<!--orc-review-closed-->", "review"))
 
 
-def note() -> str:
-    return os.environ.get("ORC_AI_NOTE", DEFAULT).strip()
+def tag(role: str) -> str:
+    return _TAG.format(role)
 
 
-def mark(text: str) -> str:
-    """Текст + пометка отдельной строкой в конце; повторно не добавляется (описание MR обновляется)."""
-    n = note()
-    if not n or not text or n in text:
+def footer(role: str = "assistant") -> str:
+    tmpl = os.environ.get("ORC_AI_NOTE", DEFAULT).strip()
+    return tmpl.format(role=ROLES.get(role, ROLES["assistant"])) if tmpl else ""
+
+
+def role_of(body: str) -> str:
+    """Роль ассистента по подписи; '' — подписи нет (написал человек)."""
+    m = _TAG_RE.search(body or "")
+    if m:
+        return m.group(1)
+    return next((r for mark_, r in _LEGACY if mark_ in (body or "")), "")
+
+
+def voice(author: str, body: str, me: str) -> str:
+    """Кто сказал: чужой username; «me» — пользователь сам; «ai:<роль>» — ассистент под его аккаунтом."""
+    if author != me:
+        return author
+    r = role_of(body)
+    return f"ai:{r}" if r else "me"
+
+
+def is_ai(body: str) -> bool:
+    return bool(role_of(body))
+
+
+def mark(text: str, role: str = "assistant") -> str:
+    """Текст + подпись роли в конце; повторно не ставится (описание MR обновляется)."""
+    if not text or role_of(text):
         return text
-    return text.rstrip() + "\n\n" + n
+    f = footer(role)
+    return text.rstrip() + "\n\n" + (f + "\n" if f else "") + tag(role)

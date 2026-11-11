@@ -1,60 +1,290 @@
-"""mr_review — ревью чужих MR через opencode (read-only), findings → комменты.
+"""mr_review — ревью чужих MR по схеме orchestra: одно настоящее ревью, дальше сопровождение и апрув.
 
-Пайплайн: очередь чужих MR → cap → ревью каждого → отчёт. review_one: opencode в чекауте
-ветки MR сам читает/грепает код и зовёт MCP-тулзы (ci_health/mr_diff/gitlab_file/grep для
-кросс-репо в правильной версии) → findings → verify (отсев ложных) → комменты под acting-гейтом.
-Один плохой MR не рушит остальные (ForEach on_error="collect").
+Первый проход (head ещё не ревьюили): исчерпывающее ревью моделью в чекауте MR (Claude — `/code-review
+high`, opencode — тот же наказ текстом) → безжалостный фильтр (critical + ≤3 nit, привязка к строкам
+диффа, без дублей уже написанного) → комментарии на строки.
+
+Дальше (MR уже ревьюили): только мои открытые треды и то, что автор поменял с прошлого раза. Один ход
+модели решает судьбу каждого треда — resolved («Ок, вижу — поправлено.» и закрыть), clarified (принято,
+закрыть), withdraw (сам ошибся, снять), reply (ответить, тред открыт), handoff (к владельцу аккаунта —
+строка в канал), wait — и смотрит новые коммиты (только критичное, через тот же фильтр).
+Без изменений и без новых реплик в моих тредах модель не зовём — только проверка апрува.
+
+Апрув — от моего имени, поэтому условие конъюнктивное и по полям GitLab, а не по мнению модели:
+ревью было, в этом проходе замечаний нет, мои треды закрыты, все блокирующие обсуждения решены, пайплайн
+зелёный на текущем head, не черновик, без конфликтов, GitLab разрешает и я ещё не апрувил; после
+rebase с неизвестным содержанием — не апрувим. Вместе с апрувом — общий комментарий (с пометкой ИИ).
+Выключатель — `review.approve`.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import subprocess
 
-from ..core import ForEach, Filter, Limit, Produce, registry
+from ..core import ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
 from ..services import ensure_repo
+from ..services.opencode import _extract_json
 from . import prompts
+from .taskctx import READER, engine
 
-# flash рассуждает вслух и сам же отклоняет «дефект» — режем такие note до verify
-_REJECT = (
-    "не подтвержд",
-    "не является дефект",
-    "это не дефект",
-    "ложное срабат",
-    "лишняя работа",
-    "дефекта нет",
-    "не дефект",
-)
+CLOSERS = ("resolved", "clarified", "withdraw")
+CLOSING = {"resolved": "Ок, вижу — поправлено.", "clarified": "Ок, принято.", "withdraw": "Согласен, снимаю."}
+CLOSED_TAG = "<!--orc-review-closed-->"
+CLEAN = "Посмотрел — замечаний нет, пайплайн зелёный. Апрувлю."
+THREADS_CLOSED = "Все мои замечания закрыты, пайплайн зелёный. Апрувлю."
 
 
-def _field(block: str, name: str, default: str = "") -> str:
-    m = re.search(rf"^{name}:\s*(.+)$", block, re.MULTILINE)
-    return m.group(1).strip() if m else default
+# --- состояние ревью по MR ------------------------------------------------------------------------
+def _state(ctx, mr) -> dict:
+    raw = ctx.ledger.get_state(f"review.state.{mr['id']}", "") if hasattr(ctx.ledger, "get_state") else ""
+    return json.loads(raw) if raw else {}
 
 
-def _parse_findings(text: str) -> list[dict]:
-    """Блоки `=== finding ===` (file/line/severity/note) из ответа opencode."""
-    out = []
-    for block in re.split(r"^===\s*finding\s*===\s*$", text or "", flags=re.MULTILINE):
-        block = block.strip()
-        if "note:" not in block:
+def _remember(ctx, mr, **kw):
+    if ctx.dry_run:
+        return
+    st = {**_state(ctx, mr), **kw}
+    ctx.ledger.set_state(f"review.state.{mr['id']}", json.dumps(st))
+
+
+# --- дифф: строки, к которым можно привязать комментарий ------------------------------------------
+def anchors(diff: str) -> dict[str, list[int]]:
+    """Добавленные строки по файлам (номера новой версии) из unified diff."""
+    out: dict[str, list[int]] = {}
+    path, n = "", 0
+    for line in (diff or "").splitlines():
+        if line.startswith("+++ "):
+            path = line[4:].removeprefix("b/").strip()
             continue
-        note = _field(block, "note")
-        if not note or any(m in note.lower() for m in _REJECT):
+        m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+        if m:
+            n = int(m.group(1))
             continue
-        line = _field(block, "line", "0")
-        out.append(
-            {
-                "file": _field(block, "file"),
-                "severity": _field(block, "severity", "info"),
-                "line": int(line) if line.isdigit() else 0,
-                "note": note,
-            }
-        )
+        if not path or line.startswith("---"):
+            continue
+        if line.startswith("+"):
+            out.setdefault(path, []).append(n)
+            n += 1
+        elif line.startswith("-"):
+            continue
+        else:
+            n += 1
     return out
 
 
+def _render_anchors(a: dict[str, list[int]]) -> str:
+    def ranges(xs):
+        out, start, prev = [], None, None
+        for x in xs:
+            if start is None:
+                start = prev = x
+            elif x == prev + 1:
+                prev = x
+            else:
+                out.append(f"{start}-{prev}" if start != prev else str(start))
+                start = prev = x
+        if start is not None:
+            out.append(f"{start}-{prev}" if start != prev else str(start))
+        return ", ".join(out)
+    return "\n".join(f"{p}: {ranges(xs)}" for p, xs in a.items()) or "(добавленных строк нет — line: null)"
+
+
+def _existing(mr) -> str:
+    rows = []
+    for t in mr.get("threads", []) + mr.get("my_threads", []):
+        body = t.get("text") or ((t.get("notes") or [{}])[0].get("body", ""))
+        where = f"{t.get('path', '')}:{t.get('line', '')}" if t.get("path") else "общий"
+        rows.append(f"- [{where}] {'(закрыт) ' if t.get('resolved') else ''}{body[:300]}")
+    return "\n".join(rows) or "(пока пусто — комментариев нет)"
+
+
+def _context(mr) -> str:
+    return f"## Описание MR (написал автор)\n{(mr.get('description') or '(описания нет)')[:6000]}"
+
+
+# --- модель ----------------------------------------------------------------------------------------
+def _run(ctx, eng, prompt, wt, tag):
+    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    final, _sid = eng.run(prompt, cwd=wt, agent=READER,
+                          stream_path=os.path.join(tracedir, f"oc-review-{tag}-{ctx.run_id}.jsonl"))
+    return final or ""
+
+
+def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list[dict]:
+    st = ctx.settings
+    max_comments = int(st.get("review.max_comments_per_mr", 6))
+    max_nits = 0 if follow_up else int(st.get("review.max_nits_per_mr", 3))
+    prompt = prompts.render(
+        "review.filter", mode=prompts.text("review.filter_followup_mode") if follow_up else "",
+        max_nits=max_nits, style=prompts.text("review.style"), anchors=_render_anchors(diff_anchors),
+        context=_context(mr), existing=_existing(mr), report=report[:60000], max_comments=max_comments)
+    data = _extract_json(eng.ask(prompt))
+    raw = data.get("findings") if isinstance(data, dict) else data
+    out = []
+    for f in raw if isinstance(raw, list) else []:
+        if not isinstance(f, dict) or not str(f.get("comment") or "").strip():
+            continue
+        line = f.get("line") if isinstance(f.get("line"), int) else 0
+        path = str(f.get("file") or "")
+        if line and line not in diff_anchors.get(path, []):
+            line = 0  # строка не из диффа — общим комментом с файлом
+        out.append({"severity": "critical" if f.get("severity") == "critical" else "nit",
+                    "file": path, "line": line, "comment": str(f["comment"]).strip()})
+    crit = [f for f in out if f["severity"] == "critical"]
+    nits = [f for f in out if f["severity"] != "critical"][:max_nits]
+    return (crit + nits)[:max_comments]
+
+
+# --- публикация ------------------------------------------------------------------------------------
+def _post(ctx, gl, mr, findings, st) -> int:
+    budget = int(ctx.settings.get("review.max_comments_per_mr", 6)) - int(st.get("comments", 0))
+    seen = {(t.get("path"), t.get("line")) for t in mr.get("my_threads", [])}
+    posted = 0
+    for f in findings:
+        if posted >= budget or (f["file"], f["line"]) in seen and f["line"]:
+            continue
+        if ctx.acting("post review comment", f"{mr['id']} {f['file']}:{f['line']}"):
+            gl.post_comment(mr["id"], f["line"], f["comment"], path=f["file"])
+            posted += 1
+        ctx.ledger.audit("review.comment", mr["id"], "ok" if not ctx.dry_run else "dry",
+                         f["comment"][:60], run_id=ctx.run_id)
+    return posted
+
+
+def _git(wt, *args) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", wt, *args], capture_output=True, text=True)
+
+
+def _delta(wt, old: str, target: str) -> tuple[str, str]:
+    """→ (вид: none|commits|unknown, текст для промпта)."""
+    head = _git(wt, "rev-parse", "HEAD").stdout.strip()
+    if not old or old == head:
+        return "none", "(новых изменений нет)"
+    if _git(wt, "merge-base", "--is-ancestor", old, "HEAD").returncode == 0:
+        stat = _git(wt, "diff", "--stat", f"{old}..HEAD").stdout[-4000:]
+        diff = _git(wt, "diff", f"{old}..HEAD").stdout[:40000]
+        return "commits", f"Коммиты после прошлого ревью ({old[:10]}..{head[:10]}):\n{stat}\n{diff}"
+    return "unknown", (f"Ветку переписали (rebase): прошлый ревьюенный head {old[:10]} не предок текущего. "
+                       f"Сравни сам: `git range-diff origin/{target}...{old} origin/{target}...HEAD` "
+                       "(если коммит доступен) — и смотри только изменения автора, не target.")
+
+
+# --- треды -----------------------------------------------------------------------------------------
+def _is_mine(n: dict, me: str, mr: dict | None = None) -> bool:
+    """Реплика ассистента ревью (или моя ручная — в чужом MR, где я ревьюер)."""
+    v = n.get("voice")
+    if v is None:  # без разметки голосов (фейки, старые данные) — по автору
+        return n.get("author") == me
+    return v == "ai:review" or (v == "me" and not (mr or {}).get("mine"))
+
+
+def _render_threads(threads, me: str, mr: dict | None = None) -> str:
+    if not threads:
+        return "(открытых тредов нет — только посмотри новые изменения)"
+    out = []
+    for t in threads:
+        mine = sum(1 for n in t["notes"][1:] if _is_mine(n, me, mr))
+        talk = "\n".join(f"  [{_who(n, me, mr)}] {n['body'][:800]}" for n in t["notes"])
+        out.append(f"### тред {t['id']}  [{t.get('path') or 'общий'}:{t.get('line') or ''}]  — моих ответов: {mine}\n{talk}")
+    return "\n\n".join(out)
+
+
+def _who(n: dict, me: str, mr: dict | None) -> str:
+    if _is_mine(n, me, mr):
+        return "я (ревью)"
+    v = n.get("voice") or n.get("author", "?")
+    return {"me": "автор MR (владелец аккаунта, сам)", "ai:fix_comments": "автор MR (ассистент правок)"}.get(v, v)
+
+
+def _apply_threads(ctx, gl, mr, data, threads, me) -> dict:
+    by_id = {t["id"]: t for t in threads}
+    max_rounds = int(ctx.settings.get("review.max_rounds", 1))
+    counts = {"closed": 0, "replied": 0, "handed": 0}
+    for v in (data.get("threads") or []) if isinstance(data, dict) else []:
+        t = by_id.get(str(v.get("id") or ""))
+        if not t:
+            continue
+        verdict = str(v.get("verdict") or "wait")
+        reply = str(v.get("reply") or "").strip()
+        mine = sum(1 for n in t["notes"][1:] if _is_mine(n, me, mr))
+        if verdict == "reply" and (not reply or _is_mine(t["notes"][-1] if t.get("notes") else {}, me, mr)):
+            verdict = "wait"  # без текста или два моих подряд — не пишем
+        if verdict == "reply" and mine >= max_rounds:
+            verdict, v["why"] = "handoff", v.get("why") or "автор не согласен, а я уже отвечал"
+        if verdict in CLOSERS:
+            if not ctx.acting(f"close thread [{verdict}]", f"{mr['id']} {t['id']}"):
+                continue
+            if not any(CLOSED_TAG in n["body"] for n in t["notes"] if _is_mine(n, me, mr)):
+                gl.reply_thread(mr["id"], t["id"], f"{reply or CLOSING[verdict]}\n{CLOSED_TAG}", role="review")
+            gl.resolve_thread(mr["id"], t["id"])
+            counts["closed"] += 1
+        elif verdict == "reply":
+            if ctx.acting("answer thread", f"{mr['id']} {t['id']}"):
+                gl.reply_thread(mr["id"], t["id"], reply, role="review")
+                counts["replied"] += 1
+        elif verdict == "handoff":
+            ctx.report(mr, f"❗ к тебе: тред ревью {t.get('path') or ''}:{t.get('line') or ''} — "
+                           f"{str(v.get('why') or '')[:150]}", once=f"review-handoff:{mr['id']}:{t['id']}")
+            counts["handed"] += 1
+    return counts
+
+
+# --- апрув -----------------------------------------------------------------------------------------
+def blockers(ctx, gl, mr, *, findings: int, delta_kind: str) -> list[str]:
+    if not ctx.settings.get("review.approve", True):
+        return ["апрув выключен (review.approve)"]
+    out = []
+    if findings:
+        out.append(f"в этом проходе {findings} замечаний")
+    if delta_kind == "unknown":
+        out.append("rebase, что поменялось — неизвестно")
+    if mr.get("draft"):
+        out.append("черновик")
+    if mr.get("has_conflicts"):
+        out.append("конфликты с target")
+    if not mr.get("blocking_resolved", True):
+        out.append("есть нерешённые обсуждения")
+    open_mine = [t for t in mr.get("my_threads", []) if not t.get("resolved")]
+    if open_mine:
+        out.append(f"моих открытых тредов: {len(open_mine)}")
+    pl = mr.get("pipeline") or {}
+    if pl.get("status") != "success":
+        out.append(f"пайплайн {pl.get('status') or 'нет'}")
+    elif pl.get("sha") and mr.get("sha") and pl["sha"] != mr["sha"]:
+        out.append("пайплайн зелёный не на текущем head")
+    a = gl.approvals(mr["id"]) if hasattr(gl, "approvals") else {}
+    if not a:
+        out.append("не прочитал состояние апрувов")
+    elif a.get("user_has_approved"):
+        out.append("уже апрувил")
+    elif a.get("user_can_approve") is False:
+        out.append("GitLab не даёт мне апрувить")
+    return out
+
+
+def _approve(ctx, gl, mr, *, findings: int, delta_kind: str, first: bool) -> str:
+    if mr.get("mine"):
+        return ""  # свой MR не апрувим — ревью ассистента для автора, замечания разбирает ассистент правок
+    fresh = gl.get_mr(mr["id"]) or mr  # пайплайн и треды двигаются, пока идёт ревью
+    stop = blockers(ctx, gl, fresh, findings=findings, delta_kind=delta_kind)
+    if stop:
+        ctx.log.info(f"{mr['id']}: не апрувлю — {'; '.join(stop)}")
+        return ""
+    if not ctx.acting("approve", mr["id"]):
+        return "dry"
+    if not gl.approve(mr["id"], fresh.get("sha", "")):
+        ctx.log.warn(f"{mr['id']}: GitLab не принял апрув")
+        return ""
+    gl.post_note(mr["id"], CLEAN if first else THREADS_CLOSED, role="review")
+    ctx.ledger.audit("review.approve", mr["id"], "ok", "", run_id=ctx.run_id)
+    return "approved"
+
+
+# --- один MR ---------------------------------------------------------------------------------------
 @registry.agent("review.select_queue")
 def select_queue(ctx, _params):
     gl = ctx.services.gitlab
@@ -69,71 +299,77 @@ def _cap(ctx):
     return ctx.settings.get("review.max_mrs_per_run", 3)
 
 
-def _verify_ok(ctx, finding: dict, diff: str) -> bool:
-    """Отсев ложного срабатывания: opencode.ask по VERIFY → verdict: ok|no."""
-    ans = ctx.services.opencode.ask(
-        prompts.render("review.verify", finding=finding.get("note", ""), diff=diff)
-    )
-    m = re.search(r"verdict:\s*(ok|no)", ans or "", re.IGNORECASE)
-    return bool(m) and m.group(1).lower() == "ok"
-
-
 @registry.agent("review.one_mr")
 def review_one(ctx, mr):
-    # dedup: не ревьюим один и тот же head повторно (авто-расписание не спамит).
-    sha = mr.get("sha", "")
-    if sha and ctx.ledger.done("reviewed", f"{mr['id']}@{sha}"):
-        raise SkipItem(f"{mr['id']}: уже ревьюил @{sha[:8]}")
     gl = ctx.services.gitlab
-    diff = gl.diff(mr["id"])
+    me = gl.me() if hasattr(gl, "me") else "me"
+    st = _state(ctx, mr)
+    sha = mr.get("sha", "")
+    open_mine = [t for t in mr.get("my_threads", []) if not t.get("resolved")]
+    talked = [t for t in open_mine if t.get("notes") and not _is_mine(t["notes"][-1], me, mr)]
+    if not st.get("head") and sha and ctx.ledger.done("reviewed", f"{mr['id']}@{sha}"):
+        st = {"head": sha, "comments": len(mr.get("my_threads", []))}  # отревьюен прежней схемой
+    first = not st.get("head")
+    if not first and st["head"] == sha and not talked:
+        # нового ничего: ни коммитов, ни ответов в моих тредах — модель не нужна, только апрув
+        res = _approve(ctx, gl, mr, findings=0, delta_kind="none", first=False)
+        if res == "approved":
+            ctx.report(mr, "ревью: апрув")
+        raise SkipItem(f"{mr['id']}: без изменений @{sha[:8]}" + (" — апрув" if res == "approved" else ""))
+
     wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
     if not wt:
         raise SkipItem(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
-    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    # своя сессия ревьюера по MR: ревьюер ≠ автор, в сессию задачи не пишет; повторное ревью
-    # того же MR помнит прошлое.
-    skey = f"opencode.review.{mr['id']}"
-    resume = ctx.ledger.get_state(skey, "") or ""
-
-    runbook, sent = prompts.runbooks_once(ctx, resume, [
+    eng = engine(ctx, "review")
+    target = mr.get("target") or "master"
+    runbook, _sent = prompts.runbooks_once(ctx, "", [
         ctx.services.usecase_runbooks.item("mr_review"), ctx.services.runbooks.item(mr["project"])])
-    prompt = prompts.render("review.mr", runbook=runbook, diff=diff)
-    final, sid = ctx.services.opencode.run(
-        prompt,
-        cwd=wt,
-        resume=resume,
-        stream_path=os.path.join(tracedir, f"oc-review-{ctx.run_id}.jsonl"),
-    )
-    prompts.mark_sent(ctx, sid, sent)
-    if sid:  # сессия ревью opencode: reuse + ручное подключение
-        ctx.ledger.set_state(skey, sid)
-        ctx.services.opencode.dump_session(
-            sid, wt, os.path.join(tracedir, f"oc-review-{ctx.run_id}.md")
-        )
+    diff_anchors = anchors(gl.diff(mr["id"]))
+    out = {"mr": mr["id"], "mode": "review" if first else "followup", "findings": [], "posted": 0}
 
-    kept = [f for f in _parse_findings(final) if _verify_ok(ctx, f, diff)]
-    posted = 0
-    for f in kept:
-        if ctx.acting("post review comment", f"{mr['id']} L{f['line']}"):
-            gl.post_comment(mr["id"], f["line"], f["note"], path=f.get("file", ""))
-            posted += 1
-        ctx.ledger.audit(
-            "review.comment",
-            mr["id"],
-            "ok" if not ctx.dry_run else "dry",
-            f["note"][:60],
-            run_id=ctx.run_id,
-        )
-    if posted:
-        ctx.report(mr, f"ревью: {posted} коммент(ов)")
-    elif not ctx.dry_run:
-        ctx.report(mr, "ревью: замечаний нет")
-    if sha and not ctx.dry_run:  # отметить head отревьюенным (и при 0 findings)
-        ctx.ledger.mark("reviewed", f"{mr['id']}@{sha}")
-    ctx.ledger.audit(
-        "review.run", mr["id"], "ok", f"findings={len(kept)} posted={posted}", run_id=ctx.run_id
-    )
-    return {"mr": mr["id"], "findings": kept, "posted": posted}
+    if first:
+        base = _git(wt, "merge-base", f"origin/{target}", "HEAD").stdout.strip()[:12] or f"origin/{target}"
+        slash = f"/code-review {ctx.settings.get('review.effort', 'high')}\n\n" if getattr(eng, "name", "") == "claude" else ""
+        report = _run(ctx, eng, prompts.render(
+            "review.review", slash=slash, runbook=runbook, mr=mr["id"], title=mr.get("title", ""),
+            target=target, base=base, context=_context(mr)), wt, "full")
+        out["findings"] = _filter(ctx, eng, report, mr, diff_anchors)
+        out["posted"] = _post(ctx, gl, mr, out["findings"], st)
+        _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
+        delta_kind = "none"
+    else:
+        delta_kind, delta = _delta(wt, st["head"], target)
+        data = _extract_json(_run(ctx, eng, prompts.render(
+            "review.followup", runbook=runbook, mr=mr["id"], title=mr.get("title", ""), context=_context(mr),
+            delta=delta, existing=_existing(mr), threads=_render_threads(open_mine, me, mr),
+            max_rounds=int(ctx.settings.get("review.max_rounds", 1)), style=prompts.text("review.style")),
+            wt, "followup")) or {}
+        out.update(_apply_threads(ctx, gl, mr, data, open_mine, me))
+        raw = data.get("findings") if isinstance(data, dict) and delta_kind != "none" else []
+        if raw:
+            report = "\n".join(f"- [{f.get('severity', 'critical')}] {f.get('file', '')}:{f.get('line', '')} "
+                               f"{f.get('comment', '')}" for f in raw if isinstance(f, dict))
+            out["findings"] = _filter(ctx, eng, report, mr, diff_anchors, follow_up=True)
+            out["posted"] = _post(ctx, gl, mr, out["findings"], st)
+        _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
+
+    out["approval"] = _approve(ctx, gl, mr, findings=out["posted"], delta_kind=delta_kind, first=first)
+    parts = []
+    if out["posted"]:
+        parts.append(f"{out['posted']} замечаний")
+    if out.get("closed"):
+        parts.append(f"закрыл тредов: {out['closed']}")
+    if out.get("replied"):
+        parts.append(f"ответил: {out['replied']}")
+    if out["approval"] == "approved":
+        parts.append("апрув")
+    if not parts and first and not ctx.dry_run:
+        parts.append("замечаний нет")
+    if parts:
+        ctx.report(mr, "ревью: " + ", ".join(parts))
+    ctx.ledger.audit("review.run", mr["id"], "ok", json.dumps({k: v for k, v in out.items() if k != "findings"},
+                                                             ensure_ascii=False)[:200], run_id=ctx.run_id)
+    return out
 
 
 @registry.agent("review.report")
@@ -150,7 +386,6 @@ mr_review = registry.pipeline(
     [
         Produce(lambda ctx: None),  # источник: игнорируем job-params
         select_queue,
-        Filter(lambda m: not m.get("mine")),  # чужие MR
         Limit(_cap),  # cap из settings
         ForEach(review_one, on_error="collect"),
         report,

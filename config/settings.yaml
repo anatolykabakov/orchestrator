@@ -11,6 +11,13 @@ review:
     - adas/software/local_map_builder
   max_mrs_per_run: 10
   review_model: qwen
+  # схема orchestra: одно ревью (исчерпывающее → фильтр), дальше сопровождение тредов; апрув — когда
+  # замечаний нет / мои треды закрыты, обсуждения решены, пайплайн зелёный на head
+  approve: true
+  effort: high              # /code-review <effort>, если engines.review: claude
+  max_comments_per_mr: 6    # за всю жизнь MR
+  max_nits_per_mr: 3
+  max_rounds: 1             # моих ответов в треде, дальше — к владельцу аккаунта
 
 # задача = сессия. Окно flash-next ~256k токенов. ДВА разных бюджета:
 session:
@@ -62,6 +69,7 @@ usecase_runbooks:
 engines:
   default: opencode
   # task: claude
+  # review: claude          # первое ревью через /code-review (находит больше, чем qwen)
   # fix_comments: claude
 # модель Claude Code: пусто — по умолчанию (opus); напр. claude-sonnet-5-5 — дешевле по лимитам
 claude:

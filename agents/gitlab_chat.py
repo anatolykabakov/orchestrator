@@ -109,7 +109,7 @@ def handle_one(ctx, item):
         answer + "\n\n" + getattr(gl, "AGENT_MARK", "")
     )  # подпись: qwen_threads отличит свои реплики
     if ctx.acting("gitlab_chat reply", f"{mr['id']}#{item['id']}"):
-        gl.reply_thread(mr["id"], item["id"], out)
+        gl.reply_thread(mr["id"], item["id"], out, role="chat")
     if not ctx.dry_run:
         ctx.ledger.mark("glc", _key(item))
     ctx.ledger.audit(

@@ -61,12 +61,19 @@ def _actionable(ctx, mr):
     return [
         t
         for t in gl.unresolved_threads(mr["id"])
-        if t.get("last_author") != me and not ctx.ledger.done("fc_seen", _seen_key(mr, t))
+        if not _answered(t, me) and not ctx.ledger.done("fc_seen", _seen_key(mr, t))
     ]
 
 
+def _answered(t, me) -> bool:
+    """Последнее слово в треде — моё (ассистента правок)? Реплики пользователя без подписи ИИ и ассистента
+    ревью — ждут ответа, как реплики людей."""
+    v = t.get("last_voice")
+    return v == "ai:fix_comments" if v is not None else t.get("last_author") == me
+
+
 def _reply(gl, mr, tid, text):
-    gl.reply_thread(mr["id"], tid, text + "\n" + MARKER)
+    gl.reply_thread(mr["id"], tid, text + "\n" + MARKER, role="fix_comments")
 
 
 def _mark(ctx, mr, t):
@@ -307,7 +314,7 @@ def fix_comments_one(ctx, mr):
     desc_done = _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False
 
     me = getattr(gl, "me", lambda: "")()
-    last = {t["id"]: t.get("last_author") for t in gl.unresolved_threads(mr["id"])}
+    last = {t["id"]: _answered(t, me) for t in gl.unresolved_threads(mr["id"])}
     n_fix = n_ans = n_human = n_skip = posted = 0
     for n, (t, v) in enumerate(zip(threads, verdicts), 1):
         verdict, reply = v["verdict"], v["reply"]
@@ -324,7 +331,7 @@ def fix_comments_one(ctx, mr):
                 reply = _drop_desc_mentions(reply)
             if desc_done and v["desc"]:
                 reply += "\n\nОписание MR поправлено."  # desc — задание ходу описания, не текст
-            if last.get(t["id"]) == me:  # уже ответили (гонка/повтор) — не дублируем
+            if last.get(t["id"]):  # уже ответили (гонка/повтор) — не дублируем
                 _mark(ctx, mr, t)
                 continue
             if ctx.dry_run:

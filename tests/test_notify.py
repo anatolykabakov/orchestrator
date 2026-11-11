@@ -81,24 +81,35 @@ class TestNotify(unittest.TestCase):
 
 
 class TestDisclosure(unittest.TestCase):
-    """Всё, что уходит людям, помечено как ответ ИИ-ассистента — один раз."""
+    """Подпись ИИ по юзкейсу: видимая строка с ролью + тег; по тегу юзкейсы разводят голоса."""
 
-    def test_mark_once(self):
-        from orchestrator.services.disclosure import DEFAULT, mark
+    def test_mark_once_with_role(self):
+        from orchestrator.services.disclosure import mark, role_of
 
-        out = mark("Готово, поправил.")
-        self.assertTrue(out.endswith(DEFAULT))
-        self.assertEqual(mark(out), out)  # описание MR обновляется — не дублируем
+        out = mark("Поправил.", "fix_comments")
+        self.assertIn("ИИ-ассистент правок по ревью", out)
+        self.assertEqual(role_of(out), "fix_comments")
+        self.assertEqual(mark(out, "fix_comments"), out)  # повторно не ставим
         self.assertEqual(mark(""), "")
 
-    def test_can_be_disabled(self):
+    def test_voices(self):
+        from orchestrator.services.disclosure import mark, voice
+
+        self.assertEqual(voice("zein", "fix it", "me"), "zein")
+        self.assertEqual(voice("me", "сам пишу", "me"), "me")
+        self.assertEqual(voice("me", mark("x", "review"), "me"), "ai:review")
+        self.assertEqual(voice("me", "ok\n<!-- orc:fix-comments -->", "me"), "ai:fix_comments")  # старая метка
+
+    def test_visible_line_can_be_disabled_tag_stays(self):
         import os
         from unittest import mock
 
-        from orchestrator.services.disclosure import mark
+        from orchestrator.services.disclosure import mark, role_of
 
         with mock.patch.dict(os.environ, {"ORC_AI_NOTE": ""}):
-            self.assertEqual(mark("x"), "x")
+            out = mark("x", "review")
+        self.assertNotIn("ИИ-ассистент", out)
+        self.assertEqual(role_of(out), "review")
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,12 +38,15 @@ class TestPromptFiles(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "секции 'nope'.*review.md"):
             prompts.text("review.nope")
 
-    def test_review_keeps_source_order_and_runbook_above_it(self):
-        s = prompts.render("review.mr", runbook=prompts.runbook("КАРТА"), diff="DIFF_BODY")
-        self.assertLess(s.index("КАРТА"), s.index("1. рунбук"))  # «рунбук (выше)» — правда выше
-        self.assertLess(s.index("1. рунбук"), s.index("2. код"))
-        self.assertIn("верь коду", s)
-        self.assertTrue(s.rstrip().endswith("DIFF_BODY"))
+    def test_review_prompt_runbook_first_and_slash_for_claude(self):
+        s = prompts.render("review.review", slash="/code-review high\n\n", runbook=prompts.runbook("КАРТА"),
+                           mr="g/p!5", title="t", target="master", base="abc", context="CTX")
+        self.assertTrue(s.startswith("/code-review high"))
+        self.assertLess(s.index("КАРТА"), s.index("ИСЧЕРПЫВАЮЩЕЕ"))
+        self.assertIn("CTX", s)
+        f = prompts.render("review.filter", mode="", max_nits=3, style=prompts.text("review.style"),
+                           anchors="src/x.cpp: 11-12", context="", existing="-", report="R", max_comments=6)
+        self.assertIn("src/x.cpp: 11-12", f)
 
     def test_turn_templates_render(self):
         r = prompts.render
