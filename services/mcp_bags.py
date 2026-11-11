@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортировать orchestrator вне cwd
 
 from orchestrator.services import bagread  # noqa: E402
-from orchestrator.services.bags import BagStore, fmt_ms  # noqa: E402
+from orchestrator.services.bags import BagStore, build_info, fmt_ms  # noqa: E402
 from orchestrator.services.mcp_gitlab import serve  # noqa: E402
 
 ROOT = bagread.env_root()
@@ -84,8 +84,6 @@ def _fetch(a):
 
 
 def _build(a):
-    from .bags import build_info
-
     return build_info(_store(), a["bag"], os.environ.get("ORC_ADCU_REPO", os.path.expanduser("~/atom/adcu_soc_sw")))
 
 
