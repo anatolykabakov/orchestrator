@@ -601,9 +601,10 @@ class GitlabLive:
             return ""
 
     def mr_state(self, project: str, iid: int) -> dict:
-        """Состояние MR (без тредов): {state, merge_sha, web_url}. merge_sha — мерж- или squash-коммит."""
+        """Состояние MR (без тредов): {state, sha, merge_sha, web_url}. sha — head, merge_sha — мерж-
+        или squash-коммит."""
         m = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/merge_requests/{iid}") or {}
-        return {"state": m.get("state", ""), "web_url": m.get("web_url", ""),
+        return {"state": m.get("state", ""), "web_url": m.get("web_url", ""), "sha": m.get("sha") or "",
                 "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""}
 
     def tags_containing(self, project: str, sha: str) -> list[str]:

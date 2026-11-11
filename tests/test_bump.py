@@ -196,8 +196,28 @@ class TestStable(unittest.TestCase):
         self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
         self.assertIn("тег 0.2.1 с ldw!29 есть, но пакет ldw не опубликован", ctx.reports[0])
 
+    def test_open_foreign_source_new_build_bumped(self):
+        """MR-источник чужой (не в моих open_mrs), открыт, его head опубликовал новую сборку → поднять."""
+        self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": "", "sha": "h2"}}
+        self.gl.pubs = {"g/ldw!29": [{"ref": "ldw/0.2.0-7-gabc1234@atom/mr-29", "job_url": "j"}]}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["new_ver"], x["new_chan"], x["why"]) for x in b],
+                         [("0.2.0-7-gabc1234", "atom/mr-29", "новая сборка ldw!29")])
+
+    def test_open_foreign_source_same_build_or_no_publish_waits(self):
+        self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": "", "sha": "h1"}}
+        self.gl.pubs = {"g/ldw!29": [{"ref": "ldw/0.2.0-4-g01f9150@atom/mr-29"}]}  # то, что уже стоит
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.gl.states["g/ldw!29"]["sha"] = "h2"
+        self.gl.pubs["g/ldw!29"] = []  # новый head, пайплайн ещё идёт
+        BD._PLAN_CACHE.clear()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(ctx.reports, [])
+
     def test_open_source_mr_not_touched(self):
         self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": ""}}
+        self.gl.pubs = {"g/ldw!29": []}
         ctx = self._ctx()
         self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
         self.assertEqual(ctx.reports, [])

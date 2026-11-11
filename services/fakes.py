@@ -105,6 +105,8 @@ class FakeGitlab:
         return getattr(self, "tag_pubs", {}).get((project, tag), {"status": "none", "refs": [], "job_url": ""})
 
     def published(self, mr_id: str, names) -> list[dict]:
+        if mr_id in getattr(self, "pubs", {}):  # MR не из моих (open_mrs) — публикации заданы тестом
+            return list(self.pubs[mr_id])
         return list((self.get_mr(mr_id) or {}).get("published", []))
 
     def manual_jobs(self, mr_id: str) -> list[dict]:

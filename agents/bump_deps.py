@@ -4,7 +4,11 @@
 (`fix_pipeline.publish_jobs`, деф. publish / cpp_publish) — ссылка на пакет из лога conan upload
 (`ldw/0.2.0-4-g01f9150@atom/mr-29`). Читается один раз на head MR (кэш в ledger).
 
-Связь MR-потребителя с пакетом:
+Пин на сборку MR (`navigation/…@atom/mr-254`) ведётся по самому каналу, кто бы ни был автором MR-источника
+(проект — `fix_pipeline.packages`): открыт → его последняя публикация на head, новее пина — поднять;
+влит → стабильный пакет тега (тег и пайплайн тега — человек), пока его нет — строка в канал и ждём.
+
+Связь моего MR-источника с потребителем (свежая сборка ещё не в пине):
 - по пину — в conanfile.py уже стоит канал этого MR (`navigation/…@atom/mr-254`);
 - по тикету — тот же ADAS-NNNNN в ветке/заголовке и пакет есть в conanfile.py (stable → сборка MR);
   выключается `fix_pipeline.bump_by_ticket: false`.
@@ -64,9 +68,22 @@ def _conanfile(ctx, mr) -> tuple[str, str]:
     return "", ""
 
 
-def _stable(ctx, mr, path: str, text: str) -> list[dict]:
-    """Пины на сборку MR (`@atom/mr-N`), чей MR-источник влит → стабильный пакет из тега, если вышел.
-    Тег ставит и пайплайн тега запускает человек; пока пакета нет — одна строка в канал и ждём."""
+def _source_pubs(ctx, src: str, sha: str, names) -> list[dict]:
+    """Публикации MR-источника на его head (из лога conan upload). Лог читается раз на head (ledger)."""
+    key = f"bump.pub.{src}@{sha[:12]}"
+    cached = ctx.ledger.get_state(key, "") if sha and hasattr(ctx.ledger, "get_state") else ""
+    if cached:
+        return json.loads(cached)
+    pubs = ctx.services.gitlab.published(src, names)
+    if pubs and sha and not ctx.dry_run:
+        ctx.ledger.set_state(key, json.dumps(pubs))
+    return pubs
+
+
+def _pinned(ctx, mr, path: str, text: str) -> list[dict]:
+    """Пины на сборку MR (`@atom/mr-N`) — по MR-источнику, любой автор. Открыт: его свежая публикация
+    (новее пина, тот же канал) → поднять. Влит: стабильный пакет из тега, если вышел; тег ставит и
+    пайплайн тега запускает человек — пока пакета нет, одна строка в канал и ждём."""
     gl = ctx.services.gitlab
     packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
     if not getattr(gl, "mr_state", None):
@@ -84,6 +101,23 @@ def _stable(ctx, mr, path: str, text: str) -> list[dict]:
                 ctx.report(mr, f"❗ к тебе: {name} пинится на сборку закрытого без мержа {_short(src)}",
                            once=f"bump-closed:{mr['id']}:{src}")
                 continue
+            if st["state"] == "opened":
+                pub = next((p for p in _source_pubs(ctx, src, st.get("sha", ""), names)
+                            if split_ref(p["ref"])[0] == name and split_ref(p["ref"])[2] == old_chan), None)
+                if not pub:
+                    continue  # публикации на head ещё нет (пайплайн идёт / упал) — ждём
+                _, new_ver, new_chan = split_ref(pub["ref"])
+                if (new_ver, new_chan) == (old_ver, old_chan):
+                    continue  # уже стоит
+                if not is_forward(old_ver, new_ver):
+                    ctx.log.info(f"{mr['id']}: {name} {old_ver}@{old_chan} → {pub['ref']} не вперёд — не трогаю")
+                    continue
+                if ctx.ledger.done("bump", f"{mr['id']}:{pub['ref']}"):
+                    continue
+                out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": pub["ref"],
+                            "new_ver": new_ver, "new_chan": new_chan, "why": f"новая сборка {_short(src)}",
+                            "path": path, "producer": src, "job_url": pub.get("job_url", "")})
+                break
             if st["state"] != "merged" or not st["merge_sha"]:
                 continue
             tags = sorted(gl.tags_containing(project, st["merge_sha"]),
@@ -133,7 +167,7 @@ def _plan(ctx, mr) -> list[dict]:
     path, text = _conanfile(ctx, mr)
     if not text:
         return []
-    out = _stable(ctx, mr, path, text)
+    out = _pinned(ctx, mr, path, text)
     taken = {b["name"] for b in out}
     pkgs = [p for p in fresh_packages(ctx) if p["producer"]["id"] != mr["id"]]
     ticket = parent_ticket(mr)
