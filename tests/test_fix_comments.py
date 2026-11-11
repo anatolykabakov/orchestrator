@@ -192,6 +192,14 @@ class TestFlow(unittest.TestCase):
         self.assertNotIn("g/lmb!150", gl.descriptions)
         self.assertFalse(any("=== description ===" in r["prompt"] for r in oc.runs))
 
+    def test_interrupted_coder_retries_not_human(self):
+        """!254: ход кодера оборвался на останове демона — треды на правку не «решать человеку» и не в дедуп."""
+        oc = DevOpencode(fix={})  # пустой ответ — ни addressed, ни skipped
+        out, gl = self._run(oc, FakeGit("/x"))
+        self.assertNotIn("t1", {r["thread"] for r in gl.replies})
+        self.assertEqual(out["human"], 1)  # только тред, который и по триажу человеку
+        self.assertFalse(self.ledger.done("fc_seen", "g/lmb!150#t1#n1"))
+
     def test_skipped_by_coder_goes_to_human(self):
         oc = DevOpencode(fix={"addressed": [], "skipped": [{"n": 1, "reason": "дизайн"}]})
         out, gl = self._run(oc, FakeGit("/x"))

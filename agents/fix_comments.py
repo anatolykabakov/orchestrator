@@ -198,6 +198,8 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
     data, sid = _turn(ctx, prompts.render("fix_comments.fix", repo=repo, tasks=tasks, rules=rules),
                       sid=sid, agent=DEV, tag="fix", eng=eng)
     prompts.mark_sent(ctx, sid, sent)
+    if not isinstance(data, dict) or not ("addressed" in data or "skipped" in data):
+        return None, {}, sid  # ход кодера сорвался (таймаут, останов демона) — не «решать человеку»
 
     def pick(key, field):
         out = {}
@@ -270,6 +272,7 @@ def fix_comments_one(ctx, mr):
     key = session_key(mr)
     eng = engine(ctx, "fix_comments")
     addressed, skipped = {}, {}
+    coder_failed = False
     with repo_lock(lockdir(ctx), mr["project"]):
         # ветка MR — в постоянном чекауте внутри workspace ДО триажа: модель читает код там
         wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
@@ -290,6 +293,9 @@ def fix_comments_one(ctx, mr):
             ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
         if wt and any(v["verdict"] == FIX for v in verdicts):
             addressed, skipped, sid = fix_turn(ctx, mr, threads, verdicts, repo, sid, eng)
+            if addressed is None:
+                coder_failed, addressed = True, {}
+                ctx.log.warn(f"{mr['id']}: кодер не ответил — треды на правку повторю в следующий прогон")
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
         pushed, sha = _land(ctx, mr, wt, bool(addressed)) if wt else (False, "")
@@ -323,6 +329,9 @@ def fix_comments_one(ctx, mr):
                 reply = f"Поправил в {sha}: {addressed[n].rstrip('.')}."
                 if v["deferred"]:
                     reply += f"\n\nОстаётся (не закрыто этим MR, к обсуждению): {v['deferred']}"
+            elif coder_failed:  # ход кодера сорвался — не человеку и не в дедуп: следующий прогон повторит
+                ctx.log.info(f"итог {_origin(mr, t['id'])}: fix отложен (кодер не ответил)")
+                continue
             else:  # кодер пропустил / правки нет / сборка красная — человеку
                 verdict = HUMAN
         ctx.log.info(f"итог {_origin(mr, t['id'])}: {verdict}")
