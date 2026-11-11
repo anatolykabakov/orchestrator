@@ -16,6 +16,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from .disclosure import mark
 
 GITLAB = "https://gitlab.int.e-kama.com"
 
@@ -446,7 +447,7 @@ class GitlabLive:
                 "source_branch": source,
                 "target_branch": target,
                 "title": title,
-                "description": description,
+                "description": mark(description),
             },
         )
         return f"{project}!{r['iid']}" if r and r.get("iid") else ""
@@ -496,6 +497,7 @@ class GitlabLive:
 
     # --- контракт FakeGitlab (write) — зовётся агентом под acting --------
     def reply_thread(self, mr_id: str, thread_id: str, text: str):
+        text = mark(text)
         proj, iid = self._parts(mr_id)
         base = f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}"
         try:  # обычный тред: добавить ноту в дискуссию
@@ -513,7 +515,28 @@ class GitlabLive:
         )
         self.resolved.append((mr_id, thread_id))
 
+    def post_comment(self, mr_id: str, line: int, note: str, path: str = ""):
+        """Комментарий ревью: на строку диффа (path:line новой версии), иначе — общим комментом MR
+        со ссылкой path:line (строка вне диффа / без пути GitLab позицию не примет)."""
+        note = mark(note)
+        proj, iid = self._parts(mr_id)
+        base = f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}"
+        if path and line:
+            refs = (self.cli.json("GET", base) or {}).get("diff_refs") or {}
+            if refs.get("head_sha"):
+                pos = {"position_type": "text", "base_sha": refs.get("base_sha"),
+                       "start_sha": refs.get("start_sha"), "head_sha": refs["head_sha"],
+                       "new_path": path, "old_path": path, "new_line": int(line)}
+                try:
+                    self.cli.json("POST", f"{base}/discussions", body={"body": note, "position": pos})
+                    return
+                except urllib.error.HTTPError:
+                    pass  # строки нет в диффе — общим комментом
+        where = f"`{path}:{line}` — " if path else ""
+        self.cli.json("POST", f"{base}/discussions", body={"body": where + note})
+
     def set_description(self, mr_id: str, body: str):
+        body = mark(body)
         proj, iid = self._parts(mr_id)
         self.cli.json(
             "PUT",

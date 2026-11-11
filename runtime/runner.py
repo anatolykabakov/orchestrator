@@ -59,8 +59,7 @@ def _notify(ctx, job: str, name: str, dry_run: bool):
     if not target or not mm or job in (st.get("notify.skip_jobs", []) or []):
         return
     try:
-        mm.post(target, f"**{job if job != '-' else name}**\n" + "\n".join(f"• {ln}" for ln in lines)
-                + f"\n`run {ctx.run_id}` — подробности: `python3 -m orchestrator.cli audit --run {ctx.run_id}`")
+        mm.post(target, f"**{job if job != '-' else name}**\n" + "\n".join(f"• {ln}" for ln in lines))
     except Exception as e:  # noqa: BLE001 — уведомление вторично
         ctx.log.warn(f"notify: не отправилось ({type(e).__name__}: {e})")
 

@@ -54,7 +54,7 @@ class TestNotify(unittest.TestCase):
         self.assertIn("**fix-pipeline**", text)
         self.assertIn("• [p!7](https://gl/g/p/-/merge_requests/7) — ребейз, push", text)
         self.assertIn("• ADAS-1 — комментарий в задаче", text)
-        self.assertIn("audit --run", text)
+        self.assertNotIn("audit --run", text)  # служебная строка прогона убрана
 
     def test_silent_when_dry_empty_or_skipped_job(self):
         r = self._runner()
@@ -78,6 +78,27 @@ class TestNotify(unittest.TestCase):
         self.assertEqual(len(self.mm.sent), 1)
         self.assertIn("ребейз: серверный rebase на master, push", self.mm.sent[0][1])
 
+
+
+class TestDisclosure(unittest.TestCase):
+    """Всё, что уходит людям, помечено как ответ ИИ-ассистента — один раз."""
+
+    def test_mark_once(self):
+        from orchestrator.services.disclosure import DEFAULT, mark
+
+        out = mark("Готово, поправил.")
+        self.assertTrue(out.endswith(DEFAULT))
+        self.assertEqual(mark(out), out)  # описание MR обновляется — не дублируем
+        self.assertEqual(mark(""), "")
+
+    def test_can_be_disabled(self):
+        import os
+        from unittest import mock
+
+        from orchestrator.services.disclosure import mark
+
+        with mock.patch.dict(os.environ, {"ORC_AI_NOTE": ""}):
+            self.assertEqual(mark("x"), "x")
 
 if __name__ == "__main__":
     unittest.main()

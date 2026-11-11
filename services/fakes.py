@@ -49,8 +49,8 @@ class FakeGitlab:
         return []
 
     # --- запись (гейтится ctx.acting в агентах) --------------------------
-    def post_comment(self, mr_id: str, line: int, note: str):
-        self.posted.append({"mr": mr_id, "line": line, "note": note})
+    def post_comment(self, mr_id: str, line: int, note: str, path: str = ""):
+        self.posted.append({"mr": mr_id, "line": line, "note": note, "path": path})
 
     def reply_thread(self, mr_id: str, thread_id: str, text: str):
         self.replies.append({"mr": mr_id, "thread": thread_id, "text": text})

@@ -108,7 +108,10 @@ class MattermostLive:
         self.posted.append({"channel": cid, "chars": len(text)})
 
     def reply(self, channel_id: str, text: str, root_id: str | None = None):
-        """Ответ в канал, тредом под root_id (если задан)."""
+        """Ответ в канал, тредом под root_id (если задан); с пометкой ИИ-ассистента."""
+        from .disclosure import mark
+
+        text = mark(text)
         self._c().create_post(channel_id, text, root_id=root_id or None)
         self.posted.append({"channel": channel_id, "chars": len(text), "root": root_id})
 

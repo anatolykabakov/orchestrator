@@ -98,6 +98,9 @@ class JiraLive:
 
     def add_comment(self, key: str, body: str):
         """Коммент в тикет (бэклог orc-backlog)."""
+        from .disclosure import mark
+
+        body = mark(body)
         self._c().add_comment(key, body)
         self.commented.append((key, body[:60]))
 

@@ -115,7 +115,7 @@ def review_one(ctx, mr):
     posted = 0
     for f in kept:
         if ctx.acting("post review comment", f"{mr['id']} L{f['line']}"):
-            gl.post_comment(mr["id"], f["line"], f["note"])
+            gl.post_comment(mr["id"], f["line"], f["note"], path=f.get("file", ""))
             posted += 1
         ctx.ledger.audit(
             "review.comment",
