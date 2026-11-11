@@ -61,9 +61,12 @@ def is_ai(body: str) -> bool:
     return bool(role_of(body))
 
 
-def mark(text: str, role: str = "assistant") -> str:
-    """Текст + подпись роли в конце; повторно не ставится (описание MR обновляется)."""
-    if not text or role_of(text):
-        return text
+def mark(text: str, role: str = "assistant", hidden: bool = True) -> str:
+    """Текст + подпись роли в конце; повторно не ставится (описание MR обновляется).
+    hidden=False — без невидимого тега: Jira и Mattermost HTML-комментарий не скрывают, а показывают
+    текстом; голоса по тегу разводятся только в GitLab."""
     f = footer(role)
-    return text.rstrip() + "\n\n" + (f + "\n" if f else "") + tag(role)
+    if not text or role_of(text) or (not hidden and f and f in text):
+        return text
+    tail = (f + ("\n" if hidden else "") if f else "") + (tag(role) if hidden else "")
+    return text.rstrip() + "\n\n" + tail if tail else text

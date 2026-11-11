@@ -100,6 +100,14 @@ class TestDisclosure(unittest.TestCase):
         self.assertEqual(voice("me", mark("x", "review"), "me"), "ai:review")
         self.assertEqual(voice("me", "ok\n<!-- orc:fix-comments -->", "me"), "ai:fix_comments")  # старая метка
 
+    def test_jira_and_mm_without_html_tag(self):
+        from orchestrator.services.disclosure import mark
+
+        out = mark("Итог", "task", hidden=False)
+        self.assertIn("ИИ-ассистент задачи", out)
+        self.assertNotIn("<!--", out)
+        self.assertEqual(mark(out, "task", hidden=False), out)
+
     def test_visible_line_can_be_disabled_tag_stays(self):
         import os
         from unittest import mock

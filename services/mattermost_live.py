@@ -111,7 +111,7 @@ class MattermostLive:
         """Ответ в канал, тредом под root_id (если задан); с пометкой ИИ-ассистента."""
         from .disclosure import mark
 
-        text = mark(text, role)
+        text = mark(text, role, hidden=False)
         self._c().create_post(channel_id, text, root_id=root_id or None)
         self.posted.append({"channel": channel_id, "chars": len(text), "root": root_id})
 

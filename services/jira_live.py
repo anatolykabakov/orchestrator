@@ -100,7 +100,7 @@ class JiraLive:
         """Коммент в тикет (бэклог orc-backlog)."""
         from .disclosure import mark
 
-        body = mark(body, role)
+        body = mark(body, role, hidden=False)
         self._c().add_comment(key, body)
         self.commented.append((key, body[:60]))
 
