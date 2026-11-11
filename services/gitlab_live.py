@@ -665,7 +665,9 @@ class GitlabLive:
             names = " ".join(out["failed"]).lower()
             if any(k in names for k in ("lint", "clang", "format", "style", "conan-lock")):
                 out["kind"] = "lint"
-            elif any(k in names for k in ("build", "compile", "test", "coverage")):
+            elif any(k in names for k in ("build", "compile", "test", "coverage", "static", "tidy",
+                                          "analy", "cppcheck", "sanit")):
+                # static_analysis (clang-tidy -warnings-as-errors) — ошибка в коде, перезапуск не поможет
                 out["kind"] = "code"
             else:
                 out["kind"] = "infra"
