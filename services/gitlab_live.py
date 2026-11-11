@@ -212,7 +212,9 @@ class GitlabLive:
             "title": mr["title"],
             "description": mr.get("description") or "",
             "author": mr["author"]["username"],
-            "mine": mr["author"]["username"] == self.me(),
+            # мой — автор или исполнитель (Assignees): MR, за который отвечаю, ведём одинаково
+            "mine": self.me() in {mr["author"]["username"],
+                                  *(a.get("username") for a in (mr.get("assignees") or []))},
             "branch": mr["source_branch"],
             "target": mr.get("target_branch", ""),
             "web_url": mr["web_url"],
@@ -233,11 +235,16 @@ class GitlabLive:
     def open_mrs(self, projects=None) -> list[dict]:
         if self.targets:
             return [self._mr_dict(t) for t in self.targets]
+        """Мои открытые MR: автор я или я в Assignees (без дублей, порядок — сначала свои)."""
         me = self.me()
-        mrs = self.cli.json(
-            "GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=50"
-        )
-        return [self._mr_dict(f"{m['web_url']}") for m in (mrs or [])]
+        seen, out = set(), []
+        for who in ("author_username", "assignee_username"):
+            mrs = self.cli.json("GET", f"/api/v4/merge_requests?{who}={me}&state=opened&scope=all&per_page=50")
+            for m in mrs or []:
+                if m["web_url"] not in seen:
+                    seen.add(m["web_url"])
+                    out.append(self._mr_dict(f"{m['web_url']}"))
+        return out
 
     AGENT_MARK = "<!--qwen-agent-->"  # невидим в rendered-маркдауне; помечает реплики агента
 
