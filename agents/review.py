@@ -123,6 +123,8 @@ def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list
         max_nits=max_nits, style=prompts.text("review.style"), anchors=_render_anchors(diff_anchors),
         context=_context(mr), existing=_existing(mr), report=report[:60000], max_comments=max_comments)
     data = _extract_json(eng.ask(prompt))
+    if not (isinstance(data, list) or (isinstance(data, dict) and "findings" in data)):
+        raise SkipItem(f"{mr['id']}: фильтр ревью не ответил JSON — повторю в следующий раз")
     raw = data.get("findings") if isinstance(data, dict) else data
     out = []
     for f in raw if isinstance(raw, list) else []:
@@ -333,6 +335,9 @@ def review_one(ctx, mr):
         report = _run(ctx, eng, prompts.render(
             "review.review", slash=slash, runbook=runbook, mr=mr["id"], title=mr.get("title", ""),
             target=target, base=base, context=_context(mr)), wt, "full")
+        if not report.strip():
+            # таймаут/сбой модели — это не «замечаний нет»: не помечаем ревьюенным и не апрувим
+            raise SkipItem(f"{mr['id']}: ревью не получилось (пустой ответ модели) — повторю в следующий раз")
         out["findings"] = _filter(ctx, eng, report, mr, diff_anchors)
         out["posted"] = _post(ctx, gl, mr, out["findings"], st)
         _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
@@ -343,7 +348,9 @@ def review_one(ctx, mr):
             "review.followup", runbook=runbook, mr=mr["id"], title=mr.get("title", ""), context=_context(mr),
             delta=delta, existing=_existing(mr), threads=_render_threads(open_mine, me, mr),
             max_rounds=int(ctx.settings.get("review.max_rounds", 1)), style=prompts.text("review.style")),
-            wt, "followup")) or {}
+            wt, "followup"))
+        if not isinstance(data, dict) or not ("threads" in data or "findings" in data):
+            raise SkipItem(f"{mr['id']}: сопровождение не получилось (ответ модели не разобран) — повторю")
         out.update(_apply_threads(ctx, gl, mr, data, open_mine, me))
         raw = data.get("findings") if isinstance(data, dict) and delta_kind != "none" else []
         if raw:

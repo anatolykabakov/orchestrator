@@ -162,5 +162,21 @@ class TestReview(unittest.TestCase):
         self.assertIn("автор MR (ассистент правок)", eng.prompts[0])
 
 
+    def test_model_timeout_is_not_clean_review(self):
+        gl = FakeGitlab([mr()])
+        ctx = self._ctx(gl, Eng(run_out="", ask_out='{"findings": []}'))
+        with self.assertRaises(SkipItem):
+            self._run(ctx, mr())
+        self.assertFalse(getattr(gl, "approved", []))
+        self.assertEqual(ctx.ledger.get_state("review.state.g/p!5", ""), "")  # не помечен ревьюенным
+
+    def test_filter_without_json_is_not_clean(self):
+        gl = FakeGitlab([mr()])
+        ctx = self._ctx(gl, Eng(run_out="отчёт", ask_out="не JSON"))
+        with self.assertRaises(SkipItem):
+            self._run(ctx, mr())
+        self.assertFalse(getattr(gl, "approved", []))
+
+
 if __name__ == "__main__":
     unittest.main()
