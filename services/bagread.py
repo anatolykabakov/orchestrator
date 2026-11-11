@@ -264,7 +264,15 @@ def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | Non
     name = next((t for t in b.get_topics() if topic_dir(t) == topic_dir(topic)), None)
     if not name:
         raise BagError(f"топика {topic} нет в скачанном {bag} — bag_fetch его")
-    cls = proto_for(name, root, bag)
+    from .bagraw import decode as raw_decode, layout_for
+
+    raw = layout_for(name)  # сырая C++-структура (DaDebug) — раскладка по длине кадра
+    try:
+        cls = proto_for(name, root, bag)
+    except BagError:
+        if not raw:
+            raise
+        cls = None
     start = BagStore(root).start_ms(bag)
     lo = parse_time(t0, bag, start) if t0 else None
     hi = parse_time(t1, bag, start) if t1 else None
@@ -272,6 +280,13 @@ def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | Non
     sel = [x for x in ts if (lo is None or x // 1_000_000 >= lo) and (hi is None or x // 1_000_000 <= hi)]
     for _read_ts, pub_ts, data in b.single_type_generator_by_ts(name, sel):
         ms = int(pub_ts.total_seconds() * 1000) if hasattr(pub_ts, "total_seconds") else int(pub_ts) // 1_000_000
+        flat = raw_decode(raw, bytes(data)) if raw else None
+        if flat is not None:
+            yield ms, flat
+            continue
+        if cls is None:
+            yield ms, {"_error": f"сырой кадр {len(data)} байт — раскладки такой длины нет (services/bagraw.py)"}
+            continue
         try:
             yield ms, flatten(cls.FromString(data))
         except Exception as e:  # noqa: BLE001 — битая запись не роняет окно

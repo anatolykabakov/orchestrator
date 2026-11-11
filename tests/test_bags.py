@@ -220,5 +220,47 @@ class TestNodeHealth(unittest.TestCase):
             self.assertIn("Control: timer misses", R.nodehealth("/r", "B"))
 
 
+class TestRawStruct(unittest.TestCase):
+    """DaDebug — сырая C++-структура: раскладка aarch64, вариант по длине кадра."""
+
+    def _frame(self, size: int, **vals) -> bytes:
+        import struct
+
+        from orchestrator.services.bagraw import _PRIM, RAW
+
+        buf = bytearray(size)
+        for path, typ, off in RAW["navigation/DaDebug"][size][1]:
+            if path in vals:
+                struct.pack_into("<" + _PRIM[typ][0], buf, off, vals[path])
+        return bytes(buf)
+
+    def test_sizes_match_navigation_headers(self):
+        from orchestrator.services.bagraw import RAW
+
+        self.assertEqual(sorted(RAW["navigation/DaDebug"]), [232, 240])  # eebca02 / rides
+
+    def test_decode_both_versions(self):
+        from orchestrator.services.bagraw import decode, layout_for
+
+        v = layout_for("/engineering/adcu/debug/ZMQ/navigation/DaDebug")
+        for size in (232, 240):
+            f = decode(v, self._frame(size, timestamp_us=3583286362, da_status=12, **{
+                "gates.body_closed": True, "can.ADCU_DA_Mode": 9, "can.ADCU_ACC_Ax_Req": 0.25,
+                "vehicle_speed_kmh": 56.3, "vehicle_signal_age_ms": 4}))
+            self.assertEqual((f["timestamp_us"], f["da_status"], f["can.ADCU_DA_Mode"]), (3583286362, 12, 9))
+            self.assertTrue(f["gates.body_closed"])
+            self.assertFalse(f["gates.gear_is_drive"])
+            self.assertEqual((f["can.ADCU_ACC_Ax_Req"], f["vehicle_speed_kmh"], f["vehicle_signal_age_ms"]),
+                             (0.25, 56.3, 4))
+        self.assertIn("centerLineHeading", decode(v, self._frame(240))["_layout"])
+
+    def test_not_a_struct_falls_through(self):
+        from orchestrator.services.bagraw import decode, layout_for
+
+        v = layout_for("/x/navigation/DaDebug")
+        self.assertIsNone(decode(v, b"\x02" * 240))  # bool не 0/1 — не эта структура
+        self.assertIsNone(decode(v, b"\x00" * 100))  # длина не та (protobuf после перевода на POD)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,7 +61,11 @@ description: Карта репы navigation (DA/ACC): control, ACC-солвер�
   `/metrics/features/acc_da`. В коде AW-топики — `/vehicle/atom/adcu/navigation_api/<Type>` (`da_config.hpp:133-176`).
 - Входы: `/vehicle/atom/adcu/ChassisPacket`, `…/LocalMapBuilder/LocalMap`, `…/Localization/{Odometry,FusedOdometry}`.
 - Внутренние TW-топики (`navigation/chassis_command` и т.п.) в бэг не попадают.
-- `navigation/DaDebug` — бинарный payload (не proto `DaDebugSnapshot`), `bag_read` его не декодирует.
+- `navigation/DaDebug` (10 Гц) — сырая структура `DaDebugSnapshot` (`da_debug_snapshot.hpp`), `bag_read`/`bag_grep`/
+  `bag_stats` её разбирают (`services/bagraw.py`, 240 байт — rides, 232 — eebca02): `da_status`, `acc_status`,
+  `controls.lon_active/lat_active`, `gates.*` (почему нельзя включить), `hmi.*`, `can.ADCU_DA_Mode`/`ADCU_ACC_Mode`/
+  `ADCU_ACC_Ax_Req` (что ушло в CAN), `cipv_exists/cipv_distance_m`, `vehicle_speed_kmh`, `target_speed_kmh`,
+  `vehicle_signal_count/age_ms`. Покадровая разметка «DA активен» и причин отказа — по нему.
   Переходы состояний DA/ACC — текстом в `/engineering/adcu/debug/ZMQ/DADebugMessages` (поле `text`,
   «[DA] Switched to Active…»).
 - `/engineering/adcu/debug/ZMQ/node_health/NodeHealth` (AW) — по нодам и подпискам: `p95_cb_us`,
