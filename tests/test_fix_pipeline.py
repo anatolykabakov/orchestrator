@@ -48,6 +48,27 @@ class TestFixPipeline(unittest.TestCase):
             out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual(out["actions"], ["rebase"])
 
+    def test_hil_jobs_retried_in_order_with_limit(self):
+        """adcu !2819: auto_tests::neo-6 упал на стенде — перезапуск; гейт test-status — только после него."""
+        jobs = [{"id": 1, "name": "auto_tests::neo-6", "status": "failed", "allow_failure": True},
+                {"id": 2, "name": "test-status::neo 6/6", "status": "failed", "allow_failure": False}]
+        ctx, gl = self._ctx({**MR, "behind": False, "ci": {"status": "failed", "failed": ["test-status::neo 6/6"]},
+                             "jobs": jobs})
+        ctx.settings = Settings({**ctx.settings.data, "fix_pipeline": {
+            **ctx.settings.data["fix_pipeline"], "retry_jobs": {"g/*": ["auto_tests::neo-*", "test-status::neo*"]},
+            "max_job_retries": 1}})
+        ctx.dry_run = False
+        out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual((out["actions"], gl.retried), (["retry_job"], [("g/p!1", 1)]))
+        # auto_tests идёт — гейт не трогаем, к кодеру тоже не идём
+        self.assertIsNone(FP._need_retry(ctx, gl, gl.get_mr("g/p!1")))
+        jobs = gl.jobs("g/p!1")  # джобы фейка (копия MR внутри FakeGitlab)
+        jobs[0]["status"] = "success"
+        self.assertEqual(FP._need_retry(ctx, gl, gl.get_mr("g/p!1"))["id"], 2)
+        jobs[0]["status"] = "failed"  # снова упал — лимит 1 исчерпан, дальше человеку/кодеру
+        jobs[1]["status"] = "success"
+        self.assertIsNone(FP._need_retry(ctx, gl, gl.get_mr("g/p!1")))
+
     def test_failed_server_rebase_is_not_reported_done(self):
         """navigation!254: merge без конфликта, а серверный ребейз по коммитам упал — не «rebase сделан»,
         дальше локальный путь (здесь чекаута нет — честный отказ)."""

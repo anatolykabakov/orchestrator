@@ -109,12 +109,20 @@ fix_pipeline:
     # пакеты: экспериментальный conan-пакет <pkg>/<ver>@atom/mr-<iid>
     adas/*:
       - cpp_publish
-  # пакет → проект GitLab: пин на сборку MR (`@atom/mr-N`) после мержа поднимается на стабильный пакет тега
+  # упавшие джобы, которые демон просто перезапускает (HIL на стенде падает по стенду, не по коду):
+  # проект/glob → шаблоны имён; порядок = порядок перезапуска (гейт test-status — после auto_tests);
+  # не больше max_job_retries на (head, джобу)
+  retry_jobs:
+    adas/mw/adcu/adcu_soc_sw:
+      - auto_tests::neo-*
+      - test-status::neo*
+  max_job_retries: 2
   # Ссылки на сабмодули из этих проектов bump_deps поднимает сам, когда ссылка стоит на коммите
   # открытого MR сабмодуля, а его ветка ушла вперёд (только вперёд, один кандидат). Конфликт ссылки
   # при слиянии (обе стороны сдвинули) снимается для любого сабмодуля: берётся потомок, разошлись — человеку.
   submodules:
     - adas/mw/adcu/ft_project_atom_addon
+  # пакет → проект GitLab: пин на сборку MR (`@atom/mr-N`) после мержа поднимается на стабильный пакет тега
   packages:
     ldw: adas/software/feature_implementation/ldw
     navigation: adas/software/navigation/navigation

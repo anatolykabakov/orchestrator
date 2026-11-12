@@ -109,6 +109,15 @@ class FakeGitlab:
         self.rebased.append(mr_id)
         return ""
 
+    def jobs(self, mr_id: str) -> list[dict]:
+        return (self.get_mr(mr_id) or {}).get("jobs", [])
+
+    def retry_job(self, mr_id: str, job_id):
+        self.retried.append((mr_id, job_id))
+        for j in self.jobs(mr_id):
+            if j["id"] == job_id:
+                j["status"] = "pending"
+
     def retry_pipeline(self, mr_id: str):
         m = self.get_mr(mr_id)
         if m and "ci" in m:

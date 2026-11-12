@@ -175,4 +175,6 @@ jobs:
 ручной `cli run` его не берёт, но checkout→commit→push одной репы сериализует `services/repo.py repo_lock`
 (в `fix_comments`, `fix_pipeline`, `task`, `mr_review`, `gitlab_chat`). `cli --dry daemon` форсит `dry_run` у всех джоб.
 
+| `fix_pipeline.retry_jobs` | `{}` | Проект/glob → шаблоны имён упавших джоб, которые демон просто перезапускает (HIL на стенде). Порядок шаблонов — порядок перезапуска: поздние (гейты) ждут ранние. Шаг `retry_job` идёт до разбора CI кодером | `agents/fix_pipeline.py _need_retry` |
+| `fix_pipeline.max_job_retries` | `2` | Сколько раз перезапускать одну джобу на один head MR | `agents/fix_pipeline.py _do_retry` |
 | `fix_pipeline.submodules` | `[]` | Проекты сабмодулей, ссылки на которые bump_deps поднимает до головы ветки открытого MR сабмодуля (ссылка стоит на коммите этого MR, ветка ушла вперёд; коммит уже в target сабмодуля или кандидатов несколько — не трогаем). Конфликт ссылки при слиянии снимается для всех сабмодулей: потомок побеждает, разошлись — человеку (`services/git.py _resolve_gitlink`) | `agents/bump_deps.py _submodules` |

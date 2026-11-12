@@ -144,6 +144,22 @@ class CiMixin:
         return [{"id": j["id"], "name": j["name"], "stage": j.get("stage", "")}
                 for j in jobs if j.get("status") == "manual"]
 
+    def jobs(self, mr_id: str) -> list[dict]:
+        """Джобы последнего пайплайна MR: [{id, name, status, allow_failure, stage}]."""
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return []
+        proj, _ = self._parts(mr_id)
+        return [{"id": j["id"], "name": j["name"], "status": j.get("status", ""),
+                 "allow_failure": bool(j.get("allow_failure")), "stage": j.get("stage", "")}
+                for j in self._pipeline_jobs(proj, pl["id"])]
+
+    def retry_job(self, mr_id: str, job_id):
+        proj, _ = self._parts(mr_id)
+        self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/jobs/{job_id}/retry")
+        self.retried.append((mr_id, job_id))
+        self._invalidate()
+
     def play_job(self, mr_id: str, job_id):
         proj, _ = self._parts(mr_id)
         self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/jobs/{job_id}/play")

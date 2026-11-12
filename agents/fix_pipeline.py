@@ -262,6 +262,44 @@ def _do_play(ctx, gl, mr, jobs):
     return _done(mr, "play")
 
 
+def _need_retry(ctx, gl, mr):
+    """Упавшая джоба из `fix_pipeline.retry_jobs` (проект/glob → шаблоны имён по порядку): HIL-прогоны
+    на стенде (adcu `auto_tests::neo-*`) падают по состоянию стенда, а не кода — их достаточно
+    перезапустить. Порядок шаблонов — порядок перезапуска: пока раньшая джоба списка идёт или ждёт,
+    позднюю (гейт по её результату, `test-status::*`) не трогаем. Не больше `max_job_retries` на
+    (head, имя джобы)."""
+    rules = ctx.settings.get("fix_pipeline.retry_jobs", {}) or {}
+    pats = [p for proj, ps in rules.items() if fnmatch.fnmatch(mr["project"], proj) for p in ps or []]
+    if not pats or not getattr(gl, "jobs", None):
+        return None
+    jobs = gl.jobs(mr["id"])
+    limit = int(ctx.settings.get("fix_pipeline.max_job_retries", 2))
+    sha = mr.get("sha", "")[:12]
+    for pat in pats:
+        mine = [j for j in jobs if fnmatch.fnmatch(j["name"], pat)]
+        if any(j["status"] in ("running", "pending", "created", "waiting_for_resource") for j in mine):
+            return None  # перезапущенная раньше джоба ещё идёт — ждём её, гейты после
+        for j in mine:
+            if j["status"] != "failed":
+                continue
+            tries = int(ctx.ledger.get_state(f"fp_retry.{mr['id']}@{sha}:{j['name']}", "0") or 0)
+            if tries < limit:
+                return j
+    return None
+
+
+def _do_retry(ctx, gl, mr, job):
+    sha = mr.get("sha", "")[:12]
+    key = f"fp_retry.{mr['id']}@{sha}:{job['name']}"
+    tries = int(ctx.ledger.get_state(key, "0") or 0) + 1
+    if ctx.acting(f"retry job «{job['name']}» ({tries})", mr["id"]):
+        gl.retry_job(mr["id"], job["id"])
+        ctx.ledger.set_state(key, str(tries))
+    ctx.ledger.audit("fix_pipeline.retry_job", mr["id"], "dry" if ctx.dry_run else "ok", job["name"], run_id=ctx.run_id)
+    ctx.report(mr, f"перезапустил «{job['name']}» (попытка {tries})")
+    return _done(mr, "retry_job")
+
+
 def _need_ci(ctx, gl, mr):
     ci = gl.ci(mr["id"])
     return ci if ci["status"] == "failed" else None
@@ -321,6 +359,7 @@ STEPS = (
     ("rebase", _rebase_needed, _do_rebase),
     ("bump", lambda ctx, gl, mr: BD.plan(ctx, mr), _do_bump),
     ("play", _need_play, _do_play),
+    ("retry_job", _need_retry, _do_retry),
     ("ci", _need_ci, _do_ci),
 )
 
