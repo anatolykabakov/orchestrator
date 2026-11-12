@@ -48,12 +48,6 @@ def get_agent(name: str) -> Agent:
     return _AGENTS[name]
 
 
-def get_pipeline(name: str) -> Pipeline:
-    if name not in _PIPELINES:
-        raise KeyError(f"нет пайплайна {name!r}; есть: {sorted(_PIPELINES)}")
-    return _PIPELINES[name]
-
-
 def resolve(name: str):
     """Пайплайн приоритетнее агента (для CLI run)."""
     if name in _PIPELINES:

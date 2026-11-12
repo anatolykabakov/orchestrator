@@ -26,7 +26,7 @@ from ...core import ForEach, Limit, Produce
 from ...core import registry
 from ...core.errors import SkipItem
 from ...services import build_ok, lock_update, precommit_fix, repo_lock
-from ...services.repo import discard, reset_submodules, touched_locks
+from ...services.repo import discard, touched_locks
 from ...services.gitlab_live import trace_errors
 from . import bump_deps as BD
 from .. import prompts, work

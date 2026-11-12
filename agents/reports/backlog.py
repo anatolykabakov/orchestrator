@@ -55,20 +55,6 @@ def state(jira, ticket: str) -> dict:
     return out
 
 
-def by_status(st: dict, status: str) -> list:
-    return [it for it in st.values() if it["status"] == status]
-
-
-def emit(jira, ticket: str, repo: str, origin: str, task: str) -> bool:
-    """open-пункт, идемпотентно по origin (есть любой orc-backlog по origin → не дублируем)."""
-    if jira is None or not ticket:
-        return False
-    if origin in state(jira, ticket):
-        return False
-    jira.add_comment(ticket, _body(OPEN, repo, origin, task))
-    return True
-
-
 def ack(jira, ticket: str, it: dict):
     jira.add_comment(ticket, _body(ACK, it["repo"], it["origin"], it["task"]))
 
