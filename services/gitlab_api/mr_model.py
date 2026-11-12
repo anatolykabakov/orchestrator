@@ -16,6 +16,18 @@ def _plain(body: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+# боты GitLab (Security-Bot, project_<id>_bot, ghost-аккаунты CI): их отчёты — не замечания ревью,
+# в работу правок и журнал решений не идут; решает человек
+_BOT = re.compile(r"(^|[-_.])bot($|[-_.\d])|^ghost$|^alert-bot$|^support-bot$", re.I)
+_BOT_BODY = re.compile(r"<!--\s*(policy_violation_comment|security_bot|codequality)", re.I)
+
+
+def _is_bot(note: dict) -> bool:
+    a = note.get("author") or {}
+    return bool(a.get("bot")) or bool(_BOT.search(a.get("username") or "")) \
+        or bool(_BOT_BODY.search(note.get("body") or ""))
+
+
 class MrModelMixin:
     def _mr_dict(self, ref: str) -> dict:
         proj, iid = parse_ref(ref)
@@ -31,7 +43,7 @@ class MrModelMixin:
             if not ns:
                 continue
             first = ns[0]
-            if first.get("system"):
+            if first.get("system") or _is_bot(first):
                 continue
             human_all = [n for n in ns if not n.get("system")]
             v_first = voice(first["author"]["username"], first.get("body") or "", me)

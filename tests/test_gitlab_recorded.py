@@ -77,3 +77,19 @@ class RecordedMrTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BotThreadsTest(unittest.TestCase):
+    def test_bot_report_is_not_a_review_thread(self):
+        """navigation!403: отчёт GitLab-Security-Bot (policy violation) — не тред для правок и не решение."""
+        with open(os.path.join(_FX, "gitlab_own_reviewed.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+        rec["discussions"].append({"id": "dbot", "individual_note": True, "notes": [{
+            "id": 9001, "system": False, "resolvable": False, "resolved": False, "position": None,
+            "author": {"username": "GitLab-Security-Bot"},
+            "body": "<!-- policy_violation_comment -->\nthis merge request has policy violations"}]})
+        gl = GitlabLive.__new__(GitlabLive)
+        gl.cli, gl.targets, gl._me, gl._disc, gl._cache = _Replay(rec), [], "me", {}, {}
+        mr = gl._mr_dict("g/p!1")
+        self.assertNotIn("dbot", {t["id"] for t in mr["threads"]})
+        self.assertEqual(len(mr["threads"]), 7)
