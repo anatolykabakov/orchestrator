@@ -53,7 +53,7 @@ conan + cmake + clang; `restart: always`, host-сеть, `HOME=/workspace` — �
 
 ```bash
 cd ~/atom
-python3 -m unittest discover -s orchestrator/tests -t .    # ~200 тестов, офлайн
+python3 -m unittest discover -s orchestrator/tests -t .    # ~285 тестов, офлайн (со снимками промптов)
 python3 -m orchestrator.cli list                           # пайплайны и агенты
 python3 -m orchestrator.cli run gitlab_comments --mr <URL>    # один MR, live (по умолчанию пишет!)
 python3 -m orchestrator.cli --dry run mr_review            # dry: наружу ничего
@@ -92,9 +92,11 @@ PAT — `~/.services_data_cache/tokens.json`); бэги — приватные `
 
 **Задача = сессия.** Ключ — тикет из ветки или заголовка MR (`taskctx.parent_ticket`, `session_key`); id
 настоящей сессии (`ses_…`) хранится в ledger как `opencode.session.<тикет>` (у Claude Code —
-`claude.session.<тикет>`). `task`, `gitlab_comments`, `fix_pipeline`, `gitlab_chat` по MR с тикетом
-продолжают одну сессию — агент помнит, что и почему менял. Свой MR без тикета и чужой MR — сессия по MR
-(`opencode.session.mr-…`), чат — по треду (`thread-<root_id>`). Ход начинается с дельты: в ветку пушил
+`claude.session.<тикет>`). `task`, `gitlab_comments`, `fix_pipeline`, `gitlab_chat` по MR с тикетом,
+`jira_comments` и задачи `work` из очереди продолжают одну сессию — агент помнит, что и почему менял. Свой MR
+без тикета и чужой MR — сессия по MR (`opencode.session.mr-…`), чат MM — по треду (`thread-<root_id>`);
+«оформи задачей» в треде делает сессию треда сессией нового тикета. Выбор сессии — `agents/inbox/core.py
+session_for`. Ход начинается с дельты: в ветку пушил
 человек — «появились коммиты не от тебя»; сессии нет — сначала ход восстановления контекста. Сжатие
 истории — сам opencode (`compaction.auto`).
 
@@ -112,14 +114,16 @@ opencode -s <ses_id> --continue                    # подключиться к
 | Роль | Подпись | Где |
 |---|---|---|
 | `review` | ИИ-ассистент ревью | замечания, ответы и закрытие своих тредов, комментарий к апруву |
-| `gitlab_comments` | ИИ-ассистент правок по ревью | ответы на ревью-треды, описание MR |
-| `chat` | ИИ-ассистент (чат) | ответы `@qwen` в Mattermost и в тредах GitLab |
+| `fix_comments` | ИИ-ассистент правок по ревью | ответы на ревью-треды, описание MR (юзкейс `gitlab_comments`; имя роли — прежнее: тег уже стоит в репликах GitLab) |
+| `jira` | ИИ-ассистент задачи (Jira) | ответы на комментарии в тикетах (`jira_comments`, `work`) |
+| `chat` | ИИ-ассистент (чат) | ответы `@qwen` в Mattermost (и итоги фоновых задач) и в тредах GitLab |
 | `task` | ИИ-ассистент задачи | MR задачи, комментарий в Jira |
 | `pipeline`, `assistant` | ИИ-ассистент пайплайна / ИИ-ассистент | заведены, сейчас не используются / по умолчанию |
 
-По тегу юзкейсы разводят реплики (`disclosure.voice`): ассистент правок отвечает людям, самому владельцу и
-ассистенту ревью; ассистент ревью сопровождает только свои треды. Отчёты в канал оркестратора и коммиты —
-без подписи.
+По тегу (в Jira и MM — по видимой строке) юзкейсы разводят реплики (`disclosure.voice`, `role_of`): ассистент
+правок отвечает людям, самому владельцу и ассистенту ревью; ассистент ревью сопровождает только свои треды и
+снимает своё замечание только после ответа автора; ассистент не отвечает сам себе. Отчёты в канал
+оркестратора и коммиты — без подписи.
 
 ## Жизненный цикл MR
 
@@ -127,16 +131,20 @@ opencode -s <ses_id> --continue                    # подключиться к
 тикет ──task──► сессия opencode.session.<тикет> ──► ветка + MR (тикет в ветке/заголовке)
                       ▲ resume той же сессии                    │
      gitlab_comments ◄───┤◄──── ревью-комменты ◄───────────── MR открыт
-     fix_pipeline ◄───┘◄──── отстал / красный CI / ручная джоба / свежий пакет
+     jira_comments ◄─────┤◄──── комменты тикета (work — через очередь)
+     fix_pipeline ◄───┘◄──── отстал / красный CI / HIL упал / ручная джоба / свежий пакет / сабмодуль
 ```
 
 | Событие на MR | Юзкейс | Действие | Гейт перед push |
 |---|---|---|---|
-| новый ревью-коммент | `gitlab_comments` | триаж → правка (orc-dev) → ответ в тред | verify обязателен (`config/verify/<repo>.sh`) |
-| отстал и (конфликт / красный CI / GitLab требует ребейз; `fix_pipeline.rebase: always` — всегда) | `fix_pipeline` | без конфликта — ребейз GitLab API; lockfile — механически; код — merge target, конфликты решает модель | после merge — verify; push с lease |
+| новый ревью-коммент | `gitlab_comments` | триаж → правка (orc-dev, не больше `max_fixes_per_mr` за ход, минимальная) → ответ в тред | verify обязателен (`config/verify/<repo>.sh`) |
+| комментарий в тикете просит правку | `jira_comments` → `work` | триаж → очередь → правка в MR задачи → ответ в тикет | тот же verify |
+| отстал и (конфликт / красный CI / GitLab требует ребейз; `fix_pipeline.rebase: always` — всегда) | `fix_pipeline` | без конфликта — ребейз GitLab API (ждём результат; провал → локально); lockfile — механически; ссылка на сабмодуль — потомок, разошлись — к человеку; код — merge target, конфликты решает модель (пины зависимостей — новее из target) | после merge — verify; push с lease |
 | красный CI | `fix_pipeline` | infra — retry; lint — clang-format версии CI; lock-check — нажать lock-update; код — кодер | verify, если есть скрипт |
-| ручная джоба активна | `fix_pipeline` | нажать (раз на head) | — |
-| мой MR опубликовал пакет / MR-источник влит и вышел тег | `bump_deps` | пин в `conanfile.py` → lock скриптом `config/lock/<repo>.sh` → push | `.lock` в репе без скрипта — не пушим; сборку проверяет CI |
+| ручная джоба активна | `fix_pipeline` | нажать (`play_manual`, раз на head) | — |
+| упала HIL-джоба на стенде | `fix_pipeline` | перезапустить по порядку `retry_jobs` (auto_tests, затем гейт test-status), не больше `max_job_retries` на head | — |
+| мой MR опубликовал пакет / MR-источник влит и вышел тег / вышел релиз rc | `bump_deps` | пин в `conanfile.py` (+ зависимости, которых требует релиз) → lock скриптом `config/lock/<repo>.sh` (старое разрешение из базы убирается) → push | `.lock` в репе без скрипта — не пушим; сборку проверяет CI |
+| ветка MR сабмодуля ушла вперёд | `bump_deps` | ссылка на сабмодуль → голова ветки (`fix_pipeline.submodules`) → push | сборку проверяет CI |
 
 Инварианты: не уверен — к человеку (❗ в канал, в GitLab не пишется); один ход на одно состояние (дедуп по
 head-sha и треду; проваленная попытка — не чаще `fix_pipeline.retry_after`, 4 ч); пустой MR не трогаем;
@@ -147,7 +155,8 @@ head-sha и треду; проваленная попытка — не чаще 
 
 Тексты для модели — `config/prompts/<юзкейс>.md` (файл на юзкейс, ходы — секции `<!-- prompt: имя -->`);
 код только подставляет данные: `prompts.render("gitlab_comments.triage", …)`. Читаются на каждом вызове —
-правка без перезапуска; тест не даёт оставить висячую секцию или ссылку. Рунбуки юзкейсов —
+правка без перезапуска; тест не даёт оставить висячую секцию или ссылку, снимки `tests/snapshots/` — изменить
+текст хода незаметно. Рунбуки юзкейсов —
 `config/runbooks/usecases/*.md`; рунбук репы — скилл `config/skills/runbook-<репа>` (модель открывает
 сама). Скиллы — `config/skills/<имя>/SKILL.md`; `~/.config/opencode/skills` — симлинк на этот каталог
 (`ln -sfn ../../atom/orchestrator/config/skills ~/.config/opencode/skills`).
@@ -159,6 +168,9 @@ head-sha и треду; проваленная попытка — не чаще 
 качается: индекс tar — Range-запросами (`~/atom/bags/.index/`), дальше только нужные члены архива. Кэш —
 `~/atom/bags/<BAG>/` (открывает `player_api_py.BinaryBag`); типы сообщений бэг несёт сам (`params.json`).
 Порядок разбора — скилл `bag-analysis`.
+
+Попросить разбор бегов можно и без задачи: «@qwen проанализируй беги …» в MM (модель ответит `В ФОН: …` —
+сразу «взял», итог позже в тред) или комментарием в тикете (`jira_comments` → `work`, итог — в тикет).
 
 ## Эксплуатация
 
@@ -217,5 +229,6 @@ SOCKS-прокси и credential-хелпера); fetch/push — по HTTPS+PAT,
 | `config/lock/<group__proj>.sh` | перегенерация conan lock |
 | `var/` | состояние: `ledger.sqlite3` (прогоны, аудит, дедуп, id сессий), `orchestrator.log`, `traces/`, `locks/` |
 | `deploy/` | Dockerfile, compose, entrypoint, `restart.sh`, сторож |
-| `agents/` | юзкейсы (модуль на юзкейс); `core/`, `runtime/` — реестр, контекст, ledger, планировщик; `services/` — адаптеры |
-| `docs/` | [`safety.md`](docs/safety.md), [`settings.md`](docs/settings.md), дизайн-заметки |
+| `agents/` | юзкейсы по слоям: `inbox/` (входящие: gitlab, jira, mm, очередь `work`), `work.py` (ход, посадка, все коммиты и push), `care/` (review, pipeline, bump_deps), `task.py`, `reports/` (digest, backlog), `infra/` (selfcheck, netcheck); `taskctx.py`, `prompts.py` — общие. `core/`, `runtime/` — реестр, контекст, ledger, планировщик; `services/` — адаптеры |
+| `tests/snapshots/` | снимки промптов: тексты ходов модели по юзкейсам, сверяются побайтно (`ORC_UPDATE_SNAPSHOTS=1` — осознанно обновить) |
+| `docs/` | [`safety.md`](docs/safety.md), [`settings.md`](docs/settings.md), [`inbox_restructure_plan.md`](docs/inbox_restructure_plan.md) (схема юзкейсов), дизайн-заметки |
