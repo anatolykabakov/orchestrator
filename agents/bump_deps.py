@@ -29,6 +29,7 @@ from ..services import lock_update
 from ..services.repo import discard, reset_submodules
 from ..services.bump import drop_from_lock, is_forward, pins, replace_pin, split_ref, version_key
 from ..core.context import mr_short as _short
+from . import work
 from .taskctx import parent_ticket
 
 CONANFILES = ("conan/conanfile.py", "conanfile.py")
@@ -366,19 +367,19 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
 
 
 def _land_bump(ctx, mr, wt, bumps: list[dict], what: str) -> str:
-    """Коммит бампа (пины и ссылки на сабмодули) и push с lease."""
-    git = ctx.services.git
+    """Коммит бампа (пины и ссылки на сабмодули) и push с lease (agents/work)."""
     src = "; ".join(f"{b['name']} из {_short(b['producer'])}" for b in bumps)
     msg = "Bump " + ", ".join(
         f"{b['name']} to {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "") for b in bumps
     ) + f" ({src})"
-    files = git.commit_all(wt, msg)
+    files = work.commit(ctx, wt, msg)
     if not files:
         raise SkipItem(f"{mr['id']}: bump {what} — изменений нет")
-    if not ctx.acting("push bump", mr["id"]):
+    res = work.push(ctx, mr, wt, "push bump")
+    if res is None:
         discard(wt.path, wt.remote_sha)
         return f"bump (dry): {what}"
-    if not git.push_with_lease(wt, mr.get("branch", "")):
+    if not res:
         raise SkipItem(f"{mr['id']}: push bump отклонён (ветку двигали?)")
     for b in bumps:
         ctx.report(mr, f"{b['name']} {b['old_ver']}" + (f"@{b['old_chan']}" if b.get("old_chan") else "")

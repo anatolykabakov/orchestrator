@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.agents import task as T
+from orchestrator.agents import work as W
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -79,7 +80,8 @@ class TestTask(unittest.TestCase):
         with mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")), \
              mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
              mock.patch.object(T, "land_check", return_value=""), \
-             mock.patch.object(T, "push_branch", return_value=True), mock.patch.object(T, "git_authurl"), \
+             mock.patch.object(W, "push_branch", return_value=True), mock.patch.object(W, "git_authurl"), \
+             mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"), \
              mock.patch.object(T, "repo_dir", return_value="lmb"):
             out = T.task_one(ctx, {"id": "ADAS-1"})
         dev = oc.runs[1]
@@ -95,7 +97,7 @@ class TestTask(unittest.TestCase):
         ctx, jira = self._ctx(Oc(plan, done=False))
         with mock.patch.object(T, "_checkout", return_value=("/wt", "b", "")), \
              mock.patch.object(T, "_git", return_value=""), mock.patch.object(T, "repo_dir", return_value="lmb"), \
-             mock.patch.object(T, "push_branch") as push:
+             mock.patch.object(W, "push_branch") as push:
             out = T.task_one(ctx, {"id": "ADAS-1"})
         push.assert_not_called()
         self.assertEqual(out["details"][0]["status"], "пропущен: нет")
@@ -125,7 +127,8 @@ class TestTask(unittest.TestCase):
         with mock.patch.object(T, "_checkout", side_effect=lambda c, k, r: co[r]), \
              mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
              mock.patch.object(T, "land_check", return_value=""), \
-             mock.patch.object(T, "push_branch", return_value=True) as push, mock.patch.object(T, "git_authurl"), \
+             mock.patch.object(W, "push_branch", return_value=True) as push, mock.patch.object(W, "git_authurl"), \
+             mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"), \
              mock.patch.object(T, "repo_dir", side_effect=lambda c, wt: wt.strip("/")), \
              mock.patch.object(gl, "default_branch", return_value="master", create=True):
             out = T.task_one(ctx, {"id": "ADAS-1"})

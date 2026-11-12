@@ -29,12 +29,11 @@ from ..services import build_ok, lock_update, precommit_fix, repo_lock
 from ..services.repo import discard, reset_submodules, touched_locks
 from ..services.gitlab_live import trace_errors
 from . import bump_deps as BD
-from . import prompts
+from . import prompts, work
 from .taskctx import (
     engine,
     coder_turn,
     lockdir,
-    mark_seen,
     open_task_session,
     parent_ticket,
     repo_dir,
@@ -155,13 +154,14 @@ def _lint_fix(ctx, mr) -> list[str]:
         )
         if r.returncode != 0:
             raise SkipItem(f"{mr['id']}: clang-format упал ({r.stderr.strip()[:120]}), к человеку")
-        files = git.commit_all(wt, "style: apply clang-format")
+        files = work.commit(ctx, wt, "style: apply clang-format")
         if not files:
             raise SkipItem(
                 f"{mr['id']}: clang-format v{ver} ничего не изменил (линт не воспроизвёлся)"
             )
-        pushed = ctx.acting("push lint fix", f"{mr['id']} ({branch})")
-        if pushed and not git.push_with_lease(wt, branch):
+        res = work.push(ctx, mr, wt, "push lint fix", ref=f"{mr['id']} ({branch})")
+        pushed = res is not None
+        if res is False:
             raise SkipItem(f"{mr['id']}: push lint-фикса упал")
         ctx.ledger.audit(
             "fix_pipeline.lint_fix",
@@ -419,10 +419,11 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
             return _merge_resolve(ctx, mr, wt, target, tsha, note)
         return False, note
     ctx.log.info(f"{mr['id']}: локальный rebase — {note}")
-    if not ctx.acting("push rebased branch", mr["id"]):
+    res = work.push(ctx, mr, wt, "push rebased branch")
+    if res is None:
         discard(wt.path, wt.remote_sha)
         return True, f"локальный rebase (dry): {note}"
-    if not git.push_with_lease(wt, mr.get("branch", "")):
+    if not res:
         return False, "push с lease отклонён (ветку двигали?)"
     return True, f"локальный rebase: {note}"
 
@@ -487,26 +488,27 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
             tail = [ln.strip() for ln in (final or "").strip().splitlines() if ln.strip()]
             verdict = tail[-1] if tail else "(пустой ответ)"
             left = git.conflict_markers(wt, files)
-            git.merge_finish(wt, f"Merge branch '{target}' into {mr.get('branch', '')}", remove=deleted)
+            work.merge_commit(ctx, wt, f"Merge branch '{target}' into {mr.get('branch', '')}", remove=deleted)
             git._git(wt.path, "branch", "-f", preview, "HEAD")
             if left:
                 return False, f"маркеры конфликта остались: {', '.join(left)}; итог — {preview}"
             if verdict.lower().startswith("human"):
                 return False, f"модель: {verdict[:300]}; итог — {preview}"
         else:
-            git.merge_finish(wt, f"Merge branch '{target}' into {mr.get('branch', '')}")
+            work.merge_commit(ctx, wt, f"Merge branch '{target}' into {mr.get('branch', '')}")
             git._git(wt.path, "branch", "-f", preview, "HEAD")
         if regen:
             if not lock_update(mr["project"], wt.path, ctx.log):
                 return False, f"lockfile не перегенерировался; итог — {preview}"
-            git.commit_all(wt, "Update conan lockfile")
+            work.commit(ctx, wt, "Update conan lockfile")
             git._git(wt.path, "branch", "-f", preview, "HEAD")
         ctx.log.info(f"{mr['id']}: слияние {target} — {verdict[:200]}")
         if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
             return False, f"сборка/тесты после слияния красные; итог — {preview}"
-        if not ctx.acting("push merged branch", mr["id"]):
+        res = work.push(ctx, mr, wt, "push merged branch")
+        if res is None:
             return True, f"merge {target} (dry): {verdict[:200]}; итог — {preview}"
-        if not git.push_with_lease(wt, mr.get("branch", "")):
+        if not res:
             return False, "push с lease отклонён (ветку двигали?)"
         pushed = True
         return True, f"merge {target}: {verdict[:200]}"
@@ -550,7 +552,7 @@ def _code_fix(ctx, mr, actions):
     if locks:  # lock — только скрипт/CI (conan-lock-update), не модель
         discard(wt.path, wt.remote_sha)
         _human(ctx, mr, f"кодер правил lock-файл ({', '.join(locks)}) — не пушу; lock перегенерирует скрипт/conan-lock-update")
-    files = git.commit_all(wt, _fix_msg(diagnosis))  # opencode не коммитит — коммитим сами
+    files = work.commit(ctx, wt, _fix_msg(diagnosis))  # opencode не коммитит — коммитим сами
     if not files:
         ctx.log.warn(f"{mr['id']}: кодер не дал правок — {final[:160]}")
         _human(ctx, mr, "CI красный, кодер не дал правок")
@@ -558,12 +560,11 @@ def _code_fix(ctx, mr, actions):
     if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log):
         _human(ctx, mr, "CI красный, правка кодера не собирается — не пушу")
 
-    pushed = False
-    if ctx.acting("push branch", mr["id"]):
-        if not git.push_with_lease(wt, mr.get("branch", "")):
-            _human(ctx, mr, "push фикса CI отклонён (ветку двигали?)")
-        pushed = True
-        mark_seen(ctx, key, mr["id"], git.rev_parse(wt.path, "HEAD"))
+    # сборка — мягкий гейт ПОСЛЕ коммита (правка уже в коммите, pre-commit дописал в него стиль)
+    res = work.push(ctx, mr, wt, seen=key)
+    if res is False:
+        _human(ctx, mr, "push фикса CI отклонён (ветку двигали?)")
+    pushed = bool(res)
     actions.append("code-fix")
     ctx.ledger.audit(
         "fix_pipeline.code_fix",

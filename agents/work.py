@@ -9,6 +9,13 @@ work отвечает только за механику —
                   (dry: патч в traces и откат);
   execute       — работа целиком по одному MR (лок репы, чекаут, ход orc-dev, посадка) или на чтение
                   без MR (ход orc-reader).
+Запись в git — только здесь (у всех юзкейсов, docs/safety.md): гейты (сборка, lock-файлы, стиль) остаются
+у юзкейса, сюда приходит готовое решение «коммитим/пушим»:
+  commit        — коммит всей правки в чекауте демона (opencode не коммитит);
+  merge_commit  — коммит слияния target в ветку MR (fix_pipeline, конфликты разрешила модель);
+  push          — acting-гейт → push с lease в ветку MR → (seen) «сессия знает новый head»;
+  commit_push   — commit + push (правки по тредам/комментариям);
+  push_branch_mr — задача (task): коммит в ветке задачи → push ветки → MR, если его ещё нет.
 """
 
 from __future__ import annotations
@@ -16,8 +23,10 @@ from __future__ import annotations
 import os
 from contextlib import ExitStack
 
+import subprocess
+
 from ..core.errors import SkipItem
-from ..services import repo_lock
+from ..services import git_authurl, push_branch, repo_lock, stage_all
 from ..services.repo import discard, dry_patch, land_check
 from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace
 
@@ -71,14 +80,66 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments"):
         ctx.log.info(f"{mr['id']}: {why} — НЕ пушу, откатываю, к человеку")
         discard(wt.path, "HEAD")
         return False, ""
-    git.commit_all(wt, message)
-    if not ctx.acting("push branch", mr["id"]):
+    _files, pushed = commit_push(ctx, mr, wt, message, seen=session_key(mr))  # свой пуш — не «коммиты не от тебя»
+    if pushed is None:
         return False, ""
-    if not git.push_with_lease(wt, mr.get("branch", "")):
+    if not pushed:
         raise SkipItem(f"{mr['id']}: push не удался")
-    head = git.rev_parse(wt.path, "HEAD")
-    mark_seen(ctx, session_key(mr), mr["id"], head)  # свой пуш — не «коммиты не от тебя»
-    return True, head[:12]
+    return True, git.rev_parse(wt.path, "HEAD")[:12]
+
+
+# --- запись в git: все коммиты и пуши юзкейсов ------------------------------------------------------
+def commit(ctx, wt, message: str) -> list[str]:
+    """Коммит всей правки в чекауте демона (--no-verify). → изменённые файлы ([] — коммитить нечего)."""
+    return ctx.services.git.commit_all(wt, message)
+
+
+def merge_commit(ctx, wt, message: str, remove=()) -> bool:
+    """Коммит слияния (merge target в ветку MR): удалить `remove`, add -A, commit."""
+    return ctx.services.git.merge_finish(wt, message, remove=remove)
+
+
+def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "") -> bool | None:
+    """acting-гейт → push с lease в ветку MR. → True запушено, False push отклонён, None — acting не пустил
+    (dry). seen — ключ сессии задачи: после пуша сессия знает новый head (свой пуш — не «коммиты не от тебя»)."""
+    git = ctx.services.git
+    if not ctx.acting(what, ref or mr["id"]):
+        return None
+    if not git.push_with_lease(wt, mr.get("branch", "")):
+        return False
+    if seen:
+        mark_seen(ctx, seen, mr["id"], git.rev_parse(wt.path, "HEAD"))
+    return True
+
+
+def commit_push(ctx, mr, wt, message: str, what: str = "push branch", *, ref: str = "",
+                seen: str = "") -> tuple[list[str], bool | None]:
+    """commit + push. → (файлы, итог push как у push)."""
+    files = commit(ctx, wt, message)
+    return files, push(ctx, mr, wt, what, ref=ref, seen=seen)
+
+
+def _git(wt, *a):
+    return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
+
+
+def push_branch_mr(ctx, repo: str, wt: str, branch: str, message: str, *, ref: str, mr_ref: str = "",
+                   mr_title: str = "", mr_body: str = "", seen: str = "") -> tuple[str, str]:
+    """Посадка задачи (task): коммит в ветке задачи (--no-verify) → acting-гейт → push ветки (HTTPS+PAT) →
+    MR в дефолтную ветку, если его ещё нет → (seen) «сессия знает head». wt — путь чекаута.
+    → (итог, mr_ref): итог 'pushed' | 'dry' (acting не пустил) | 'failed' (push не удался)."""
+    stage_all(wt)
+    _git(wt, "commit", "-q", "-m", message, "--no-verify")
+    if not ctx.acting("push branch", ref):
+        return "dry", mr_ref
+    gl = ctx.services.gitlab
+    if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
+        return "failed", mr_ref
+    if not mr_ref:
+        mr_ref = gl.create_mr(repo, branch, gl.default_branch(repo), mr_title, mr_body) or ""
+    if mr_ref and seen:
+        mark_seen(ctx, seen, mr_ref, _git(wt, "rev-parse", "HEAD").strip())
+    return "pushed", mr_ref
 
 
 def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_for=None, ns=()):

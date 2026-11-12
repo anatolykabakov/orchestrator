@@ -61,6 +61,7 @@ class TestGitlabCommentsPrompts(Snap):
 class TestTaskPrompts(Snap):
     def test_analyze_and_implement(self):
         from orchestrator.agents import task as T
+        from orchestrator.agents import work as W
         from orchestrator.tests import test_task as TT
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -75,7 +76,8 @@ class TestTaskPrompts(Snap):
         with mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")), \
              mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
              mock.patch.object(T, "land_check", return_value=""), \
-             mock.patch.object(T, "push_branch", return_value=True), mock.patch.object(T, "git_authurl"), \
+             mock.patch.object(W, "push_branch", return_value=True), mock.patch.object(W, "git_authurl"), \
+             mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"), \
              mock.patch.object(T, "repo_dir", return_value="lmb"):
             T.task_one(ctx, {"id": "ADAS-1"})
         self.check("task", [r["prompt"] for r in oc.runs], tmp)

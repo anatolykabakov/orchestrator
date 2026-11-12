@@ -29,16 +29,9 @@ import subprocess
 from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
-from ..services.repo import discard, dry_patch, land_check, reset_submodules
-from ..services import (
-    stage_all,
-    ensure_repo,
-    fresh_worktree,
-    git_authurl,
-    push_branch,
-    repo_lock,
-)
-from . import prompts
+from ..services.repo import discard, dry_patch, land_check
+from ..services import ensure_repo, fresh_worktree, repo_lock
+from . import prompts, work
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # корень оркестратора (config/…)
 from .taskctx import (
@@ -46,7 +39,6 @@ from .taskctx import (
     READER,
     engine,
     lockdir,
-    mark_seen,
     repo_dir,
     repo_dir_for,
     resumed,
@@ -116,14 +108,9 @@ def _comments(tk: dict, limit: int = 15) -> str:
 
 
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
-    data, new = eng.run_json(
-        prompt,
-        cwd=workspace(ctx),
-        resume=sid,
-        agent=agent,
-        stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"),
-    )
-    return (data if isinstance(data, dict) else {}), (new or sid)
+    """Ход в сессии задачи (agents/work.turn); неразобранный ответ — {}."""
+    data, sid = work.turn(ctx, eng, prompt, sid, agent, tag)
+    return data or {}, sid
 
 
 def _runbook_index(ctx) -> str:
@@ -429,27 +416,20 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
         if len(done) == 1
         else plan.get("summary") or key
     )
-    stage_all(wt)
-    _git(wt, "commit", "-q", "-m", f"{key}: {title}", "--no-verify")
-    if not ctx.acting("push branch", f"{repo} ({key})"):
+    body = "\n\n".join(
+        f"- {results[n - 1]['title'] or results[n - 1]['action'][:60]}: {results[n - 1]['action']}"
+        f"\n  Тест: {results[n - 1]['test']}"
+        for n in done
+    )
+    how, mr_ref = work.push_branch_mr(
+        ctx, repo, wt, branch, f"{key}: {title}", ref=f"{repo} ({key})", mr_ref=mr_ref, mr_title=f"{key}: {title}",
+        mr_body=f"{body}\n\n{plan['analysis'][:3000]}\n\nЗадача: {key}", seen=session_key(ticket=key))
+    if how == "dry":
         mark("не запушено", done)
         return
-    gl = ctx.services.gitlab
-    if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
+    if how == "failed":
         mark("push не удался", done)
         return
-    if not mr_ref:
-        body = "\n\n".join(
-            f"- {results[n - 1]['title'] or results[n - 1]['action'][:60]}: {results[n - 1]['action']}"
-            f"\n  Тест: {results[n - 1]['test']}"
-            for n in done
-        )
-        mr_ref = gl.create_mr(
-            repo, branch, gl.default_branch(repo), f"{key}: {title}",
-            f"{body}\n\n{plan['analysis'][:3000]}\n\nЗадача: {key}",
-        ) or ""
-    if mr_ref:
-        mark_seen(ctx, session_key(ticket=key), mr_ref, _git(wt, "rev-parse", "HEAD").strip())
     mark("запушено", done, mr=mr_ref)
 
 
