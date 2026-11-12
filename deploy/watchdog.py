@@ -6,6 +6,9 @@
 - запущен, но лог молчит дольше ORC_WATCHDOG_SILENT_MIN (деф. 90) → строка в канал, без перезапуска
   (долгая джоба — сборка в CI — законно молчит);
 - идёт deploy/restart.sh (его stop ждёт джобу до часа) — не вмешиваемся.
+- NetBird (VPN к корпу): не подключён (NeedsLogin / Management не Connected) → `netbird up --no-browser`
+  в фоне (сокет демона NetBird открыт пользователю, sudo не нужен), SSO-ссылка из его вывода — в канал;
+  Mattermost доступен и без VPN (time.e-kama.com — напрямую). Пока ждёт входа — повторно не запускаем.
 Сообщения — один раз на событие (состояние в ~/.cache/orc-watchdog.json).
 """
 
@@ -40,12 +43,53 @@ def _post(text: str) -> bool:
         return False
 
 
+NB_LOG = pathlib.Path.home() / ".cache" / "orc-netbird-up.log"
+
+
+def _netbird(st: dict, now: str) -> None:
+    """VPN не подключён → вход через SSO: ссылка в канал; подключился — строка «подключён»."""
+    out = _sh("netbird", "status").stdout
+    connected = "Management: Connected" in out and "NeedsLogin" not in out
+    if connected:
+        if st.get("nb_down"):
+            _post(f"NetBird подключён ({now})")
+        st.update(nb_down=False, nb_link="")
+        return
+    st["nb_down"] = True
+    waiting = _sh("pgrep", "-f", "netbird up --no-browser").returncode == 0
+    if not waiting:
+        NB_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(NB_LOG, "w") as f:  # ждёт входа сам; ссылка — в его выводе
+            subprocess.Popen(["netbird", "up", "--no-browser"], stdout=f, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+        import time
+
+        time.sleep(8)
+    import re
+
+    m = re.search(r"https://\S+", NB_LOG.read_text(errors="replace") if NB_LOG.exists() else "")
+    link = m.group(0) if m else ""
+    if link and link != st.get("nb_link"):
+        if _post(f"❗ NetBird требует входа ({now}) — открой ссылку и войди: {link}\n"
+                 "Демон ходит в GitLab/Jira через VPN: пока не войдёшь, джобы падают по таймаутам."):
+            st["nb_link"] = link
+    elif not link and not st.get("nb_link"):
+        _post(f"❗ NetBird не подключён ({now}), ссылку на вход получить не удалось: "
+              f"`netbird status` / `netbird up` на gmktec; вывод: {NB_LOG}")
+        st["nb_link"] = "-"
+
+
 def _restarting() -> bool:
     return _sh("pgrep", "-f", "deploy/restart.sh").returncode == 0
 
 
 def main() -> int:
     st = json.loads(STATE.read_text()) if STATE.exists() else {}
+    now0 = dt.datetime.now().strftime("%d.%m %H:%M")
+    try:
+        _netbird(st, now0)
+    except Exception as e:  # noqa: BLE001 — сторож демона не должен падать из-за NetBird
+        print(f"watchdog: netbird — {type(e).__name__}: {e}", file=sys.stderr)
     running = _sh("docker", "inspect", "-f", "{{.State.Running}}", NAME).stdout.strip() == "true"
     now = dt.datetime.now().strftime("%d.%m %H:%M")
     if not running:
