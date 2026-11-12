@@ -304,8 +304,16 @@ def fix_comments_one(ctx, mr):
             discard(wt.path, "HEAD")
         for t, v in zip(threads, verdicts):
             ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
-        if wt and any(v["verdict"] == FIX for v in verdicts):
-            addressed, skipped, sid = fix_turn(ctx, mr, threads, verdicts, repo, sid, eng)
+        # не больше max_fixes_per_mr правок за ход кодера (как autofix orchestra): длинный список задач
+        # qwen делает хуже, а лишние треды не теряются — следующий прогон возьмёт их (без ответа и дедупа)
+        fix_ns = [n for n, v in enumerate(verdicts, 1) if v["verdict"] == FIX]
+        postponed = set(fix_ns[int(ctx.settings.get("fix_comments.max_fixes_per_mr", 5)):])
+        if postponed:
+            ctx.log.info(f"{mr['id']}: правок {len(fix_ns)} — беру {len(fix_ns) - len(postponed)}, "
+                         f"остальные {len(postponed)} в следующий прогон")
+        to_fix = [dict(v, verdict="later") if n in postponed else v for n, v in enumerate(verdicts, 1)]
+        if wt and any(v["verdict"] == FIX for v in to_fix):
+            addressed, skipped, sid = fix_turn(ctx, mr, threads, to_fix, repo, sid, eng)
             if addressed is None:
                 coder_failed, addressed = True, {}
                 ctx.log.warn(f"{mr['id']}: кодер не ответил — треды на правку повторю в следующий прогон")
@@ -327,7 +335,7 @@ def fix_comments_one(ctx, mr):
     # (иначе описание расходится с кодом), у answer/прочих — как есть
     notes = [
         v["desc"] for n, v in enumerate(verdicts, 1)
-        if v["desc"] and (v["verdict"] != FIX or (landed and n in addressed))
+        if v["desc"] and n not in postponed and (v["verdict"] != FIX or (landed and n in addressed))
     ]
     done = [addressed[n] for n in sorted(addressed)] if landed else []
     desc_done = _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False
@@ -338,6 +346,9 @@ def fix_comments_one(ctx, mr):
     links = {FIX: [], ANSWER: []}  # id нот ответов — одна строка уведомления на MR со ссылками
     for n, (t, v) in enumerate(zip(threads, verdicts), 1):
         verdict, reply = v["verdict"], v["reply"]
+        if n in postponed:  # сверх лимита правок — не отвечаем и не в дедуп: возьмёт следующий прогон
+            ctx.log.info(f"итог {_origin(mr, t['id'])}: fix отложен (лимит правок за ход)")
+            continue
         if verdict == FIX:
             if n in addressed and (pushed or (ctx.dry_run and sha)):
                 reply = f"Поправил в {sha}: {addressed[n].rstrip('.')}."

@@ -169,6 +169,23 @@ class TestFlow(unittest.TestCase):
         self.assertIn("- сегмент только на кадрах с замером", desc["prompt"])  # знает, что сделано
         self.assertEqual((out["fixed"], out["answered"], out["human"]), (1, 1, 1))
 
+    def test_fix_cap_postpones_extra_threads(self):
+        """Не больше max_fixes_per_mr правок за ход: лишние — без ответа, не человеку, не в дедуп."""
+        self.settings = Settings({"workspace": self.tmp, "fix_comments": {"max_fixes_per_mr": 1}})
+        tri = {"items": [{"n": 1, "verdict": "fix", "task": "сегмент только на кадрах с замером"},
+                         {"n": 2, "verdict": "fix", "task": "переименовать"},
+                         {"n": 3, "verdict": "fix", "task": "добавить convert.cpp"}]}
+        oc = DevOpencode(triage=tri, fix={"addressed": [{"n": 1, "summary": "сегмент"}]})
+        out, gl = self._run(oc, FakeGit(os.path.join(self.tmp, "lmb")))
+        fix = next(r for r in oc.runs if r["agent"] == "orc-dev")
+        self.assertIn("#1 [a.cpp:10]", fix["prompt"])
+        self.assertNotIn("#2", fix["prompt"])
+        self.assertNotIn("#3", fix["prompt"])
+        self.assertEqual({r["thread"] for r in gl.replies}, {"t1"})
+        self.assertEqual((out["fixed"], out["human"]), (1, 0))
+        self.assertFalse(self.ledger.done("fc_seen", "g/lmb!150#t2#"))
+        self.assertFalse(self.ledger.done("fc_handled", "g/lmb!150#t3"))
+
     def test_fix_without_diff_goes_to_human(self):
         out, gl = self._run(DevOpencode(), FakeGit("/x", dirty=False))
         self.assertNotIn("t1", {r["thread"] for r in gl.replies})

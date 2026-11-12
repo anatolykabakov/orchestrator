@@ -59,6 +59,10 @@ usecase_runbooks:
   fix_comments: config/runbooks/usecases/fix_comments.md
   fix_pipeline: config/runbooks/usecases/fix_pipeline.md
   chat: config/runbooks/usecases/chat.md
+# Правки по ревью: не больше N правок за один ход кодера (как autofix orchestra) — длинный список задач
+# локальная модель делает хуже; остальные треды берёт следующий прогон (без ответа и без дедупа).
+fix_comments:
+  max_fixes_per_mr: 5
 # Движок ходов по юзкейсу (тонкий роутер, agents/taskctx.engine): opencode — qwen локально,
 # claude — Claude Code по подписке `claude`. Юзкейс целиком на одном движке (одна сессия задачи).
 engines:
