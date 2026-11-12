@@ -55,6 +55,9 @@
 |---|---|---|---|
 | `inbox.max_fixes_per_mr` | — | Общий запасной для `gitlab_comments.max_fixes_per_mr` | `agents/inbox/core.py limit` |
 | `inbox.max_works` | — | Общий запасной для `jira_comments.max_works` | `agents/inbox/core.py limit` |
+| `inbox.mm_work_words` | `[]` (в yaml: проанализируй, разбери, посмотри беги, в фоне) | `@qwen` в MM с одним из этих слов — «похоже на работу»: оркестратор сразу отвечает «взял», тот же ход чата (`chat.mm`, сессия треда) — в очередь `work`, итог — в тред. Пусто — всё отвечается сразу, как раньше | `agents/inbox/mm.py looks_like_work` |
+| `inbox.work_per_run` | `1` | Задач очереди `work` за прогон джобы `work` | `agents/inbox/queue.py take` |
+| `inbox.work_attempts` | `2` | Попыток на задачу очереди; сбой — снова `queued`, после последней — `failed` и «❗ к тебе» | `agents/inbox/queue.py run_one` |
 
 ### `jira_comments`
 
@@ -85,12 +88,12 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `chat.trigger` | `@qwen` | Триггер в моих сообщениях (и в тредах GitLab для `gitlab_chat`) | `agents/chat.py`, `agents/inbox/gitlab.py` (`gitlab_chat`) |
-| `chat.root` | `~` | Рабочая папка сессии (cwd bash/read/write); пусто — дом | `agents/chat.py` |
-| `chat.max_per_run` | `5` | Сообщений за тик | `agents/chat.py` |
-| `chat.poll_limit` | `20` | Сколько последних упоминаний смотреть | `agents/chat.py` |
-| `chat.channel_max_age_h` | `24` | Каналы без активности старше — не опрашиваются | `agents/chat.py` |
-| `chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/chat.py` |
+| `chat.trigger` | `@qwen` | Триггер в моих сообщениях (и в тредах GitLab для `gitlab_chat`) | `agents/inbox/mm.py`, `agents/inbox/gitlab.py` (`gitlab_chat`) |
+| `chat.root` | `~` | Рабочая папка сессии (cwd bash/read/write); пусто — дом | `agents/inbox/mm.py` |
+| `chat.max_per_run` | `5` | Сообщений за тик | `agents/inbox/mm.py` |
+| `chat.poll_limit` | `20` | Сколько последних упоминаний смотреть | `agents/inbox/mm.py` |
+| `chat.channel_max_age_h` | `24` | Каналы без активности старше — не опрашиваются | `agents/inbox/mm.py` |
+| `chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/mm.py` |
 
 ### `runbooks`, `usecase_runbooks`
 

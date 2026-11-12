@@ -59,6 +59,16 @@ usecase_runbooks:
   gitlab_comments: config/runbooks/usecases/gitlab_comments.md
   fix_pipeline: config/runbooks/usecases/fix_pipeline.md
   chat: config/runbooks/usecases/chat.md
+# inbox — вход от людей (agents/inbox): общие лимиты адаптеров и очередь фоновой работы work.
+inbox:
+  # @qwen в MM с этими словами — «похоже на работу»: «взял» сразу, тот же ход — в очередь work (джоба work)
+  mm_work_words:
+    - проанализируй
+    - разбери
+    - посмотри беги
+    - в фоне
+  work_per_run: 1            # задач очереди за прогон джобы work
+  work_attempts: 2           # попыток на задачу; дальше failed и «❗ к тебе»
 # Правки по ревью: не больше N правок за один ход кодера (как autofix orchestra) — длинный список задач
 # локальная модель делает хуже; остальные треды берёт следующий прогон (без ответа и без дедупа).
 gitlab_comments:

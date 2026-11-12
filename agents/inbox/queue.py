@@ -1,0 +1,90 @@
+"""inbox/queue — очередь фоновой работы `work` (docs/inbox_restructure_plan.md, этап 4).
+
+Адаптер, получивший «похоже на работу» (длинный анализ бегов и т.п.), ставит ход в очередь и сразу
+отвечает «взял» (без модели); джоба `work` (пайплайн work) берёт очередь БЕЗ приоритета на слот модели —
+её нет в loop.priority_jobs, быстрые ответы inbox идут вперёд. Хранение — таблица work в ledger:
+queued → running → done | failed; незавершённое прошлым процессом (running/interrupted) на старте демона
+снова queued (cli daemon → ledger.work_requeue). Сбой — повтор, после inbox.work_attempts — failed и
+«❗ к тебе». Обработчик по виду задачи — @handler("вид"): fn(ctx, payload) → dict итога.
+dry: очередь не мутирует — задачи только показываются.
+"""
+
+from __future__ import annotations
+
+import json
+
+from ...core import ForEach, Produce, registry
+from ...core.errors import SkipItem
+from . import core
+
+HANDLERS: dict = {}
+
+
+def handler(kind: str):
+    def deco(fn):
+        HANDLERS[kind] = fn
+        return fn
+
+    return deco
+
+
+def enqueue(ctx, kind: str, key: str, payload: dict) -> int | None:
+    """В очередь (live). → id или None (dry / уже стоит — по (kind, key) не дублируем)."""
+    if ctx.dry_run:
+        ctx.log.info(f"[dry] would queue work {kind} {key}")
+        return None
+    wid = ctx.ledger.work_enqueue(kind, key, json.dumps(payload, ensure_ascii=False))
+    ctx.ledger.audit("work.queued", f"{kind} {key}", "ok" if wid else "dup", str(wid or ""), run_id=ctx.run_id)
+    return wid
+
+
+@registry.agent("work.take")
+def take(ctx, _p):
+    n = core.limit(ctx, "inbox", "work_per_run", 1)
+    if ctx.dry_run:  # dry: показать, что стоит, не брать
+        rows = ctx.ledger.work_items("queued", n)
+    else:
+        rows = ctx.ledger.work_claim(n)
+    ctx.log.info(f"work: в очереди взято {len(rows)}")
+    return rows
+
+
+@registry.agent("work.run_one")
+def run_one(ctx, row):
+    fn = HANDLERS.get(row["kind"])
+    if fn is None:
+        if not ctx.dry_run:
+            ctx.ledger.work_finish(row["id"], "failed", "нет обработчика")
+        raise SkipItem(f"work#{row['id']}: нет обработчика {row['kind']}")
+    try:
+        out = fn(ctx, json.loads(row.get("payload") or "{}")) or {}
+    except Exception as e:  # noqa: BLE001 — задача не теряется: повтор или failed + человеку
+        why = f"{type(e).__name__}: {e}"[:200]
+        if ctx.dry_run:
+            raise
+        if int(row.get("attempts") or 0) < core.limit(ctx, "inbox", "work_attempts", 2):
+            ctx.ledger.work_finish(row["id"], "queued", why)
+            ctx.log.warn(f"work#{row['id']} {row['kind']}: {why} — повторю")
+        else:
+            ctx.ledger.work_finish(row["id"], "failed", why)
+            ctx.report(f"work#{row['id']}", f"❗ к тебе: фоновая работа {row['kind']} {row['key']} не вышла — {why}",
+                       once=f"work:{row['id']}")
+        ctx.ledger.audit("work.error", f"{row['kind']} {row['key']}", "error", why, run_id=ctx.run_id)
+        raise
+    if not ctx.dry_run:
+        ctx.ledger.work_finish(row["id"], "done", json.dumps(out, ensure_ascii=False)[:500])
+    ctx.ledger.audit("work.done", f"{row['kind']} {row['key']}", "dry" if ctx.dry_run else "ok", run_id=ctx.run_id)
+    return {"id": row["id"], "kind": row["kind"], **out}
+
+
+@registry.agent("work.report")
+def report(ctx, results):
+    results = [r for r in results if r]
+    ctx.log.info(f"work готово: {len(results)}")
+    return {"done": len(results), "details": results}
+
+
+work_queue = registry.pipeline(
+    "work",
+    [Produce(lambda ctx: None), take, ForEach(run_one, on_error="collect"), report],
+)

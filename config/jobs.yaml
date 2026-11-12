@@ -18,6 +18,14 @@ jobs:
       interval: 1m
     dry_run: false
 
+  # очередь фоновой работы inbox (ledger, таблица work): mm «похоже на работу» → ход здесь, итог — в тред.
+  # Без приоритета на слот модели (её нет в loop.priority_jobs) — быстрые ответы чата идут вперёд
+  work:
+    pipeline: work
+    trigger:
+      interval: 1m
+    dry_run: false
+
   # '@qwen ...' в тредах моих MR → ответ в тот же тред: адаптер GitLab (agents/inbox/gitlab.py), свободный ход
   # chat.mr, дедуп glc по тредам; имя джобы прежнее — его знают loop.priority_jobs и notify.skip_jobs
   gitlab-chat:

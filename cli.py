@@ -99,6 +99,9 @@ def cmd_daemon(args):
     stale = env.ledger.close_interrupted()
     if stale:
         env.log.info(f"daemon: {stale} прогон(ов) прошлого процесса помечены interrupted")
+    requeued = env.ledger.work_requeue()  # очередь work: незавершённое прошлым процессом — снова в очередь
+    if requeued:
+        env.log.info(f"daemon: очередь work — {requeued} задач(и) прошлого процесса снова queued")
     state = args.state or os.path.join(_HERE, "var")
     sched = Scheduler(
         jobs,

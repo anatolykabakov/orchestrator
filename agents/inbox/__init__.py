@@ -1,7 +1,11 @@
-"""inbox — вход от людей: адаптеры источников (gitlab, jira) поверх общего ядра (core).
+"""inbox — вход от людей: адаптеры источников поверх общего ядра (core) и очередь фоновой работы (queue).
 
-Схема — docs/inbox_restructure_plan.md. Импорт пакета регистрирует пайплайны адаптеров в реестре
-(имена прежние: gitlab_comments, jira_comments — джобы и ledger их знают).
+  gitlab — треды ревью в моих MR (пайплайн gitlab_comments) и «@qwen» в них (gitlab_chat);
+  jira   — комментарии людей в моих тикетах (jira_comments);
+  mm     — @qwen в Mattermost (chat): вопрос — ответ сразу, «похоже на работу» — в очередь work;
+  queue  — очередь work в ledger, джоба work без приоритета на слот модели.
+Схема — docs/inbox_restructure_plan.md. Импорт пакета регистрирует пайплайны в реестре (имена прежние —
+джобы и ledger их знают).
 """
 
-from . import core, gitlab, jira  # noqa: F401 — регистрация в реестре
+from . import core, gitlab, jira, mm, queue  # noqa: F401 — регистрация в реестре

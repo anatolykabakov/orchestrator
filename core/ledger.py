@@ -42,7 +42,20 @@ CREATE TABLE IF NOT EXISTS state (
     val TEXT,
     at  REAL
 );
+CREATE TABLE IF NOT EXISTS work (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind     TEXT NOT NULL,
+    key      TEXT NOT NULL,
+    payload  TEXT,
+    status   TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created  REAL,
+    updated  REAL,
+    detail   TEXT,
+    UNIQUE (kind, key)
+);
 """
+WORK_STATUSES = ("queued", "running", "done", "failed", "interrupted")
 
 
 class Ledger:
@@ -126,6 +139,48 @@ class Ledger:
 
     def recent_runs(self, limit: int = 20) -> list[dict]:
         return [dict(r) for r in self._q("SELECT * FROM runs ORDER BY started DESC LIMIT ?", (limit,))]
+
+    # --- очередь work (agents/inbox/queue.py) ----------------------------
+    def work_enqueue(self, kind: str, key: str, payload: str = "") -> int | None:
+        """В очередь (queued). (kind, key) уже был — None: повторно не ставим."""
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO work(kind, key, payload, status, created, updated) "
+                "VALUES (?,?,?,'queued',?,?)",
+                (kind, key, payload, self._clock(), self._clock()),
+            )
+            return cur.lastrowid if cur.rowcount else None
+
+    def work_claim(self, limit: int = 1) -> list[dict]:
+        """Взять до limit задач queued (старые первыми) → running, attempts+1."""
+        with self._lock, self._db:
+            rows = [dict(r) for r in self._db.execute(
+                "SELECT * FROM work WHERE status='queued' ORDER BY id LIMIT ?", (int(limit),)).fetchall()]
+            for r in rows:
+                self._db.execute("UPDATE work SET status='running', attempts=attempts+1, updated=? WHERE id=?",
+                                 (self._clock(), r["id"]))
+                r["status"], r["attempts"] = "running", r["attempts"] + 1
+        return rows
+
+    def work_finish(self, wid: int, status: str, detail: str = "") -> None:
+        assert status in WORK_STATUSES, status
+        self._w("UPDATE work SET status=?, detail=?, updated=? WHERE id=?", (status, detail, self._clock(), wid))
+
+    def work_requeue(self) -> int:
+        """Старт демона: running прошлого процесса — interrupted, interrupted — снова queued. → сколько."""
+        with self._lock, self._db:
+            self._db.execute("UPDATE work SET status='interrupted', updated=? WHERE status='running'",
+                             (self._clock(),))
+            cur = self._db.execute("UPDATE work SET status='queued', updated=? WHERE status='interrupted'",
+                                   (self._clock(),))
+            return cur.rowcount
+
+    def work_items(self, status: str | None = None, limit: int = 50) -> list[dict]:
+        if status:
+            rows = self._q("SELECT * FROM work WHERE status=? ORDER BY id LIMIT ?", (status, limit))
+        else:
+            rows = self._q("SELECT * FROM work ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(r) for r in rows]
 
     # --- scratch state ---------------------------------------------------
     def set_state(self, key: str, val: str):

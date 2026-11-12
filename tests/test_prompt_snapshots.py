@@ -147,7 +147,7 @@ class TestGitlabChatPrompts(Snap):
 
 class TestChatPrompts(Snap):
     def test_mm(self):
-        from orchestrator.agents import chat as CH
+        from orchestrator.agents.inbox import mm as CH
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "traces"))
