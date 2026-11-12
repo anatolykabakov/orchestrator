@@ -21,7 +21,6 @@
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
 | `user.login` | `""` | Логин в GitLab/Jira/Mattermost; пусто — предупреждение при старте | `services/identity.py login` → `services/jira_live.py` |
-| `user.display_name` | — | **Не читается кодом** (оставлен как справка) | — |
 | `git.author_name` | `orchestrator` | Автор коммитов демона в продуктовых репах | `services/identity.py git_author` → `services/repo.py _set_identity`, `services/git.py`, `services/ci_verify.py` |
 | `git.author_email` | `orc@atom.team` | То же, почта | то же |
 | `jira.url` | `https://jira.e-kama.com` | База Jira (ссылки на тикеты, netcheck) | `services/identity.py jira_url` → `agents/netcheck.py`, `services/mcp_gitlab.py` |
@@ -33,7 +32,7 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `review.projects` | `[]` | Список проектов. Передаётся в `open_mrs`/`review_queue`, но **живой GitLab-адаптер его не применяет** (берёт все мои / все на ревью) — фильтр работает только в фейках | `agents/review.py`, `agents/fix_comments.py`, `agents/fix_pipeline.py` |
+| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/review.py`, `agents/fix_comments.py`, `agents/fix_pipeline.py` |
 | `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `fix_comments`; `fix_pipeline` | `agents/review.py _cap`, `agents/fix_comments.py`, `agents/fix_pipeline.py` |
 | `review.approve` | `true` | Выключатель апрува | `agents/review.py blockers` |
 | `review.effort` | `high` | Уровень `/code-review <effort>`, если `engines.review: claude` | `agents/review.py` |
@@ -41,11 +40,10 @@
 | `review.max_nits_per_mr` | `3` | Некритичных замечаний в первом проходе (в повторных — 0) | `agents/review.py _filter` |
 | `review.max_rounds` | `1` | Моих ответов в треде, дальше — к владельцу аккаунта (handoff) | `agents/review.py _apply_threads` |
 
-### `paths`, `loop`
+### `loop`
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `paths.state_dir` | — | **Не читается.** Каталог состояния задаётся `cli --state`, по умолчанию `<пакет>/var` | — |
 | `loop.max_concurrency` | — | **Не читается.** Планировщик исполняет джобы тика последовательно (`runtime/loop.py Scheduler.tick`) | — |
 
 ### `digest`

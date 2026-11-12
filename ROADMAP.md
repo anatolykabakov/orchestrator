@@ -39,18 +39,16 @@
   обновляемое вложение-трейс; обобщить `agents/backlog.py`.
 
 ### Безопасность записи
-- [ ] MCP `create_mr` (`services/mcp_gitlab.py`) — вне `ctx.acting`, создаёт MR и в dry; закрыть гейтом
-  (env-флаг dry для MCP-процесса) или запретить агентам.
+- [x] MCP `create_mr` выключен агентам пайплайнов (остался чату).
 - [ ] `fix_pipeline._code_fix` пушит без сборки, если для репы нет verify-скрипта (`build_ok` без `require`);
   решить: `require=True` или явный список реп «проверяет CI».
-- [ ] `task` не проверяет `touched_locks` перед коммитом (в `fix_comments` / `fix_pipeline` проверяет).
+- [x] `task` проверяет lock-файлы — общий шлюз `repo.land_check` с `fix_comments`.
 - [ ] Action-тиры с подтверждением владельца (`pending_action` → «да» → выполнить) для рискованных
   действий, пред-пост-проверки (секреты, уверенность, `superseded`) — идея из helpdesk.
 
 ### Конфиг
-- [ ] `review.projects` не применяется живым `GitlabLive.open_mrs` / `review_queue` — применить или убрать.
-- [ ] Ключи `user.display_name`, `paths.state_dir`, `loop.max_concurrency` в `settings.yaml` не читаются —
-  убрать или реализовать (джобы тика сейчас последовательны).
+- [x] Неработающие ключи `review.projects`, `user.display_name`, `paths.state_dir` убраны из `settings.yaml`
+  (охват — все MR, где я автор/исполнитель/ревьюер).
 - [ ] Валидация ключей внутри секций (сейчас — только верхний уровень).
 
 ### Бэги

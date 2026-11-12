@@ -48,7 +48,7 @@ MCP `git_read` запрещает `--force` и флаги записи (`service
 дереве после хода кодера. `fix_comments._land` и `fix_pipeline._code_fix` при непустом списке откатывают
 правку целиком и отдают человеку. Lock перегенерирует `config/lock/<repo>.sh` (`services/repo.py
 lock_update`) или ручная CI-джоба lock-update (`fix_pipeline._lock_update`). `bump_deps.apply`: в репе есть
-`.lock`, а скрипта нет — не пушит (❗ в канал). В `task` проверки `touched_locks` нет.
+`.lock`, а скрипта нет — не пушит (❗ в канал).
 
 **Указатели сабмодулей не коммитятся.** `services/repo.py stage_all` — `git add -A` с `:(exclude)` путей
 сабмодулей из `.gitmodules` и чужого неотслеживаемого, которое лежало в чекауте до нас (`remember_foreign`).
@@ -88,8 +88,9 @@ GitLab вернул состояние апрувов, я ещё не апрув
 
 ## Известные пробелы
 
-- MCP-тул `create_mr` (`services/mcp_gitlab.py _create_mr`) доступен модели и создаёт MR напрямую —
-  вне `ctx.acting`, т.е. и в dry-прогоне. Агентам opencode он не запрещён (`deploy/opencode-agents.json`).
+- MCP-тул `create_mr` (`services/mcp_gitlab.py _create_mr`) создаёт MR напрямую, вне `ctx.acting`. Агентам
+  пайплайнов (`orc-reader`, `orc-dev`) он выключен (`deploy/opencode-agents.json`: `orcgitlab_create_mr: false`);
+  остаётся только чату — MR по прямой просьбе пользователя.
 - `build_ok` вызывается и в dry (чтобы показать «сборка зелёная/красная»); при `ORC_ADCU_VERIFY=ci`
   verify adcu пушит временную ветку `orc/verify/<sha>` (`services/ci_verify.py`) — это запись в GitLab
   и в dry. По умолчанию verify adcu локальный.

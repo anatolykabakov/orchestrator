@@ -1,7 +1,6 @@
 # Базовые настройки (слой 2; секреты — в settings.local.yaml, git-ignored).
 # кто я: логин в GitLab/Jira/Mattermost; автор коммитов демона в продуктовых репах
 user:
-  display_name: anatoly
   login: anatoly.kabakov
 git:
   author_name: orchestrator
@@ -11,9 +10,6 @@ jira:
 gitlab:
   host: gitlab.int.e-kama.com
 review:
-  projects:
-    - adas/software/appware
-    - adas/software/local_map_builder
   max_mrs_per_run: 10
   # схема orchestra: одно ревью (исчерпывающее → фильтр), дальше сопровождение тредов; апрув — когда
   # замечаний нет / мои треды закрыты, обсуждения решены, пайплайн зелёный на head
@@ -25,8 +21,6 @@ review:
 
 # задача = сессия opencode; сжатие истории при подходе к окну (262k) — сам opencode
 # (~/.config/opencode/opencode.json: compaction.auto, limit.context/output у модели)
-paths:
-  state_dir: var
 loop:
   max_concurrency: 2
 digest:

@@ -14,7 +14,8 @@
       "mode": "primary",
       "tools": {
         "webfetch": false,
-        "task": false
+        "task": false,
+        "orcgitlab_create_mr": false
       },
       "permission": {
         "edit": "deny",
@@ -117,7 +118,8 @@
       "mode": "primary",
       "tools": {
         "webfetch": false,
-        "task": false
+        "task": false,
+        "orcgitlab_create_mr": false
       },
       "permission": {
         "edit": "allow",
