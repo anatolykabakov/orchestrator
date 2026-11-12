@@ -1,4 +1,5 @@
-"""Очередь work (ledger) и адаптер MM: вопрос — ответ сразу, «похоже на работу» — «взял» и ход из очереди."""
+"""Очередь work (ledger) и адаптер MM: вопрос — ответ сразу; модель отвечает «В ФОН: …» или явное «в фоне» —
+«взял» и ход из очереди."""
 
 import os
 import tempfile
@@ -13,7 +14,7 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings, parse_yaml
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WORDS = {"inbox": {"mm_work_words": ["проанализируй", "в фоне"]}}
+WORDS = {"inbox": {"mm_work_words": ["в фоне"]}}
 
 
 class TestLedgerQueue(unittest.TestCase):
@@ -36,8 +37,10 @@ class TestLedgerQueue(unittest.TestCase):
 
 
 class Oc:
-    def __init__(self, fail=0):
-        self.prompts, self.kw, self.fail = [], [], fail
+    """Свободный ход: отвечает по очереди из outs (последний — для всех следующих)."""
+
+    def __init__(self, outs=("итог анализа",), fail=0):
+        self.prompts, self.kw, self.fail, self.outs = [], [], fail, list(outs)
 
     def run(self, prompt, **kw):
         if self.fail:
@@ -45,7 +48,8 @@ class Oc:
             raise RuntimeError("модель недоступна")
         self.prompts.append(prompt)
         self.kw.append(kw)
-        return "итог анализа", "ses_c"
+        out = self.outs.pop(0) if len(self.outs) > 1 else self.outs[0]
+        return out, "ses_c"
 
 
 class TestMmQueue(unittest.TestCase):
@@ -61,6 +65,7 @@ class TestMmQueue(unittest.TestCase):
                        self.ledger, Logger(quiet=True), dry_run=dry, run_id="r1")
 
     MSG = {"post_id": "p1", "root_id": "r0", "channel_id": "c1", "text": "@qwen проанализируй беги ADAS-1"}
+    BG = {**MSG, "text": "@qwen в фоне разбери беги 08_20"}
 
     def test_question_answered_now(self):
         oc = Oc()
@@ -71,32 +76,45 @@ class TestMmQueue(unittest.TestCase):
         self.assertEqual(self.ledger.work_items(), [])
         self.assertTrue(self.ledger.done("chat", "p1"))
 
-    def test_work_queued_then_same_turn_from_queue(self):
-        oc = Oc()
+    def test_model_sends_to_background(self):
+        """Модель сама: «В ФОН: …» → «взял» без текста маркера, задача в очереди, итог — ходом mm_background."""
+        oc = Oc(["В ФОН: разобрать беги 08_20 — раскачка руля на прямой", "раскачка 0.4° на 1.5 Гц"])
         with mock.patch.object(MM, "resolve_ticket", return_value="ADAS-1"):
             out = MM.handle_one(self.ctx(oc), self.MSG)
-            self.assertEqual(oc.prompts, [])  # без модели
             self.assertTrue(out["queued"])
-            self.assertTrue(self.replies[0][1].startswith("взял: проанализируй беги ADAS-1"))
-            self.assertEqual(self.replies[0][0], "r0")
-            self.assertTrue(self.ledger.done("chat", "p1"))  # poll больше не возьмёт
-            self.assertEqual(MM.handle_one(self.ctx(oc), self.MSG)["queued"], None)  # повтор — не дублируем
-            # джоба work: тот же свободный ход, та же сессия треда, итог — в тред
-            self.ledger.set_state("opencode.session.thread-r0", "ses_old")
+            self.assertEqual(self.replies, [("r0", "взял: разобрать беги 08_20 — раскачка руля на прямой — "
+                                                   "делаю в фоне, итог напишу сюда")])
+            self.assertTrue(self.ledger.done("chat", "p1"))
             res = Q.work_queue(self.ctx(oc), None)
         self.assertEqual(res["done"], 1)
-        self.assertEqual(self.replies[-1], ("r0", "итог анализа"))
-        self.assertEqual(oc.kw[0]["resume"], "ses_old")
-        self.assertEqual(self.ledger.work_items("done")[0]["key"], "p1")
-        # промпт — побайтно как у синхронного ответа чата (снимок tests/snapshots/chat.txt)
-        with open(os.path.join(HERE, "tests", "snapshots", "chat.txt"), encoding="utf-8") as f:
-            self.assertEqual(oc.prompts[0], f.read())
+        self.assertIn("# ФОНОВАЯ ЗАДАЧА из этого треда\nразобрать беги 08_20", oc.prompts[1])
+        self.assertEqual(oc.kw[1]["resume"], "ses_c")  # та же сессия треда
+        self.assertEqual(self.replies[-1], ("r0", "раскачка 0.4° на 1.5 Гц"))
+
+    def test_marker_inside_answer_is_plain_answer(self):
+        for text in ("Смотри: В ФОН: это не мне", "В ФОН: разобрать\nи ещё строка"):
+            self.replies.clear()
+            with mock.patch.object(MM, "resolve_ticket", return_value=""):
+                MM.handle_one(self.ctx(Oc([text])), {**self.MSG, "post_id": text[:5]})
+            self.assertEqual(self.replies, [("r0", text)])
+        self.assertEqual(self.ledger.work_items(), [])
+
+    def test_explicit_background_word_queues_without_model(self):
+        oc = Oc(["итог"])
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            out = MM.handle_one(self.ctx(oc), self.BG)
+            self.assertEqual(oc.prompts, [])
+            self.assertTrue(out["queued"])
+            self.assertEqual(MM.handle_one(self.ctx(oc), self.BG)["queued"], None)  # повтор — не дублируем
+            Q.work_queue(self.ctx(oc), None)
+        self.assertIn("разбери беги 08_20", oc.prompts[0])
+        self.assertEqual(self.replies[-1], ("r0", "итог"))
 
     def test_failure_retried_then_failed_to_human(self):
         oc = Oc(fail=5)
         ctx = self.ctx(oc)
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(ctx, self.MSG)
+            MM.handle_one(ctx, self.BG)
             Q.work_queue(self.ctx(oc), None)
             self.assertEqual(self.ledger.work_items("queued")[0]["attempts"], 1)  # повторю
             c2 = self.ctx(oc)
@@ -107,16 +125,10 @@ class TestMmQueue(unittest.TestCase):
     def test_dry_does_not_queue(self):
         oc = Oc()
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(self.ctx(oc, dry=True), self.MSG)
+            MM.handle_one(self.ctx(oc, dry=True), self.BG)
         self.assertEqual(self.ledger.work_items(), [])
         self.assertFalse(self.ledger.done("chat", "p1"))
         self.assertEqual(self.replies, [])
-
-    def test_no_words_configured_answers_now(self):
-        oc = Oc()
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(self.ctx(oc, settings={}), self.MSG)
-        self.assertEqual(len(oc.prompts), 1)
 
 
 class TestJobs(unittest.TestCase):

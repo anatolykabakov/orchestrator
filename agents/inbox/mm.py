@@ -4,9 +4,10 @@
 резюмится между сообщениями → человек тоже может подключиться `opencode -s <id> --continue`.
 opencode сам ходит read/grep/bash и зовёт MCP-тулзы (ci_health/mr_diff/gitlab_file/gitlab_grep/
 mrs_for_ticket/jira_search). Dedup по post_id; ответ наружу под acting-гейтом.
-Вопрос — ответ сразу (джоба chat с приоритетом на слот модели). Сообщение «похоже на работу» (слова из
-inbox.mm_work_words: «проанализируй», «в фоне»…) — оркестратор сам (без модели) отвечает «взял», а ТОТ ЖЕ
-свободный ход (промпт chat.mm, сессия треда) уходит в очередь work (inbox/queue); итог — в тред.
+Вопрос — ответ сразу (джоба chat с приоритетом на слот модели). Долгую работу решает модель: в ходе chat.mm
+она отвечает одной строкой «В ФОН: <что сделать>» — оркестратор пишет «взял», задача уходит в очередь work
+(inbox/queue), там ход chat.mm_background в той же сессии треда; итог — в тред. Явное «в фоне» в сообщении
+(inbox.mm_work_words) — сразу в очередь, без хода.
 «Оформи задачей» / «заведи задачу» (inbox.mm_ticket_words) — один короткий ход пересказа в сессии треда
 (inbox.ticket_from_thread → {summary, description}) → тикет в Jira (inbox.ticket_project / ticket_type) на
 меня → сессия треда становится сессией задачи (opencode.session.<тикет>: дальше комментарии тикета ведёт
@@ -60,7 +61,8 @@ def _has_words(ctx, query: str, setting: str, default=()) -> bool:
 
 
 def looks_like_work(ctx, query: str) -> bool:
-    """Длинная работа (анализ бегов, «в фоне») — простая эвристика по словам из inbox.mm_work_words."""
+    """Явное «в фоне» от владельца (inbox.mm_work_words) — в очередь без хода; остальное решает модель
+    (ответ «В ФОН: …» — см. answer)."""
     return _has_words(ctx, query, "inbox.mm_work_words")
 
 
@@ -74,34 +76,60 @@ def _short(text: str, n: int = 120) -> str:
     return one[:n] + ("…" if len(one) > n else "")
 
 
-def answer(ctx, msg, query: str) -> int:
-    """Свободный ход в сессии треда (промпт chat.mm) → ответ тредом. → длина ответа."""
+BG_MARK = "В ФОН:"
+
+
+def _turn(ctx, msg, prompt: str) -> str:
+    """Свободный ход в сессии треда → текст ответа (как есть, без отправки)."""
     root = os.path.expanduser(ctx.settings.get("chat.root", "~") or "~")
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     # беседа = сессия opencode по треду; резюмим между сообщениями (и для ручного подключения)
-    skey, _ = core.session_for(core.Request("mm", text=query, reply_to=msg.get("root_id", "")), thread_key(msg))
+    skey, _ = core.session_for(core.Request("mm", text=_query(ctx, msg), reply_to=msg.get("root_id", "")),
+                               thread_key(msg))
     resume = ctx.ledger.get_state(skey, "") or ""
-    ticket = resolve_ticket(ctx, query)  # распознан тикет → подсказать контекст задачи
-    prompt = prompts.render(
-        "chat.mm",
-        ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
-        query=query,
-    )
     final, sid = ctx.services.opencode.run(
         prompt,
         cwd=root,
         resume=resume,
         stream_path=os.path.join(tracedir, f"oc-chat-{ctx.run_id}.jsonl"),
     )
+    if sid:
+        ctx.ledger.set_state(skey, sid)
     text = (final or "").strip() or "(не удалось сформировать ответ)"
     if "<tool_call" in text or "<|" in text:  # утечка шаблона — это не ответ
         text = "(модель сбойнула формат ответа — переспроси)"
+    return text
+
+
+def _reply(ctx, msg, text: str) -> int:
     text = text[: ctx.settings.get("chat.max_reply_chars", 8000)]
-    if sid:
-        ctx.ledger.set_state(skey, sid)
     if ctx.acting("reply mattermost", msg["post_id"]):
         ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
     return len(text)
+
+
+def background_task(text: str) -> str:
+    """Ответ модели — «В ФОН: <что сделать>» одной строкой → задача; иначе ''. Маркер в середине ответа
+    или в многострочном ответе — это обычный ответ, не просьба уйти в фон."""
+    t = text.strip()
+    if "\n" in t or not t.startswith(BG_MARK):
+        return ""
+    return t[len(BG_MARK):].strip()
+
+
+def answer(ctx, msg, query: str) -> dict:
+    """Ход chat.mm. Модель сама решает: ответ сразу — в тред; «В ФОН: …» — в очередь work + «взял»."""
+    ticket = resolve_ticket(ctx, query)  # распознан тикет → подсказать контекст задачи
+    prompt = prompts.render(
+        "chat.mm",
+        ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
+        query=query,
+    )
+    text = _turn(ctx, msg, prompt)
+    task = background_task(text)
+    if task:
+        return _take_work(ctx, msg, task)
+    return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
 
 
 def _make_ticket(ctx, msg, query: str) -> dict:
@@ -159,14 +187,15 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     return {"post": msg["post_id"], "ticket": key}
 
 
-def _take_work(ctx, msg, query: str) -> dict:
-    """«Похоже на работу»: в очередь work + «взял» в тред (без модели)."""
-    wid = queue.enqueue(ctx, WORK_KIND, msg["post_id"], msg)
+def _take_work(ctx, msg, task: str) -> dict:
+    """Долгая работа: в очередь work (задача — от модели или текст сообщения при явном «в фоне») + «взял»
+    в тред — без модели."""
+    wid = queue.enqueue(ctx, WORK_KIND, msg["post_id"], {**msg, "bg_task": task})
     if wid and ctx.acting("reply mattermost", msg["post_id"]):
         ctx.services.mattermost.reply(
-            msg["channel_id"], f"взял: {_short(query)} — делаю в фоне, итог напишу сюда", root_id=msg["root_id"])
+            msg["channel_id"], f"взял: {_short(task)} — делаю в фоне, итог напишу сюда", root_id=msg["root_id"])
     core.mark(ctx, "chat", msg["post_id"])  # в очереди — сообщение обработано: poll его больше не берёт
-    ctx.ledger.audit("chat.queued", msg["post_id"], "ok" if not ctx.dry_run else "dry", query[:60],
+    ctx.ledger.audit("chat.queued", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60],
                      run_id=ctx.run_id)
     return {"post": msg["post_id"], "queued": wid}
 
@@ -178,26 +207,23 @@ def handle_one(ctx, msg):
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
     if wants_ticket(ctx, query):
         return _make_ticket(ctx, msg, query)
-    if looks_like_work(ctx, query):
+    if looks_like_work(ctx, query):  # явное «в фоне» от владельца — сразу в очередь, без хода
         return _take_work(ctx, msg, query)
-    chars = answer(ctx, msg, query)
-    core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
-    ctx.ledger.audit(
-        "chat.reply",
-        msg["post_id"],
-        "ok" if not ctx.dry_run else "dry",
-        query[:60],
-        run_id=ctx.run_id,
-    )
-    return {"post": msg["post_id"], "chars": chars}
+    out = answer(ctx, msg, query)
+    if "chars" in out:
+        core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
+        ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", query[:60],
+                         run_id=ctx.run_id)
+    return out
 
 
 @queue.handler(WORK_KIND)
 def run_queued(ctx, msg) -> dict:
-    """Ход из очереди work: тот же свободный ход chat.mm в той же сессии треда, итог — в тред."""
-    query = _query(ctx, msg)
-    chars = answer(ctx, msg, query)
-    ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", query[:60],
+    """Ход из очереди work: фоновая задача (chat.mm_background) в той же сессии треда, итог — в тред."""
+    task = msg.get("bg_task") or _query(ctx, msg)
+    text = _turn(ctx, msg, prompts.render("chat.mm_background", task=task))
+    chars = _reply(ctx, msg, text)
+    ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60],
                      run_id=ctx.run_id)
     return {"post": msg["post_id"], "chars": chars}
 
