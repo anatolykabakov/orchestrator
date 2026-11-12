@@ -1,0 +1,178 @@
+"""CI: пайплайн на head MR, джобы, классификация падения, трейсы, публикации пакетов, теги,
+ручные джобы и перезапуск."""
+
+from __future__ import annotations
+
+import re
+
+_COMPILER_ERR = re.compile(r"[\w./-]+\.(?:hpp|cpp|h|c|cc|cxx):\d+:\d+: (?:fatal )?error:", re.I)
+
+
+def trace_errors(text: str, limit: int = 25) -> str:
+    """Строки ошибок из трейса CI, отсортированные по полезности.
+
+    Сначала компиляторские («файл:строка:col: error:» — в них причина), затем
+    прочие error:/FAILED. Хвост after_script («No files to upload», «exit code
+    1») — тень падения, в самый конец; на неё диагносты лечили CI вместо кода.
+    """
+    comp: list[str] = []
+    other: list[str] = []
+    for l in text.splitlines():
+        if _COMPILER_ERR.search(l):
+            comp.append(l.strip()[:220])
+        elif "error:" in l.lower() or "FAILED" in l:
+            other.append(l.strip()[:220])
+    body = comp + other
+    if not body:
+        body = [l.strip()[:220] for l in text.splitlines()[-40:]]
+    return "\n".join(body[:limit])
+
+
+class CiMixin:
+    # --- CI / pipeline (fix_pipeline) ------------------------------------
+    def _pipeline_jobs(self, proj: str, pipeline_id) -> list[dict]:
+        return self._cached(("jobs", proj, pipeline_id), lambda: self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pipeline_id}/jobs?per_page=100") or [])
+
+    def _latest_pipeline(self, mr_id: str) -> dict | None:
+        return self._cached(("pl", mr_id), lambda: self._latest_pipeline_fetch(mr_id))
+
+    def _latest_pipeline_fetch(self, mr_id: str) -> dict | None:
+        """Пайплайн на ТЕКУЩЕМ head MR. После force-push новейший по дате пайплайн может
+        висеть на уже удалённом коммите — поэтому фильтруем по head-sha MR, а не берём [0]."""
+        proj, iid = self._parts(mr_id)
+        mr = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}") or {}
+        head = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha") or ""
+        pls = (
+            self.cli.json(
+                "GET",
+                f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/pipelines?per_page=20",
+            )
+            or []
+        )
+        if head:
+            for p in pls:  # новейший пайплайн именно на текущем head
+                if p.get("sha") == head:
+                    return p
+        return pls[0] if pls else None
+
+    def _failed_jobs(self, proj: str, pipeline_id) -> list[dict]:
+        """Реально упавшие джобы пайплайна (не allow_failure). Агрегатный статус пайплайна
+        бывает manual/running при manual-джобах в DAG, даже если ранний job уже упал — поэтому
+        красноту определяем по джобам, а не по pl['status']."""
+        jobs = self._pipeline_jobs(proj, pipeline_id)
+        return [j for j in jobs if j.get("status") == "failed" and not j.get("allow_failure")]
+
+    def ci(self, mr_id: str) -> dict:
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return {"status": "none"}
+        proj, _ = self._parts(mr_id)
+        out = {"status": pl["status"], "pipeline_id": pl["id"], "failed": [], "kind": None}
+        failed = self._failed_jobs(proj, pl["id"])
+        if failed:
+            out["status"] = "failed"  # есть упавший job → красный, даже если pl=manual/running
+            out["failed"] = [j["name"] for j in failed]
+            names = " ".join(out["failed"]).lower()
+            if any(k in names for k in ("lint", "clang", "format", "style", "conan-lock")):
+                out["kind"] = "lint"
+            elif any(k in names for k in ("build", "compile", "test", "coverage", "static", "tidy",
+                                          "analy", "cppcheck", "sanit")):
+                # static_analysis (clang-tidy -warnings-as-errors) — ошибка в коде, перезапуск не поможет
+                out["kind"] = "code"
+            else:
+                out["kind"] = "infra"
+        return out
+
+    def tags_containing(self, project: str, sha: str) -> list[str]:
+        """Теги репы, в истории которых есть коммит sha."""
+        refs = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(project)}/repository/commits/{sha}/refs?type=tag&per_page=100"
+        ) or []
+        return [r["name"] for r in refs if r.get("type") == "tag"]
+
+    def tag_published(self, project: str, tag: str, names) -> dict:
+        """Публикация пакета пайплайном тега: {status: success|running|failed|none, refs, job_url}."""
+        from urllib.parse import quote
+
+        from ..bump import parse_uploads
+
+        pls = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(project)}/pipelines?ref={quote(tag, safe='')}&per_page=5"
+        ) or []
+        if not pls:
+            return {"status": "none", "refs": [], "job_url": ""}
+        jobs = self._pipeline_jobs(project, pls[0]["id"])
+        pub = [j for j in jobs if j.get("name") in names]
+        if not pub:
+            return {"status": "none", "refs": [], "job_url": ""}
+        j = pub[0]
+        st = j.get("status", "")
+        if st != "success":
+            return {"status": "failed" if st in ("failed", "canceled") else "running", "refs": [],
+                    "job_url": j.get("web_url", "")}
+        trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(project)}/jobs/{j['id']}/trace") or ""
+        return {"status": "success", "refs": [r for r, _ in parse_uploads(trace)], "job_url": j.get("web_url", "")}
+
+    def published(self, mr_id: str, names) -> list[dict]:
+        """Пакеты, загруженные успешными джобами публикации (names) последнего пайплайна MR:
+        ссылки из лога conan upload. → [{ref, rev, job_id, job_url}]."""
+        from ..bump import parse_uploads
+
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return []
+        proj, _ = self._parts(mr_id)
+        jobs = self._pipeline_jobs(proj, pl["id"])
+        out = []
+        for j in jobs:
+            if j.get("name") not in names or j.get("status") != "success":
+                continue
+            trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace") or ""
+            for ref, rev in parse_uploads(trace):
+                out.append({"ref": ref, "rev": rev, "job_id": j["id"], "job_url": j.get("web_url", "")})
+        return out
+
+    def manual_jobs(self, mr_id: str) -> list[dict]:
+        """Джобы последнего пайплайна MR, ждущие ручного запуска (status=manual: предыдущие стейджи
+        прошли, кнопка активна). → [{id, name, stage}]."""
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return []
+        proj, _ = self._parts(mr_id)
+        jobs = self._pipeline_jobs(proj, pl["id"])
+        return [{"id": j["id"], "name": j["name"], "stage": j.get("stage", "")}
+                for j in jobs if j.get("status") == "manual"]
+
+    def play_job(self, mr_id: str, job_id):
+        proj, _ = self._parts(mr_id)
+        self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/jobs/{job_id}/play")
+        self.played.append((mr_id, job_id))
+        self._invalidate()
+
+    def retry_pipeline(self, mr_id: str, pipeline_id=None):
+        proj, _ = self._parts(mr_id)
+        pid = pipeline_id or (self._latest_pipeline(mr_id) or {}).get("id")
+        if pid:
+            self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pid}/retry")
+            self.retried.append(mr_id)
+            self._invalidate()
+        return pid
+
+    def trace(self, mr_id: str) -> str:
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return ""
+        proj, _ = self._parts(mr_id)
+        for j in self._failed_jobs(
+            proj, pl["id"]
+        ):  # лог упавшего job (не завязываясь на pl.status)
+            try:
+                # полный трейс: компиляторская ошибка тонет в хвосте, если
+                # резать («[-4000:]» = только after_script-шум). Фильтрует trace_errors.
+                return self.cli.raw(
+                    "GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace"
+                )[:4_000_000]
+            except Exception:  # noqa: BLE001
+                continue
+        return ""
