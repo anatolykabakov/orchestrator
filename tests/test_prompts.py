@@ -50,7 +50,7 @@ class TestPromptFiles(unittest.TestCase):
 
     def test_turn_templates_render(self):
         r = prompts.render
-        r("fix_comments.triage", context="", runbook="", rules="", mr="m", ticket="", branch="b", repo="r",
+        r("fix_comments.triage", context="", runbook="", rules="", decisions="", mr="m", ticket="", branch="b", repo="r",
           resume="", title="t", description="d", threads="#1")
         r("fix_comments.fix", repo="r", tasks="#1 x", rules="")
         r("fix_comments.description", mr="m", notes="-", done="-", body="b")
@@ -111,6 +111,38 @@ class TestOncePerSession(unittest.TestCase):
         self.assertNotIn("КАРТА LDW", body)
         self.assertIn("config/runbooks/ldw.md", body)
         self.assertEqual(sent, [])
+
+
+
+class TestDecisions(unittest.TestCase):
+    """Журнал решений MR: решённые треды — в сессию по разу; по модулям текущих тредов — подробно."""
+
+    def _ctx(self):
+        import os, tempfile
+        from types import SimpleNamespace
+        from orchestrator.core.ledger import Ledger
+        return SimpleNamespace(ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")))
+
+    LOG = [
+        {"id": "z1", "path": "src/aw_parameters.cpp", "line": 356, "who": "zein",
+         "ask": "runtime tuning should NOT be persistent", "by": "me", "outcome": "closed by appware pin" + " x" * 300},
+        {"id": "i2", "path": "conan/conanfile.py", "line": 129, "who": "zein", "ask": "stable before merge",
+         "by": "me", "outcome": "pinned 2.7.0-rc.1"},
+    ]
+
+    def test_once_per_session_and_near_files_in_detail(self):
+        from orchestrator.agents import prompts as P
+        ctx = self._ctx()
+        block, kinds = P.decisions_once(ctx, "ses1", self.LOG, ["src/aw_parameters.hpp"])
+        self.assertIn("runtime tuning should NOT be persistent", block)
+        self.assertIn("conanfile.py:129", block)
+        self.assertGreater(len(block.split("closed by appware pin")[1]), 300)  # тот же модуль — подробно
+        P.mark_sent(ctx, "ses1", kinds)
+        block2, kinds2 = P.decisions_once(ctx, "ses1", self.LOG, ["src/other.cpp"])
+        self.assertEqual((block2, kinds2), ("", []))  # уже в сессии
+        block3, _ = P.decisions_once(ctx, "ses1", self.LOG, ["src/aw_parameters.cpp"])
+        self.assertIn("persistent", block3)          # тот же модуль — напомнить снова
+        self.assertNotIn("conanfile", block3)
 
 
 if __name__ == "__main__":

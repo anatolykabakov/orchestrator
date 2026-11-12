@@ -127,3 +127,29 @@ def runbooks_once(ctx, sid: str, items) -> tuple[str, list[str]]:
         out += block(render("session.runbook_skill", skills=", ".join(f"`{x}`" for x in skills)))
     return out, kinds
 
+
+
+def _stem(path: str) -> str:
+    """Модуль файла: .hpp/.cpp/.h одного имени — один модуль (тред на .cpp, вопрос — на .hpp)."""
+    base = (path or "").rsplit("/", 1)[-1]
+    return base.rsplit(".", 1)[0] if "." in base else base
+
+
+def decisions_once(ctx, sid: str, log: list[dict], focus_paths=()) -> tuple[str, list[str]]:
+    """Журнал решений MR (решённые треды) в сессию: каждый тред — один раз (раз в REFRESH_TURNS —
+    снова весь); по модулям текущих тредов — подробнее. → (блок, kinds)."""
+    focus = {_stem(p) for p in focus_paths if p}
+    rows, kinds = [], []
+    for d in log or []:
+        kind = f"decision:{d['id']}"
+        near = _stem(d.get("path", "")) in focus
+        if not _need_full(ctx, sid, kind) and not near:
+            continue
+        lim = 700 if near else 200
+        where = f"`{d['path']}:{d['line']}`" if d.get("path") else "общий"
+        out = f" → {d['by']}: {d['outcome'][:lim]}" if d.get("outcome") else ""
+        rows.append(f"- {where} · {d['who']}: {d['ask'][:lim]}{out}")
+        kinds.append(kind)
+    if not rows:
+        return "", []
+    return block(render("fix_comments.decisions", items="\n".join(rows))), kinds

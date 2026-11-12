@@ -161,11 +161,14 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     rb = getattr(ctx.services, "runbooks", None)  # карта кода проекта — быстрее ориентироваться
     runbook, sent = prompts.runbooks_once(ctx, sid, [rb.item(mr["project"])] if rb else [])
     rules, sent2 = prompts.rules(ctx, sid, "fix_comments.triage_rules", "Правила триажа тредов")
+    decisions, sent3 = prompts.decisions_once(ctx, sid, mr.get("resolved_log") or [],
+                                              [t.get("path", "") for t in threads])
     prompt = prompts.render(
         "fix_comments.triage",
         context=delta_note(ctx, session_key(mr), mr) if sid else "",
         runbook=runbook,
         rules=rules,
+        decisions=decisions,
         mr=mr["id"],
         ticket=f" (задача {ticket})" if ticket else "",
         branch=mr.get("branch", ""),
@@ -176,7 +179,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
         threads=render_threads(threads),
     )
     data, sid = _turn(ctx, prompt, sid=sid, agent=READER, tag="triage", eng=eng)
-    prompts.mark_sent(ctx, sid, sent + sent2)
+    prompts.mark_sent(ctx, sid, sent + sent2 + sent3)
     by_n = {}
     for it in data.get("items") or []:
         try:

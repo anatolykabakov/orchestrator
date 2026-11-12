@@ -59,6 +59,14 @@ def _pat() -> str | None:
     return None
 
 
+
+def _plain(body: str) -> str:
+    """Текст реплики без подписи ИИ и служебных меток — для журнала решений."""
+    t = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
+    t = t.split("\n\n🤖")[0]
+    return re.sub(r"\s+", " ", t).strip()
+
+
 class _Pat:
     def __init__(self, base: str, pat: str):
         self.base, self.pat = base.rstrip("/"), pat
@@ -163,7 +171,7 @@ class GitlabLive:
         mr_id = f"{proj}!{iid}"
         disc = self._discussions(proj, iid)
         self._disc[mr_id] = disc
-        threads, my_threads = [], []
+        threads, my_threads, resolved_log = [], [], []
         me = self.me()
         mine = me in {mr["author"]["username"], *(a.get("username") for a in (mr.get("assignees") or []))}
         for d in disc:
@@ -190,6 +198,17 @@ class GitlabLive:
                 })
             # для fix_comments: реплики людей, мои без подписи ИИ (кроме команд чату) и ассистента ревью;
             # треды других ассистентов (свои ответы правок, чат, задача) — мимо
+            if first.get("resolvable") and any(n.get("resolved") for n in ns):
+                # журнал решений MR: решённый тред одной записью (что просили → чем кончилось) —
+                # чтобы правка по новому треду не откатила уже решённое (!254: persistent)
+                pos0 = first.get("position") or {}
+                resolved_log.append({
+                    "id": d["id"], "path": pos0.get("new_path") or pos0.get("old_path", ""),
+                    "line": pos0.get("new_line") or pos0.get("old_line") or 0,
+                    "who": first["author"]["username"], "ask": _plain(first.get("body") or ""),
+                    "outcome": _plain(human_all[-1].get("body") or "") if len(human_all) > 1 else "",
+                    "by": human_all[-1]["author"]["username"],
+                })
             if v_first.startswith("ai:") and v_first != "ai:review":
                 continue
             if v_first == "me" and (not mine or "@qwen" in (first.get("body") or "").lower()):
@@ -248,6 +267,7 @@ class GitlabLive:
             "sha": mr.get("sha", ""),
             "has_conflicts": bool(mr.get("has_conflicts")),
             "my_threads": my_threads,
+            "resolved_log": resolved_log,
             "blocking_resolved": mr.get("blocking_discussions_resolved", True) is not False,
             "pipeline": {"status": (mr.get("head_pipeline") or {}).get("status", ""),
                          "sha": (mr.get("head_pipeline") or {}).get("sha", "")},
