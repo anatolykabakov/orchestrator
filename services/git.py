@@ -196,6 +196,15 @@ class GitService:
             return False, [], [], [], f"merge упал: {(r.stderr or r.stdout).strip()[-200:]}"
         code, deleted, locks = [], [], []
         for f in conflicted:
+            stages = self._gitlink_stages(wt, f)
+            if stages:  # конфликт ссылки на сабмодуль: обе стороны сдвинули указатель
+                pick = self._resolve_gitlink(wt, f, stages)
+                if not pick:
+                    _run([*git, "merge", "--abort"])
+                    return False, [], [], [], (
+                        f"сабмодуль {f}: стороны разошлись ({stages.get('2', '')[:8]} в MR, "
+                        f"{stages.get('3', '')[:8]} в target), ни одна не содержит другую")
+                continue
             if _merge_lockfile(wt.path, f, lockfiles):
                 _run([*git, "add", f])
             elif _is_lockfile(f, lockfiles):
@@ -206,6 +215,65 @@ class GitService:
             else:
                 code.append(f)
         return True, code, deleted, locks, ""
+
+    # --- сабмодули -----------------------------------------------------------------------------
+    def _gitlink_stages(self, wt: "Worktree", path: str) -> dict:
+        """Конфликтующая ссылка на сабмодуль → {"1": base, "2": ours, "3": theirs}; не gitlink — {}."""
+        out = {}
+        for ln in self._git(wt.path, "ls-files", "-u", "--", path).stdout.splitlines():
+            meta, _, _p = ln.partition("\t")
+            mode, sha, stage = (meta.split() + ["", "", ""])[:3]
+            if mode != "160000":
+                return {}
+            out[stage] = sha
+        return out
+
+    def _submodule_project(self, wt: "Worktree", path: str) -> str:
+        from .gitlab_api.files import submodule_project
+
+        r = self._git(wt.path, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$")
+        name = next((ln.split(" ", 1)[0][len("submodule."):-len(".path")]
+                     for ln in r.stdout.splitlines() if ln.split(" ", 1)[-1] == path), "")
+        url = self._git(wt.path, "config", "-f", ".gitmodules", f"submodule.{name}.url").stdout.strip() if name else ""
+        return submodule_project(url, getattr(wt, "project", ""))
+
+    def _resolve_gitlink(self, wt: "Worktree", path: str, stages: dict) -> str:
+        """Обе стороны сдвинули ссылку: одна — потомок другой → берём более новую (в ней обе правки).
+        Разошлись — '' (решает человек). Решение — в индекс; рабочее дерево сабмодуля — на этот коммит."""
+        ours, theirs = stages.get("2", ""), stages.get("3", "")
+        proj = self._submodule_project(wt, path)
+        gl = self.gitlab
+        if not (ours and theirs and proj and getattr(gl, "is_ancestor", None)):
+            return ""
+        if gl.is_ancestor(proj, ours, theirs):
+            pick = theirs
+        elif gl.is_ancestor(proj, theirs, ours):
+            pick = ours
+        else:
+            return ""
+        self._git(wt.path, "update-index", "--cacheinfo", f"160000,{pick},{path}")
+        self._checkout_submodule(wt, path, proj, pick)
+        if self.log:
+            self.log.info(f"{path}: конфликт ссылки сабмодуля снят — {pick[:8]} "
+                          f"({'из target' if pick == theirs else 'из MR'}, содержит обе стороны)")
+        return pick
+
+    def _checkout_submodule(self, wt: "Worktree", path: str, project: str, sha: str, branch: str = "") -> bool:
+        sub = os.path.join(wt.path, path)
+        if not os.path.exists(os.path.join(sub, ".git")):
+            return False
+        remote = git_authurl(self.gitlab, project) or "origin"
+        r = git_net(["git", "-C", sub, "fetch", "-q", remote, branch or sha], log=self.log, what=f"fetch {project}")
+        if r.returncode != 0:
+            return False
+        return _run(["git", "-C", sub, "checkout", "-q", "-f", sha]).returncode == 0
+
+    def set_submodule(self, wt: "Worktree", path: str, project: str, branch: str, sha: str) -> bool:
+        """Ссылка на сабмодуль path → sha (голова ветки branch проекта project), в индекс явно:
+        stage_all ссылки на сабмодули не берёт."""
+        if not self._checkout_submodule(wt, path, project, sha, branch):
+            return False
+        return self._git(wt.path, "add", "--", path).returncode == 0
 
     def conflict_markers(self, wt: "Worktree", files) -> list[str]:
         """Файлы, где остались маркеры конфликта."""

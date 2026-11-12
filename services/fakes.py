@@ -118,6 +118,18 @@ class FakeGitlab:
     def raw_file(self, project: str, path: str, ref: str) -> str:
         return getattr(self, "files", {}).get((project, path, ref), "")
 
+    # сабмодули: subs {(project, ref): [{path, project, sha}]}, sub_mrs {project: [mr]},
+    # ancestry {(project, a, b): bool} или callable(project, a, b)
+    def submodules(self, project: str, ref: str) -> list[dict]:
+        return getattr(self, "subs", {}).get((project, ref), [])
+
+    def project_mrs(self, project: str, state: str = "opened") -> list[dict]:
+        return getattr(self, "sub_mrs", {}).get(project, [])
+
+    def is_ancestor(self, project: str, a: str, b: str) -> bool:
+        anc = getattr(self, "ancestry", {})
+        return a == b or (anc(project, a, b) if callable(anc) else anc.get((project, a, b), False))
+
     def mr_state(self, project: str, iid: int) -> dict:
         return getattr(self, "states", {}).get(f"{project}!{iid}", {"state": "opened", "merge_sha": ""})
 

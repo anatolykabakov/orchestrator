@@ -110,6 +110,11 @@ fix_pipeline:
     adas/*:
       - cpp_publish
   # пакет → проект GitLab: пин на сборку MR (`@atom/mr-N`) после мержа поднимается на стабильный пакет тега
+  # Ссылки на сабмодули из этих проектов bump_deps поднимает сам, когда ссылка стоит на коммите
+  # открытого MR сабмодуля, а его ветка ушла вперёд (только вперёд, один кандидат). Конфликт ссылки
+  # при слиянии (обе стороны сдвинули) снимается для любого сабмодуля: берётся потомок, разошлись — человеку.
+  submodules:
+    - adas/mw/adcu/ft_project_atom_addon
   packages:
     ldw: adas/software/feature_implementation/ldw
     navigation: adas/software/navigation/navigation

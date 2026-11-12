@@ -127,3 +127,55 @@ class RepoFilesMixin:
             "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/versions?per_page=1"
         ) or []
         return bool(vs) and vs[0].get("head_commit_sha") == vs[0].get("base_commit_sha")
+
+    # --- сабмодули (bump_deps / слияние) ------------------------------------------------------
+    def submodules(self, project: str, ref: str) -> list[dict]:
+        """Сабмодули репы на ref: [{path, project, sha}] — путь, проект в GitLab (из url .gitmodules),
+        коммит, на который указывает ссылка (gitlink)."""
+        import re as _re
+
+        text = self.raw_file(project, ".gitmodules", ref) or ""
+        out = []
+        for m in _re.finditer(r"\[submodule[^\]]*\]((?:\n[ \t]+[^\n]*)+)", text):
+            body = m.group(1)
+            path = (_re.search(r"path\s*=\s*(\S+)", body) or [None, ""])[1]
+            url = (_re.search(r"url\s*=\s*(\S+)", body) or [None, ""])[1]
+            sub = submodule_project(url, project)
+            if not (path and sub):
+                continue
+            info = self.cli.json(
+                "GET", f"/api/v4/projects/{self._enc(project)}/repository/files/"
+                       f"{self._enc(path)}?ref={self._enc(ref)}") or {}
+            if info.get("blob_id"):
+                out.append({"path": path, "project": sub, "sha": info["blob_id"]})
+        return out
+
+    def is_ancestor(self, project: str, a: str, b: str) -> bool:
+        """a — предок b (или тот же коммит) в репе project."""
+        if a == b:
+            return True
+        r = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(project)}/repository/merge_base?refs[]={a}&refs[]={b}") or {}
+        return (r.get("id") or "") == a
+
+    def project_mrs(self, project: str, state: str = "opened") -> list[dict]:
+        """MR проекта: [{iid, ref, sha, branch, target, author, merged_sha}]."""
+        rows = self.cli.json(
+            "GET", f"/api/v4/projects/{self._enc(project)}/merge_requests?state={state}&per_page=50") or []
+        return [{"iid": m["iid"], "ref": f"{project}!{m['iid']}", "sha": m.get("sha") or "",
+                 "branch": m.get("source_branch", ""), "target": m.get("target_branch", ""),
+                 "author": (m.get("author") or {}).get("username", ""),
+                 "merged_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""} for m in rows]
+
+
+def submodule_project(url: str, parent: str = "") -> str:
+    """url сабмодуля → путь проекта в GitLab: `git@host:g/p.git`, `https://host/g/p.git`,
+    относительный `../p.git` (от проекта-родителя)."""
+    import posixpath
+    import re as _re
+
+    url = (url or "").strip()
+    if url.startswith(("../", "./")) and parent:
+        return posixpath.normpath(posixpath.join(parent, url)).removesuffix(".git")
+    m = _re.match(r"^(?:[\w.+-]+@[^:/]+:|[a-z+]+://[^/]+/)(.+?)(?:\.git)?/?$", url)
+    return m.group(1) if m else ""

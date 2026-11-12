@@ -1,0 +1,113 @@
+"""Ссылки на сабмодули: бамп, когда ветка MR сабмодуля ушла вперёд, и конфликт ссылки при слиянии."""
+
+import os
+import subprocess
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from orchestrator.agents import bump_deps as BD
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import FakeGitlab
+from orchestrator.services.git import GitService
+
+MR = {"id": "g/soc!2841", "project": "g/soc", "branch": "mig", "mine": True, "sha": "h", "threads": []}
+SUB = "g/addon"
+
+
+def _ctx(gl, subs=(SUB,)):
+    tmp = tempfile.mkdtemp()
+    return Context(Settings({"workspace": tmp, "fix_pipeline": {"submodules": list(subs)}}),
+                   SimpleNamespace(gitlab=gl, git=None), Ledger(os.path.join(tmp, "l.sqlite3")),
+                   Logger(quiet=True), dry_run=False, run_id="r1")
+
+
+class TestSubmodulePlan(unittest.TestCase):
+    def setUp(self):
+        self.gl = FakeGitlab([MR])
+        self.gl.subs = {("g/soc", "mig"): [{"path": "depend/atom_addon", "project": SUB, "sha": "aaaa1111"}]}
+        self.gl.sub_mrs = {SUB: [{"iid": 334, "ref": f"{SUB}!334", "sha": "bbbb2222", "branch": "pool",
+                                  "target": "mig", "author": "me", "merged_sha": ""}]}
+        self.gl.ancestry = {(SUB, "aaaa1111", "bbbb2222"): True}
+        BD._PLAN_CACHE.clear()
+
+    def test_branch_moved_bumps_pointer(self):
+        b = BD.plan(_ctx(self.gl), MR)
+        self.assertEqual([(x["kind"], x["name"], x["old_ver"], x["new_ver"], x["branch"]) for x in b],
+                         [("submodule", "depend/atom_addon", "aaaa1111", "bbbb2222", "pool")])
+
+    def test_pointer_on_target_branch_is_left(self):
+        self.gl.ancestry[(SUB, "aaaa1111", "mig")] = True  # коммит уже в target сабмодуля
+        self.assertEqual(BD.plan(_ctx(self.gl), MR), [])
+
+    def test_not_allowed_or_ambiguous_is_left(self):
+        self.assertEqual(BD.plan(_ctx(self.gl, subs=()), MR), [])
+        BD._PLAN_CACHE.clear()
+        self.gl.sub_mrs[SUB].append({"iid": 335, "ref": f"{SUB}!335", "sha": "cccc3333", "branch": "x",
+                                     "target": "mig", "author": "me", "merged_sha": ""})
+        self.gl.ancestry[(SUB, "aaaa1111", "cccc3333")] = True
+        self.assertEqual(BD.plan(_ctx(self.gl), MR), [])
+
+
+def _git(cwd, *a):
+    return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+class TestGitlinkMerge(unittest.TestCase):
+    """Обе стороны сдвинули ссылку на сабмодуль: потомок — берём его; разошлись — к человеку."""
+
+    def setUp(self):
+        root = tempfile.mkdtemp()
+        self.sub = os.path.join(root, "sub")
+        os.makedirs(self.sub)
+        _git(self.sub, "init", "-q")
+        self.c = {}
+        for n in ("A", "B", "C"):
+            _git(self.sub, "commit", "-q", "--allow-empty", "-m", n)
+            self.c[n] = _git(self.sub, "rev-parse", "HEAD")
+        _git(self.sub, "checkout", "-q", "-b", "side", self.c["A"])
+        _git(self.sub, "commit", "-q", "--allow-empty", "-m", "D")
+        self.c["D"] = _git(self.sub, "rev-parse", "HEAD")
+        self.wt = os.path.join(root, "soc")
+        os.makedirs(self.wt)
+        _git(self.wt, "init", "-q", "-b", "mig")
+        _git(self.wt, "config", "user.name", "t")
+        _git(self.wt, "config", "user.email", "t@t")
+        with open(os.path.join(self.wt, ".gitmodules"), "w") as f:
+            f.write('[submodule "addon"]\n\tpath = depend/atom_addon\n\turl = ../addon.git\n')
+        _git(self.wt, "add", ".gitmodules")
+        self._link("A", "base")
+
+    def _link(self, c, msg):
+        _git(self.wt, "update-index", "--add", "--cacheinfo", f"160000,{self.c[c]},depend/atom_addon")
+        _git(self.wt, "commit", "-q", "-m", msg)
+
+    def _merge(self, ours, theirs):
+        _git(self.wt, "checkout", "-q", "-b", "target")
+        self._link(theirs, "target moved")
+        _git(self.wt, "checkout", "-q", "mig")
+        self._link(ours, "mr moved")
+        gl = FakeGitlab([])
+        gl.ancestry = lambda p, a, b: subprocess.run(
+            ["git", "-C", self.sub, "merge-base", "--is-ancestor", a, b]).returncode == 0
+        svc = GitService(Settings({}), gl)
+        return svc.merge_start(SimpleNamespace(path=self.wt, project="g/soc"), "target")
+
+    def test_descendant_wins(self):
+        ok, code, deleted, locks, note = self._merge("B", "C")  # C — потомок B
+        self.assertTrue(ok, note)
+        self.assertEqual(code, [])
+        self.assertIn(self.c["C"], _git(self.wt, "ls-files", "-s", "depend/atom_addon"))
+        self.assertEqual(_git(self.wt, "ls-files", "-u"), "")
+
+    def test_diverged_goes_to_human(self):
+        ok, code, deleted, locks, note = self._merge("B", "D")  # B и D разошлись от A
+        self.assertFalse(ok)
+        self.assertIn("сабмодуль depend/atom_addon", note)
+
+
+if __name__ == "__main__":
+    unittest.main()

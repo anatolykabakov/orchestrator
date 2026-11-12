@@ -228,6 +228,42 @@ def _requires(ctx, mr, path: str, text: str, name: str, ver: str, project: str, 
     return out
 
 
+def _submodules(ctx, mr, taken: set) -> list[dict]:
+    """Ссылки на сабмодули (`fix_pipeline.submodules` — проекты), которые стоят на коммите открытого MR
+    в репе сабмодуля, а его ветка ушла вперёд → поднять ссылку на голову ветки (adcu !2841: atom_addon
+    стоял на 4e93fa28, а в atom_addon!334 появились правки). Коммит уже в target сабмодуля (master и т.п.)
+    — не трогаем: это не «ветка MR», под неё подходит любой MR. Кандидатов несколько — молчим, человеку
+    виднее. Назад и вбок не двигаем: новая голова — потомок текущей ссылки."""
+    allowed = set(ctx.settings.get("fix_pipeline.submodules", []) or [])
+    gl = ctx.services.gitlab
+    if not allowed or not getattr(gl, "submodules", None):
+        return []
+    out = []
+    for sm in gl.submodules(mr["project"], mr.get("branch", "")):
+        if sm["project"] not in allowed or sm["path"] in taken:
+            continue
+        cur, cands = sm["sha"], []
+        for m in gl.project_mrs(sm["project"]):
+            if not m["sha"] or m["sha"] == cur:
+                continue
+            if gl.is_ancestor(sm["project"], cur, m["sha"]) and not gl.is_ancestor(sm["project"], cur, m["target"]):
+                cands.append(m)
+        if len(cands) != 1:
+            if cands:
+                ctx.log.info(f"{mr['id']}: {sm['path']} @{cur[:8]} — в нескольких MR ({', '.join(c['ref'] for c in cands)}), не трогаю")
+            continue
+        m = cands[0]
+        ref = f"{sm['path']}@{m['sha'][:12]}"
+        if ctx.ledger.done("bump", f"{mr['id']}:{ref}"):
+            continue
+        out.append({"kind": "submodule", "name": sm["path"], "old_ver": cur[:8], "old_chan": "",
+                    "new_ver": m["sha"][:8], "new_chan": "", "ref": ref, "sha": m["sha"],
+                    "sub_project": sm["project"], "branch": m["branch"], "why": f"обновился {_short(m['ref'])}",
+                    "path": sm["path"], "producer": m["ref"], "job_url": ""})
+        taken.add(sm["path"])
+    return out
+
+
 _PLAN_CACHE: dict[tuple, list] = {}
 
 
@@ -245,9 +281,10 @@ def plan(ctx, mr) -> list[dict]:
 
 def _plan(ctx, mr) -> list[dict]:
     path, text = _conanfile(ctx, mr)
+    subs = _submodules(ctx, mr, set())
     if not text:
-        return []
-    out = _pinned(ctx, mr, path, text)
+        return subs
+    out = subs + _pinned(ctx, mr, path, text)
     taken = {b["name"] for b in out}
     out += _release(ctx, mr, path, text, taken)
     pkgs = [p for p in fresh_packages(ctx) if p["producer"]["id"] != mr["id"]]
@@ -283,30 +320,39 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
     """Поднять пины в ветке MR, перегенерировать lock, закоммитить и запушить. → строка для отчёта.
     Не вышло — SkipItem (к человеку; попытка на (MR, пакет) одна)."""
     git = ctx.services.git
-    what = ", ".join(f"{b['name']} {b['old_ver']}@{b['old_chan']} → {b['new_ver']}@{b['new_chan']}" for b in bumps)
+    what = ", ".join(f"{b['name']} {b['old_ver']}" + (f"@{b['old_chan']}" if b.get("old_chan") else "")
+                     + f" → {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "") for b in bumps)
     if not ctx.dry_run:
         for b in bumps:
             ctx.ledger.mark("bump", f"{mr['id']}:{b['ref']}")
     wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
     if not wt:
         raise SkipItem(f"{mr['id']}: bump {what} — нет чекаута")
-    path = os.path.join(wt.path, bumps[0]["path"])
+    subs = [b for b in bumps if b.get("kind") == "submodule"]
+    for b in subs:  # ссылка на сабмодуль: голова ветки MR сабмодуля, в индекс явно (stage_all их не берёт)
+        if not git.set_submodule(wt, b["path"], b["sub_project"], b["branch"], b["sha"]):
+            discard(wt.path, wt.remote_sha)
+            raise SkipItem(f"{mr['id']}: bump {b['name']} → {b['new_ver']} — не зафетчился {b['sub_project']}@{b['branch']}")
+    bumps_pins = [b for b in bumps if b.get("kind") != "submodule"]
+    if not bumps_pins:
+        return _land_bump(ctx, mr, wt, bumps, what)
+    path = os.path.join(wt.path, bumps_pins[0]["path"])
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    for b in bumps:
+    for b in bumps_pins:
         text = replace_pin(text, b["name"], b["old_ver"], b["old_chan"], b["new_ver"], b["new_chan"])
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
-    lock_path = os.path.join(wt.path, os.path.dirname(bumps[0]["path"]) or ".", "conan.lock")
+    lock_path = os.path.join(wt.path, os.path.dirname(bumps_pins[0]["path"]) or ".", "conan.lock")
     if os.path.isfile(lock_path):  # база lock не должна держать старое разрешение бампнутого пакета
         with open(lock_path, encoding="utf-8") as f:
             lock_text = f.read()
-        for b in bumps:
+        for b in bumps_pins:
             lock_text = drop_from_lock(lock_text, b["name"], b["old_ver"])
         with open(lock_path, "w", encoding="utf-8") as f:
             f.write(lock_text)
     regen = lock_update(mr["project"], wt.path, ctx.log)
-    has_lock = any(f.endswith(".lock") for f in os.listdir(os.path.join(wt.path, os.path.dirname(bumps[0]["path"]) or ".")))
+    has_lock = any(f.endswith(".lock") for f in os.listdir(os.path.join(wt.path, os.path.dirname(bumps_pins[0]["path"]) or ".")))
     if regen is None and has_lock:  # пин без lock — CI падает «not in lockfile» (LMB!150)
         git._git(wt.path, "checkout", "--", ".")
         ctx.report(mr, f"❗ к тебе: bump {what} — нет скрипта lock (config/lock/{mr['project'].replace('/', '__')}.sh)",
@@ -316,8 +362,16 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
         git._git(wt.path, "checkout", "--", ".")
         ctx.report(mr, f"❗ к тебе: bump {what} — lockfile не перегенерировался", once=f"bump-lock:{mr['id']}:{what}")
         raise SkipItem(f"{mr['id']}: bump {what} — lockfile не перегенерировался; к человеку")
+    return _land_bump(ctx, mr, wt, bumps, what)
+
+
+def _land_bump(ctx, mr, wt, bumps: list[dict], what: str) -> str:
+    """Коммит бампа (пины и ссылки на сабмодули) и push с lease."""
+    git = ctx.services.git
     src = "; ".join(f"{b['name']} из {_short(b['producer'])}" for b in bumps)
-    msg = "Bump " + ", ".join(f"{b['name']} to {b['new_ver']}@{b['new_chan']}" for b in bumps) + f" ({src})"
+    msg = "Bump " + ", ".join(
+        f"{b['name']} to {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "") for b in bumps
+    ) + f" ({src})"
     files = git.commit_all(wt, msg)
     if not files:
         raise SkipItem(f"{mr['id']}: bump {what} — изменений нет")
@@ -327,6 +381,7 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
     if not git.push_with_lease(wt, mr.get("branch", "")):
         raise SkipItem(f"{mr['id']}: push bump отклонён (ветку двигали?)")
     for b in bumps:
-        ctx.report(mr, f"{b['name']} {b['old_ver']}@{b['old_chan']} → {b['new_ver']}@{b['new_chan']} "
-                       f"({b['why']}, из {_short(b['producer'])}), push")
+        ctx.report(mr, f"{b['name']} {b['old_ver']}" + (f"@{b['old_chan']}" if b.get("old_chan") else "")
+                       + f" → {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "")
+                       + f" ({b['why']}, из {_short(b['producer'])}), push")
     return f"bump: {what}"
