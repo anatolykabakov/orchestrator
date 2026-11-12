@@ -76,8 +76,25 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
         log.info(f"build-gate {project}: сборка…")
     r = subprocess.run(cmd, shell=True, cwd=wt, capture_output=True, text=True)
     if r.returncode != 0 and log:
-        log.info(f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}")
+        dest = _save_build_log(project, r)
+        log.info(f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}"
+                 + (f" (полный лог: {dest})" if dest else ""))
     return r.returncode == 0
+
+
+def _save_build_log(project: str, r) -> str:
+    """Полный вывод красной сборки → var/traces/build-<репо>-<время>.log (verify-скрипт свой лог удаляет)."""
+    import time
+
+    tdir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "var", "traces")
+    try:
+        os.makedirs(tdir, exist_ok=True)
+        dest = os.path.join(tdir, f"build-{project.rsplit('/', 1)[-1]}-{time.strftime('%Y%m%d-%H%M%S')}.log")
+        with open(dest, "w", encoding="utf-8") as f:
+            f.write((r.stdout or "") + ("\n--- stderr ---\n" + r.stderr if r.stderr else ""))
+        return dest
+    except OSError:
+        return ""
 
 
 def precommit_fix(wt: str, files: list[str] | None = None, log=None, amend: bool = False) -> None:
