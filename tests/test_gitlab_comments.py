@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.gitlab_comments import _norm, gitlab_comments_one, render_threads
+from orchestrator.agents.inbox.gitlab import _norm, gitlab_comments_one, render_threads
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -108,7 +108,7 @@ class TestParse(unittest.TestCase):
         self.assertEqual(d["items"][0]["task"], "a {b}")
 
     def test_drop_desc_mentions(self):
-        from orchestrator.agents.gitlab_comments import _drop_desc_mentions
+        from orchestrator.agents.inbox.gitlab import _drop_desc_mentions
         self.assertEqual(
             _drop_desc_mentions("Верно: line (a.cpp:1). Описание привожу в соответствие."),
             "Верно: line (a.cpp:1).",
@@ -236,7 +236,7 @@ class TestVerdictCache(unittest.TestCase):
     """Сорвавшаяся попытка (push/прокси) — повтор без триажа, пока в треде нет новых реплик."""
 
     def test_cache_hit_until_new_reply(self):
-        from orchestrator.agents import gitlab_comments as FC
+        from orchestrator.agents.inbox import gitlab as FC
         tmp = tempfile.mkdtemp(prefix="vc_")
         ctx = Context(Settings({}), SimpleNamespace(), Ledger(os.path.join(tmp, "l.sqlite3")),
                       Logger(quiet=True), dry_run=False)
@@ -253,7 +253,7 @@ class TestVerdictCache(unittest.TestCase):
 
 class TestVoices(unittest.TestCase):
     def test_answered_by_voice(self):
-        from orchestrator.agents.gitlab_comments import _answered
+        from orchestrator.agents.inbox.gitlab import _answered
 
         self.assertTrue(_answered({"last_voice": "ai:fix_comments"}, "me"))
         self.assertFalse(_answered({"last_voice": "me"}, "me"))          # мой ответ без подписи — реагируем
@@ -267,7 +267,7 @@ if __name__ == "__main__":
 
 class CommitMsgTest(unittest.TestCase):
     def test_lists_threads(self):
-        from orchestrator.agents.gitlab_comments import _commit_msg
+        from orchestrator.agents.inbox.gitlab import _commit_msg
         threads = [{"path": "a.cpp", "line": 3, "author": "zein"}, {"author": "ivan"}]
         msg = _commit_msg(threads, {1: "убрал persistent", 2: "переименовал"})
         self.assertTrue(msg.startswith("fix: review comments (2)\n\n"))

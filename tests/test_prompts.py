@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _used_names() -> set[str]:
     """Имена md, на которые ссылаются код (render/text) и сами шаблоны ({p[...]})."""
     names = set()
-    for f in glob.glob(os.path.join(ROOT, "agents", "*.py")):
+    for f in glob.glob(os.path.join(ROOT, "agents", "**", "*.py"), recursive=True):
         src = open(f, encoding="utf-8").read()
         names |= set(re.findall(r'prompts\.(?:render|text)\(\s*"([\w.]+)"', src))
         names |= set(re.findall(r'prompts\.rules\(\s*\w+,\s*\w+,\s*"([\w.]+)"', src))

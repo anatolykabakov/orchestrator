@@ -32,8 +32,8 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/review.py`, `agents/gitlab_comments.py`, `agents/fix_pipeline.py` |
-| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/review.py _cap`, `agents/gitlab_comments.py`, `agents/fix_pipeline.py` |
+| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/review.py`, `agents/inbox/gitlab.py`, `agents/fix_pipeline.py` |
+| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/review.py _cap`, `agents/inbox/gitlab.py`, `agents/fix_pipeline.py` |
 | `review.approve` | `true` | Выключатель апрува | `agents/review.py blockers` |
 | `review.effort` | `high` | Уровень `/code-review <effort>`, если `engines.review: claude` | `agents/review.py` |
 | `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/review.py _filter` |
@@ -44,15 +44,25 @@
 
 | Ключ | По умолчанию | Что делает | Кто читает |
 |---|---|---|---|
-| `gitlab_comments.max_fixes_per_mr` | `5` | Сколько тредов с вердиктом `fix` уходит кодеру за один ход; остальные — без ответа и без дедупа, их берёт следующий прогон | `agents/gitlab_comments.py` |
+| `gitlab_comments.max_fixes_per_mr` | `5` | Сколько тредов с вердиктом `fix` уходит кодеру за один ход; остальные — без ответа и без дедупа, их берёт следующий прогон | `agents/inbox/gitlab.py` |
+
+### `inbox` — общее у адаптеров входа (`agents/inbox/`)
+
+Лимит адаптера читается из его секции (`gitlab_comments.*`, `jira_comments.*`), нет — из `inbox.<имя>`,
+нет и там — умолчание в коде (`agents/inbox/core.py limit`).
+
+| Ключ | По умолчанию | Что делает | Кто читает |
+|---|---|---|---|
+| `inbox.max_fixes_per_mr` | — | Общий запасной для `gitlab_comments.max_fixes_per_mr` | `agents/inbox/core.py limit` |
+| `inbox.max_works` | — | Общий запасной для `jira_comments.max_works` | `agents/inbox/core.py limit` |
 
 ### `jira_comments`
 
 | Ключ | По умолчанию | Что делает | Кто читает |
 |---|---|---|---|
-| `jira_comments.max_age_days` | `3` | Комментарии людей старше этого не разбираются (первый прогон не отвечает на старьё) | `agents/jira_comments.py pending` |
-| `jira_comments.max_tickets_per_run` | `3` | Тикетов с новыми комментариями за прогон | `agents/jira_comments.py` |
-| `jira_comments.max_works` | `3` | Задач `work` (правка в MR задачи или анализ на чтение) за тикет за прогон; остальные — следующим прогоном | `agents/jira_comments.py` |
+| `jira_comments.max_age_days` | `3` | Комментарии людей старше этого не разбираются (первый прогон не отвечает на старьё) | `agents/inbox/jira.py pending` |
+| `jira_comments.max_tickets_per_run` | `3` | Тикетов с новыми комментариями за прогон | `agents/inbox/jira.py` |
+| `jira_comments.max_works` | `3` | Задач `work` (правка в MR задачи или анализ на чтение) за тикет за прогон; остальные — следующим прогоном | `agents/inbox/jira.py` |
 
 ### `loop`
 

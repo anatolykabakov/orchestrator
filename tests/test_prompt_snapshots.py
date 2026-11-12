@@ -41,7 +41,7 @@ class Snap(unittest.TestCase):
 
 class TestGitlabCommentsPrompts(Snap):
     def test_triage_fix_description(self):
-        from orchestrator.agents import gitlab_comments as GC
+        from orchestrator.agents.inbox import gitlab as GC
         from orchestrator.tests import test_gitlab_comments as TG
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -83,7 +83,7 @@ class TestTaskPrompts(Snap):
 
 class TestJiraCommentsPrompts(Snap):
     def _run(self, items, work, mrs=()):
-        from orchestrator.agents import jira_comments as JC
+        from orchestrator.agents.inbox import jira as JC
         from orchestrator.tests import test_jira_comments as TJ
 
         tmp = tempfile.mkdtemp(prefix="snap_")

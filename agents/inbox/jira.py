@@ -1,4 +1,4 @@
-"""jira_comments — комментарии людей в моих тикетах Jira, как треды ревью в MR (gitlab_comments).
+"""inbox/jira — адаптер Jira (пайплайн jira_comments): комментарии людей в моих тикетах Jira, как треды ревью в MR (gitlab_comments).
 
 Тикеты — мои открытые (JQL `jira.poll`). Новые комментарии людей — коллег и мои без подписи ИИ — после
 последнего ответа ассистента, не старше `jira_comments.max_age_days`, не роботы (GitLab Robot) и не
@@ -18,15 +18,15 @@ from __future__ import annotations
 import re
 import time
 
-from ..core import ForEach, Limit, Produce, registry
-from ..core.context import mr_short
-from ..core.errors import SkipItem
-from ..services import identity
-from ..services.disclosure import role_of
-from . import prompts, work
-from .taskctx import READER, engine, open_task_session, save_session, session_key
-
-ANSWER, WORK, HUMAN, IGNORE = "answer", "work", "human", "ignore"
+from ...core import ForEach, Limit, Produce, registry
+from ...core.context import mr_short
+from ...core.errors import SkipItem
+from ...services import identity
+from ...services.disclosure import role_of
+from .. import prompts, work
+from ..taskctx import READER, engine, open_task_session, save_session
+from . import core
+from .core import ANSWER, HUMAN, IGNORE, WORK
 _ROBOT = re.compile(r"GitLab Robot|gitlab-integration|mentioned this issue in", re.I)
 _SERVICE = re.compile(r"orc-backlog", re.I)
 
@@ -48,7 +48,7 @@ def pending(ctx, comments: list[dict], me: str) -> list[dict]:
             continue
         if c.get("at") and time.time() - float(c["at"]) > max_age:
             continue
-        if ctx.ledger.done("jc_seen", c.get("id", "")):
+        if core.seen(ctx, "jc_seen", c.get("id", "")):
             continue
         out.append({**c, "mine": c.get("login") == me})
     return out
@@ -117,7 +117,7 @@ def handle_one(ctx, item):
     jira, key = ctx.services.jira, item["key"]
     comments = item["comments"]
     eng = engine(ctx, "jira_comments")
-    skey = session_key(ticket=key)
+    skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
     sid, prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
     mrs = _ticket_mrs(ctx, key)
     mrs_txt = "\n".join(f"- {m['id']} «{m.get('title', '')}» (ветка {m.get('branch', '')})" for m in mrs) or "(нет)"
@@ -126,17 +126,12 @@ def handle_one(ctx, item):
     data, sid = work.turn(ctx, eng, prompt, sid, READER, "jiracomments")
     if data is None or "items" not in data:
         raise SkipItem(f"{key}: ответ модели не разобран — повторю")  # не помечаем: следующий прогон
-    by_n = {}
-    for it in data.get("items") or []:
-        try:
-            by_n[int(str(it.get("n", "")).lstrip("#"))] = it
-        except ValueError:
-            continue
+    by_n = core.by_n(data)
     counts = {ANSWER: 0, WORK: 0, HUMAN: 0, IGNORE: 0}
     # work: по MR (правка) или на чтение (None); не больше max_works за тикет — остальное следующим прогоном
     by_mr = {m["id"]: m for m in mrs}
     works = [(n, by_n[n]) for n in sorted(by_n) if by_n[n].get("verdict") == WORK and n <= len(comments)]
-    later = {n for n, _ in works[int(ctx.settings.get("jira_comments.max_works", 3)):]}
+    later = {n for n, _ in works[core.limit(ctx, "jira_comments", "max_works", 3):]}
     done, skipped, failed, landed = {}, {}, set(), {}
     groups: dict = {}
     for n, v in works:
@@ -185,15 +180,14 @@ def handle_one(ctx, item):
                 jira.add_comment(key, text, role="jira")
             links.append(f"[{who}]({_url(key)}?focusedCommentId={c['id']})")
         elif verdict == HUMAN:
-            ctx.report({"id": key, "web_url": _url(key)},
-                       f"❗ к тебе: [коммент {who}]({_url(key)}?focusedCommentId={c['id']}) — "
-                       f"{str(v.get('why') or c['body'])[:120]}", once=f"jc:{c['id']}")
+            core.to_human(ctx, {"id": key, "web_url": _url(key)},
+                          f"[коммент {who}]({_url(key)}?focusedCommentId={c['id']})",
+                          str(v.get('why') or c['body'])[:120], once=f"jc:{c['id']}")
         if not (verdict == ANSWER and str(by_n.get(n, {}).get("verdict")) == WORK):
             counts[verdict] += 1
         ctx.ledger.audit(f"jira_comments.{verdict}", key, "dry" if ctx.dry_run else "ok",
                          f"#{c['id']} {str(v.get('why') or '')[:80]}", run_id=ctx.run_id)
-        if not ctx.dry_run:
-            ctx.ledger.mark("jc_seen", c["id"])
+        core.mark(ctx, "jc_seen", c["id"])
     if links:
         ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {', '.join(links)}")
     if sid and not ctx.dry_run:

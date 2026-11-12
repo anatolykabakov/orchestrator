@@ -1,4 +1,4 @@
-"""gitlab_comments — ответить на ревью своего MR: триаж → фикс.
+"""inbox/gitlab — адаптер GitLab (пайплайн gitlab_comments): ответить на ревью своего MR: триаж → фикс.
 
 Два хода ОДНОЙ сессии задачи (ledger opencode.session.<тикет>), коротких промптов:
 1. ТРИАЖ (orc-reader: read/grep/glob + git на чтение + MCP, без правок) — по каждому треду
@@ -21,12 +21,12 @@ import os
 import re
 import time
 
-from ..core import Filter, ForEach, Limit, Produce, registry
-from ..core.errors import SkipItem
-from ..services import repo_lock
-from ..services.repo import discard, reset_submodules
-from . import prompts, work
-from .taskctx import (
+from ...core import Filter, ForEach, Limit, Produce, registry
+from ...core.errors import SkipItem
+from ...services import repo_lock
+from ...services.repo import discard, reset_submodules
+from .. import prompts, work
+from ..taskctx import (
     DEV,
     READER,
     engine,
@@ -42,9 +42,11 @@ from .taskctx import (
     tracedir,
     workspace,
 )
+from . import core
 
 MARKER = "<!-- orc:fix-comments -->"  # старая метка: только распознаётся (disclosure._LEGACY), не ставится
-FIX, ANSWER, HUMAN, IGNORE = "fix", "answer", "human", "ignore"
+FIX = "fix"
+ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
 
 def _origin(mr, tid):
     return f"{mr['id']}#{tid}"
@@ -61,7 +63,7 @@ def _actionable(ctx, mr):
     return [
         t
         for t in gl.unresolved_threads(mr["id"])
-        if not _answered(t, me) and not ctx.ledger.done("fc_seen", _seen_key(mr, t))
+        if not _answered(t, me) and not core.seen(ctx, "fc_seen", _seen_key(mr, t))
     ]
 
 
@@ -77,9 +79,8 @@ def _reply(gl, mr, tid, text):
 
 
 def _mark(ctx, mr, t):
-    if not ctx.dry_run:  # dry не мутирует дедуп (иначе засорит actionable)
-        ctx.ledger.mark("fc_seen", _seen_key(mr, t))
-        ctx.ledger.mark("fc_handled", _origin(mr, t["id"]))
+    core.mark(ctx, "fc_seen", _seen_key(mr, t))  # dry не мутирует дедуп (иначе засорит actionable)
+    core.mark(ctx, "fc_handled", _origin(mr, t["id"]))
 
 
 def _clean(text: str) -> str:
@@ -173,12 +174,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     )
     data, sid = _turn(ctx, prompt, sid=sid, agent=READER, tag="triage", eng=eng)
     prompts.mark_sent(ctx, sid, sent + sent2 + sent3)
-    by_n = {}
-    for it in data.get("items") or []:
-        try:
-            by_n[int(str(it.get("n", "")).lstrip("#"))] = _norm(it)
-        except ValueError:
-            continue
+    by_n = core.by_n(data, _norm)
     empty = {"verdict": HUMAN, "task": "", "deferred": "", "reply": "", "desc": ""}
     return [by_n.get(n, empty) for n in range(1, len(threads) + 1)], sid
 
@@ -268,7 +264,7 @@ def gitlab_comments_one(ctx, mr):
     threads = _actionable(ctx, mr)
     if not threads:
         raise SkipItem(f"{mr['id']}: нет тредов, ждущих меня")
-    key = session_key(mr)
+    key, _ = core.session_for(core.Request("gitlab", ticket=parent_ticket(mr), mr=mr), session_key(mr))
     eng = engine(ctx, "gitlab_comments")
     addressed, skipped = {}, {}
     coder_failed = False
@@ -292,7 +288,7 @@ def gitlab_comments_one(ctx, mr):
         # не больше max_fixes_per_mr правок за ход кодера (как autofix orchestra): длинный список задач
         # qwen делает хуже, а лишние треды не теряются — следующий прогон возьмёт их (без ответа и дедупа)
         fix_ns = [n for n, v in enumerate(verdicts, 1) if v["verdict"] == FIX]
-        postponed = set(fix_ns[int(ctx.settings.get("gitlab_comments.max_fixes_per_mr", 5)):])
+        postponed = set(fix_ns[core.limit(ctx, "gitlab_comments", "max_fixes_per_mr", 5):])
         if postponed:
             ctx.log.info(f"{mr['id']}: правок {len(fix_ns)} — беру {len(fix_ns) - len(postponed)}, "
                          f"остальные {len(postponed)} в следующий прогон")
@@ -365,8 +361,8 @@ def gitlab_comments_one(ctx, mr):
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("gitlab_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
             why = skipped.get(n) or (v["task"] and f"правка не легла: {v['task']}") or v["reply"] or "триаж: решать тебе"
-            ctx.report(mr, f"❗ к тебе: {_thread_link(mr, t)} — {_short(why, 100)}",
-                       once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}")
+            core.to_human(ctx, mr, _thread_link(mr, t), _short(why, 100),
+                          once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}")
             n_human += 1
         else:
             n_skip += 1
