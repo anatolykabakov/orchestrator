@@ -86,6 +86,7 @@ class TestTaskPrompts(Snap):
 class TestJiraCommentsPrompts(Snap):
     def _run(self, items, work, mrs=()):
         from orchestrator.agents.inbox import jira as JC
+        from orchestrator.agents.inbox import queue as Q
         from orchestrator.tests import test_jira_comments as TJ
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -107,6 +108,8 @@ class TestJiraCommentsPrompts(Snap):
              mock.patch.object(JC.time, "localtime", side_effect=lambda t: __import__("time").gmtime(t)), \
              mock.patch("orchestrator.agents.work.land", return_value=(False, "")):
             JC.handle_one(ctx, JC.poll(ctx, None)[0])
+            for row in ctx.ledger.work_claim(10):  # work — через очередь (джоба work)
+                Q.run_one(ctx, row)
         return eng.prompts, tmp
 
     def test_triage_and_work(self):

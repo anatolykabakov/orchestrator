@@ -1,5 +1,6 @@
 """jira_comments: комментарии людей в моих тикетах — ответ в тикет / к человеку / игнор, как треды MR."""
 
+import json
 import os
 import tempfile
 import time
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.agents.inbox import jira as JC
+from orchestrator.agents.inbox import queue as Q
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -34,6 +36,17 @@ class Eng:
 
     def dump_session(self, *a):
         return ""
+
+
+def _drain(ctx) -> list:
+    """Джоба work: взять очередь и выполнить (как work.take → work.run_one)."""
+    out = []
+    for row in ctx.ledger.work_claim(10):
+        try:
+            out.append(Q.run_one(ctx, row))
+        except Exception as e:  # noqa: BLE001 — как ForEach(on_error="collect")
+            out.append(e)
+    return out
 
 
 class TestJiraComments(unittest.TestCase):
@@ -90,6 +103,9 @@ class TestJiraComments(unittest.TestCase):
         with mock.patch.object(JC.identity, "login", return_value="me"), \
              mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
+            self.assertEqual(self.jira.commented, [])  # work — в очереди, триаж в тикет не пишет
+            self.assertTrue(self.ledger.done("jc_seen", "4"))
+            _drain(ctx)
         self.assertEqual(eng.agents, ["orc-reader", "orc-reader"])  # анализ — на чтение
         self.assertIn("Работа только на чтение", eng.prompts[1])
         body = self.jira.commented[0][1]
@@ -110,21 +126,47 @@ class TestJiraComments(unittest.TestCase):
              mock.patch.object(JC, "_ticket_mrs", return_value=[mr]), \
              mock.patch("orchestrator.agents.work.land", return_value=(True, "abc123def456")) as land:
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
+            _drain(ctx)
         self.assertEqual(eng.agents[1], "orc-dev")
         land.assert_called_once()
         self.assertIn("Коммит `abc123def456` в [lmb!151|https://g/lmb/-/merge_requests/151]", self.jira.commented[0][1])
         self.assertEqual(out["work"], 1)
 
-    def test_work_coder_failed_is_retried(self):
+    def test_work_coder_failed_is_retried_by_queue(self):
+        """Ход работы сорвался — комментарий уже помечен (в очереди), повторяет очередь; не вышло — ❗ к тебе."""
         eng = Eng([{"n": 1, "verdict": "work", "task": "анализ"}, {"n": 2, "verdict": "ignore"},
                    {"n": 3, "verdict": "ignore"}], work=None)
         ctx = self._ctx(eng)
         with mock.patch.object(JC.identity, "login", return_value="me"), \
              mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
             JC.handle_one(ctx, JC.poll(ctx, None)[0])
-        self.assertFalse(self.ledger.done("jc_seen", "4"))  # ход работы сорвался — повтор
-        self.assertTrue(self.ledger.done("jc_seen", "5"))
+            self.assertIsInstance(_drain(ctx)[0], RuntimeError)
+            self.assertEqual(self.ledger.work_items("queued")[0]["kind"], "jira.work")  # повтор
+            _drain(ctx)
+        self.assertTrue(self.ledger.done("jc_seen", "4"))
+        self.assertEqual(self.ledger.work_items("failed")[0]["key"], "ADAS-1#4")
         self.assertEqual(self.jira.commented, [])
+        self.assertTrue(any("❗ к тебе: фоновая работа jira.work ADAS-1#4" in r for r in ctx.reports))
+
+    def test_work_goes_to_queue_grouped_by_mr(self):
+        """triage → по заданию work на группу (MR / на чтение): {ticket, mr, tasks, comments}; dry — не ставит."""
+        mr = {"id": "g/lmb!151", "project": "g/lmb", "branch": "feat", "mine": True, "threads": [1]}
+        eng = Eng([{"n": 1, "verdict": "work", "task": "беги"}, {"n": 2, "verdict": "work", "task": "порог",
+                    "mr": "g/lmb!151"}, {"n": 3, "verdict": "ignore"}])
+        ctx = self._ctx(eng)
+        with mock.patch.object(JC.identity, "login", return_value="me"), \
+             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")), \
+             mock.patch.object(JC, "_ticket_mrs", return_value=[mr]):
+            out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
+        rows = self.ledger.work_items("queued")
+        self.assertEqual([(r["kind"], r["key"]) for r in rows], [("jira.work", "ADAS-1#4"), ("jira.work", "ADAS-1#5")])
+        p = json.loads(rows[1]["payload"])
+        self.assertEqual((p["ticket"], p["mr"], p["tasks"][0][0]), ("ADAS-1", {k: mr[k] for k in
+                         ("id", "project", "branch", "mine")}, 2))
+        self.assertEqual((p["comments"][0]["id"], p["comments"][0]["login"]), ("5", "dan"))
+        self.assertIsNone(json.loads(rows[0]["payload"])["mr"])
+        self.assertEqual(out["work"], 2)
+        self.assertEqual(eng.agents, ["orc-reader"])  # в триаже — только ход триажа
 
     def test_unparsed_model_answer_is_retried_later(self):
         class Bad(Eng):

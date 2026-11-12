@@ -68,7 +68,7 @@
 |---|---|---|---|
 | `jira_comments.max_age_days` | `3` | Комментарии людей старше этого не разбираются (первый прогон не отвечает на старьё) | `agents/inbox/jira.py pending` |
 | `jira_comments.max_tickets_per_run` | `3` | Тикетов с новыми комментариями за прогон | `agents/inbox/jira.py` |
-| `jira_comments.max_works` | `3` | Задач `work` (правка в MR задачи или анализ на чтение) за тикет за прогон; остальные — следующим прогоном | `agents/inbox/jira.py` |
+| `jira_comments.max_works` | `3` | Задач `work` (правка в MR задачи или анализ на чтение) за тикет за прогон — в очередь `work` (`jira.work`, по заданию на MR / на чтение); остальные — следующим прогоном | `agents/inbox/jira.py` |
 
 ### `loop`
 

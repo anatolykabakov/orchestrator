@@ -5,12 +5,14 @@
 служебные (orc-backlog). По тикету — один ход триажа в СЕССИИ ЗАДАЧИ (opencode.session.<тикет>,
 orc-reader, только чтение): по каждому комментарию answer / work / human / ignore — как gitlab_comments.
   answer — ответ комментарием в тикет: упоминание автора [~login], подпись ИИ (видимая — тега в Jira нет);
-  work   — понятно, ЧТО сделать: правка в моём MR задачи (второй ход той же сессии, orc-dev в чекауте
-           ветки MR, посадка — gitlab_comments._land: lock-файлы → стиль → сборка → коммит → push) или работа
-           на чтение (анализ бегов/CI/кода, orc-reader со скиллом bag-analysis); итог — ответом в тикет;
+  work   — понятно, ЧТО сделать: задание уходит в очередь work (inbox/queue, комментарий помечен), джоба work
+           делает второй ход той же сессии (agents/work.execute): правка в моём MR задачи (orc-dev в чекауте
+           ветки MR, посадка — work.land: lock-файлы → стиль → сборка → коммит → push) или работа на чтение
+           (анализ бегов/CI/кода, orc-reader со скиллом bag-analysis); итог — ответом в тикет «Сделал: …»,
+           не вышло — «❗ к тебе»; ход сорвался — очередь повторит (inbox.work_attempts), затем «❗ к тебе»;
   human  — «❗ к тебе» в канал: решение, сроки, спор, неясно что делать — решает владелец;
   ignore — информационное.
-Дедуп — по id комментария (jc_seen); сорвавшийся ход модели не помечает — следующий прогон повторит.
+Дедуп — по id комментария (jc_seen); сорвавшийся ход триажа не помечает — следующий прогон повторит.
 """
 
 from __future__ import annotations
@@ -25,8 +27,10 @@ from ...services import identity
 from ...services.disclosure import role_of
 from .. import prompts, work
 from ..taskctx import READER, engine, open_task_session, save_session
-from . import core
+from . import core, queue
 from .core import ANSWER, HUMAN, IGNORE, WORK
+
+WORK_KIND = "jira.work"
 _ROBOT = re.compile(r"GitLab Robot|gitlab-integration|mentioned this issue in", re.I)
 _SERVICE = re.compile(r"orc-backlog", re.I)
 
@@ -128,11 +132,11 @@ def handle_one(ctx, item):
         raise SkipItem(f"{key}: ответ модели не разобран — повторю")  # не помечаем: следующий прогон
     by_n = core.by_n(data)
     counts = {ANSWER: 0, WORK: 0, HUMAN: 0, IGNORE: 0}
-    # work: по MR (правка) или на чтение (None); не больше max_works за тикет — остальное следующим прогоном
+    # work: по MR (правка) или на чтение (None) — в очередь work, по заданию на группу; не больше max_works
+    # за тикет — остальное следующим прогоном
     by_mr = {m["id"]: m for m in mrs}
     works = [(n, by_n[n]) for n in sorted(by_n) if by_n[n].get("verdict") == WORK and n <= len(comments)]
     later = {n for n, _ in works[core.limit(ctx, "jira_comments", "max_works", 3):]}
-    done, skipped, failed, landed = {}, {}, set(), {}
     groups: dict = {}
     for n, v in works:
         if n in later:
@@ -140,60 +144,102 @@ def handle_one(ctx, item):
         target = str(v.get("mr") or "").strip()
         groups.setdefault(target if target in by_mr else "", []).append((n, v))
     for target, ws in groups.items():
-        d, sk, sha, pushed, sid, bad = _do_work(ctx, eng, sid, key, ws, by_mr.get(target))
-        if bad:
-            failed |= {n for n, _ in ws}
-            continue
-        done.update(d)
-        skipped.update(sk)
-        for n in d:
-            landed[n] = (target, sha, pushed)
+        _queue_work(ctx, key, ws, comments, by_mr.get(target))
     links = []
     for n, c in enumerate(comments, 1):
         v = by_n.get(n) or {"verdict": HUMAN, "why": "триаж не ответил"}
         verdict = v.get("verdict") if v.get("verdict") in counts else HUMAN
-        if n in later or n in failed:  # сверх лимита / ход сорвался — следующий прогон, без пометки
+        if n in later:  # сверх лимита — следующий прогон, без пометки
             continue
         reply = str(v.get("reply") or "").strip()
-        if verdict == WORK:
-            target, sha, pushed = landed.get(n, ("", "", False))
-            if n in done and (not target or pushed):
-                d = done[n]
-                reply = f"Сделал: {d['summary'].rstrip('.')}."
-                if target and sha:
-                    m = by_mr[target]
-                    reply += f" Коммит `{sha}` в [{mr_short(target)}|{m.get('web_url', '')}]."
-                if d["result"]:
-                    reply += "\n\n" + d["result"].strip()
-                verdict = ANSWER
-            else:
-                v = {**v, "why": skipped.get(n) or (f"правка не легла (сборка/проверки): {v.get('task', '')}"
-                                                    if n in done else v.get("why") or v.get("task", ""))}
-                verdict = HUMAN
-            counts[WORK] += verdict == ANSWER
         if verdict == ANSWER and not reply:
             verdict = HUMAN
         who = c["author"] or c.get("login", "")
         if verdict == ANSWER:
-            text = (f"[~{c['login']}] " if c.get("login") and not c["mine"] else "") + reply
-            if ctx.acting("jira reply", f"{key} #{c['id']}"):
-                jira.add_comment(key, text, role="jira")
+            _answer(ctx, key, c, reply)
             links.append(f"[{who}]({_url(key)}?focusedCommentId={c['id']})")
         elif verdict == HUMAN:
-            core.to_human(ctx, {"id": key, "web_url": _url(key)},
-                          f"[коммент {who}]({_url(key)}?focusedCommentId={c['id']})",
-                          str(v.get('why') or c['body'])[:120], once=f"jc:{c['id']}")
-        if not (verdict == ANSWER and str(by_n.get(n, {}).get("verdict")) == WORK):
-            counts[verdict] += 1
+            _human(ctx, key, c, v)
+        counts[verdict] += 1
         ctx.ledger.audit(f"jira_comments.{verdict}", key, "dry" if ctx.dry_run else "ok",
                          f"#{c['id']} {str(v.get('why') or '')[:80]}", run_id=ctx.run_id)
-        core.mark(ctx, "jc_seen", c["id"])
+        core.mark(ctx, "jc_seen", c["id"])  # work — в очереди: комментарий обработан, poll его больше не берёт
     if links:
         ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {', '.join(links)}")
     if sid and not ctx.dry_run:
         save_session(ctx, skey, sid, "jiracomments", eng)
-    ctx.log.info(f"jira {key}: answer={counts[ANSWER]} work={counts[WORK]} human={counts[HUMAN]} "
-                 f"ignore={counts[IGNORE]} отложено={len(later | failed)}")
+    ctx.log.info(f"jira {key}: answer={counts[ANSWER]} work={counts[WORK]} (в очередь) human={counts[HUMAN]} "
+                 f"ignore={counts[IGNORE]} отложено={len(later)}")
+    return {"ticket": key, **counts}
+
+
+def _answer(ctx, key, c, reply) -> None:
+    """Ответ комментарием в тикет: упоминание автора (кроме моих), подпись ИИ."""
+    text = (f"[~{c['login']}] " if c.get("login") and not c["mine"] else "") + reply
+    if ctx.acting("jira reply", f"{key} #{c['id']}"):
+        ctx.services.jira.add_comment(key, text, role="jira")
+
+
+def _human(ctx, key, c, v) -> None:
+    who = c["author"] or c.get("login", "")
+    core.to_human(ctx, {"id": key, "web_url": _url(key)}, f"[коммент {who}]({_url(key)}?focusedCommentId={c['id']})",
+                  str(v.get('why') or c['body'])[:120], once=f"jc:{c['id']}")
+
+
+_MR_KEYS = ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")
+
+
+def _queue_work(ctx, key, ws, comments, mr) -> None:
+    """Задания `work` одной группы (один MR или на чтение) → очередь work (inbox/queue); итог — в тикет."""
+    ns = [n for n, _ in ws]
+    payload = {
+        "ticket": key,
+        "mr": {k: mr[k] for k in _MR_KEYS if k in mr} if mr else None,
+        "tasks": [[n, v] for n, v in ws],
+        "comments": [{"n": n, **{k: comments[n - 1].get(k) for k in ("id", "author", "login", "mine")},
+                      "body": (comments[n - 1].get("body") or "")[:300]} for n in ns],
+    }
+    queue.enqueue(ctx, WORK_KIND, f"{key}#{','.join(str(comments[n - 1]['id']) for n in ns)}", payload)
+
+
+@queue.handler(WORK_KIND)
+def run_queued(ctx, p) -> dict:
+    """Задания `work` из очереди: второй ход сессии задачи (agents/work.execute) → ответ в тикет
+    «Сделал: …» (+ коммит в MR, итог) или «❗ к тебе». Ход сорвался — исключение: очередь повторит."""
+    key, mr = p["ticket"], p.get("mr")
+    works = [(int(n), v) for n, v in p["tasks"]]
+    eng = engine(ctx, "jira_comments")
+    skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
+    sid, _prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
+    done, skipped, sha, pushed, sid, bad = _do_work(ctx, eng, sid, key, works, mr)
+    if sid and not ctx.dry_run:
+        save_session(ctx, skey, sid, "jirawork", eng)
+    if bad:
+        raise RuntimeError(f"{key}: ход работы не разобран — повторю")
+    tasks = dict(works)
+    links, counts = [], {ANSWER: 0, HUMAN: 0}
+    for c in p["comments"]:
+        n, v = int(c["n"]), tasks[int(c["n"])]
+        if n in done and (not mr or pushed):
+            d = done[n]
+            reply = f"Сделал: {d['summary'].rstrip('.')}."
+            if mr and sha:
+                reply += f" Коммит `{sha}` в [{mr_short(mr['id'])}|{mr.get('web_url', '')}]."
+            if d["result"]:
+                reply += "\n\n" + d["result"].strip()
+            _answer(ctx, key, c, reply)
+            links.append(f"[{c['author'] or c.get('login', '')}]({_url(key)}?focusedCommentId={c['id']})")
+            verdict = ANSWER
+        else:
+            v = {**v, "why": skipped.get(n) or (f"правка не легла (сборка/проверки): {v.get('task', '')}"
+                                                if n in done else v.get("why") or v.get("task", ""))}
+            _human(ctx, key, c, v)
+            verdict = HUMAN
+        counts[verdict] += 1
+        ctx.ledger.audit(f"jira_comments.{verdict}", key, "dry" if ctx.dry_run else "ok",
+                         f"#{c['id']} work {str(v.get('why') or '')[:80]}", run_id=ctx.run_id)
+    if links:
+        ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {', '.join(links)}")
     return {"ticket": key, **counts}
 
 

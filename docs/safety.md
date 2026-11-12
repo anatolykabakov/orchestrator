@@ -11,7 +11,7 @@
 | GitLab, новые ветки + MR | правка по задаче | `task` (вручную, `cli run task`) |
 | GitLab, треды и заметки | ответы на ревью, замечания ревью, закрытие своих тредов, апрув, ответы `@qwen`, описание MR | `gitlab_comments`, `mr_review`, `gitlab_chat` |
 | GitLab, пайплайны | retry, нажатие ручных джоб из `fix_pipeline.play_manual`, lock-update | `fix_pipeline` |
-| Jira | комментарий-итог в тикет | `task` |
+| Jira | комментарий-итог в тикет; ответы на комментарии (`work` — из очереди: «Сделал: …») | `task`, `jira_comments`, `work` |
 | Mattermost | ответы `@qwen` тредом; отчёт «что сделал» и дайджест в канал `notify.channel` | `chat`, `runtime/runner.py _notify`, `digest`, `netcheck`, сторож |
 
 ## Гейты
