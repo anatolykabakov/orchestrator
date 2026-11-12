@@ -1,0 +1,170 @@
+# Настройки
+
+Слои (низко → высоко): значение по умолчанию в коде < `config/settings.yaml` < `config/settings.local.yaml`
+(git-ignored, личное и секреты) < переменные `ORC_*` (`ORC_REVIEW__MAX_MRS_PER_RUN=7` → `review.max_mrs_per_run`,
+`__` — уровень вложенности). Разбор — свой YAML-поднабор (`core/settings.py parse_yaml`): вложенные мапы,
+списки скаляров **блоком** (`- item`), скаляры, комментарии. Списков `[a, b]` и списков мап нет.
+
+При старте `core/settings.py validate` пишет в лог предупреждение о неизвестной верхней секции (список —
+`KNOWN_SECTIONS`) и о пустом `user.login`. Ключи внутри секций не проверяются: опечатка в ключе молча даёт
+значение по умолчанию.
+
+Личные значения (логин, канал, автор коммитов, хосты) читаются ещё и без контекста демона —
+`services/identity.py` (MCP-серверы и сторож на хосте — отдельные процессы).
+
+Колонка «Деф.» — значение в коде, если ключа нет; «—» — значения по умолчанию нет.
+
+## Секции `config/settings.yaml`
+
+### `user`, `git`, `jira`, `gitlab` — кто я и куда ходим
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `user.login` | `""` | Логин в GitLab/Jira/Mattermost; пусто — предупреждение при старте | `services/identity.py login` → `services/jira_live.py` |
+| `user.display_name` | — | **Не читается кодом** (оставлен как справка) | — |
+| `git.author_name` | `orchestrator` | Автор коммитов демона в продуктовых репах | `services/identity.py git_author` → `services/repo.py _set_identity`, `services/git.py`, `services/ci_verify.py` |
+| `git.author_email` | `orc@atom.team` | То же, почта | то же |
+| `jira.url` | `https://jira.e-kama.com` | База Jira (ссылки на тикеты, netcheck) | `services/identity.py jira_url` → `agents/netcheck.py`, `services/mcp_gitlab.py` |
+| `gitlab.host` | `gitlab.int.e-kama.com` | Хост GitLab | `services/identity.py gitlab_url` → `services/gitlab_live.py`, `agents/netcheck.py` |
+
+Логин GitLab для «мои MR» берётся из токена (`GitlabLive.me()`), а не из `user.login`.
+
+### `review` — ревью и общие лимиты по MR
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `review.projects` | `[]` | Список проектов. Передаётся в `open_mrs`/`review_queue`, но **живой GitLab-адаптер его не применяет** (берёт все мои / все на ревью) — фильтр работает только в фейках | `agents/review.py`, `agents/fix_comments.py`, `agents/fix_pipeline.py` |
+| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `fix_comments`; `fix_pipeline` | `agents/review.py _cap`, `agents/fix_comments.py`, `agents/fix_pipeline.py` |
+| `review.approve` | `true` | Выключатель апрува | `agents/review.py blockers` |
+| `review.effort` | `high` | Уровень `/code-review <effort>`, если `engines.review: claude` | `agents/review.py` |
+| `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/review.py _filter` |
+| `review.max_nits_per_mr` | `3` | Некритичных замечаний в первом проходе (в повторных — 0) | `agents/review.py _filter` |
+| `review.max_rounds` | `1` | Моих ответов в треде, дальше — к владельцу аккаунта (handoff) | `agents/review.py _apply_threads` |
+
+### `paths`, `loop`
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `paths.state_dir` | — | **Не читается.** Каталог состояния задаётся `cli --state`, по умолчанию `<пакет>/var` | — |
+| `loop.max_concurrency` | — | **Не читается.** Планировщик исполняет джобы тика последовательно (`runtime/loop.py Scheduler.tick`) | — |
+
+### `digest`
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `digest.sessions` | `true` | Статус задачи с MR — ход в форке её сессии; `false` — только батч-проза | `agents/digest.py` |
+| `digest.turn_timeout` | `600` | Секунд на ход сессии (восстановление контекста / статус) | `agents/digest.py` |
+| `digest.max_cold_starts` | нет лимита | Сколько холодных стартов сессий за прогон; остальные — батч | `agents/digest.py narrate` |
+| `digest.notify_channel` | `notify.channel` | Куда слать дайджест (`self` — ЛС себе) | `agents/digest.py render` |
+
+### `chat` — Mattermost-ассистент (`@qwen`)
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `chat.trigger` | `@qwen` | Триггер в моих сообщениях (и в тредах GitLab для `gitlab_chat`) | `agents/chat.py`, `agents/gitlab_chat.py` |
+| `chat.root` | `~` | Рабочая папка сессии (cwd bash/read/write); пусто — дом | `agents/chat.py` |
+| `chat.max_per_run` | `5` | Сообщений за тик | `agents/chat.py` |
+| `chat.poll_limit` | `20` | Сколько последних упоминаний смотреть | `agents/chat.py` |
+| `chat.channel_max_age_h` | `24` | Каналы без активности старше — не опрашиваются | `agents/chat.py` |
+| `chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/chat.py` |
+
+### `runbooks`, `usecase_runbooks`
+
+Мапа «проект или короткое имя → путь к файлу» (относительно пакета). `runbooks` — рунбук репы
+(скилл `config/skills/runbook-<репа>/SKILL.md`), `usecase_runbooks` — контекст и грабли юзкейса
+(`config/runbooks/usecases/*.md`), подмешиваются в первый ход сессии. Читает `bootstrap.py` (сервис
+`Runbooks`) и `agents/task.py` (список рунбуков в промпте задачи). Деф. — `{}`.
+
+### `engines`, `claude`, `qwen`, `coder` — движок ходов
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `engines.default` | `opencode` | Движок по умолчанию | `agents/taskctx.py engine` |
+| `engines.<юзкейс>` | `engines.default` | `opencode` (qwen) или `claude` (Claude Code по подписке) для юзкейса: `task`, `review`, `fix_comments`, `fix_pipeline`, … Юзкейс целиком на одном движке | `agents/taskctx.py engine` |
+| `claude.model` | пусто → модель CLI по умолчанию | Модель Claude Code | `bootstrap.py` |
+| `qwen.model` | `halogen-qwen3.8-flash-next` | Имя модели; из него — деф. `coder.opencode_model` | `bootstrap.py` |
+| `coder.opencode_model` | `local-server/<qwen.model>` | Модель opencode (`provider/model`) | `bootstrap.py` |
+| `coder.timeout` | `3000` | Секунд на ход opencode и Claude Code | `bootstrap.py` |
+
+Адрес модели — в `~/.config/opencode/opencode.json` (provider `local-server`), не здесь.
+
+### `workspace`, `checkouts`, `checkout_links`, `builds`
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `workspace` | `~/atom` | Общий каталог реп: cwd сессий задач; клоны демона — `<workspace>/.orc/<имя>` | `services/repo.py _ws`, `agents/taskctx.py` |
+| `checkouts.<проект>` | `<workspace>/<имя>` | Нестандартный путь ручного чекаута (от него строится клон демона) | `services/repo.py checkout_path`, `agents/task.py` |
+| `checkout_links.<проект>` | `[]` | Маски путей вне git (игнорируемые), которые симлинкуются из ручного чекаута в клон демона (`depend/*` у adcu) | `services/repo.py _link_ignored` |
+| `builds.<проект>` | — | Команда build-gate, если нет `config/verify/<group__proj>.sh` (скрипт приоритетнее) | `services/repo.py build_ok` |
+
+### `fix_pipeline`
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `fix_pipeline.play_manual.<проект или glob>` | `{}` | Имена ручных джоб, которые демон нажимает сам (раз на head, когда кнопка активна); glob — `fnmatch` | `agents/fix_pipeline.py` |
+| `fix_pipeline.packages.<пакет>` | `{}` | Пакет conan → проект GitLab (для пина на сборку MR и стабильный тег) | `agents/bump_deps.py` |
+
+### `notify`
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `notify.channel` | — | Канал «что сделал» (id; `self` — ЛС себе; пусто — не слать) | `runtime/runner.py _notify`, `agents/netcheck.py`, `services/identity.py notify_channel` (сторож) |
+| `notify.skip_jobs` | `[]` | Джобы без уведомления (чаты, дайджест) | `runtime/runner.py _notify` |
+
+## Ключи, которых нет в `settings.yaml`, но код их читает
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `gitlab_chat.max_per_run` | `2` | Команд `@qwen` в GitLab за тик | `agents/gitlab_chat.py` |
+| `gitlab_chat.poll_limit` | `10` | Сколько тредов смотреть | `agents/gitlab_chat.py` |
+| `gitlab_chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/gitlab_chat.py` |
+| `task.tickets` | `""` | Явные тикеты через запятую (ставит `cli run task --ticket`) | `agents/task.py select` |
+| `task.jql` | `assignee = currentUser() AND status = "In Progress" …` | Отбор тикетов без явных | `agents/task.py select` |
+| `task.max_per_run` | `1` | Тикетов за прогон | `agents/task.py` |
+| `task.max_nudges` | `1` | Реплик «доделай» той же сессией при незакрытых шагах | `agents/task.py` |
+| `task.prefetch_bags` | `true` | Индексировать бэги из описания задачи заранее | `agents/task.py _prefetch_bags` |
+| `session.fresh` | `false` | Не резюмить сессии задач (как `cli run --fresh` / `ORC_SESSION_FRESH=1`) | `agents/taskctx.py` |
+| `fix_pipeline.rebase` | `needed` | `always` — ребейз при любом отставании; иначе только при конфликте, красном CI или требовании GitLab | `agents/fix_pipeline.py _rebase_needed` |
+| `fix_pipeline.resolve_conflicts` | `true` | Конфликт в коде — merge target, разрешает модель; `false` — сразу к человеку | `agents/fix_pipeline.py _rebase` |
+| `fix_pipeline.retry_after` | `14400` | Секунд до повтора проваленной попытки | `agents/fix_pipeline.py` |
+| `fix_pipeline.lock_check_job` | `*lock-check*` | Маска джобы проверки lock (упала → нажать lock-update) | `agents/fix_pipeline.py` |
+| `fix_pipeline.lock_update_job` | `*lock-update*` | Маска ручной джобы обновления lock | `agents/fix_pipeline.py _lock_update` |
+| `fix_pipeline.publish_jobs` | `[publish, cpp_publish]` | Джобы публикации пакета (источник для bump_deps) | `agents/bump_deps.py fresh_packages` |
+| `fix_pipeline.bump_by_ticket` | `true` | Связывать MR-источник и потребителя по тикету | `agents/bump_deps.py` |
+
+## Переменные окружения (не через settings)
+
+| Переменная | Смысл |
+|---|---|
+| `ORC_AI_NOTE` | Шаблон видимой подписи ИИ (`{role}`); пустая строка — без видимой строки (тег роли остаётся) — `services/disclosure.py` |
+| `ORC_SESSION_FRESH=1` | Холодный старт сессий задач |
+| `ORC_NO_PROXYCHAINS=1` | Демон ходит в корп напрямую (NetBird), без SOCKS — `deploy/entrypoint.sh` |
+| `ORC_WORKSPACE` | Workspace для MCP `git_read` (деф. `~/atom`) — `services/mcp_gitlab.py` |
+| `ORC_BAGS_ROOT`, `ORC_BAGS_MAX_FETCH_MB` | Кэш бэгов (деф. `~/atom/bags`) и лимит скачивания — `services/bagread.py`, `services/mcp_bags.py` |
+| `ORC_ADCU_REPO` | Чекаут adcu_soc_sw для `bag_build` |
+| `ORC_ADCU_VERIFY=ci` | verify adcu через CI вместо локальной сборки — `config/verify/adas__mw__adcu__adcu_soc_sw.sh` |
+| `ORC_CONTAINER`, `ORC_WATCHDOG_SILENT_MIN`, `ORC_NOTIFY_CHANNEL` | Сторож на хосте — `deploy/watchdog.py` |
+| `OPENCODE_BIN` | Бинарь opencode (деф. `~/.opencode/bin/opencode`) |
+
+## `config/jobs.yaml` — расписание демона
+
+```yaml
+defaults:
+  dry_run: true            # для джоб без своего dry_run
+jobs:
+  <имя джобы>:             # имя — в логе, ledger, notify.skip_jobs, локе
+    pipeline: <пайплайн>   # имя из `cli list`; деф. = имя джобы
+    trigger:               # одно из:
+      interval: 30m        #   интервал: 30s / 5m / 2h / 1d
+      daily: "09:00"       #   раз в день, локальное время контейнера (TZ=Europe/Moscow)
+      after: <джоба>       #   после успешного завершения другой джобы в том же тике
+      at: <epoch>          #   разово
+    dry_run: false         # false — пишет наружу (под ctx.acting)
+    params: {}             # вход первого шага пайплайна (обычно не нужен)
+```
+
+Без `trigger` или `trigger: manual` — только `cli run`. Голая строка `trigger: 5m` — интервал.
+Разбор — `runtime/loop.py load_jobs`, триггеры — `runtime/triggers.py build_trigger`. Джобы тика идут
+последовательно; лок джобы (`var/locks/<джоба>.lock`, `runtime/lock.py`) берёт только планировщик —
+ручной `cli run` его не берёт, но checkout→commit→push одной репы сериализует `services/repo.py repo_lock`
+(в `fix_comments`, `fix_pipeline`, `task`). `cli --dry daemon` форсит `dry_run` у всех джоб.
