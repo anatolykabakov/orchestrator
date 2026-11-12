@@ -266,6 +266,12 @@ def _who(t, mr=None, note_id="") -> str:
     return f"[{text}]({url}#note_{nid})" if url and nid else text
 
 
+def _thread_link(mr, t) -> str:
+    """«[тред](url#note_…)» — ссылка на последнюю реплику треда; без web_url — «тред»."""
+    nid, url = t.get("last_note_id", ""), (mr or {}).get("web_url", "")
+    return f"[тред]({url}#note_{nid})" if url and nid else "тред"
+
+
 def _short(text: str, n: int = 160) -> str:
     one = " ".join((text or "").split())
     return one[:n] + ("…" if len(one) > n else "")
@@ -329,6 +335,7 @@ def fix_comments_one(ctx, mr):
     me = getattr(gl, "me", lambda: "")()
     last = {t["id"]: _answered(t, me) for t in gl.unresolved_threads(mr["id"])}
     n_fix = n_ans = n_human = n_skip = posted = 0
+    links = {FIX: [], ANSWER: []}  # id нот ответов — одна строка уведомления на MR со ссылками
     for n, (t, v) in enumerate(zip(threads, verdicts), 1):
         verdict, reply = v["verdict"], v["reply"]
         if verdict == FIX:
@@ -355,21 +362,26 @@ def fix_comments_one(ctx, mr):
             if ctx.acting("reply thread", _origin(mr, t["id"])):
                 nid = _reply(gl, mr, t["id"], reply)
                 posted += 1
-                ctx.report(mr, f"тред {_who(t, mr, nid)}: " + (
-                    f"поправил в {sha} — {_short(addressed[n])}" if verdict == FIX else f"ответил — {_short(reply)}"
-                ))
+                links[verdict].append(nid or t.get("last_note_id", ""))
                 ctx.ledger.audit(f"fix_comments.{verdict}", mr["id"], "ok", reply[:80], run_id=ctx.run_id)
             n_fix += verdict == FIX
             n_ans += verdict == ANSWER
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("fix_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
             why = skipped.get(n) or (v["task"] and f"правка не легла: {v['task']}") or v["reply"] or "триаж: решать тебе"
-            ctx.report(mr, f"❗ к тебе: тред {_who(t, mr)} — {_short(why)}",
+            ctx.report(mr, f"❗ к тебе: {_thread_link(mr, t)} — {_short(why, 100)}",
                        once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}")
             n_human += 1
         else:
             n_skip += 1
         _mark(ctx, mr, t)
+    parts = []
+    if links[FIX]:
+        parts.append(ctx.links(mr, links[FIX], "поправил", f" в {sha[:8]}"))
+    if links[ANSWER]:
+        parts.append(ctx.links(mr, links[ANSWER], "ответил"))
+    if parts:
+        ctx.report(mr, "; ".join(parts))
     ctx.log.info(
         f"fix {mr['id']}: fix={n_fix} answer={n_ans} human={n_human} ignore={n_skip} "
         f"ответов={posted} push={'да' if pushed else 'нет'}"

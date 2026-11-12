@@ -191,6 +191,8 @@ class ReportLinksTest(unittest.TestCase):
                          "[#2](https://g/p/-/merge_requests/5#note_12)")
         self.assertEqual(Context.links(mr, ["", ""], "закрыл тредов"), "закрыл тредов 2")  # id нет — число
         self.assertEqual(Context.links({}, ["11"], "ответил"), "ответил 1")
+        self.assertEqual(Context.links(mr, ["11"], "поправил", " в 1027bb99"),
+                         "поправил 1 в 1027bb99: [#1](https://g/p/-/merge_requests/5#note_11)")
 
     def test_note_id_from_api_answer(self):
         from orchestrator.services.gitlab_api.write import _note_id

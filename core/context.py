@@ -69,13 +69,13 @@ class Context:
     reports: list = field(default_factory=list)  # строки «что сделал» за прогон (общий список на bind)
 
     @staticmethod
-    def links(mr, note_ids, label: str = "") -> str:
+    def links(mr, note_ids, label: str = "", after: str = "") -> str:
         """«label N: [#1](url#note_…), [#2](…)» — ссылки на ноты MR для уведомления в Mattermost.
         Без web_url или id — просто число."""
         ids = [str(i) for i in note_ids or [] if i]
         n = len(note_ids or [])
         url = mr.get("web_url", "") if isinstance(mr, dict) else ""
-        head = f"{label} {n}" if label else str(n)
+        head = (f"{label} {n}" if label else str(n)) + after
         if not (url and ids):
             return head
         return head + ": " + ", ".join(f"[#{k}]({url}#note_{i})" for k, i in enumerate(ids, 1))
