@@ -74,3 +74,11 @@ class TestValidate(unittest.TestCase):
         from orchestrator.core.settings import load_settings, validate
         here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.assertEqual(validate(load_settings(open(os.path.join(here, "config", "settings.yaml")).read())), [])
+
+    def test_env_flags_are_not_sections(self):
+        from unittest import mock
+        from orchestrator.core.settings import load_settings, validate
+        with mock.patch.dict("os.environ", {"ORC_NO_PROXYCHAINS": "1", "ORC_REVIEWW__MAX": "2"}):
+            out = validate(load_settings("user:\n  login: me\n"))
+        self.assertEqual(len(out), 1)  # флаг окружения — не секция; ORC_REVIEWW__… — опечатка секции
+        self.assertIn("revieww", out[0])

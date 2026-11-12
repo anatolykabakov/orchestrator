@@ -181,8 +181,10 @@ KNOWN_SECTIONS = frozenset({
 
 def validate(settings: "Settings") -> list[str]:
     """Проблемы конфига → строки для лога (пусто — всё в порядке): неизвестные секции, нет user.login."""
+    data = getattr(settings, "_data", {}) or {}
+    # секция — словарь; скаляр верхнего уровня — флаг окружения ORC_<ИМЯ> (ORC_NO_PROXYCHAINS…), не опечатка
     out = [f"settings: неизвестная секция `{k}` — опечатка? (известные: config/settings.yaml)"
-           for k in sorted(getattr(settings, "_data", {}) or {}) if k not in KNOWN_SECTIONS]
+           for k in sorted(data) if k not in KNOWN_SECTIONS and isinstance(data[k], dict)]
     if not settings.get("user.login"):
         out.append("settings: не задан user.login — логин в GitLab/Jira/Mattermost (config/settings.yaml)")
     return out
