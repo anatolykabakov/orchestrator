@@ -9,6 +9,7 @@ python3 -m orchestrator.cli tick                     # один тик Scheduler
 python3 -m orchestrator.cli daemon                   # демон-планировщик (prod: systemd)
 python3 -m orchestrator.cli --dry daemon             # демон, все джобы форсированы в dry
 python3 -m orchestrator.cli runs | audit
+python3 -m orchestrator.cli health                   # конфиг, GitLab, Jira, MM, модель, демон
 python3 -m orchestrator.cli --workdir ~/repos run fix_comments --mr <URL>
 """
 
@@ -106,6 +107,21 @@ def cmd_daemon(args):
     sched.run_forever(
         tick_interval=args.interval, stop_after=args.stop_after, max_ticks=args.max_ticks
     )
+
+
+def cmd_health(args):
+    """Здоровье: конфиг, GitLab, Jira, Mattermost, модель, свежесть демона. Код выхода 1 — что-то красное."""
+    from .bootstrap import _read as read
+    from .core.settings import load_settings
+    from .services.health import run_checks
+
+    settings = load_settings(read(os.path.join(_HERE, "config", "settings.yaml")),
+                             read(os.path.join(_HERE, "config", "settings.local.yaml")))
+    state = args.state or os.path.join(_HERE, "var")
+    res = run_checks(settings, state, stale_after=args.stale)
+    for name, ok, detail in res:
+        print(f"  {'ok ' if ok else 'FAIL'} {name:11} {detail}")
+    sys.exit(0 if all(ok for _, ok, _ in res) else 1)
 
 
 def cmd_runs(args):
@@ -231,6 +247,9 @@ def main(argv=None):
     dm.add_argument("--max-ticks", type=int, default=None, help="остановиться после N тиков")
     dm.set_defaults(fn=cmd_daemon)
 
+    he = sub.add_parser("health", help="проверка: конфиг, GitLab, Jira, MM, модель, свежесть демона")
+    he.add_argument("--stale", type=int, default=1800, help="сек без прогонов → демон красный")
+    he.set_defaults(fn=cmd_health)
     ru = sub.add_parser("runs")
     ru.add_argument("--limit", type=int, default=20)
     ru.set_defaults(fn=cmd_runs)

@@ -168,6 +168,12 @@ sudo netbird up -m https://vpn.e-kama.com:443   # ссылка SSO — откр�
 curl -s -o /dev/null -w "%{http_code}\n" https://gitlab.int.e-kama.com/api/v4/version   # 401 = достижим (ping закрыт)
 ```
 
+**Установка и проверка.** `deploy/install.sh [--watchdog]` — идемпотентно: агенты из
+`deploy/opencode-agents.json` в `~/.config/opencode/opencode.json` (с бэкапом), заготовка
+`config/settings.local.yaml` (CHANGE_ME), с `--watchdog` — сторож; в конце `orc health`. Контейнер не трогает.
+`python3 -m orchestrator.cli [--state DIR] health` — конфиг, GitLab, Jira, Mattermost, модель, свежесть
+демона (последний прогон не старше `--stale`, 30 мин); код выхода 1 — что-то красное.
+
 **Логи и журнал.**
 
 ```bash
