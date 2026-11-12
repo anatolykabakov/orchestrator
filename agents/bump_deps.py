@@ -27,7 +27,7 @@ import re
 from ..core.errors import SkipItem
 from ..services import lock_update
 from ..services.repo import discard, reset_submodules
-from ..services.bump import is_forward, pins, replace_pin, split_ref, version_key
+from ..services.bump import drop_from_lock, is_forward, pins, replace_pin, split_ref, version_key
 from ..core.context import mr_short as _short
 from .taskctx import parent_ticket
 
@@ -297,6 +297,14 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
         text = replace_pin(text, b["name"], b["old_ver"], b["old_chan"], b["new_ver"], b["new_chan"])
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
+    lock_path = os.path.join(wt.path, os.path.dirname(bumps[0]["path"]) or ".", "conan.lock")
+    if os.path.isfile(lock_path):  # база lock не должна держать старое разрешение бампнутого пакета
+        with open(lock_path, encoding="utf-8") as f:
+            lock_text = f.read()
+        for b in bumps:
+            lock_text = drop_from_lock(lock_text, b["name"], b["old_ver"])
+        with open(lock_path, "w", encoding="utf-8") as f:
+            f.write(lock_text)
     regen = lock_update(mr["project"], wt.path, ctx.log)
     has_lock = any(f.endswith(".lock") for f in os.listdir(os.path.join(wt.path, os.path.dirname(bumps[0]["path"]) or ".")))
     if regen is None and has_lock:  # пин без lock — CI падает «not in lockfile» (LMB!150)

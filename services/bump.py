@@ -64,3 +64,32 @@ def is_forward(old_ver: str, new_ver: str) -> bool:
     """Новая версия не старее текущей пина (тег, затем число коммитов после тега)."""
     a, b = version_key(old_ver), version_key(new_ver)
     return a is not None and b is not None and b > a
+
+
+def drop_from_lock(lock_text: str, name: str, old_ver: str) -> str:
+    """Перед перегенерацией lock от базы: убрать из базового conan.lock старую версию бампнутого пакета
+    (requires/build_requires/python_requires) и его записи overrides. Иначе база держит старое
+    разрешение (`adas-spec/1.26.3 → 1.25.1` в overrides), и новый пин в conanfile не действует
+    (adcu !2841, 12.11). Не JSON / нечего убирать — текст как есть."""
+    import json
+
+    try:
+        lock = json.loads(lock_text)
+    except ValueError:
+        return lock_text
+    if not isinstance(lock, dict):
+        return lock_text
+    old = f"{name}/{old_ver}@"
+    changed = False
+    for key in ("requires", "build_requires", "python_requires"):
+        refs = lock.get(key)
+        if isinstance(refs, list):
+            kept = [r for r in refs if not str(r).startswith(old)]
+            changed |= len(kept) != len(refs)
+            lock[key] = kept
+    ov = lock.get("overrides")
+    if isinstance(ov, dict):
+        kept = {k: v for k, v in ov.items() if not str(k).startswith(f"{name}/")}
+        changed |= len(kept) != len(ov)
+        lock["overrides"] = kept
+    return json.dumps(lock, indent=4) + "\n" if changed else lock_text

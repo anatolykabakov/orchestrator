@@ -284,5 +284,18 @@ class TestRelease(unittest.TestCase):
         self.assertEqual([x["name"] for x in BD.plan(ctx, self.gl.get_mr("g/soc!2819"))], ["appware"])
 
 
+class TestDropFromLock(unittest.TestCase):
+    def test_old_version_and_overrides_removed(self):
+        import json
+        from orchestrator.services.bump import drop_from_lock
+        lock = {"version": "0.5", "requires": ["adas-spec/1.25.1@atom/stable#c0ca%1", "appware/2.7.0@atom/stable#8e%2"],
+                "overrides": {"adas-spec/1.26.3@atom/stable": ["adas-spec/1.25.1@atom/stable"],
+                              "boost/1.87.0": ["boost/1.86.0"]}}
+        out = json.loads(drop_from_lock(json.dumps(lock), "adas-spec", "1.25.1"))
+        self.assertEqual(out["requires"], ["appware/2.7.0@atom/stable#8e%2"])
+        self.assertEqual(list(out["overrides"]), ["boost/1.87.0"])
+        self.assertEqual(drop_from_lock("не json", "adas-spec", "1.25.1"), "не json")
+
+
 if __name__ == "__main__":
     unittest.main()
