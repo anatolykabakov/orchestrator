@@ -137,6 +137,7 @@ def _git_read(a):
         return f"ERROR: подкоманда {args[:1]} не из {sorted(_GIT_READ)}"
     if any(x == b or x.startswith(b + "=") for x in args[1:] for b in _GIT_BAD):
         return "ERROR: флаг записи/запуска программ запрещён"
+    _refresh_remote(path)
     r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
     if r.returncode and _MISSING_REV.search(r.stderr or "") and _fetch_missing(path, args):
         r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
@@ -144,6 +145,30 @@ def _git_read(a):
 
 
 _MISSING_REV = __import__("re").compile(r"unknown revision|Not a valid object name|bad object|bad revision")
+
+
+REFRESH_S = 600
+
+
+def _refresh_remote(path: str) -> None:
+    """origin/* в чекауте — не старше REFRESH_S: `git fetch origin` раз в 10 мин на репу. Трогает только
+    ссылки удалённых веток (рабочее дерево и локальные ветки — нет). Сеть упала — читаем что есть."""
+    import time
+
+    stamp = os.path.join(path, ".git", "orc-last-fetch")
+    try:
+        if time.time() - os.path.getmtime(stamp) < REFRESH_S:
+            return
+    except OSError:
+        pass
+    from orchestrator.services.repo import git_net
+
+    git_net(["git", "-C", path, "fetch", "-q", "--no-tags", "origin"])
+    try:
+        with open(stamp, "w"):
+            pass
+    except OSError:
+        pass
 
 
 def _fetch_missing(path: str, args: list[str]) -> bool:

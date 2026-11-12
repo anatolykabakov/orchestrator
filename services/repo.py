@@ -343,6 +343,9 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
         return None
     if _run(["git", "-C", dest, "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"]).returncode != 0:
         return None
+    # остальные ветки origin/* — тоже свежие: по origin/<target> ревью считает дифф MR и merge-base,
+    # модель смотрит git log/diff других веток (без этого target отставал на дни — чужие коммиты в «диффе MR»)
+    _git_net(auth, gitlab, ["-C", dest, "fetch", "-q", "--prune", "origin"], log, f"fetch {project} (все ветки)")
     _link_ignored(settings, project, user, dest, log)
     remember_foreign(dest)
     _set_identity(dest)
