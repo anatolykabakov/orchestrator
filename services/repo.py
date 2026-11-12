@@ -342,8 +342,21 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
     remember_foreign(dest)
     _set_identity(dest)
     if os.path.exists(os.path.join(dest, ".gitmodules")):
-        _run(["git", *auth, "-C", dest, "submodule", "update", "--init", "--recursive", "--depth", "1"])
+        # правки в подмодулях от прошлого MR (кодер правил depend/atom_addon) иначе держат подмодуль
+        # на старом коммите — update без -f молча не переключает
+        reset_submodules(dest)
+        _run(["git", *auth, "-C", dest, "submodule", "update", "--init", "--recursive", "-f", "--depth", "1"])
     return dest
+
+
+def reset_submodules(wt: str) -> None:
+    """Подмодули — в точности на коммиты, записанные в HEAD: снять их правки и неотслеживаемое и
+    переключить. Вызывается после каждого отката рабочего дерева: `reset --hard` основной репы
+    подмодули не трогает (adcu !2875 → !2819: чужой atom_addon с правками кодера в сборке)."""
+    if not os.path.exists(os.path.join(wt, ".gitmodules")):
+        return
+    _run(["git", "-C", wt, "submodule", "foreach", "--recursive", "-q", "git reset -q --hard; git clean -ffdq"])
+    _run(["git", "-C", wt, "submodule", "update", "-q", "--init", "--recursive", "-f"])
 
 
 def fresh_worktree(

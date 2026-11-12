@@ -26,6 +26,7 @@ from ..core import ForEach, Limit, Produce
 from ..core import registry
 from ..core.errors import SkipItem
 from ..services import build_ok, lock_update, precommit_fix, repo_lock
+from ..services.repo import reset_submodules
 from ..services.gitlab_live import trace_errors
 from . import bump_deps as BD
 from . import prompts
@@ -367,6 +368,7 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
     ok, note = git.rebase_onto(wt, tsha)
     if ok and note.startswith("0 коммит"):  # после ребейза ветка = target: изменений MR не осталось
         git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)
+        reset_submodules(wt.path)
         return False, "после rebase в ветке не осталось коммитов — не пушу"
     if not ok:
         if note.startswith("конфликт не в lockfile") and ctx.settings.get(
@@ -377,6 +379,7 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
     ctx.log.info(f"{mr['id']}: локальный rebase — {note}")
     if not ctx.acting("push rebased branch", mr["id"]):
         git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)  # dry — без следа в чекауте
+        reset_submodules(wt.path)
         return True, f"локальный rebase (dry): {note}"
     if not git.push_with_lease(wt, mr.get("branch", "")):
         return False, "push с lease отклонён (ветку двигали?)"
@@ -470,6 +473,7 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
         git.merge_abort(wt)
         if not pushed:  # чекаут — как в origin; итог (если был) — в preview-ветке
             git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)
+            reset_submodules(wt.path)
 
 
 def _code_fix(ctx, mr, actions):

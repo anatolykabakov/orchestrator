@@ -126,3 +126,34 @@ class TestIsolatedCheckout(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(wt, "junk")))
         self.assertTrue(os.path.islink(os.path.join(wt, "depend", "sdk")))
 
+
+
+class TestResetSubmodules(unittest.TestCase):
+    """Откат рабочего дерева ставит подмодули на коммиты HEAD и снимает их правки (adcu !2875 → !2819)."""
+
+    def test_dirty_submodule_on_wrong_commit_is_reset(self):
+        import subprocess, tempfile, os
+        from orchestrator.services.repo import reset_submodules
+
+        def g(*a, cwd):
+            return subprocess.run(["git", "-c", "protocol.file.allow=always", "-c", "user.name=t",
+                                   "-c", "user.email=t@t", *a], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+        root = tempfile.mkdtemp(prefix="sub_")
+        sub, sup = os.path.join(root, "sub"), os.path.join(root, "sup")
+        os.makedirs(sub); g("init", "-q", cwd=sub)
+        open(os.path.join(sub, "cfg"), "w").write("v1\n"); g("add", ".", cwd=sub); g("commit", "-qm", "v1", cwd=sub)
+        c1 = g("rev-parse", "HEAD", cwd=sub)
+        open(os.path.join(sub, "cfg"), "w").write("v2\n"); g("commit", "-qam", "v2", cwd=sub)
+        os.makedirs(sup); g("init", "-q", cwd=sup)
+        g("submodule", "-q", "add", sub, "dep", cwd=sup)
+        g("-C", "dep", "checkout", "-q", c1, cwd=sup); g("commit", "-qam", "pin v1", cwd=sup)
+        dep = os.path.join(sup, "dep")
+        g("checkout", "-q", "master" if "master" in g("branch", cwd=dep) else "main", cwd=dep)  # чужой коммит
+        open(os.path.join(dep, "cfg"), "a").write("правка кодера\n")                           # и правка
+        os.environ["GIT_CONFIG_PARAMETERS"] = "'protocol.file.allow=always'"
+        try:
+            reset_submodules(sup)
+        finally:
+            os.environ.pop("GIT_CONFIG_PARAMETERS", None)
+        self.assertEqual(g("rev-parse", "HEAD", cwd=dep), c1)
+        self.assertEqual(open(os.path.join(dep, "cfg")).read(), "v1\n")

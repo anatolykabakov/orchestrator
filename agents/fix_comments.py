@@ -24,6 +24,7 @@ import time
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
 from ..services import build_ok, precommit_fix, repo_lock, stage_all
+from ..services.repo import reset_submodules
 from . import prompts
 from .taskctx import (
     DEV,
@@ -289,6 +290,7 @@ def fix_comments_one(ctx, mr):
             ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
             stage_all(wt.path)
             git._git(wt.path, "reset", "-q", "--hard", "HEAD")
+            reset_submodules(wt.path)
         for t, v in zip(threads, verdicts):
             ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
         if wt and any(v["verdict"] == FIX for v in verdicts):
@@ -390,6 +392,7 @@ def _land(ctx, mr, wt, want_fix):
         ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")
         stage_all(wt.path)
         git._git(wt.path, "reset", "-q", "--hard", "HEAD")
+        reset_submodules(wt.path)
         return False, ""
     # стиль репы (pre-commit: clang-format…) — до сборки, чтобы собиралось то, что уйдёт в пуш;
     # лучшее усилие, не блокирует
@@ -402,12 +405,14 @@ def _land(ctx, mr, wt, want_fix):
         with open(dest, "w", encoding="utf-8") as f:
             f.write(patch)
         git._git(wt.path, "reset", "-q", "--hard", "HEAD")  # снимает и новые (staged) файлы
+        reset_submodules(wt.path)
         ctx.log.info(f"[dry] правка → {dest}; сборка {'зелёная' if green else 'КРАСНАЯ'}; откатил")
         return False, ("<sha>" if green else "")
     if not green:
         ctx.log.info(f"{mr['id']}: сборка красная/не настроена — НЕ пушу, откатываю, к человеку")
         stage_all(wt.path)
         git._git(wt.path, "reset", "-q", "--hard", "HEAD")
+        reset_submodules(wt.path)
         return False, ""
     git.commit_all(wt, "fix: address review comments")
     if not ctx.acting("push branch", mr["id"]):
