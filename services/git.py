@@ -1,0 +1,278 @@
+"""GitService — git для правок оркестратора.
+
+Два режима: `worktree_at_branch` — одноразовый worktree на ветке MR (детерминированные правки,
+напр. lint-fix; `temporary()` выбрасывает его на выходе); `prepared_checkout` — базовый чекаут на
+ветке MR для opencode-кодера (он резолвит правки в базу, внешний worktree его не изолирует). push —
+с `--force-with-lease` на fetched-sha (чужой пуш в ветку не затираем). Доступ как `ctx.services.git`.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from .repo import ensure_repo, git_authurl, git_net, stage_all
+from .identity import git_author
+
+
+@dataclass
+class Worktree:
+    path: str  # каталог worktree (там работает opencode)
+    branch: str  # временная локальная ветка worktree
+    repo: str  # базовый чекаут-репо (его object store делим)
+    project: str = ""  # group/proj — для authurl при push
+    remote_sha: str = ""  # tip ветки MR на момент fetch — для --force-with-lease
+
+
+LOCKFILES = ("conan.lock", "*.lock", "package-lock.json", "uv.lock", "poetry.lock")
+
+
+def _is_lockfile(path: str, patterns) -> bool:
+    import fnmatch
+
+    return any(fnmatch.fnmatch(os.path.basename(path), p) for p in patterns)
+
+
+def _merge_lockfile(repo: str, path: str, patterns) -> bool:
+    """Конфликтный lockfile → трёхстороннее слияние текста из стадий индекса; чисто и (для JSON)
+    валидно — пишем результат. False — не lockfile или не сливается чисто."""
+    import fnmatch
+    import json as _json
+    import tempfile
+
+    if not any(fnmatch.fnmatch(os.path.basename(path), p) for p in patterns):
+        return False
+    stages = []
+    for n in (2, 1, 3):  # ours (target), base, theirs (коммит ветки)
+        r = _run(["git", "-C", repo, "show", f":{n}:{path}"])
+        if r.returncode != 0:
+            return False
+        stages.append(r.stdout)
+    with tempfile.TemporaryDirectory() as d:
+        files = []
+        for name, text in zip(("ours", "base", "theirs"), stages):
+            f = os.path.join(d, name)
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            files.append(f)
+        r = _run(["git", "merge-file", "-p", *files])
+    if r.returncode != 0:  # >0 — число конфликтов, <0 — ошибка
+        return False
+    merged = r.stdout
+    if merged.lstrip().startswith(("{", "[")):
+        try:
+            _json.loads(merged)
+        except ValueError:
+            return False
+    with open(os.path.join(repo, path), "w", encoding="utf-8") as fh:
+        fh.write(merged)
+    return True
+
+
+def _run(args, cwd=None, timeout=600):
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+
+
+class GitService:
+    def __init__(self, settings, gitlab, log=None, root: str = "~/.cache/orc_worktrees"):
+        self.settings = settings
+        self.gitlab = gitlab
+        self.log = log
+        self.root = os.path.realpath(os.path.expanduser(root))
+
+    def _git(self, wt, *args, timeout=600):
+        return _run(["git", "-C", wt, *args], timeout=timeout)
+
+    def rev_parse(self, wt, ref) -> str:
+        return self._git(wt, "rev-parse", ref).stdout.strip()
+
+    def dirty(self, wt) -> bool:
+        return bool(self._git(wt, "status", "--porcelain").stdout.strip())
+
+    def worktree_at_branch(
+        self, project: str, source_branch: str, target_branch: str, name: str
+    ) -> "Worktree | None":
+        """Свежий worktree на ветке MR (fetch source+target), object store — от базового чекаута."""
+        base = ensure_repo(self.settings, self.gitlab, project, source_branch, self.log)
+        if not base:
+            return None
+        remote = git_authurl(self.gitlab, project)
+        wbranch = "orc/fix-" + name.replace("/", "-")
+        fetch = git_net(
+            [
+                "git",
+                "-C",
+                base,
+                "fetch",
+                remote or "origin",
+                f"+refs/heads/{source_branch}:refs/heads/{wbranch}",
+                f"+refs/heads/{target_branch}:refs/remotes/origin/{target_branch}",
+            ],
+            log=self.log, what=f"fetch {project}",
+        )
+        if fetch.returncode != 0:
+            if self.log:
+                self.log.info(f"git fetch {project} упал: {(fetch.stderr or '')[:160]}")
+            return None
+        path = os.path.join(self.root, name.replace("/", "-"))
+        shutil.rmtree(path, ignore_errors=True)
+        os.makedirs(self.root, exist_ok=True)
+        add = _run(["git", "-C", base, "worktree", "add", "--quiet", "--force", path, wbranch])
+        if add.returncode != 0:
+            if self.log:
+                self.log.info(f"git worktree add упал: {(add.stderr or '')[:160]}")
+            return None
+        name, email = git_author()
+        self._git(path, "config", "user.email", email)
+        self._git(path, "config", "user.name", name)
+        return Worktree(
+            path=path,
+            branch=wbranch,
+            repo=base,
+            project=project,
+            remote_sha=self.rev_parse(path, "HEAD"),
+        )
+
+    def commit_all(self, wt: "Worktree", message: str) -> list[str]:
+        """Закоммитить правку в worktree (opencode не коммитит). [] если править нечего."""
+        if not self.dirty(wt.path):
+            return []
+        stage_all(wt.path)
+        self._git(wt.path, "commit", "-q", "-m", message, "--no-verify")
+        return self._git(wt.path, "diff", "--name-only", "HEAD~1..HEAD").stdout.split()
+
+    def fetch_ref(self, wt: "Worktree", branch: str) -> str:
+        """Зафетчить ветку (по HTTPS+PAT, как ensure_repo) → её sha или ''."""
+        remote = git_authurl(self.gitlab, wt.project) or "origin"
+        args = ["fetch", "-q", remote, branch]
+        # clone-on-demand — depth 1: без общей истории rebase сравнивает деревья целиком и
+        # «конфликтует» во всех файлах, где ветки разошлись. Для rebase история нужна полная.
+        if self._git(wt.path, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+            args.insert(2, "--unshallow")
+        if git_net(["git", "-C", wt.path, *args], log=self.log, what=f"fetch {branch}").returncode != 0:
+            return ""
+        return self.rev_parse(wt.path, "FETCH_HEAD")
+
+    def rebase_onto(self, wt: "Worktree", target_ref: str, lockfiles=LOCKFILES) -> tuple[bool, str]:
+        """Локальный rebase ветки MR на target_ref (уже зафетченный sha/ref). Конфликты — ТОЛЬКО
+        механически и ТОЛЬКО в lockfile'ах (conan.lock и т.п.; в .gitattributes часто merge=binary —
+        git не сливает их построчно): трёхстороннее слияние текста, проверка JSON. Любой другой
+        конфликт или несливающийся lockfile → rebase --abort, (False, список файлов).
+        → (True, «N коммитов на <sha>») | (False, причина)."""
+        git = ["git", "-c", "core.hooksPath=/dev/null", "-C", wt.path]
+        r = _run([*git, "rebase", target_ref])
+        for _ in range(200):  # шаги rebase: по коммиту ветки
+            if r.returncode == 0:
+                n = _run([*git, "rev-list", "--count", f"{target_ref}..HEAD"]).stdout.strip()
+                return True, f"{n} коммит(ов) на {target_ref[:12]}"
+            conflicted = _run([*git, "diff", "--name-only", "--diff-filter=U"]).stdout.split()
+            if not conflicted:  # правка стала пустой после разрешения — коммит не нужен
+                if "nothing to commit" in (r.stdout + r.stderr) or "empty" in (r.stdout + r.stderr):
+                    r = _run([*git, "rebase", "--skip"])
+                    continue
+                _run([*git, "rebase", "--abort"])
+                return False, f"rebase упал: {(r.stderr or r.stdout).strip()[-200:]}"
+            bad = [f for f in conflicted if not _merge_lockfile(wt.path, f, lockfiles)]
+            if bad:
+                _run([*git, "rebase", "--abort"])
+                return False, "конфликт не в lockfile: " + ", ".join(bad)
+            _run([*git, "add", *conflicted])
+            r = _run([*git, "-c", "core.editor=true", "rebase", "--continue"])
+        _run([*git, "rebase", "--abort"])
+        return False, "rebase не сошёлся"
+
+    def merge_start(self, wt: "Worktree", target_ref: str, lockfiles=LOCKFILES):
+        """`git merge --no-commit target_ref` в ветку MR. lockfile'ы — механически (как в rebase).
+        → (ok, конфликты в коде, удалённые в MR файлы, правленные в target, lockfile'ы, которые не
+        слились (оставлена сторона MR — их перегенерирует lock-update), note)."""
+        git = ["git", "-c", "core.hooksPath=/dev/null", "-C", wt.path]
+        r = _run([*git, "merge", "--no-ff", "--no-commit", target_ref])
+        conflicted = _run([*git, "diff", "--name-only", "--diff-filter=U"]).stdout.split()
+        if r.returncode != 0 and not conflicted:
+            _run([*git, "merge", "--abort"])
+            return False, [], [], [], f"merge упал: {(r.stderr or r.stdout).strip()[-200:]}"
+        code, deleted, locks = [], [], []
+        for f in conflicted:
+            if _merge_lockfile(wt.path, f, lockfiles):
+                _run([*git, "add", f])
+            elif _is_lockfile(f, lockfiles):
+                _run([*git, "checkout", "--ours", "--", f])  # без маркеров; затем lock-update
+                locks.append(f)
+            elif _run([*git, "cat-file", "-e", f":2:{f}"]).returncode != 0:
+                deleted.append(f)  # нет «ours» — MR файл удалил (modify/delete)
+            else:
+                code.append(f)
+        return True, code, deleted, locks, ""
+
+    def conflict_markers(self, wt: "Worktree", files) -> list[str]:
+        """Файлы, где остались маркеры конфликта."""
+        import re
+
+        mark = re.compile(r"^(<{7}|>{7})( |$)", re.M)
+        left = []
+        for f in files:
+            p = os.path.join(wt.path, f)
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    if mark.search(fh.read()):
+                        left.append(f)
+        return left
+
+    def merge_finish(self, wt: "Worktree", message: str, remove=()) -> bool:
+        """Закоммитить слияние: удалить `remove` (удалённые в MR), add -A, commit."""
+        for f in remove:
+            self._git(wt.path, "rm", "-q", "-f", "--", f)
+        stage_all(wt.path)
+        r = self._git(wt.path, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", message)
+        return r.returncode == 0
+
+    def merge_abort(self, wt: "Worktree") -> None:
+        if os.path.exists(os.path.join(self.rev_parse(wt.path, "--absolute-git-dir"), "MERGE_HEAD")):
+            self._git(wt.path, "merge", "--abort")
+
+    def push_with_lease(self, wt: "Worktree", source_branch: str) -> bool:
+        """Запушить worktree в ветку MR с --force-with-lease на fetched-sha (чужой пуш не затираем)."""
+        remote = git_authurl(self.gitlab, wt.project) or "origin"
+        args = ["git", "-C", wt.path, "push"]
+        if wt.remote_sha:
+            args.append(f"--force-with-lease=refs/heads/{source_branch}:{wt.remote_sha}")
+        args += [remote, f"HEAD:refs/heads/{source_branch}"]
+        r = git_net(args, log=self.log, what=f"push {source_branch}")
+        if r.returncode != 0 and self.log:
+            self.log.info(f"push упал: {(r.stderr or r.stdout)[:160]}")
+        return r.returncode == 0
+
+    def prepared_checkout(self, project: str, source_branch: str) -> "Worktree | None":
+        """Базовый чекаут, поставленный ensure_repo на ветку MR и очищенный (checkout -- ., fetch,
+        checkout -B branch FETCH_HEAD). opencode резолвит правки кодера в базу (наш git-worktree от
+        неё шарит .git и не изолирует), поэтому кодер работает ПРЯМО здесь; commit/push из базы.
+        Не одноразовый — teardown не нужен, следующий ensure_repo снова почистит."""
+        base = ensure_repo(self.settings, self.gitlab, project, source_branch, self.log)
+        if not base:
+            return None
+        name, email = git_author()
+        self._git(base, "config", "user.email", email)
+        self._git(base, "config", "user.name", name)
+        return Worktree(
+            path=base,
+            branch=source_branch,
+            repo=base,
+            project=project,
+            remote_sha=self.rev_parse(base, "HEAD"),
+        )
+
+    def remove_worktree(self, wt: "Worktree") -> None:
+        self._git(wt.repo, "worktree", "remove", "--force", wt.path)
+        shutil.rmtree(wt.path, ignore_errors=True)
+        self._git(wt.repo, "branch", "-D", wt.branch)
+
+    @contextmanager
+    def temporary(self, wt: "Worktree"):
+        """`with git.temporary(wt):` — гарантированный teardown worktree на любом выходе."""
+        try:
+            yield wt
+        finally:
+            self.remove_worktree(wt)

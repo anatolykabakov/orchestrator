@@ -1,0 +1,11 @@
+# Сторож демона (deploy/watchdog.py). Установка:
+#   mkdir -p ~/.config/systemd/user
+#   ln -sf ~/atom/orchestrator/deploy/orc-watchdog.service ~/.config/systemd/user/
+#   ln -sf ~/atom/orchestrator/deploy/orc-watchdog.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now orc-watchdog.timer
+[Unit]
+Description=orchestrator daemon watchdog
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/atom/orchestrator/deploy/watchdog.py

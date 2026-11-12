@@ -1,11 +1,15 @@
 import tempfile
 import unittest
 
-from orchestrator_mvp.bootstrap import build_environment
-from orchestrator_mvp.core.settings import parse_yaml
-from orchestrator_mvp.runtime import Runner, Scheduler, load_jobs
-from orchestrator_mvp.runtime.triggers import (
-    AtTrigger, IntervalTrigger, ManualTrigger, build_trigger, parse_duration,
+from orchestrator.bootstrap import build_environment
+from orchestrator.core.settings import parse_yaml
+from orchestrator.runtime import Runner, Scheduler, load_jobs
+from orchestrator.runtime.triggers import (
+    AtTrigger,
+    IntervalTrigger,
+    ManualTrigger,
+    build_trigger,
+    parse_duration,
 )
 
 JOBS = """
@@ -30,8 +34,8 @@ class TestTriggers(unittest.TestCase):
 
     def test_interval_inclusive_slot(self):
         t = IntervalTrigger(600)
-        self.assertEqual(t.next_after(0), 0)       # due сразу
-        self.assertEqual(t.next_after(1), 600)     # следующий слот
+        self.assertEqual(t.next_after(0), 0)  # due сразу
+        self.assertEqual(t.next_after(1), 600)  # следующий слот
         self.assertEqual(t.next_after(600), 600)
 
     def test_manual_never_autofires(self):
@@ -45,6 +49,7 @@ class TestTriggers(unittest.TestCase):
 
     def test_daily_next_slot(self):
         import datetime
+
         t = build_trigger({"daily": "09:00"})
         day = datetime.date(2026, 11, 5)
 
@@ -69,8 +74,8 @@ class TestScheduler(unittest.TestCase):
         sched = Scheduler(self.jobs, self.runner, self.env.log)
         outcomes = sched.tick(now=0)
         fired = {o.name for o in outcomes}
-        self.assertIn("digest", fired)            # интервальный — сработал
-        self.assertNotIn("mr_review", fired)      # manual — не сам по себе
+        self.assertIn("digest", fired)  # интервальный — сработал
+        self.assertNotIn("mr_review", fired)  # manual — не сам по себе
 
     def test_interval_not_refiring_same_tick_window(self):
         sched = Scheduler(self.jobs, self.runner, self.env.log)
@@ -82,3 +87,20 @@ class TestScheduler(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStopBetweenJobs(unittest.TestCase):
+    def test_signal_stops_before_next_job_of_the_tick(self):
+        from orchestrator.runtime import loop as L
+        ran = []
+
+        class Runner:
+            def run(self, agent, value=None, dry_run=False, job=""):
+                ran.append(job)
+                sched._stop = True  # сигнал пришёл во время первой джобы
+                return type("O", (), {"name": job, "status": "ok"})()
+
+        jobs = [L.Job(name=n, pipeline="netcheck", trigger_spec={"interval": "1m"}) for n in ("a", "b")]
+        sched = L.Scheduler(jobs, Runner(), log=type("Lg", (), {"info": lambda *a: None, "warn": lambda *a: None})())
+        sched.tick(0.0)
+        self.assertEqual(ran, ["a"])

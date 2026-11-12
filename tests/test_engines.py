@@ -1,0 +1,128 @@
+"""Тонкий роутер движков (opencode / Claude Code), адаптер Claude Code, MCP git_read."""
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from orchestrator.agents import taskctx
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services.claude_code import ClaudeCodeService, _project_dir
+
+
+class Eng:
+    def __init__(self, name, known=()):
+        self.name, self.known = name, set(known)
+
+    def session_exists(self, sid, cwd):
+        return sid in self.known
+
+    def dump_session(self, *a):
+        return ""
+
+
+class TestRouter(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="eng_")
+        self.ledger = Ledger(os.path.join(tmp, "l.sqlite3"))
+        self.oc, self.cc = Eng("opencode", {"ses_1"}), Eng("claude", {"uuid-1"})
+        self.tmp = tmp
+
+    def ctx(self, engines):
+        services = SimpleNamespace(opencode=self.oc, claude=self.cc)
+        st = Settings({"workspace": self.tmp, "engines": engines})
+        return Context(st, services, self.ledger, Logger(quiet=True), dry_run=False)
+
+    def test_route_by_usecase_default_opencode(self):
+        ctx = self.ctx({"task": "claude"})
+        self.assertIs(taskctx.engine(ctx, "task"), self.cc)
+        self.assertIs(taskctx.engine(ctx, "fix_comments"), self.oc)
+        self.assertIs(self.ctx({"default": "claude"}) and taskctx.engine(self.ctx({"default": "claude"}), "x"), self.cc)
+
+    def test_unknown_engine_falls_back_to_opencode(self):
+        self.assertIs(taskctx.engine(self.ctx({"task": "nope"}), "task"), self.oc)
+
+    def test_sessions_do_not_mix_between_engines(self):
+        ctx = self.ctx({"task": "claude"})
+        key = "opencode.session.ADAS-1"
+        taskctx.save_session(ctx, key, "uuid-1", "t", self.cc)
+        self.assertEqual(self.ledger.get_state("claude.session.ADAS-1"), "uuid-1")
+        self.assertIsNone(self.ledger.get_state(key))  # сессия opencode не тронута
+        self.assertEqual(taskctx.task_session(ctx, key, self.cc), "uuid-1")
+        self.assertEqual(taskctx.task_session(ctx, key, self.oc), "")  # у opencode своей нет
+
+    def test_resume_note_only_for_opencode(self):
+        self.assertEqual(taskctx.resumed(self.oc, "ses_1"), "ses_1")
+        self.assertEqual(taskctx.resumed(self.cc, "uuid-1"), "")
+
+
+class TestClaudeAdapter(unittest.TestCase):
+    def _run(self, stdout, **kw):
+        cc = ClaudeCodeService(model="claude-sonnet-5-5")
+        done = subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+        with mock.patch("subprocess.run", return_value=done) as run:
+            out = cc.run("промпт", cwd="/tmp", **kw)
+        return out, run.call_args
+
+    def test_parses_stream_and_builds_command(self):
+        stream = "\n".join(json.dumps(e) for e in [
+            {"type": "system", "session_id": "s-1"},
+            {"type": "assistant", "session_id": "s-1"},
+            {"type": "result", "session_id": "s-1", "result": "готово {\"ok\": true}"},
+        ])
+        (final, sid), call = self._run(stream, agent="orc-dev", resume="s-0", fork=True)
+        self.assertEqual((final, sid), ("готово {\"ok\": true}", "s-1"))
+        cmd = call.args[0]
+        self.assertEqual(call.kwargs["input"], "промпт")  # промпт — через stdin
+        self.assertIn("--strict-mcp-config", cmd)
+        self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "project")
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "acceptEdits")
+        self.assertIn("Edit", cmd)
+        self.assertEqual(cmd[cmd.index("--resume") + 1], "s-0")
+        self.assertIn("--fork-session", cmd)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "claude-sonnet-5-5")
+
+    def test_reader_cannot_edit(self):
+        _, call = self._run("", agent="orc-reader")
+        cmd = call.args[0]
+        dis = cmd[cmd.index("--disallowedTools") + 1 : cmd.index("--permission-mode")]
+        self.assertIn("Edit", dis)
+        self.assertIn("Write", dis)
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "default")
+
+    def test_session_file_location(self):
+        self.assertTrue(str(_project_dir("/workspace/atom")).endswith(".claude/projects/-workspace-atom"))
+
+
+class TestGitRead(unittest.TestCase):
+    def setUp(self):
+        self.ws = tempfile.mkdtemp(prefix="ws_")
+        repo = os.path.join(self.ws, "r")
+        os.makedirs(repo)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q",
+                        "--allow-empty", "-m", "first"], check=True)
+
+    def _call(self, repo, args):
+        from orchestrator.services import mcp_gitlab as m
+
+        with mock.patch.dict(os.environ, {"ORC_WORKSPACE": self.ws}):
+            return m._git_read({"repo": repo, "args": args})
+
+    def test_read_ok(self):
+        self.assertIn("first", self._call("r", "log --oneline"))
+
+    def test_write_and_escape_rejected(self):
+        self.assertTrue(self._call("r", "push origin x").startswith("ERROR"))
+        self.assertTrue(self._call("r", "log --output=/tmp/x").startswith("ERROR"))
+        self.assertTrue(self._call("r", "branch -D master").startswith("ERROR"))
+        self.assertTrue(self._call("..", "log").startswith("ERROR"))
+
+
+if __name__ == "__main__":
+    unittest.main()

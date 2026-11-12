@@ -1,15 +1,23 @@
-"""build_task_context — единый контекст ЗАДАЧИ (как у человека), а не изоляция по комменту.
+"""Задача = сессия: тикет (ADAS-NNNNN) — ключ сессии opencode (кросс-репо единица).
 
-Эксперимент показал: flash-qwen слеп на изолированном комменте, но с полным контекстом
-задачи (тикет + все MR задачи по репозиториям + их диффы + рунбуки репо) — решает верно
-(находит механизм в соседнем MR, отвечает по существу). Рунбук закрывает «этап исследования
-незнакомого репо». Контекст собирается один раз на тикет; переиспользуем в агентах.
+Здесь определение тикета и хелперы сессии задачи: ключ, тёплый/холодный старт (бриф для
+восстановления контекста), дельта «что изменилось с прошлого хода», ход кодера с повтором.
+Дизайн — docs/task_session_plan.md.
 """
+
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import tempfile
 
-from ..core import TaskSession
+from ..services import checkout_path
+from . import prompts
+
+# ссылка на MR: 'group/proj!iid' или gitlab-URL /merge_requests/<iid>
+_MR_REF = re.compile(r"[\w./-]+![0-9]+")
+_MR_URL = re.compile(r"https?://\S+/-/merge_requests/\d+")
 
 
 def parent_ticket(mr: dict) -> str:
@@ -21,59 +29,258 @@ def parent_ticket(mr: dict) -> str:
     return ""
 
 
-def session(ctx, ticket: str):
-    """TaskSession по тикету или None (нет тикета → памяти по задаче нет)."""
-    return TaskSession.from_ctx(ctx, ticket) if ticket else None
-
-
-def recall_block(ctx, ticket: str) -> str:
-    """Дистиллят прошлой работы по задаче (сводка + свежий хвост) или '' — для промпта.
-    Единая точка подмешивания памяти: все агенты читают recall отсюда, не дублируя логику."""
-    sess = session(ctx, ticket)
-    digest = sess.digest() if sess else ""
-    if not digest:
-        return ""
-    return ("ПРОШЛЫЕ РЕШЕНИЯ ПО ЗАДАЧЕ (память сессии: указатели/вердикты прошлых ранов):\n"
-            + digest)
-
-
-def build_task_context(ctx, ticket: str, diff_chars: int = 2500, max_mrs: int = 5,
-                       recall: bool = True) -> str:
+def resolve_ticket(ctx, text: str, mr: dict | None = None) -> str:
+    """Тикет для произвольного сообщения: явный MR → ADAS-NNNNN в тексте → ссылка на MR."""
+    if mr:
+        t = parent_ticket(mr)
+        if t:
+            return t
+    m = re.search(r"ADAS-\d+", text or "")
+    if m:
+        return m.group(0)
     gl = ctx.services.gitlab
-    parts = []
-
-    # 1. тикет
-    summary = ""
-    try:
-        rows = ctx.services.jira.search(f"key = {ticket}")
-        if rows:
-            summary = rows[0].get("summary", "")
-    except Exception:  # noqa: BLE001
-        pass
-    parts.append(f"ЗАДАЧА {ticket}" + (f": {summary}" if summary else ""))
-
-    # 2. след задачи — MR по репозиториям + их диффы
-    footprint = (gl.mrs_for_ticket(ticket) if hasattr(gl, "mrs_for_ticket") else [])[:max_mrs]
-    repos, mr_blocks = [], []
-    for m in footprint:
-        if m["project"] not in repos:
-            repos.append(m["project"])
+    ref = _MR_URL.search(text or "") or _MR_REF.search(text or "")
+    if ref and hasattr(gl, "get_mr"):
         try:
-            d = gl.diff(m["id"])[:diff_chars]
+            got = gl.get_mr(ref.group(0))
+            if got:
+                return parent_ticket(got)
         except Exception:  # noqa: BLE001
-            d = "(дифф недоступен)"
-        mr_blocks.append(f"=== {m['id']} (ветка {m['branch']}"
-                         + (", draft" if m.get("draft") else "") + f") ===\n{d}")
+            pass
+    return ""
 
-    # 3. рунбуки задействованных репо (исследование незнакомого репо закрыто)
-    rbs = [f"# рунбук {r}\n{rb}" for r in repos
-           if (rb := ctx.services.runbooks.get(r))]
-    if rbs:
-        parts.append("РУНБУКИ РЕПОЗИТОРИЕВ ЗАДАЧИ:\n" + "\n\n".join(rbs))
-    if mr_blocks:
-        parts.append("MR ЗАДАЧИ И ИХ ДИФФЫ:\n" + "\n\n".join(mr_blocks))
 
-    # 4. память задачи (recall) — прошлые решения/трейс, единой точкой (Фаза 5)
-    if recall and (rb := recall_block(ctx, ticket)):
-        parts.append(rb)
-    return "\n\n".join(parts)
+# ---------------------------------------------------------------------------
+# Задача = одна сессия opencode (docs/task_session_plan.md)
+# Сессия по тикету живёт в общем каталоге реп (workspace, ~/atom): opencode после резюма работает
+# в каталоге, где сессия создана, поэтому cwd у всех ходов задачи один. Роль хода — через --agent.
+# ---------------------------------------------------------------------------
+READER = "orc-reader"
+DEV = "orc-dev"  # правки (fix_comments, task, fix_pipeline): читает код, git на чтение, MCP, правит
+
+_FRESHENED: set = set()  # (run_id, key): --fresh срабатывает один раз на ключ за прогон
+
+def workspace(ctx) -> str:
+    """Общий каталог реп — cwd всех сессий задач."""
+    return os.path.realpath(os.path.expanduser(ctx.settings.get("workspace", "~/atom")))
+
+
+def repo_dir(ctx, path: str) -> str:
+    """Каталог репы относительно workspace — для промпта («правь только в local_map_builder/»)."""
+    rel = os.path.relpath(os.path.realpath(path), workspace(ctx))
+    return path if rel.startswith("..") else rel
+
+
+def repo_dir_for(ctx, project: str) -> str:
+    return repo_dir(ctx, checkout_path(ctx.settings, project))
+
+
+def session_key(mr: dict | None = None, ticket: str = "") -> str:
+    """Ключ сессии задачи в ledger. Свой MR/тикет → по тикету; чужой MR или без тикета → по MR."""
+    t = ticket or (parent_ticket(mr) if mr else "")
+    if t and not (mr is not None and mr.get("mine") is False):
+        return f"opencode.session.{t}"
+    return "opencode.session.mr-" + re.sub(r"[^\w.-]+", "-", (mr or {}).get("id", "unknown"))
+
+
+def _tk(key: str) -> str:
+    return key.removeprefix("opencode.session.")
+
+
+def tracedir(ctx) -> str:
+    return os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+
+
+def lockdir(ctx) -> str:
+    base = os.path.dirname(ctx.ledger.path)
+    return os.path.join(base if base else tempfile.gettempdir(), "locks")
+
+
+def _fresh_requested(ctx, key: str) -> bool:
+    if not (os.environ.get("ORC_SESSION_FRESH") == "1" or ctx.settings.get("session.fresh")):
+        return False
+    mark = (getattr(ctx, "run_id", ""), key)
+    if mark in _FRESHENED:
+        return False  # уже начали заново в этом прогоне — дальше резюмим новую
+    _FRESHENED.add(mark)
+    return True
+
+
+def engine(ctx, usecase: str):
+    """Движок ходов юзкейса (тонкий роутер): settings engines.<юзкейс> → engines.default →
+    opencode. Юзкейс целиком на одном движке — сессия задачи не переходит между движками."""
+    name = ctx.settings.get(f"engines.{usecase}") or ctx.settings.get("engines.default") or "opencode"
+    return getattr(ctx.services, str(name), None) or ctx.services.opencode
+
+
+def _eng(ctx, eng):
+    return eng if eng is not None else ctx.services.opencode
+
+
+def ekey(eng, key: str) -> str:
+    """Ключ сессии в ledger у движка: opencode.session.X → claude.session.X (сессии не смешиваются)."""
+    name = getattr(eng, "name", "opencode")
+    return key if name == "opencode" else key.replace("opencode.session.", f"{name}.session.", 1)
+
+
+def resumed(eng, sid: str) -> str:
+    """sid для пометки «инструменты при резюме»: нужна только opencode (артефакт Code Mode)."""
+    return sid if getattr(eng, "name", "opencode") == "opencode" else ""
+
+
+def task_session(ctx, key: str, eng=None) -> str:
+    """Тёплый sid (есть в ledger и движок его знает) или '' — тогда старт холодный."""
+    eng = _eng(ctx, eng)
+    k = ekey(eng, key)
+    if _fresh_requested(ctx, k):
+        return ""
+    sid = ctx.ledger.get_state(k, "") or ""
+    return sid if sid and eng.session_exists(sid, workspace(ctx)) else ""
+
+
+def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
+    """sid → ledger (резюм + ручное подключение) и человекочитаемый транскрипт в traces."""
+    if not sid:
+        return
+    eng = _eng(ctx, eng)
+    ctx.ledger.set_state(ekey(eng, key), sid)
+    eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md"))
+
+
+def mark_seen(ctx, key: str, mr_id: str, sha: str) -> None:
+    """Последний head MR, который знает сессия (после нашего пуша или показа дельты)."""
+    if sha and not ctx.dry_run:
+        ctx.ledger.set_state(f"task.{_tk(key)}.seen.{mr_id}", sha)
+
+
+def delta_note(ctx, key: str, mr: dict) -> str:
+    """Строка «в ветке появились коммиты не от тебя», если head MR ушёл с того, что видела сессия."""
+    seen = ctx.ledger.get_state(f"task.{_tk(key)}.seen.{mr['id']}", "") or ""
+    sha = mr.get("sha", "")
+    if not (seen and sha and seen != sha):
+        return ""
+    return prompts.block(
+        prompts.render(
+            "session.delta", branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8]
+        )
+    )
+
+
+def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
+    """Самодостаточный промпт восстановления контекста (холодный старт): факты и указатели
+    детерминированно, код/дифф агент дособирает сам."""
+    gl = ctx.services.gitlab
+    if mr is not None and mr.get("mine") is False:  # чужой MR (fix_pipeline --mr)
+        head = prompts.render("session.brief_foreign", mr=mr["id"])
+    else:
+        who = f"задачи {ticket}" if ticket else f"MR {(mr or {}).get('id', '')}"
+        head = prompts.render("session.brief_mine", who=who)
+    task = "(нет тикета)"
+    if ticket:
+        row = {}
+        try:
+            rows = ctx.services.jira.search(f"key = {ticket}") if ctx.services.jira else []
+            row = rows[0] if rows else {}
+        except Exception as e:  # noqa: BLE001 — нет Jira: агент сам сходит jira_search
+            ctx.log.info(f"brief {ticket}: jira недоступна ({type(e).__name__})")
+        body = f"{ticket}: {row.get('summary', '')}\n{row.get('description', '')}".strip()
+        task = body if row else f"{ticket} (текст возьми через jira_search)"
+    mrs = []
+    try:
+        mrs = list(gl.mrs_for_ticket(ticket)) if ticket else []
+    except Exception:  # noqa: BLE001
+        mrs = []
+    if mr and mr["id"] not in {m.get("id") for m in mrs}:
+        mrs.insert(0, mr)
+    done = [t for t in (mr or {}).get("threads", []) if t.get("resolved")]
+    return prompts.render(
+        "session.brief",
+        head=head,
+        task=task,
+        mrs="\n".join(
+            f"- {m['id']} · ветка {m.get('branch', '')} · каталог "
+            f"{repo_dir_for(ctx, m.get('project', ''))}/ · {m.get('web_url', '')}"
+            for m in mrs
+        )
+        or "(нет)",
+        description=(mr or {}).get("description", "")[:3000] or "(нет)",
+        resolved="\n".join(
+            f"- {t.get('path', '')}:{t.get('line', 0)} «{t.get('text', '')[:200]}»" for t in done[:20]
+        )
+        or "(нет)",
+        ws=workspace(ctx),
+    )
+
+
+def open_task_session(
+    ctx,
+    key: str,
+    ticket: str,
+    mr: dict | None,
+    tag: str,
+    *,
+    sid: str | None = None,
+    timeout: int | None = None,
+    eng=None,
+) -> tuple[str, str]:
+    """Сессия задачи для хода юзкейса → (sid, префикс промпта).
+    Тёплая: sid + дельта «что изменилось с прошлого хода». Холодная: отдельный ход восстановления
+    контекста (orc-reader) → чекпоинт === context === в ledger. Не вышло — sid '' и бриф префиксом.
+    sid — уже вычисленный task_session (не звать второй раз: --fresh срабатывает однократно).
+    """
+    eng = _eng(ctx, eng)
+    sid = task_session(ctx, key, eng) if sid is None else sid
+    if sid:
+        note = delta_note(ctx, key, mr) if mr else ""
+        if mr:
+            mark_seen(ctx, key, mr["id"], mr.get("sha", ""))
+        return sid, note
+    brief = task_brief(ctx, ticket, mr)
+    final, sid = eng.run(
+        brief,
+        cwd=workspace(ctx),
+        agent=READER,
+        timeout=timeout,
+        stream_path=os.path.join(tracedir(ctx), f"oc-context-{ctx.run_id}.jsonl"),
+    )
+    if not sid:
+        return "", brief + "\n\n"
+    save_session(ctx, key, sid, "context", eng)
+    ctx.ledger.audit("session.bootstrap", key, "ok", sid, run_id=ctx.run_id)
+    m = re.search(r"===\s*context\s*===\s*(.+)", final or "", re.S)
+    if m:
+        ctx.ledger.set_state(f"task.{_tk(key)}.context", m.group(1).strip()[:4000])
+    if mr:
+        mark_seen(ctx, key, mr["id"], mr.get("sha", ""))
+    return sid, ""
+
+
+def _has_changes(path: str) -> bool:
+    r = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True)
+    return bool(r.stdout.strip())
+
+
+def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str, eng=None):
+    """Ход правки в сессии задачи (orc-dev, cwd=workspace) → (final, sid).
+    Резюм на qwen бывает уходит в разведку без правок → один повтор с жёстким «правь сейчас»."""
+    oc, ws, td = _eng(ctx, eng), workspace(ctx), tracedir(ctx)
+    final, new = oc.run(
+        prompt,
+        cwd=ws,
+        resume=sid,
+        agent=DEV,
+        stream_path=os.path.join(td, f"oc-{tag}-{ctx.run_id}.jsonl"),
+    )
+    sid = new or sid
+    if sid and not _has_changes(repo_path):
+        ctx.log.info(f"{tag}: ход без правок — повтор с «правь сейчас»")
+        again, new = oc.run(
+            prompts.render("session.coder_nudge", repo_dir=repo_dir(ctx, repo_path)),
+            cwd=ws,
+            resume=sid,
+            agent=DEV,
+            stream_path=os.path.join(td, f"oc-{tag}-retry-{ctx.run_id}.jsonl"),
+        )
+        final, sid = again or final, new or sid
+    save_session(ctx, key, sid, tag, oc)
+    return final, sid

@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orchestrator"
+version = "1.0.0"
+description = "Личный демон-ассистент: GitLab MR, Jira, Mattermost на локальной модели (opencode / Claude Code)"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Anatoly Kabakov", email = "Anatoly.Kabakov@atom.team" }]
+# Ядро — только стандартная библиотека. Живые адаптеры GitLab/Jira/Mattermost требуют приватный
+# atom_services_suite (не на PyPI, берётся из ~/atom/atom_services_suite/src — см. README).
+dependencies = []
+
+[project.optional-dependencies]
+# бэги проездов (services/bagread.py, MCP orcbags); ещё нужны приватные player_api_py и adas_spec
+bags = ["numpy", "protobuf"]
+
+[project.scripts]
+orc = "orchestrator.cli:main"
+
+[tool.setuptools]
+# корень репозитория — сам пакет orchestrator
+package-dir = { "orchestrator" = "." }
+packages = [
+    "orchestrator",
+    "orchestrator.agents",
+    "orchestrator.core",
+    "orchestrator.runtime",
+    "orchestrator.services",
+]
+
+[tool.setuptools.package-data]
+orchestrator = ["config/*.yaml", "config/**/*.md", "config/**/*.sh", "config/**/*.json"]

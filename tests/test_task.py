@@ -1,0 +1,257 @@
+"""task: анализ → правка по шагам → MR → ответ в тикет; без шагов — только ответ в тикет."""
+
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from orchestrator.agents import task as T
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import FakeGitlab, FakeJira
+
+TICKET = {
+    "id": "ADAS-1",
+    "summary": "DA departed lane",
+    "status": "Need Info",
+    "description": "{panel}пусто{panel}",
+    "comments": [{"author": "Анастасия", "body": "LMB подменяет правую линию (−2.6 → −1.09 м)"}],
+}
+
+
+class Oc:
+    """analyze → plan; implement → done. Записывает промпты и агентов."""
+
+    def __init__(self, plan, done=True):
+        self.plan, self.done, self.runs = plan, done, []
+
+    def run_json(self, prompt, *, cwd, agent=None, resume="", **_):
+        self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
+        if agent == "orc-dev":
+            if self.done:
+                return {"addressed": [{"n": 1, "summary": "сделал"}], "skipped": []}, resume
+            return {"addressed": [], "skipped": [{"n": 1, "reason": "нет"}]}, resume
+        return self.plan, "ses_new"
+
+    def dump_session(self, *a):
+        return ""
+
+
+class TestTask(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="task_")
+        os.makedirs(os.path.join(tmp, "var", "traces"))
+        self.ledger = Ledger(os.path.join(tmp, "var", "ledger.sqlite3"))
+        self.settings = Settings({"workspace": tmp, "checkouts": {"g/lmb": os.path.join(tmp, "lmb")}})
+
+    def _ctx(self, oc, dry=False):
+        jira = FakeJira([TICKET])
+        services = SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=jira)
+        return Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry), jira
+
+    def test_analysis_without_steps_only_comments(self):
+        oc = Oc({"analysis": "скачок правой границы", "steps": [], "needs": "входы J3 на 10:30:29",
+                 "jira_comment": "Цепочка: LMB → DA; DA-часть — ADAS-51629."})
+        ctx, jira = self._ctx(oc)
+        out = T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual((out["steps"], out["opened"]), (0, 0))
+        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader"])  # кодер не звался
+        self.assertIn("LMB подменяет правую линию", oc.runs[0]["prompt"])  # комментарии в промпте
+        self.assertIn("Анастасия", oc.runs[0]["prompt"])
+        self.assertEqual(jira.commented, [("ADAS-1", "Цепочка: LMB → DA; DA-часть — ADAS-51629.")])
+        self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_new")
+
+    def test_dry_posts_nothing_and_keeps_ledger(self):
+        oc = Oc({"analysis": "a", "steps": [], "needs": "", "jira_comment": "ответ"})
+        ctx, jira = self._ctx(oc, dry=True)
+        T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual(jira.commented, [])
+        self.assertIsNone(self.ledger.get_state("opencode.session.ADAS-1"))
+
+    def test_step_goes_to_coder_in_same_session_with_title(self):
+        plan = {"analysis": "a", "jira_comment": "ответ",
+                "steps": [{"repo": "g/lmb", "title": "не прыгать на соседнюю", "action": "гейт",
+                           "test": "скачок −2.6→−1.09"}]}
+        oc = Oc(plan)
+        ctx, jira = self._ctx(oc)
+        with mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")), \
+             mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
+             mock.patch.object(T, "land_check", return_value=""), \
+             mock.patch.object(T, "push_branch", return_value=True), mock.patch.object(T, "git_authurl"), \
+             mock.patch.object(T, "repo_dir", return_value="lmb"):
+            out = T.task_one(ctx, {"id": "ADAS-1"})
+        dev = oc.runs[1]
+        self.assertEqual((dev["agent"], dev["resume"]), ("orc-dev", "ses_new"))
+        self.assertIn("#1 [lmb/, ветка orc/ADAS-1] не прыгать на соседнюю: гейт | Тест: скачок −2.6→−1.09",
+                      dev["prompt"])
+        self.assertEqual(out["opened"], 1)
+        self.assertIn("- g/lmb!7 — не прыгать на соседнюю", jira.commented[0][1])
+
+    def test_step_not_done_is_reported_not_pushed(self):
+        plan = {"analysis": "a", "jira_comment": "",
+                "steps": [{"repo": "g/lmb", "title": "t", "action": "x", "test": ""}]}
+        ctx, jira = self._ctx(Oc(plan, done=False))
+        with mock.patch.object(T, "_checkout", return_value=("/wt", "b", "")), \
+             mock.patch.object(T, "_git", return_value=""), mock.patch.object(T, "repo_dir", return_value="lmb"), \
+             mock.patch.object(T, "push_branch") as push:
+            out = T.task_one(ctx, {"id": "ADAS-1"})
+        push.assert_not_called()
+        self.assertEqual(out["details"][0]["status"], "пропущен: нет")
+        self.assertEqual(jira.commented, [])  # пустой ответ модели — в тикет ничего
+
+
+    def test_one_coder_turn_for_all_steps_one_mr_per_repo(self):
+        plan = {"analysis": "a", "jira_comment": "ответ", "steps": [
+            {"repo": "g/lmb", "title": "t1", "action": "a1", "test": ""},
+            {"repo": "g/lmb", "title": "t2", "action": "a2", "test": ""},
+            {"repo": "g/soc", "title": "t3", "action": "a3", "test": ""}]}
+        oc = Oc(plan)
+        oc.run_json_orig = oc.run_json
+
+        def rj(prompt, **kw):
+            if kw.get("agent") == "orc-dev":
+                oc.runs.append({"prompt": prompt, "agent": "orc-dev", "resume": kw.get("resume")})
+                return {"addressed": [{"n": 1, "summary": "s1"}, {"n": 2, "summary": "s2"}],
+                        "skipped": [{"n": 3, "reason": "нет поля в спеке"}]}, kw.get("resume")
+            return oc.run_json_orig(prompt, **kw)
+
+        oc.run_json = rj
+        ctx, jira = self._ctx(oc)
+        gl = ctx.services.gitlab
+        gl.create_mr = mock.Mock(return_value="g/lmb!9")
+        co = {"g/lmb": ("/lmb", "orc/ADAS-1", ""), "g/soc": ("/soc", "orc/ADAS-1", "")}
+        with mock.patch.object(T, "_checkout", side_effect=lambda c, k, r: co[r]), \
+             mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
+             mock.patch.object(T, "land_check", return_value=""), \
+             mock.patch.object(T, "push_branch", return_value=True) as push, mock.patch.object(T, "git_authurl"), \
+             mock.patch.object(T, "repo_dir", side_effect=lambda c, wt: wt.strip("/")), \
+             mock.patch.object(gl, "default_branch", return_value="master", create=True):
+            out = T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-dev"])  # один ход правки
+        self.assertIn("#3 [soc/, ветка orc/ADAS-1] t3: a3", oc.runs[1]["prompt"])
+        self.assertEqual(push.call_count, 1)  # g/soc — всё пропущено, не пушим
+        self.assertEqual(gl.create_mr.call_count, 1)  # два шага в g/lmb — один MR
+        self.assertEqual(gl.create_mr.call_args[0][3], "ADAS-1: DA departed lane")  # >1 шага — summary
+        st = [r["status"] for r in out["details"]]
+        self.assertEqual(st, ["запушено", "запушено", "пропущен: нет поля в спеке"])
+
+
+class Seq:
+    """Ответы по очереди (план, решение, доводка…); пишет промпты, агентов, resume."""
+
+    def __init__(self, *answers):
+        self.answers, self.runs = list(answers), []
+
+    def run_json(self, prompt, *, cwd, agent=None, resume="", **_):
+        self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
+        return self.answers.pop(0), resume or "ses_new"
+
+    def dump_session(self, *a):
+        return ""
+
+
+PLAN = {"type": "analysis", "deliverable": "вердикт в Jira",
+        "context": {"сборка 10_32_27": "AW (PlanningMode есть)", "окно DA": "10:33:00–25"},
+        "steps": [{"n": 1, "do": "руль в окнах DA", "done_when": "таблица"},
+                  {"n": 2, "do": "CPU потоков", "done_when": "таблица CPU"}], "needs": ""}
+
+
+class TestTaskPlanSolve(unittest.TestCase):
+    setUp, _ctx = TestTask.setUp, TestTask._ctx
+
+    def test_analysis_plan_then_solve_in_same_session(self):
+        oc = Seq(PLAN, {"steps": [{"n": 1, "result": "размах 1.6°", "evidence": "10_32_27 10:33"},
+                                  {"n": 2, "result": "A72 87%", "evidence": "LinuxStats 10:33"}],
+                        "verdict": "H2", "jira_comment": "Вывод: H2"})
+        ctx, jira = self._ctx(oc)
+        out = T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-reader"])
+        self.assertEqual(oc.runs[1]["resume"], "ses_new")  # решение — та же сессия
+        self.assertIn("- окно DA: 10:33:00–25", oc.runs[1]["prompt"])  # факты плана в ходе решения
+        self.assertIn("#2 CPU потоков — готово, когда: таблица CPU", oc.runs[1]["prompt"])
+        self.assertEqual((out["type"], out["verdict"]), ("analysis", "H2"))
+        self.assertEqual(jira.commented, [("ADAS-1", "Вывод: H2")])
+
+    def test_unclosed_step_nudged_once_then_reported(self):
+        solve = {"steps": [{"n": 1, "result": "размах 1.6°", "evidence": "10_32_27"}],
+                 "verdict": "H2", "jira_comment": "Вывод: H2"}
+        oc = Seq(PLAN, solve, {"steps": [{"n": 2, "result": "посчитал", "evidence": ""}]})
+        ctx, jira = self._ctx(oc)
+        T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual(len(oc.runs), 3)  # план, решение, одна доводка
+        self.assertIn("Шаги #2 не закрыты", oc.runs[2]["prompt"])
+        self.assertIn("Не сделано: шаг 2 — CPU потоков", jira.commented[0][1])
+
+    def test_nudge_closes_step(self):
+        solve = {"steps": [{"n": 1, "result": "r", "evidence": "e"}], "verdict": "v", "jira_comment": "c"}
+        oc = Seq(PLAN, solve, {"steps": [{"n": 2, "result": "A72 87%", "evidence": "LinuxStats"}],
+                               "jira_comment": "c2"})
+        ctx, jira = self._ctx(oc)
+        T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual(jira.commented, [("ADAS-1", "c2")])
+
+    def test_plan_saved_to_ledger_live(self):
+        oc = Seq(PLAN, {"steps": [{"n": 1, "result": "r", "evidence": "e"}, {"n": 2, "result": "r", "evidence": "e"}],
+                        "verdict": "v", "jira_comment": "c"})
+        ctx, _ = self._ctx(oc)
+        T.task_one(ctx, {"id": "ADAS-1"})
+        import json
+        saved = json.loads(self.ledger.get_state("task.ADAS-1.plan"))
+        self.assertEqual((saved["type"], len(saved["steps"]), saved["verdict"]), ("analysis", 2, "v"))
+
+
+class TestPrefetch(unittest.TestCase):
+    def test_bags_from_ticket_prefetched_in_parallel(self):
+        tk = {"key": "ADAS-9", "summary": "x", "description": "До: BAG_2026_11_10_08_20_29, BAG_2026_11_10_08_40_29",
+              "comments": [{"body": "После BAG_2026_11_10_11_04_49"}]}
+        ctx = Context(Settings({}), SimpleNamespace(), None, Logger(quiet=True))
+        fetched = []
+        with mock.patch("orchestrator.services.bags.BagStore.fetch", side_effect=lambda b, t: fetched.append(b)):
+            done = T._prefetch_bags(ctx, tk)
+        self.assertEqual(sorted(fetched), ["BAG_2026_11_10_08_20_29", "BAG_2026_11_10_08_40_29",
+                                           "BAG_2026_11_10_11_04_49"])
+        self.assertEqual(len(done), 3)
+
+
+class TestTaskPipeline(unittest.TestCase):
+    """select → Filter(не разобранные) → Limit → task_one → report; дедуп по состоянию тикета."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="taskp_")
+        os.makedirs(os.path.join(tmp, "var", "traces"))
+        self.ledger = Ledger(os.path.join(tmp, "var", "ledger.sqlite3"))
+        self.tmp = tmp
+
+    def _run(self, settings, jira):
+        from orchestrator.core import registry
+        from orchestrator.runtime import Runner
+
+        oc = Oc({"analysis": "a", "steps": [], "needs": "", "jira_comment": "ответ"})
+        services = SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=jira)
+        st = Settings({"workspace": self.tmp, **settings})
+        runner = Runner(
+            lambda run_id, dry: Context(st, services, self.ledger, Logger(quiet=True), dry_run=dry, run_id=run_id),
+            self.ledger,
+        )
+        return runner.run(registry.resolve("task"), value=None, dry_run=False, job="task").value, oc
+
+    def test_explicit_ticket_runs_and_is_marked(self):
+        jira = FakeJira([{**TICKET, "assignee": "Я"}])
+        out, oc = self._run({"task": {"tickets": "ADAS-1"}}, jira)
+        self.assertEqual(out["tickets"], 1)
+        self.assertEqual(len(jira.commented), 1)
+        tk = {**jira.issue("ADAS-1")}
+        self.assertTrue(self.ledger.done("task_seen", T._seen_key(tk)))
+
+    def test_signature_ignores_own_comments_tracks_others(self):
+        base = {**TICKET, "key": "ADAS-1", "assignee": "Я"}
+        own = {**base, "comments": base["comments"] + [{"author": "Я", "body": "мой ответ"}]}
+        other = {**base, "comments": base["comments"] + [{"author": "Софья", "body": "срок?"}]}
+        self.assertEqual(T._signature(base), T._signature(own))  # свой ответ — не новое состояние
+        self.assertNotEqual(T._signature(base), T._signature(other))
+
+
+if __name__ == "__main__":
+    unittest.main()

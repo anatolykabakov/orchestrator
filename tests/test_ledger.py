@@ -1,6 +1,6 @@
 import unittest
 
-from orchestrator_mvp.core import Ledger
+from orchestrator.core import Ledger
 
 
 class TestLedger(unittest.TestCase):

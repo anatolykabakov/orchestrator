@@ -7,6 +7,7 @@
 (`- item`), скаляры (bool/int/float/null/str), комментарии `#`. Этого хватает на
 settings.yaml и jobs.yaml; списки-из-мап не поддерживаются намеренно.
 """
+
 from __future__ import annotations
 
 import os
@@ -150,7 +151,7 @@ class Settings:
         for k, v in os.environ.items():
             if not k.startswith(prefix):
                 continue
-            path = k[len(prefix):].lower().split("__")
+            path = k[len(prefix) :].lower().split("__")
             cur = overlay
             for p in path[:-1]:
                 cur = cur.setdefault(p, {})
@@ -168,3 +169,22 @@ def load_settings(*yaml_texts: str, env_prefix: str = "ORC_") -> Settings:
         if text:
             s = s.merged(parse_yaml(text))
     return s.with_env(env_prefix)
+
+
+# Верхний уровень settings.yaml, который читает код (опечатка в имени секции — молча не работала бы).
+KNOWN_SECTIONS = frozenset({
+    "builds", "chat", "checkout_links", "checkouts", "claude", "coder", "digest", "engines", "fix_pipeline",
+    "git", "gitlab", "gitlab_chat", "jira", "loop", "notify", "qwen", "review", "runbooks",
+    "session", "task", "usecase_runbooks", "user", "workspace",
+})
+
+
+def validate(settings: "Settings") -> list[str]:
+    """Проблемы конфига → строки для лога (пусто — всё в порядке): неизвестные секции, нет user.login."""
+    data = getattr(settings, "_data", {}) or {}
+    # секция — словарь; скаляр верхнего уровня — флаг окружения ORC_<ИМЯ> (ORC_NO_PROXYCHAINS…), не опечатка
+    out = [f"settings: неизвестная секция `{k}` — опечатка? (известные: config/settings.yaml)"
+           for k in sorted(data) if k not in KNOWN_SECTIONS and isinstance(data[k], dict)]
+    if not settings.get("user.login"):
+        out.append("settings: не задан user.login — логин в GitLab/Jira/Mattermost (config/settings.yaml)")
+    return out

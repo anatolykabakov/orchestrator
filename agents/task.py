@@ -1,200 +1,553 @@
-"""task — тикет → спека → MR (план §13, §14-Фаза3), с grounded self-correction + judge.
+"""task — задача из Jira → план → решение по плану → ответ в тикет (и MR, если это правка).
 
-Минимальный, но честный срез: plan → по шагу (worktree → coder.implement с
-внутренним циклом build/test → judge-пасс → open MR под acting-гейтом).
-Открытие MR детерминированно гейтится ctx.acting (в dry — только намерение).
+Два хода ОДНОЙ сессии задачи (ledger opencode.session.<тикет>; дальше по ней же идут ревью и CI):
+1. ПЛАН (orc-reader: read/grep, git на чтение, MCP gitlab/jira/bags, рунбуки) — вся подготовка:
+   type (analysis/bugfix/feature), deliverable, context (опорные факты, проверенные по источнику:
+   сборки бэгов, версии, окна, path:line), steps [{do, done_when, repo/title/test для правки}], needs.
+   Граница: «что, где и с чем сравнивать» — здесь; метрики и выводы — во втором ходе.
+   Начать нельзя — steps пустой, jira_comment о том, чего не хватает.
+2. РЕШЕНИЕ по плану:
+   - analysis → solve (orc-reader): {steps: [{n, result, evidence}], verdict, jira_comment}. Шаги без
+     result/evidence — реплика «доделай» той же сессией (task.max_nudges, по умолчанию 1); не закрылось —
+     в ответ строкой «Не сделано».
+   - bugfix/feature → implement (orc-dev) — ОДИН ход на все шаги с репой: чекауты готовы до хода →
+     {addressed, skipped, jira_comment}; приземление — по каждой репе отдельно.
+
+Страховка — в оркестраторе: ветка — MR задачи в репе (если есть) или новая orc/<тикет>; pre-commit
+(стиль, не блокирует) → сборка+тесты (без зелёной нет пуша) → коммит, push, MR. Ответ в тикет —
+jira_comment + ссылки на MR. dry (--dry-live): правка — патчем в traces, чекаут откатывается,
+комментарий и MR — в лог/traces, наружу ничего, сессия в ledger не пишется.
 """
+
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
+import subprocess
+from contextlib import ExitStack
 
-from ..core import ForEach
-from ..core import registry
-from ..core.errors import SkipItem
+from ..core import Filter, ForEach, Limit, Produce, registry
+from ..services.repo import discard, dry_patch, land_check, reset_submodules
 from ..services import (
-    build_analysis_tools, build_ok, coder_preamble, ensure_repo, fresh_worktree,
-    git_authurl, parse_verdict, push_branch, run_analysis,
+    stage_all,
+    ensure_repo,
+    fresh_worktree,
+    git_authurl,
+    push_branch,
+    repo_lock,
 )
-from . import backlog, prompts
-from .taskctx import recall_block, session
+from . import prompts
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # корень оркестратора (config/…)
+from .taskctx import (
+    DEV,
+    READER,
+    engine,
+    lockdir,
+    mark_seen,
+    repo_dir,
+    repo_dir_for,
+    resumed,
+    save_session,
+    session_key,
+    task_session,
+    tracedir,
+    workspace,
+)
 
 
-def _field(block: str, name: str) -> str:
-    m = re.search(rf"^{name}:\s*(.*)$", block, re.MULTILINE)
-    return m.group(1).strip() if m else ""
-
-
-def _parse_steps(text: str) -> list[dict]:
-    steps = []
-    for block in re.split(r"^===\s*step\s*===\s*$", text, flags=re.MULTILINE):
-        block = block.strip()
-        if not block:
-            continue
-        steps.append({
-            "repo": _field(block, "repo"),
-            "title": _field(block, "title"),
-            "action": _field(block, "action"),
-        })
-    return steps
-
-
-@registry.agent("task.plan")
-def plan(ctx, ticket):
-    tk = ticket if isinstance(ticket, dict) else {"id": str(ticket)}
-    body = (f"{tk.get('id', '')}: {tk.get('summary', '')}\n{tk.get('description', '')}").strip()
-    text = ctx.services.llm.control.backend.complete(
-        prompts.PLAN.format(ticket=body), model="plan"
-    )
-    steps = _parse_steps(text)
-    if not steps:
-        raise SkipItem(f"пустой план для {tk.get('id')}")
-    ctx.log.info(f"план {tk.get('id')}: {len(steps)} шаг(ов)")
-    return {"ticket": tk, "steps": steps}
-
-
-@registry.agent("task.work_step")
-def work_step(ctx, step):
-    # worktree (в проде — ctx.services.git.worktree_create); в MVP символически
-    wt = f"/worktree/{step['repo']}"
-
-    # grounded self-correction: implement → build/test → фидбэк → до 3 итераций
-    summary = None
-    for attempt in range(1, 4):
-        summary = ctx.services.llm.coder.implement(
-            wt, prompts.IMPLEMENT.format(action=step["action"]),
-            system=prompts.CODER_IMPLEMENT,
-        )
-        build_ok = _build_gate(ctx, step, summary)
-        if build_ok:
-            break
-        ctx.log.warn(f"build красный (attempt {attempt}), фидбэк кодеру")
-    else:
-        raise SkipItem(f"{step['repo']}: не удалось озеленить за 3 итерации")
-
-    # judge-пасс перед MR — read-only ReAct-цикл: судья сам смотрит вызывающих,
-    # а не верит тексту диффа (те же инструменты, что у ревью)
-    tools = build_analysis_tools(ctx.services.workspace, step["repo"])
-    user = (prompts.JUDGE.format(action=step["action"], diff=summary["diff_summary"])
-            + "\n\n" + prompts.TOOLS_HINT)
-    jtraj = run_analysis(ctx.services.llm.control, prompts.JUDGE_SYS, user, tools,
-                         max_steps=4, log=ctx.log,
-                         runbook=ctx.services.runbooks.get(step["repo"]))
-    v = parse_verdict(jtraj.final)
-    if not v["ok"]:
-        raise SkipItem(f"{step['repo']}: judge отклонил ({v['reason']})")
-
-    # open MR — детерминированно под acting-гейтом
-    opened = ctx.acting("open MR", f"{step['repo']}: {step['title']}")
-    ctx.ledger.audit("task.open_mr", step["repo"],
-                     "ok" if opened else "dry", step["title"], run_id=ctx.run_id)
-    return {"repo": step["repo"], "title": step["title"], "opened": opened,
-            "files": summary["files"], "judge_steps": len(jtraj.steps)}
-
-
-def _build_gate(ctx, step, summary) -> bool:
-    """В MVP build зелёный, если кодер тронул файлы. В проде — реальная сборка/ctest."""
-    return bool(summary.get("ok") and summary.get("files"))
-
-
-def work(ctx, repo: str, task_desc: str, origin: str, ticket: str = "") -> str:
-    """Способность: сделать правку в repo → MR. Вернуть MR-ref или ''.
-
-    Инвариант «1 задача × 1 репо = 1 MR»: если у задачи уже есть MR в этом репо —
-    правка идёт В ЕГО ВЕТКУ (не плодим MR); иначе открываем первый. Открыть/дополнить MR —
-    зона task, не fix-comments. Всё наружу под acting-гейтом.
-    """
-    gl = ctx.services.gitlab
-    existing = gl.mrs_for_ticket(ticket, repo) if ticket else []
-    if existing:                                          # уже есть MR задачи в репо → в него
-        mr_ref, branch, new = existing[0]["id"], existing[0]["branch"], False
-        wt = ensure_repo(ctx.settings, gl, repo, branch, ctx.log)
-    else:                                                 # первого MR в репо нет → создаём
-        branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", origin).strip("-"))[:48]
-        wt, new = fresh_worktree(ctx.settings, gl, repo,
-                                 gl.default_branch(repo), branch, ctx.log), True
-        mr_ref = ""
-    if not wt:
-        return ""
-    pre = coder_preamble(ctx.services.usecase_runbooks.get("fix_pipeline"),
-                         ctx.services.runbooks.get(repo))
-    rb = recall_block(ctx, ticket)                     # прошлые решения по задаче (Фаза 5)
-    summary = ctx.services.llm.coder.implement(
-        wt, (rb + "\n\n" if rb else "") + pre + f"Сделай правку в этом репо: {task_desc}",
-        system=prompts.CODER_IMPLEMENT)
-    if not (summary["ok"] and summary["files"]):
-        return ""
-    if not build_ok(ctx.settings, repo, wt, ctx.log):
-        return ""
-    if not ctx.acting("push cross-repo change", f"{repo} ({origin})"):
-        return ""                                         # dry — не пушим/не открываем
-    if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
-        return ""
-    if not new:
-        return mr_ref                                     # та же MR задачи, +изменение
-    return gl.create_mr(repo, branch, gl.default_branch(repo), f"[orc] {task_desc[:60]}",
-                        f"Автоправка по делегации ревью.\n\nОтносится к: {origin}")
-
-
-def _work_backlog(ctx, ticket) -> int:
-    """② ack → work → ③ done+result по open-пунктам orc-backlog тикета."""
+def _ticket(ctx, key: str) -> dict:
+    """Тикет целиком (summary/status/description + комменты с авторами) или {key} без Jira."""
     jira = ctx.services.jira
-    key = ticket["id"] if isinstance(ticket, dict) else ticket
-    sess = session(ctx, key)
-    done = 0
-    for it in backlog.by_status(backlog.state(jira, key), backlog.OPEN):
-        if ctx.acting("ack backlog", it["origin"]):
-            backlog.ack(jira, key, it)                     # ② принято, делаю
-        mr = work(ctx, it["repo"], it["task"], it["origin"], ticket=key)
-        if not mr:
-            ctx.log.info(f"task: {it['origin']} не сделан (dry/не озеленил)")
-            if sess:
-                sess.event("task-skip", f"{it['origin']} не сделан (dry/не озеленил)", repo=it["repo"])
+    try:
+        if hasattr(jira, "issue"):
+            return {**jira.issue(key), "key": key}
+    except Exception as e:  # noqa: BLE001 — без Jira агент сам сходит jira_issue
+        ctx.log.info(f"task {key}: jira недоступна ({type(e).__name__})")
+    return {"key": key}
+
+
+DEFAULT_JQL = 'assignee = currentUser() AND status = "In Progress" ORDER BY updated DESC'
+
+
+def _signature(tk: dict) -> str:
+    """Состояние тикета для дедупа: статус + описание + комменты НЕ исполнителя. Свой ответ в тикет
+    подпись не меняет — иначе демон гонял бы тикет по кругу."""
+    me = tk.get("assignee", "")
+    others = [c for c in tk.get("comments") or [] if c.get("author") != me]
+    raw = f"{tk.get('status', '')}|{tk.get('description', '')}|{len(others)}"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _seen_key(tk: dict) -> str:
+    return f"{tk['key']}@{_signature(tk)}"
+
+
+@registry.agent("task.select")
+def select_tickets(ctx, _p):
+    """Тикеты к работе: явные (--ticket → task.tickets) или по JQL (task.jql; деф. мои In Progress).
+    Каждый — целиком (с комментами): по ним дедуп и промпт анализа."""
+    explicit = str(ctx.settings.get("task.tickets", "") or "")
+    keys = [k for k in explicit.replace(",", " ").split() if k]
+    targeted = bool(keys)
+    if not targeted:
+        try:
+            rows = ctx.services.jira.search(ctx.settings.get("task.jql", DEFAULT_JQL), limit=20)
+            keys = [r["key"] for r in rows]
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"task: jira недоступна ({type(e).__name__}) — нечего брать")
+            return []
+    out = []
+    for k in keys:
+        tk = _ticket(ctx, k)
+        out.append({**tk, "targeted": targeted, "seen": ctx.ledger.done("task_seen", _seen_key(tk))})
+    ctx.log.info(f"task: тикетов {len(out)}, новых {sum(1 for t in out if not t['seen'])}")
+    return out
+
+
+def _comments(tk: dict, limit: int = 15) -> str:
+    out = []
+    for c in (tk.get("comments") or [])[-limit:]:
+        body = re.sub(r"\n{3,}", "\n\n", (c.get("body") or "").strip())
+        out.append(f"--- {c.get('author', '?')}:\n{body[:6000]}")
+    return "\n\n".join(out) or "(нет)"
+
+
+def _turn(ctx, prompt, *, sid, agent, tag, eng):
+    data, new = eng.run_json(
+        prompt,
+        cwd=workspace(ctx),
+        resume=sid,
+        agent=agent,
+        stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"),
+    )
+    return (data if isinstance(data, dict) else {}), (new or sid)
+
+
+def _runbook_index(ctx) -> str:
+    """Список рунбуков реп с путями от cwd сессии — модель читает нужный сама. Текстом в промпт их
+    не вставляем: репа задачи заранее неизвестна, чужие рунбуки — шум (6 КБ LMB в каждой задаче)."""
+    ws = workspace(ctx)
+    seen, items = set(), []
+    for project, rel in (ctx.settings.get("runbooks", {}) or {}).items():
+        if "/" not in project:
+            continue  # короткие алиасы (local_map_builder: …) — дубли
+        path = os.path.realpath(rel if os.path.isabs(rel) else os.path.join(_ROOT, rel))
+        if path in seen or not os.path.exists(path):
             continue
-        if ctx.acting("done backlog", it["origin"]):
-            backlog.done(jira, key, it, mr)                # ③ результат владельцу (steer-back)
-        ctx.ledger.audit("task.backlog_done", key, "ok", f"{it['origin']} → {mr}",
-                         run_id=ctx.run_id)
-        if sess:
-            sess.event("task-done", f"{it['origin']} → {mr}", repo=it["repo"])
-        done += 1
-    if sess:
-        sess.compact_if_needed()
-        sess.save()
+        seen.add(path)
+        skill = os.path.basename(os.path.dirname(path)) if path.endswith("/SKILL.md") else ""
+        items.append(f"- {project}: скилл `{skill}`" if skill else f"- {project}: {os.path.relpath(path, ws)}")
+    return prompts.render("task.runbooks", items="\n".join(items)) + "\n\n" if items else ""
+
+
+_BAG = re.compile(r"BAG_\d{4}(?:_\d\d){5}")
+
+
+def _prefetch_bags(ctx, tk: dict) -> list[str]:
+    """Бэги из тикета — индекс tar + meta параллельно ДО хода модели (первое обращение к бэгу ~10 мин:
+    обход индекса 3-ГБ архива; модель иначе ждёт их по одному)."""
+    text = " ".join([tk.get("summary", ""), tk.get("description", "") or "",
+                     *[(c.get("body") or "") for c in tk.get("comments") or []]])
+    bags = sorted(set(_BAG.findall(text)))
+    if not bags or not ctx.settings.get("task.prefetch_bags", True):
+        return []
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from ..services.bagread import env_root
+        from ..services.bags import BagStore
+    except Exception:  # noqa: BLE001 — нет зависимостей бэгов — модель сделает сама
+        return []
+    store = BagStore(env_root())
+
+    def one(b):
+        try:
+            store.fetch(b, [])
+            return b
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"prefetch {b}: {type(e).__name__}: {str(e)[:120]}")
+            return ""
+
+    with ThreadPoolExecutor(max_workers=min(4, len(bags))) as ex:
+        done = [b for b in ex.map(one, bags) if b]
+    ctx.log.info(f"task {tk.get('key', '')}: бэги проиндексированы заранее: {', '.join(done) or '—'}")
     return done
+
+
+def _ctx_text(context) -> str:
+    """context плана (dict фактов или текст) → строки «- факт: значение»."""
+    if isinstance(context, dict):
+        return "\n".join(f"- {k}: {v}" for k, v in context.items())
+    return str(context or "").strip()
+
+
+def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
+    """Ход 1 (orc-reader): подготовка — тип, опорные факты, шаги с done_when.
+    → ({type, deliverable, context, analysis, steps, needs, jira_comment}, sid)."""
+    checkouts = ctx.settings.get("checkouts", {}) or {}
+    repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/" for p in checkouts)
+    data, sid = _turn(
+        ctx,
+        prompts.render(
+            "task.plan",
+            tools=prompts.tools_note(resumed(eng, sid)),
+            runbook=_runbook_index(ctx),
+            key=tk["key"],
+            status=tk.get("status", "?"),
+            summary=tk.get("summary", ""),
+            description=(tk.get("description") or "(пусто)").strip(),
+            comments=_comments(tk),
+            ws=workspace(ctx),
+            repos=repos or "- (см. каталоги cwd)",
+        ),
+        sid=sid,
+        agent=READER,
+        tag="plan",
+        eng=eng,
+    )
+    steps = []
+    for i, s in enumerate(data.get("steps") or [], 1):
+        if not isinstance(s, dict):
+            continue
+        st = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when")}
+        st["action"] = str(s.get("do") or s.get("action") or "").strip()  # do — новое имя, action — старое
+        st["n"] = i
+        if st["action"]:
+            steps.append(st)
+    context = _ctx_text(data.get("context")) or str(data.get("analysis", "") or "").strip()
+    kind = str(data.get("type", "") or "").strip().lower()
+    if kind not in ("analysis", "bugfix", "feature"):  # не сказал — по шагам: есть репа → правка
+        kind = "bugfix" if any(s["repo"] for s in steps) else "analysis"
+    plan = {
+        "type": kind,
+        "deliverable": str(data.get("deliverable", "") or "").strip(),
+        "context": context,
+        "analysis": context,  # тело MR (_land)
+        "steps": steps,
+        "needs": str(data.get("needs", "") or "").strip(),
+        "jira_comment": str(data.get("jira_comment", "") or "").strip(),
+        "verdict": "",
+    }
+    return plan, sid
+
+
+def _unclosed(steps: list[dict], got: dict) -> list[int]:
+    """Номера шагов без result или evidence (или «не сделано» без причины)."""
+    out = []
+    for s in steps:
+        r = got.get(s["n"]) or {}
+        if not r.get("result") or not r.get("evidence"):
+            out.append(s["n"])
+    return out
+
+
+def _solve_parse(data: dict) -> dict:
+    got = {}
+    for it in data.get("steps") or []:
+        try:
+            n = int(str(it.get("n", "")).lstrip("#"))
+        except (ValueError, AttributeError):
+            continue
+        got[n] = {k: str(it.get(k, "") or "").strip() for k in ("result", "evidence")}
+    return got
+
+
+def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str]:
+    """Ход 2 для analysis (orc-reader, та же сессия): шаги плана → результаты, вердикт, ответ в тикет.
+    Незакрытые шаги — до task.max_nudges реплик «доделай» той же сессией; не закрылось — в ответ честно."""
+    steps = plan["steps"]
+    lines = "\n".join(
+        f"#{s['n']} {s['action']}" + (f" — готово, когда: {s['done_when']}" if s["done_when"] else "")
+        for s in steps
+    )
+    data, sid = _turn(
+        ctx,
+        prompts.render(
+            "task.solve",
+            tools=prompts.tools_note(resumed(eng, sid)),
+            key=key,
+            context=plan["context"] or "(см. первый ход)",
+            steps=lines,
+        ),
+        sid=sid,
+        agent=READER,
+        tag="solve",
+        eng=eng,
+    )
+    got = _solve_parse(data)
+    for i in range(int(ctx.settings.get("task.max_nudges", 1))):
+        missing = _unclosed(steps, got)
+        if not missing:
+            break
+        why = "; ".join(
+            f"#{n}: {'нет evidence' if (got.get(n) or {}).get('result') else 'нет результата'}" for n in missing
+        )
+        ctx.log.info(f"task {key}: шаги {missing} не закрыты — доводка ({i + 1})")
+        more, sid = _turn(
+            ctx,
+            prompts.render("task.nudge", missing=", ".join(f"#{n}" for n in missing), why=why),
+            sid=sid,
+            agent=READER,
+            tag=f"nudge{i + 1}",
+            eng=eng,
+        )
+        if more:
+            got.update({n: r for n, r in _solve_parse(more).items() if r.get("result")})
+            data = {**data, **{k: v for k, v in more.items() if k in ("verdict", "jira_comment") and v}}
+    plan["verdict"] = str(data.get("verdict", "") or "").strip()
+    comment = str(data.get("jira_comment", "") or "").strip()
+    missing = _unclosed(steps, got)
+    if missing and comment:
+        comment += "\n\nНе сделано: " + "; ".join(
+            f"шаг {n} — {next(s['action'] for s in steps if s['n'] == n)}" for n in missing
+        )
+    plan["jira_comment"] = comment
+    results = [
+        {"repo": "", "title": s["action"][:60], "action": s["action"], "test": "",
+         "status": "сделано" if s["n"] not in missing else "не закрыт",
+         **(got.get(s["n"]) or {})}
+        for s in steps
+    ]
+    return results, sid
+
+
+def _checkout(ctx, key: str, repo: str):
+    """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от дефолтной.
+    → (wt, branch, mr_ref); wt=None — чекаута нет."""
+    gl = ctx.services.gitlab
+    existing = gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else []
+    if existing:
+        branch = existing[0]["branch"]
+        return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, existing[0]["id"]
+    branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-"))[:48]
+    wt = fresh_worktree(ctx.settings, gl, repo, gl.default_branch(repo), branch, ctx.log)
+    return wt, branch, ""
+
+
+def _git(wt, *a):
+    return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
+
+
+def _discard(wt):
+    discard(wt, "HEAD")
+
+
+def _pick(data: dict, key: str, field: str) -> dict[int, str]:
+    out = {}
+    for it in data.get(key) or []:
+        try:
+            out[int(str(it.get("n", "")).lstrip("#"))] = str(it.get(field, "") or "").strip()
+        except (ValueError, AttributeError):
+            continue
+    return out
+
+
+def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str]:
+    """Ход 2 — ОДИН на все шаги (как фикс в fix_comments): чекауты всех реп до хода, правка, затем
+    по каждой репе отдельно стиль → сборка → push+MR (live) | патч (dry). → (итог по шагам, sid)."""
+    steps = plan["steps"]
+    repos = sorted({s["repo"] for s in steps})  # сортировка — один порядок локов у всех процессов
+    results = [dict(s) for s in steps]
+    with ExitStack() as stack:
+        for repo in repos:
+            stack.enter_context(repo_lock(lockdir(ctx), repo))
+        co = {repo: _checkout(ctx, key, repo) for repo in repos}
+        lines = []
+        for n, st in enumerate(steps, 1):
+            wt, branch, _ = co[st["repo"]]
+            if not wt:
+                results[n - 1]["status"] = "нет чекаута"
+                continue
+            title = st["title"] or st["action"][:60]
+            lines.append(
+                f"#{n} [{repo_dir(ctx, wt)}/, ветка {branch}] {title}: {st['action']}"
+                f" | Тест: {st['test'] or '(подбери сам)'}"
+            )
+        if not lines:
+            return results, sid
+        data, sid = _turn(
+            ctx,
+            prompts.render(
+                "task.implement", tools=prompts.tools_note(resumed(eng, sid)), key=key, steps="\n".join(lines)
+            ),
+            sid=sid,
+            agent=DEV,
+            tag="implement",
+            eng=eng,
+        )
+        addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
+        if str(data.get("jira_comment", "") or "").strip():
+            plan["jira_comment"] = str(data["jira_comment"]).strip()
+        for repo in repos:
+            wt, branch, mr_ref = co[repo]
+            if wt:
+                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
+    return results, sid
+
+
+def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped):
+    """Правка одной репы → стиль → сборка → коммит+push+MR (live) | патч (dry). Пишет статусы в results."""
+    mine = [n for n, r in enumerate(results, 1) if r["repo"] == repo]
+    done = [n for n in mine if n in addressed]
+
+    def mark(status, ns=mine, **extra):
+        for n in ns:
+            results[n - 1].update(status=status, **extra)
+
+    for n in mine:
+        if n in skipped:
+            results[n - 1]["status"] = f"пропущен: {skipped[n]}"
+        elif n not in addressed:
+            results[n - 1]["status"] = "кодер не отчитался"
+    if not done:
+        _discard(wt)
+        return
+    for n in done:
+        results[n - 1]["summary"] = addressed[n]
+    if not _git(wt, "status", "--porcelain").strip():
+        mark("кодер отчитался, но файлы не изменены", done)
+        return
+    why = land_check(ctx.settings, repo, wt, ctx.log)  # lock-файлы → стиль → сборка
+    if why.startswith("кодер правил lock"):
+        mark(why, done)
+        return
+    if ctx.dry_run:
+        dest = os.path.join(tracedir(ctx), f"oc-taskdiff-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
+        dry_patch(wt, dest)
+        ctx.log.info(f"[dry] {repo}: правка → {dest}; сборка {'КРАСНАЯ' if why else 'зелёная'}")
+        mark("dry: сборка красная" if why else "dry: сборка зелёная", done)
+        return
+    if why:
+        _discard(wt)
+        mark("сборка красная — не пушу", done)
+        return
+    title = (
+        results[done[0] - 1]["title"] or results[done[0] - 1]["action"][:60]
+        if len(done) == 1
+        else plan.get("summary") or key
+    )
+    stage_all(wt)
+    _git(wt, "commit", "-q", "-m", f"{key}: {title}", "--no-verify")
+    if not ctx.acting("push branch", f"{repo} ({key})"):
+        mark("не запушено", done)
+        return
+    gl = ctx.services.gitlab
+    if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
+        mark("push не удался", done)
+        return
+    if not mr_ref:
+        body = "\n\n".join(
+            f"- {results[n - 1]['title'] or results[n - 1]['action'][:60]}: {results[n - 1]['action']}"
+            f"\n  Тест: {results[n - 1]['test']}"
+            for n in done
+        )
+        mr_ref = gl.create_mr(
+            repo, branch, gl.default_branch(repo), f"{key}: {title}",
+            f"{body}\n\n{plan['analysis'][:3000]}\n\nЗадача: {key}",
+        ) or ""
+    if mr_ref:
+        mark_seen(ctx, session_key(ticket=key), mr_ref, _git(wt, "rev-parse", "HEAD").strip())
+    mark("запушено", done, mr=mr_ref)
+
+
+def jira_comment(plan: dict, results: list[dict]) -> str:
+    """Ответ в тикет: текст модели + ссылки на MR, реально открытые/обновлённые в этом прогоне."""
+    body = plan["jira_comment"]
+    mrs = [f"- {r['mr']} — {r['title'] or r['action'][:60]}" for r in results if r.get("mr")]
+    if mrs:
+        body += "\n\nMR:\n" + "\n".join(mrs)
+    return body.strip()
 
 
 @registry.agent("task.run")
 def task_one(ctx, ticket):
-    """Явный запуск (утилита/чат/джоба): тикет → план → по шагам work() → MR (acting-гейт).
+    """Тикет → анализ и план → правка по шагам → MR → ответ в тикет (под acting-гейтом)."""
+    if isinstance(ticket, dict):
+        key = ticket.get("key") or ticket.get("id")
+        tk = ticket if "comments" in ticket else _ticket(ctx, key)
+    else:
+        key, tk = str(ticket), _ticket(ctx, str(ticket))
+    skey = session_key(ticket=key)
+    eng = engine(ctx, "task")
+    _prefetch_bags(ctx, tk)
+    plan, sid = plan_turn(ctx, tk, task_session(ctx, skey, eng), eng)
+    ctx.log.info(
+        f"task {key}: {plan['type']}, шагов {len(plan['steps'])}"
+        + "".join(f"\n  {s['n']}. {s['repo'] + ': ' if s['repo'] else ''}{s['title'] or s['action'][:100]}"
+                  for s in plan["steps"])
+    )
+    plan["summary"] = tk.get("summary", "")
+    code = [s for s in plan["steps"] if s["repo"]]
+    if plan["type"] != "analysis" and code:
+        plan["steps"] = code  # правка: шаги без репы (проверки) — в рамках правки
+        results, sid = implement(ctx, key, plan, sid, eng)
+    elif plan["steps"]:
+        results, sid = solve_turn(ctx, key, plan, sid, eng)
+    else:
+        results = []
+    for r in results:
+        ctx.log.info(f"task {key} / {r['repo']}: {r.get('status', '?')}")
+    if sid:
+        if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
+            eng.dump_session(
+                sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-task-{ctx.run_id}.md")
+            )
+            ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
+        else:
+            save_session(ctx, skey, sid, "task", eng)
+            ctx.ledger.set_state(f"task.{key}.plan", json.dumps(
+                {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")},
+                ensure_ascii=False)[:8000])
+    comment = jira_comment(plan, results)
+    if comment:
+        if ctx.dry_run:
+            dest = os.path.join(tracedir(ctx), f"oc-taskjira-{ctx.run_id}.md")
+            with open(dest, "w", encoding="utf-8") as f:
+                f.write(comment + "\n")
+            ctx.log.info(f"[dry] комментарий в {key} → {dest}:\n{comment}")
+        if ctx.acting("comment jira", key):
+            ctx.services.jira.add_comment(key, comment)
+            done_mrs = [r["mr"] for r in results if r.get("mr")]
+            ctx.report(key, (f"вердикт: {plan['verdict'][:200]}; " if plan.get("verdict") else "")
+                       + "комментарий в задаче" + (f"; MR: {', '.join(done_mrs)}" if done_mrs else ""))
+    for r in results:
+        st = str(r.get("status", ""))
+        if any(w in st for w in ("красн", "не удался", "не запушено", "нет чекаута")) and not ctx.dry_run:
+            ctx.report(key, f"❗ к тебе: {r.get('repo', '')} — {st}", once=f"task:{key}:{r.get('repo', '')}:{st}")
+    if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
+        ctx.ledger.mark("task_seen", _seen_key(tk))
+    if plan.get("verdict"):
+        ctx.log.info(f"task {key}: вердикт — {plan['verdict']}")
+    return {
+        "ticket": key,
+        "type": plan["type"],
+        "verdict": plan.get("verdict", ""),
+        "steps": len(plan["steps"]),
+        "opened": sum(1 for r in results if r.get("mr")),
+        "needs": plan["needs"],
+        "details": results,
+    }
 
-    Backlog-driven путь ЗАМОРОЖЕН (см. _work_backlog) — он для будущей коммуникации
-    моделей (агент эмитит делегированную работу в orc-backlog, другой подхватывает).
-    Сейчас task делает тикет НАПРЯМУЮ и только по явному запросу.
-    """
-    key = ticket["id"] if isinstance(ticket, dict) else str(ticket)
-    tk = {"id": key}
-    try:                                           # тело тикета в план (без него план пустой)
-        rows = ctx.services.jira.search(f"key = {key}")
-        if rows:
-            tk.update(summary=rows[0].get("summary", ""),
-                      description=rows[0].get("description", ""))
-    except Exception as e:  # noqa: BLE001
-        ctx.log.info(f"task {key}: jira недоступна ({type(e).__name__}) — план по одному id")
-    try:
-        steps = plan(ctx, tk)["steps"]
-    except SkipItem as e:
-        ctx.log.info(f"task {key}: {e}")
-        return {"ticket": key, "steps": 0, "opened": 0, "note": str(e)}
-    results = []
-    for s in steps:
-        mr = work(ctx, s["repo"], s["action"], origin=key, ticket=key)
-        results.append({"repo": s["repo"], "title": s["title"], "mr": mr or "(dry/не сделан)"})
-        ctx.log.info(f"task {key} / {s['repo']}: {mr or 'dry/не сделан'}")
-    opened = sum(1 for r in results if r["mr"] and not r["mr"].startswith("("))
-    return {"ticket": key, "steps": len(steps), "opened": opened, "details": results}
+
+@registry.agent("task.report")
+def report(ctx, results):
+    results = [r for r in results if r]
+    s = {k: sum(r.get(k, 0) for r in results) for k in ("steps", "opened")}
+    ctx.log.info(f"task готово: тикетов={len(results)} шагов={s['steps']} MR={s['opened']}")
+    return {"tickets": len(results), **s, "details": results}
 
 
-# Пайплайн над списком тикетов: падение одного тикета не топит остальные (collect)
-task = registry.pipeline("task", [
-    ForEach(task_one, on_error="collect"),
-])
+task = registry.pipeline(
+    "task",
+    [
+        Produce(lambda ctx: None),
+        select_tickets,
+        Filter(lambda t: t.get("targeted") or not t.get("seen")),
+        Limit(lambda ctx: ctx.settings.get("task.max_per_run", 1)),
+        ForEach(task_one, on_error="collect"),
+        report,
+    ],
+)

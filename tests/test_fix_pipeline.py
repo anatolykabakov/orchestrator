@@ -1,0 +1,123 @@
+"""fix_pipeline: пустой MR не трогаем; отставший — ребейз."""
+
+import os
+import tempfile
+import unittest
+import unittest.mock
+from types import SimpleNamespace
+
+from orchestrator.agents import fix_pipeline as FP
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.errors import SkipItem
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings, load_settings
+from orchestrator.services import FakeGitlab
+
+MR = {"id": "g/p!1", "project": "g/p", "title": "t", "author": "me", "mine": True, "threads": [], "target": "master",
+      "behind": True, "ci": {"status": "success"}, "diff": ""}
+
+
+class TestFixPipeline(unittest.TestCase):
+    def _ctx(self, mr):
+        tmp = tempfile.mkdtemp(prefix="fp_")
+        os.makedirs(os.path.join(tmp, "traces"))
+        gl = FakeGitlab([mr])
+        ctx = Context(Settings({"workspace": tmp, "state_dir": tmp, "fix_pipeline": {"play_manual": {
+                          "g/p": ["build"], "*": ["cpp_publish"]}}}), SimpleNamespace(gitlab=gl, git=None),
+                      Ledger(os.path.join(tmp, "ledger.sqlite3")), Logger(quiet=True))
+        ctx.lockdir = tmp
+        return ctx, gl
+
+    def test_empty_mr_is_skipped_not_rebased(self):
+        ctx, gl = self._ctx({**MR, "empty": True})
+        with self.assertRaises(SkipItem) as e:
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertIn("нет изменений", str(e.exception))
+        self.assertEqual(gl.rebased, [])
+
+    def test_behind_green_mr_not_rebased(self):
+        """Отстал, но конфликта нет, CI зелёный, мержу не мешает — ребейз не гоняем (новый CI + сборка)."""
+        ctx, gl = self._ctx(MR)
+        with self.assertRaises(SkipItem):
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual(gl.rebased, [])
+
+    def test_behind_mr_is_rebased(self):
+        ctx, gl = self._ctx({**MR, "merge_status": "need_rebase"})
+        with unittest.mock.patch.object(FP, "lockdir", return_value=tempfile.mkdtemp()):
+            out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual(out["actions"], ["rebase"])
+
+    def test_failed_server_rebase_is_not_reported_done(self):
+        """navigation!254: merge без конфликта, а серверный ребейз по коммитам упал — не «rebase сделан»,
+        дальше локальный путь (здесь чекаута нет — честный отказ)."""
+        ctx, gl = self._ctx({**MR, "merge_status": "need_rebase", "rebase_error": "Rebase failed: Rebase locally"})
+        ctx.dry_run = False
+        done, note = FP._rebase(ctx, gl.get_mr("g/p!1"))
+        self.assertFalse(done)
+        self.assertIn("чекаута", note)
+        self.assertEqual(gl.rebased, [])
+
+    def test_live_rebase_waits_and_reads_merge_error(self):
+        from orchestrator.services.gitlab_live import GitlabLive
+        states = iter([{"sha": "a"}, {"rebase_in_progress": True, "sha": "a"},
+                       {"rebase_in_progress": False, "sha": "a", "merge_error": "Rebase failed: conflicts"}])
+        gl = GitlabLive.__new__(GitlabLive)
+        gl.cli = SimpleNamespace(json=lambda m, p, body=None: None if m == "PUT" else next(states))
+        gl.rebased, gl._cache = [], {}
+        gl._invalidate = lambda *a, **k: None
+        self.assertIn("Rebase failed", gl.rebase("g/p!1", poll=0))
+        self.assertEqual(gl.rebased, [])
+
+
+    def test_green_mr_plays_configured_manual_jobs_once(self):
+        mr = {**MR, "behind": False, "manual": [{"id": 1, "name": "build"}, {"id": 2, "name": "cpp_publish"},
+                                                {"id": 3, "name": "deploy"}]}
+        ctx, gl = self._ctx(mr)
+        ctx.dry_run = False
+        self.assertEqual(len(FP.select_mrs(ctx, {})), 1)
+        out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual(out["actions"], ["play"])
+        self.assertEqual(gl.played, [("g/p!1", 1), ("g/p!1", 2)])
+        self.assertEqual(FP.select_mrs(ctx, {}), [])  # нажато — не берём, пока head тот же
+        with self.assertRaises(SkipItem):
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+
+    def test_other_project_plays_only_wildcard(self):
+        mr = {**MR, "id": "g/q!1", "project": "g/q", "behind": False, "manual": [{"id": 1, "name": "build"}]}
+        ctx, gl = self._ctx(mr)
+        self.assertEqual(FP.select_mrs(ctx, {}), [])
+
+    def test_settings_yaml_play_manual_parses(self):
+        """settings.yaml читает свой парсер (без [..] и кавычек) — правила должны дойти списками."""
+        path = os.path.join(os.path.dirname(__file__), "..", "config", "settings.yaml")
+        rules = load_settings(open(path).read()).get("fix_pipeline.play_manual")
+        self.assertEqual(rules["adas/mw/adcu/adcu_soc_sw"], ["build eng TDA4 SOC"])
+        self.assertEqual(rules["adas/*"], ["cpp_publish"])
+
+
+    def test_lock_check_failed_plays_lock_update_once(self):
+        mr = {**MR, "behind": False, "sha": "abc123",
+              "ci": {"status": "failed", "failed": ["conan-lock-check"], "kind": "lint"},
+              "manual": [{"id": 9, "name": "conan-lock-update"}, {"id": 8, "name": "build eng TDA4 SOC"}]}
+        ctx, gl = self._ctx(mr)
+        ctx.dry_run = False
+        self.assertEqual(len(FP.select_mrs(ctx, {})), 1)
+        out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual(out["actions"], ["lock-update"])
+        self.assertEqual(gl.played, [("g/p!1", 9)])
+        self.assertIn("нажал «conan-lock-update»", ctx.reports[0])
+        with self.assertRaises(SkipItem):  # на том же head второй раз не жмём
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+
+    def test_lock_check_failed_without_button_goes_to_human(self):
+        mr = {**MR, "behind": False, "ci": {"status": "failed", "failed": ["conan-lock-check"], "kind": "lint"}}
+        ctx, gl = self._ctx(mr)
+        ctx.dry_run = False
+        with self.assertRaises(SkipItem):
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertTrue(any("❗" in r for r in ctx.reports))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,6 +2,7 @@
 
 Kernel сам сбрасывает лок при краше процесса — не заклинивает.
 """
+
 from __future__ import annotations
 
 import errno

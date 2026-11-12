@@ -1,8 +1,10 @@
 """Context — сквозной конфиг прогона + dry-гейт acting() (план §2, §7)."""
+
 from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
@@ -16,18 +18,23 @@ class Logger:
         self.quiet = quiet
         self.records: list[tuple[str, str]] = []
         self._fh = None
+        self._lock = threading.Lock()  # джобы пишут из своих потоков — строки не перемешиваются
         if logfile:
             os.makedirs(os.path.dirname(logfile), exist_ok=True)
             self._fh = open(logfile, "a", encoding="utf-8")
 
     def _emit(self, level: str, msg: str):
-        self.records.append((level, msg))
-        line = f"[{level}] {msg}"
-        if not self.quiet:
-            print(line, file=sys.stderr)
-        if self._fh:
-            self._fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
-            self._fh.flush()
+        th = threading.current_thread()
+        # поток джобы назван её именем (runtime/loop) — в параллельном логе видно, чья строка
+        who = f"[{th.name}] " if th is not threading.main_thread() and th.name.startswith("job:") else ""
+        line = f"[{level}] {who}{msg}"
+        with self._lock:
+            self.records.append((level, msg))
+            if not self.quiet:
+                print(line, file=sys.stderr)
+            if self._fh:
+                self._fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
+                self._fh.flush()
 
     def info(self, msg: str):
         self._emit("info", msg)
@@ -44,15 +51,50 @@ class Logger:
 Services = SimpleNamespace
 
 
+def mr_short(mr_id: str) -> str:
+    """`group/sub/ldw!29` → `ldw!29` — ссылка на MR в уведомлениях и коммитах."""
+    proj, _, iid = str(mr_id).rpartition("!")
+    return f"{proj.rsplit('/', 1)[-1]}!{iid}" if proj else str(mr_id)
+
+
 @dataclass
 class Context:
-    settings: Any                 # Settings
-    services: Any                 # Services (llm, gitlab, store, ...)
-    ledger: Any                   # Ledger
+    settings: Any  # Settings
+    services: Any  # Services (llm, gitlab, store, ...)
+    ledger: Any  # Ledger
     log: Logger = field(default_factory=Logger)
     dry_run: bool = True
     run_id: str = "-"
     agent: str = "-"
+    reports: list = field(default_factory=list)  # строки «что сделал» за прогон (общий список на bind)
+
+    @staticmethod
+    def links(mr, note_ids, label: str = "", after: str = "") -> str:
+        """«label N: [#1](url#note_…), [#2](…)» — ссылки на ноты MR для уведомления в Mattermost.
+        Без web_url или id — просто число."""
+        ids = [str(i) for i in note_ids or [] if i]
+        n = len(note_ids or [])
+        url = mr.get("web_url", "") if isinstance(mr, dict) else ""
+        head = (f"{label} {n}" if label else str(n)) + after
+        if not (url and ids):
+            return head
+        return head + ": " + ", ".join(f"[#{k}]({url}#note_{i})" for k, i in enumerate(ids, 1))
+
+    def report(self, mr, text: str, *, once: str = ""):
+        """Строка в уведомление прогона: «<MR> — что сделал». Runner шлёт их одним сообщением
+        (`notify.channel`). once — ключ дедупа (❗ «к человеку» — раз на head/тред, не каждый тик);
+        в dry метку не ставим."""
+        if once:
+            if self.ledger.done("notify", once):
+                return
+            if not self.dry_run:
+                self.ledger.mark("notify", once)
+        if isinstance(mr, dict):
+            short = mr_short(mr.get("id") or f"{mr.get('project', '')}!{mr.get('iid', '')}")
+            ref = f"[{short}]({mr['web_url']})" if mr.get("web_url") else short
+        else:
+            ref = str(mr or "")
+        self.reports.append(f"{ref} — {text}" if ref else text)
 
     def acting(self, action: str, target: str = "") -> bool:
         """Гейт побочных эффектов: dry → лог намерения + False; live → лог + True."""

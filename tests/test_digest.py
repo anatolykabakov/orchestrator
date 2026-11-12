@@ -1,15 +1,39 @@
+import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 
-from orchestrator_mvp.agents.digest import classify_mr, extract_key, urgency
-from orchestrator_mvp.bootstrap import build_environment
-from orchestrator_mvp.core import registry
-from orchestrator_mvp.runtime import Runner
+from orchestrator.agents.digest import (
+    collect_events,
+    classify_mr,
+    extract_key,
+    narrate,
+    parse_status,
+    render,
+    thread_split,
+    threads_line,
+    urgency,
+)
+from orchestrator.bootstrap import build_environment
+from orchestrator.core import registry
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.runtime import Runner
 
 
 def _sig(**kw):
-    base = dict(draft=False, ci="success", unresolved=0, last_by_me=False, approved=0,
-                approvals_required=1, reviewers=1, has_conflicts=False, updated_days=1)
+    base = dict(
+        draft=False,
+        ci="success",
+        unresolved=0,
+        last_by_me=False,
+        approved=0,
+        approvals_required=1,
+        reviewers=1,
+        has_conflicts=False,
+        updated_days=1,
+    )
     base.update(kw)
     return base
 
@@ -33,7 +57,9 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(classify_mr(_sig(approved=1, approvals_required=1, ci="success")), "ready")
 
     def test_waiting_review_default(self):
-        self.assertEqual(classify_mr(_sig(reviewers=1, approved=0, updated_days=1)), "waiting_review")
+        self.assertEqual(
+            classify_mr(_sig(reviewers=1, approved=0, updated_days=1)), "waiting_review"
+        )
 
     def test_stale(self):
         self.assertEqual(classify_mr(_sig(reviewers=1, approved=0, updated_days=30)), "stale")
@@ -59,5 +85,271 @@ class TestDigestPipeline(unittest.TestCase):
         self.assertIn("counts", out.value)
 
 
+class TestThreads(unittest.TestCase):
+    def test_split_by_last_author(self):
+        threads = [
+            {"author": "nik", "last_author": "me", "resolvable": True},
+            {"author": "nik", "last_author": "me", "resolvable": True},
+            {"author": "dan", "last_author": "me", "resolvable": True},
+            {"author": "pav", "last_author": "pav", "resolvable": True},
+            {"author": "x", "last_author": "x", "resolvable": True, "resolved": True},
+            {"author": "y", "last_author": "y", "resolvable": False},
+        ]
+        sp = thread_split(threads, "me")
+        self.assertEqual(sp, {"wait_me": 1, "wait_rev": {"nik": 2, "dan": 1}})
+        self.assertEqual(threads_line(sp), "1 ждут тебя · 3 ждут ревьюера (nik 2, dan 1)")
+
+    def test_parse_status_block(self):
+        text = "думаю…\n=== status ===\n- Ждём Никиту.\n\nСпорное: тред про сброс.\n=== x ==="
+        self.assertEqual(parse_status(text), "Ждём Никиту.\nСпорное: тред про сброс.")
+        self.assertEqual(parse_status("без блока"), "")
+
+
+class StatusOpencode:
+    """Сессия ADAS-1 тёплая; статус-ход отвечает блоком; батч — строкой `N) …`."""
+
+    def __init__(self, status="=== status ===\nЖдём Никиту (2).\nСпорное: тред про сброс."):
+        self.status, self.runs, self.asks, self.deleted = status, [], [], []
+
+    def run(self, prompt, *, cwd, agent=None, resume="", fork=False, **_):
+        self.runs.append({"prompt": prompt, "agent": agent, "resume": resume, "fork": fork})
+        return self.status, ("ses_fork" if fork else resume or "ses_new")
+
+    def delete_session(self, sid, cwd):
+        self.deleted.append(sid)
+
+    def ask(self, prompt, **_):
+        self.asks.append(prompt)
+        return "1) батч-строка"
+
+    def session_exists(self, sid, cwd):
+        return sid == "ses_task"
+
+    def dump_session(self, *a):
+        return ""
+
+
+class TestSessionNarrate(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="dig_s_")
+        os.makedirs(os.path.join(tmp, "var"))
+        self.ledger = Ledger(os.path.join(tmp, "var", "ledger.sqlite3"))
+        self.ledger.set_state("opencode.session.ADAS-1", "ses_task")
+        self.settings = Settings({"workspace": tmp})
+        mr = {"id": "g/lmb!150", "project": "g/lmb", "branch": "fix/ADAS-1", "mine": True}
+        self.sig = {
+            "id": "g/lmb!150",
+            "title": "Draft: ADAS-1: x",
+            "bucket": "draft",
+            "ci": "none",
+            "wait_me": 0,
+            "wait_rev": {"nik": 2},
+            "mr": mr,
+        }
+
+    def ctx(self, oc, **settings):
+        st = self.settings if not settings else Settings({**self.settings._data, **settings})
+        services = SimpleNamespace(opencode=oc, gitlab=None, jira=None, mattermost=None)
+        return Context(st, services, self.ledger, Logger(quiet=True), dry_run=True, run_id="r")
+
+    def units(self):
+        return [
+            {
+                "kind": "ticket",
+                "key": "ADAS-1",
+                "title": "J3",
+                "status": "In Progress",
+                "mrs": [dict(self.sig)],
+                "bucket": "draft",
+            },
+            {
+                "kind": "ticket",
+                "key": "ADAS-2",
+                "title": "Need info",
+                "status": "Need Info",
+                "mrs": [],
+                "bucket": "no_mr",
+            },
+        ]
+
+    def test_task_with_mr_gets_status_from_its_session(self):
+        oc = StatusOpencode()
+        units = narrate(self.ctx(oc), self.units())
+        self.assertEqual(len(oc.runs), 1)  # тёплая — только статус-ход, без восстановления
+        run = oc.runs[0]
+        self.assertEqual(
+            (run["resume"], run["agent"], run["fork"]), ("ses_task", "orc-reader", True)
+        )
+        # форк: сессия задачи не засоряется — ключ не сдвинут, форк удалён
+        self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_task")
+        self.assertEqual(oc.deleted, ["ses_fork"])
+        self.assertIn("2 ждут ревьюера (nik 2)", oc.runs[0]["prompt"])
+        self.assertEqual(units[0]["note"], "Ждём Никиту (2).\nСпорное: тред про сброс.")
+        self.assertTrue(units[0].get("from_session"))
+        # тикет без MR — в батч, MR из сессии в батч не идёт
+        self.assertEqual(len(oc.asks), 1)
+        self.assertIn("ADAS-2", oc.asks[0])
+        self.assertNotIn("g/lmb!150", oc.asks[0])
+        text = render(self.ctx(oc), units)["digest"]
+        self.assertIn("     → Ждём Никиту (2).\n", text)  # статус — одна строка
+        self.assertNotIn("Спорное: тред про сброс.", text)
+        self.assertIn("треды: 2 ждут ревьюера (nik 2)", text)
+
+    def test_session_without_status_block_falls_back_to_batch(self):
+        oc = StatusOpencode(status="сбой формата")
+        units = narrate(self.ctx(oc), self.units())
+        self.assertFalse(units[0].get("from_session"))
+        self.assertIn("g/lmb!150", oc.asks[0])
+
+    def test_cold_start_budget(self):
+        self.ledger.set_state("opencode.session.ADAS-1", "")  # сессии нет
+        oc = StatusOpencode()
+        narrate(self.ctx(oc, digest={"max_cold_starts": 0}), self.units())
+        self.assertEqual(oc.runs, [])  # бюджет 0 — холодных стартов нет, всё в батч
+
+
+NOW = 1_800_000_000.0
+LINK = "https://time.e-kama.com/atom/pl/18ipm3b8cxtps5mneeicbowdp1"
+
+
+class EvGitlab:
+    def me(self):
+        return "me"
+
+    def mr_notes(self, mr_id):
+        return [
+            {
+                "author": "nik",
+                "at": NOW - 900,
+                "agent": False,
+                "path": "a.cpp",
+                "line": 3,
+                "text": "старое",
+                "thread": "t",
+                "system": False,
+                "resolved": False,
+            },
+            {
+                "author": "nik",
+                "at": NOW + 10,
+                "agent": False,
+                "path": "a.cpp",
+                "line": 3,
+                "text": f"согласен, см. {LINK}",
+                "thread": "t",
+                "system": False,
+                "resolved": False,
+            },
+            {
+                "author": "me",
+                "at": NOW + 20,
+                "agent": True,
+                "path": "",
+                "line": 0,
+                "text": "Поправил <!-- orc:fix-comments -->",
+                "thread": "u",
+                "system": False,
+                "resolved": False,
+            },
+        ]
+
+
+class EvJira:
+    def comments_full(self, key):
+        return [
+            {"author": "GitLab Robot", "at": NOW + 5, "body": "mentioned this issue in commit"},
+            {"author": "Иван", "at": NOW + 30, "body": "перенесли на спринт 47"},
+        ]
+
+
+class EvMM:
+    def __init__(self):
+        self.threads = []
+
+    def search(self, terms):
+        return [
+            {"post_id": "p1", "author": "dan", "at": NOW + 40, "text": "по ADAS-1 ок"},
+            {"post_id": "p0", "author": "x", "at": NOW + 42, "text": "про ADAS-54384 бамп"},
+            {
+                "post_id": "p2",
+                "author": "me",
+                "at": NOW + 41,
+                "text": "СТАТУС ADAS-1 ADAS-2 ADAS-3",
+            },  # сводка — не обсуждение
+        ]
+
+    def thread(self, pid):
+        self.threads.append(pid)
+        return [{"post_id": "p3", "author": "zein", "at": NOW + 50, "text": "делаем в два этапа"}]
+
+
+class TestEvents(unittest.TestCase):
+    def setUp(self):
+        self.ledger = Ledger(":memory:")
+        self.ledger.set_state("task.ADAS-1.jira_status", "Open")
+
+    def test_collects_new_events_from_all_sources(self):
+        mm = EvMM()
+        services = SimpleNamespace(gitlab=EvGitlab(), jira=EvJira(), mattermost=mm)
+        ctx = Context(Settings({}), services, self.ledger, Logger(quiet=True), dry_run=False)
+        u = {
+            "kind": "ticket",
+            "key": "ADAS-1",
+            "status": "In Progress",
+            "mrs": [{"id": "g/lmb!150", "mr": {"description": ""}}],
+        }
+        ev = collect_events(ctx, u, since=NOW)
+        text = "\n".join(ev)
+        self.assertNotIn("старое", text)  # до since
+        self.assertIn("[GitLab lmb!150 a.cpp:3] nik: согласен", text)
+        self.assertIn("агент (от тебя): Поправил", text)
+        self.assertNotIn("orc:fix-comments", text)
+        self.assertIn("[Jira] Иван: перенесли на спринт 47", text)
+        self.assertNotIn("GitLab Robot", text)
+        self.assertIn("[Jira] статус: Open → In Progress", text)
+        self.assertIn("[MM] dan: по ADAS-1 ок", text)
+        self.assertNotIn("СТАТУС ADAS-1", text)
+        self.assertNotIn("ADAS-54384", text)  # поиск MM вернул чужой тикет — отброшен
+        self.assertEqual(mm.threads, ["18ipm3b8cxtps5mneeicbowdp1"])  # тред по ссылке из MR
+        self.assertIn("[MM тред] zein: делаем в два этапа", text)
+        self.assertEqual(self.ledger.get_state("task.ADAS-1.jira_status"), "In Progress")
+
+
+class TestMcpTools(unittest.TestCase):
+    def test_mr_discussions_groups_threads(self):
+        from orchestrator.services import mcp_gitlab as m
+
+        m._GL = EvGitlab()
+        try:
+            out = m._mr_discussions({"mr": "g/lmb!150"})
+        finally:
+            m._GL = None
+        self.assertIn("### тред t a.cpp:3 — открыт", out)
+        self.assertIn("nik: согласен", out)
+        self.assertIn("агент: Поправил", out)
+        self.assertNotIn("orc:fix-comments", out)
+
+
+class TestNoteLine(unittest.TestCase):
+    def test_note_is_one_capped_line(self):
+        from orchestrator.agents.digest import NOTE_MAX, _note_lines
+        out = _note_lines("слово " * 100 + "\nвторая строка")
+        self.assertEqual(len(out), 1)
+        self.assertLessEqual(len(out[0]), NOTE_MAX + 8)
+        self.assertTrue(out[0].endswith("…"))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestIdle(unittest.TestCase):
+    def test_idle_mark(self):
+        from orchestrator.agents.digest import _idle_days, _mr_lines
+        import time as _t
+        old = {"id": "g/p!1", "bucket": "draft", "title": "t", "mr": {"updated_at": "2026-11-01T10:00:00Z"}}
+        self.assertGreaterEqual(_idle_days(old, _t.mktime((2026, 11, 10, 10, 0, 0, 0, 0, 0))), 8)
+        self.assertIn("дн. без движения", _mr_lines(old, False)[0])
+        fresh = {**old, "mr": {"updated_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime())}}
+        self.assertNotIn("без движения", _mr_lines(fresh, False)[0])
+

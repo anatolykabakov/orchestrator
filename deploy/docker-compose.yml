@@ -19,11 +19,13 @@ services:
       - ~/.ssh:/home/${USER:-user}/.ssh
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ~/.Xauthority:/home/${USER:-user}/.Xauthority:rw
+    env_file:
+      - ../config/secrets.env   # ATOM_ATLASSIAN_PASSWORD / ATOM_MM_PASSWORD (git-ignored, headless-релогин)
     network_mode: "host"
     restart: always
     tty: true
     ipc: host
-    working_dir: /workspace
+    working_dir: /workspace/atom   # родитель пакета orchestrator → python3 -m orchestrator.cli
     environment:
       - DISPLAY=${DISPLAY}
       - USERNAME=${USER:-user}
@@ -31,8 +33,16 @@ services:
       - USER_GID=${GID:-1000}
       - HOME=/workspace          # PAT (~/.services_data_cache), conan (~/.conan2), secrets — из смонтированного home
       - TZ=Europe/Moscow         # DailyTrigger "09:00" = 09:00 MSK (иначе UTC → 12:00 MSK); лог в MSK
-      # aider вне /workspace-маунта (HOME перекрыт; хостовый pipx-aider python3.12 несовместим
-      # с python3.10 контейнера). Враппер на томе, PATH минуем явным AIDER_BIN. В образе (ребилд)
-      # то же в /opt/aider — тогда этот override можно убрать.
-      - AIDER_BIN=/workspace/.orc_aider/aider-run
-    command: python3 -m orchestrator_mvp.cli daemon --live
+      # opencode-движок: бинарь (~/.opencode/bin), конфиг и node_modules (~/.config/opencode) приезжают
+      # ТЕМ ЖЕ HOME-маунтом (~/:/workspace). Бинарь — self-contained (glibc), идёт на ubuntu 22.04.
+      # MCP-путь в opencode.json — через {env:HOME}, резолвится и на хосте, и здесь (/workspace/atom/...).
+      - OPENCODE_BIN=/workspace/.opencode/bin/opencode
+      - OPENCODE_DISABLE_AUTOUPDATE=1   # никаких внешних запросов: только модель (LAN) и внутренний GitLab
+      # gmktec сам в корп-меше NetBird (wt0, прямой маршрут+DNS до gitlab.int/jira) — демон ходит
+      # напрямую, без proxychains/asus-туннеля. Снять, если корп-доступа у хоста нет (тогда entrypoint
+      # сам возьмёт SOCKS:1080, если он поднят).
+      - ORC_NO_PROXYCHAINS=1
+      # AIDER_BIN берётся из образа (/usr/local/bin/aider → /opt/aider, python контейнера).
+      # Временный override на /workspace/.orc_aider/aider-run убран: файла нет, а после
+      # ребилда образ сам ставит рабочий враппер (см. Dockerfile).
+    command: ["bash", "/workspace/atom/orchestrator/deploy/entrypoint.sh"]

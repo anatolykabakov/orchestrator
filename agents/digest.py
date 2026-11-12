@@ -1,19 +1,49 @@
-"""digest — actionable статус тикетов+MR (orchestra-стиль), тикет-центрично.
+"""digest — actionable статус тикетов+MR, тикет-центрично.
 
 Поток: сигналы (Jira+GitLab) → ДЕТЕРМИНИРОВАННО классифицировать «у кого мяч» и
 слинковать MR в тикет по ADAS-NNNNN → ОДИН qwen-батч на прозу → рендер по секциям,
 тикет одним блоком с его цепочкой MR. Бакет считает код, строку пишет LLM.
+
+Статус задачи с MR — ход в ФОРКЕ сессии задачи (orc-reader): видит всю историю, саму сессию не
+засоряет (форк удаляется). Холодная — сперва ход восстановления контекста (он остаётся в сессии
+задачи: это контекст задачи, а не шум дайджеста). Сессия знает решения, отложенное и свои ответы ревьюерам — статус
+информативнее цифр GitLab. Задачи без MR и упавшие статус-ходы — в общий батч (как раньше).
 """
+
 from __future__ import annotations
 
+import datetime
+import os
 import re
+import time
+from collections import Counter
 
 from ..core import Produce
 from ..core import registry
+from . import prompts
+from .taskctx import (
+    READER,
+    delta_note,
+    mark_seen,
+    open_task_session,
+    parent_ticket,
+    session_key,
+    task_session,
+    tracedir,
+    workspace,
+)
 
 # меньше = срочнее
-_URGENCY = {"waiting_author": 0, "stuck": 1, "ready": 2,
-            "waiting_rereview": 3, "waiting_review": 4, "no_mr": 5, "draft": 6, "stale": 7}
+_URGENCY = {
+    "waiting_author": 0,
+    "stuck": 1,
+    "ready": 2,
+    "waiting_rereview": 3,
+    "waiting_review": 4,
+    "no_mr": 5,
+    "draft": 6,
+    "stale": 7,
+}
 # bucket -> (section_key, порядок, заголовок)
 _SECTION = {
     "waiting_author": ("you", 0, "🔥 ЖДУТ ТЕБЯ"),
@@ -25,11 +55,185 @@ _SECTION = {
     "draft": ("drafts", 2, "📝 ДРАФТЫ / ЗАВИСИМОСТИ"),
     "stale": ("stale", 3, "💤 СТУХШИЕ"),
 }
-_MARK = {"waiting_author": "🔴", "stuck": "💤", "ready": "✅", "no_mr": "🆕",
-         "waiting_rereview": "🟠", "waiting_review": "🟡", "draft": "📝", "stale": "💤"}
+_MARK = {
+    "waiting_author": "🔴",
+    "stuck": "💤",
+    "ready": "✅",
+    "no_mr": "🆕",
+    "waiting_rereview": "🟠",
+    "waiting_review": "🟡",
+    "draft": "📝",
+    "stale": "💤",
+}
+
+
+_BUCKET_RU = {
+    "waiting_author": "мяч у тебя",
+    "stuck": "застрял без ревьюеров",
+    "ready": "готов к мержу",
+    "waiting_rereview": "ждёт повторного ревью",
+    "waiting_review": "ждёт ревью",
+    "draft": "черновик",
+    "stale": "без движения",
+    "no_mr": "без MR",
+}
+
+EVENTS_DAYS = 3  # окно событий при первом статусе задачи
+EVENTS_LIMIT = 40  # последних событий в промпт
+_PERMALINK = re.compile(r"https?://time\.e-kama\.com/[\w.-]+/pl/([a-z0-9]{26})")
+_ROBOT = re.compile(r"GitLab Robot|mentioned this issue in", re.I)
+
+
+def _when(ts: float) -> str:
+    return datetime.datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else "?"
+
+
+def _clip(text: str, n: int = 300) -> str:
+    t = re.sub(r"<!--.*?-->", "", text or "", flags=re.S)
+    t = " ".join(t.split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def _events_key(u: dict) -> str:
+    slug = re.sub(r"[^\w.-]+", "-", u["key"] or u["mrs"][0]["id"])
+    return f"task.{slug}.digest_at"
+
+
+def events_since(ctx, u: dict) -> float:
+    v = ctx.ledger.get_state(_events_key(u), "") or ""
+    try:
+        return float(v)
+    except ValueError:
+        return time.time() - EVENTS_DAYS * 86400
+
+
+def collect_events(ctx, u: dict, since: float) -> list[str]:
+    """События по задаче с момента since, хронологически (детерминированно, без LLM):
+    реплики в обсуждениях её MR (люди и агент), апрувы/Draft; комменты и смена статуса в Jira;
+    посты MM с ключом тикета и новые ответы в MM-тредах, на которые ссылаются MR/Jira."""
+    gl = ctx.services.gitlab
+    jira = getattr(ctx.services, "jira", None)
+    mm = getattr(ctx.services, "mattermost", None)
+    me = getattr(gl, "me", lambda: "")() if gl else ""
+    ev: list[tuple[float, str]] = []
+    link_texts: list[str] = []
+    for r in u["mrs"]:
+        link_texts.append((r.get("mr") or {}).get("description", ""))
+        if not hasattr(gl, "mr_notes"):
+            continue
+        try:
+            notes = gl.mr_notes(r["id"])
+        except Exception as e:  # noqa: BLE001 — источник недоступен: без его событий
+            ctx.log.warn(f"digest events {r['id']}: {type(e).__name__}")
+            continue
+        short = r["id"].split("/")[-1]
+        for n in notes:
+            link_texts.append(n["text"])
+            if n["at"] <= since:
+                continue
+            who = "агент (от тебя)" if n["agent"] else ("ты" if n["author"] == me else n["author"])
+            where = f" {n['path']}:{n['line']}" if n["path"] else ""
+            ev.append((n["at"], f"[GitLab {short}{where}] {who}: {_clip(n['text'])}"))
+    key = u["key"] if u["kind"] == "ticket" else ""
+    if key and hasattr(jira, "comments_full"):
+        try:
+            for c in jira.comments_full(key):
+                if _ROBOT.search(f"{c['author']} {c['body'][:200]}"):
+                    continue
+                link_texts.append(c["body"])
+                if c["at"] > since:
+                    ev.append((c["at"], f"[Jira] {c['author']}: {_clip(c['body'])}"))
+        except Exception as e:  # noqa: BLE001
+            ctx.log.warn(f"digest events jira {key}: {type(e).__name__}")
+    if key:
+        sk, cur = f"task.{key}.jira_status", u.get("status", "")
+        prev = ctx.ledger.get_state(sk, "") or ""
+        if prev and cur and prev != cur:
+            ev.append((time.time(), f"[Jira] статус: {prev} → {cur}"))
+        if cur and not ctx.dry_run:
+            ctx.ledger.set_state(sk, cur)
+    if mm is not None and hasattr(mm, "search"):
+        posts = []
+        try:  # поиск MM режет «ADAS-52774» на слова — берём только посты, где ключ есть дословно
+            posts += [p for p in (mm.search(f'"{key}"') if key else []) if key in p["text"]]
+        except Exception as e:  # noqa: BLE001
+            ctx.log.warn(f"digest events mm search {key}: {type(e).__name__}")
+        for pid in sorted(set(_PERMALINK.findall("\n".join(link_texts)))):
+            try:
+                posts += [{**p, "linked": True} for p in mm.thread(pid)]
+            except Exception as e:  # noqa: BLE001
+                ctx.log.warn(f"digest events mm thread {pid}: {type(e).__name__}")
+        seen = set()
+        for p in posts:
+            if p["post_id"] in seen or p["at"] <= since:
+                continue
+            seen.add(p["post_id"])
+            if len(set(re.findall(r"ADAS-\d+", p["text"]))) > 2:  # сводки/дайджесты — не обсуждение
+                continue
+            tag = "MM тред" if p.get("linked") else "MM"
+            ev.append((p["at"], f"[{tag}] {p['author']}: {_clip(p['text'])}"))
+    ev.sort(key=lambda x: x[0])
+    return [f"- {_when(at)} {line}" for at, line in ev][-EVENTS_LIMIT:]
 
 
 # --- чистая доменная логика (офлайн-тесты) ---------------------------------
+def thread_split(threads: list[dict], me: str) -> dict:
+    """Открытые треды: ждут меня (последний ответ не мой) / ждут ревьюера (ответил я) по авторам."""
+    wait_me, wait_rev = 0, Counter()
+    for t in threads or []:
+        if t.get("resolved") or not t.get("resolvable", True):
+            continue
+        if me and t.get("last_author") == me:
+            wait_rev[t.get("author", "?")] += 1
+        else:
+            wait_me += 1
+    return {"wait_me": wait_me, "wait_rev": dict(wait_rev)}
+
+
+def threads_line(r: dict) -> str:
+    """'2 ждут тебя · 7 ждут ревьюера (nikita.guzhva 5, daniil.rostilov 2)' или ''."""
+    parts = []
+    if r.get("wait_me"):
+        parts.append(f"{r['wait_me']} ждут тебя")
+    rev = r.get("wait_rev") or {}
+    if rev:
+        who = ", ".join(f"{a} {n}" for a, n in sorted(rev.items(), key=lambda x: -x[1]))
+        parts.append(f"{sum(rev.values())} ждут ревьюера ({who})")
+    return " · ".join(parts)
+
+
+def parse_status(text: str) -> str:
+    """Блок === status === из ответа сессии → до 5 строк или ''."""
+    m = re.search(r"===\s*status\s*===\s*(.+)", text or "", re.S)
+    if not m:
+        return ""
+    lines = []
+    for ln in m.group(1).splitlines():
+        ln = ln.strip().lstrip("-•* ").strip()
+        if ln.startswith("==="):
+            break
+        if ln:
+            lines.append(ln)
+    return "\n".join(lines[:5])
+
+
+def unit_facts(u: dict) -> str:
+    """Свежие факты по задаче для статус-хода (детерминированно, из сигналов GitLab/Jira)."""
+    out = []
+    if u["kind"] == "ticket":
+        out.append(f"Jira: {u['key']} [{u.get('status', '')}] {u.get('title', '')}")
+    for r in u["mrs"]:
+        tl = threads_line(r)
+        out.append(
+            f"- {r['id']} · {_BUCKET_RU.get(r['bucket'], r['bucket'])} · CI {r.get('ci')} · "
+            f"конфликт {'да' if r.get('has_conflicts') else 'нет'} · апрувы "
+            f"{r.get('approved', 0)}/{r.get('approvals_required', 0)} · ревьюеров "
+            f"{r.get('reviewers', 0)} · без движения {r.get('updated_days', 0)} дн"
+            + (f" · треды: {tl}" if tl else " · открытых тредов нет")
+        )
+    return "\n".join(out)
+
+
 def classify_mr(s: dict) -> str:
     if s.get("draft"):
         return "draft"
@@ -39,8 +243,10 @@ def classify_mr(s: dict) -> str:
         return "waiting_rereview" if s.get("last_by_me") else "waiting_author"
     if s.get("reviewers", 0) == 0 and s.get("approved", 0) == 0:
         return "stuck" if s.get("updated_days", 0) >= 2 else "waiting_review"
-    if s.get("approved", 0) >= max(1, s.get("approvals_required", 1)) \
-            and s.get("ci") in ("success", "passed"):
+    if s.get("approved", 0) >= max(1, s.get("approvals_required", 1)) and s.get("ci") in (
+        "success",
+        "passed",
+    ):
         return "ready"
     return "stale" if s.get("updated_days", 0) >= 7 else "waiting_review"
 
@@ -81,15 +287,31 @@ def build_units(tickets: list[dict], mrs: list[dict]) -> list[dict]:
         bucket = ticket_bucket(t.get("status", ""), [r["bucket"] for r in tmrs])
         if bucket is None:
             continue
-        units.append({"kind": "ticket", "key": k, "title": t.get("title", ""),
-                      "status": t.get("status", ""), "mrs": tmrs, "bucket": bucket})
+        units.append(
+            {
+                "kind": "ticket",
+                "key": k,
+                "title": t.get("title", ""),
+                "status": t.get("status", ""),
+                "mrs": tmrs,
+                "bucket": bucket,
+            }
+        )
         seen.add(k)
     for key, group in by_key.items():
         if key in seen:
             continue
-        for r in group:                      # MR без тикета в моём списке — отдельными юнитами
-            units.append({"kind": "mr", "key": key, "title": r["title"],
-                          "status": "", "mrs": [r], "bucket": r["bucket"]})
+        for r in group:  # MR без тикета в моём списке — отдельными юнитами
+            units.append(
+                {
+                    "kind": "mr",
+                    "key": key,
+                    "title": r["title"],
+                    "status": "",
+                    "mrs": [r],
+                    "bucket": r["bucket"],
+                }
+            )
     units.sort(key=lambda u: urgency(u["bucket"]))
     return units
 
@@ -98,9 +320,12 @@ def build_units(tickets: list[dict], mrs: list[dict]) -> list[dict]:
 def _collect(ctx) -> list[dict]:
     gl = ctx.services.gitlab
     tickets = ctx.services.jira.poll()
+    me = getattr(gl, "me", lambda: "")()
     mrs = []
     for m in gl.open_mrs():
         sig = gl.mr_signals(m)
+        sig.update(thread_split(m.get("threads", []), me))
+        sig["mr"] = m  # полный MR — для сессии задачи (ветка/sha/треды)
         sig["bucket"] = classify_mr(sig)
         sig["key"] = extract_key(sig.get("title", ""), m.get("branch", ""), sig["id"])
         mrs.append(sig)
@@ -109,12 +334,101 @@ def _collect(ctx) -> list[dict]:
     return units
 
 
+def _mark_events(ctx, units: list[dict], started: float) -> None:
+    """Следующий статус покажет события после начала этого прогона (dry не сдвигает)."""
+    if ctx.dry_run:
+        return
+    for u in units:
+        if "events_since" in u:
+            ctx.ledger.set_state(_events_key(u), str(started))
+
+
+def _slug(key: str) -> str:
+    return re.sub(r"[^\w.-]+", "-", key.removeprefix("opencode.session."))
+
+
+def _unit_session(ctx, u: dict, budget: dict) -> str:
+    """Статус-ход в сессии задачи → строки статуса или '' (тогда батч)."""
+    mrs = [r for r in u["mrs"] if r.get("mr")]
+    if not mrs:
+        return ""
+    first = mrs[0]["mr"]
+    ticket = u["key"] if u["kind"] == "ticket" else parent_ticket(first)
+    key = session_key(first, ticket)
+    sid = task_session(ctx, key)
+    if not sid:  # холодный старт — в пределах бюджета (None = без ограничения)
+        if budget["cold"] is not None:
+            if budget["cold"] <= 0:
+                return ""
+            budget["cold"] -= 1
+    timeout = int(ctx.settings.get("digest.turn_timeout", 600))
+    sid, prefix = open_task_session(ctx, key, ticket, first, "digest-ctx", sid=sid, timeout=timeout)
+    if not sid:
+        return ""
+    for r in mrs[1:]:  # дельта и «видел» по остальным MR задачи
+        prefix += delta_note(ctx, key, r["mr"])
+        mark_seen(ctx, key, r["mr"]["id"], r["mr"].get("sha", ""))
+    # статус-ход в ФОРКЕ сессии задачи: видит всю историю, но сессию задачи не засоряет;
+    # транскрипт форка — в traces, сам форк удаляем
+    oc = ctx.services.opencode
+    prompt = prompts.render(
+        "digest.status",
+        tools=prompts.tools_note(sid),
+        context=prefix,
+        who=ticket or first["id"],
+        since=_when(u.get("events_since", 0)),
+        events="\n".join(u.get("events") or []) or "(новых событий нет)",
+        facts=unit_facts(u),
+    )
+    final, fork_sid = oc.run(
+        prompt,
+        cwd=workspace(ctx),
+        resume=sid,
+        fork=True,
+        agent=READER,
+        timeout=timeout,
+        stream_path=os.path.join(tracedir(ctx), f"oc-digest-{ctx.run_id}.jsonl"),
+    )
+    if fork_sid and fork_sid != sid:
+        oc.dump_session(
+            fork_sid,
+            workspace(ctx),
+            os.path.join(tracedir(ctx), f"oc-digest-{ctx.run_id}-{_slug(key)}.md"),
+        )
+        oc.delete_session(fork_sid, workspace(ctx))
+    return parse_status(final)
+
+
 @registry.agent("digest.narrate")
 def narrate(ctx, units):
-    """Один qwen-батч: строка «почему + что делать» на каждый MR и тикет-без-MR."""
-    items = []                               # (unit, mr|None)
-    for u in units:
+    """Статус задач с MR — из их сессий; остальное — один qwen-батч: строка «почему + что делать»
+    на каждый MR и тикет-без-MR."""
+    started = time.time()
+    for u in units:  # события с прошлого статуса — и в статус-ход сессии, и в батч
         if u["bucket"] == "stale":
+            continue
+        u["events_since"] = events_since(ctx, u)
+        try:
+            u["events"] = collect_events(ctx, u, u["events_since"])
+        except Exception as e:  # noqa: BLE001
+            ctx.log.warn(f"digest events {u['key']}: {type(e).__name__}: {e}")
+            u["events"] = []
+    oc = getattr(ctx.services, "opencode", None)
+    if oc is not None and ctx.settings.get("digest.sessions", True):
+        budget = {"cold": ctx.settings.get("digest.max_cold_starts")}
+        for u in units:
+            if u["bucket"] == "stale" or not u["mrs"]:
+                continue
+            try:
+                note = _unit_session(ctx, u, budget)
+            except Exception as e:  # noqa: BLE001 — задача уйдёт в батч, дайджест не падает
+                ctx.log.warn(f"digest session {u['key']}: {type(e).__name__}: {e}")
+                note = ""
+            if note:
+                u["note"], u["from_session"] = note, True
+    items = []  # (unit, mr|None)
+    for u in units:
+        if u["bucket"] == "stale" or u.get("from_session"):
             continue
         if u["mrs"]:
             for r in u["mrs"]:
@@ -122,25 +436,34 @@ def narrate(ctx, units):
         else:
             items.append((u, None))
     if not items:
+        _mark_events(ctx, units, started)
         return units
     lines = []
     for i, (u, r) in enumerate(items, 1):
         if r is not None:
-            lines.append(f"{i}) MR {r['id']} | bucket={r['bucket']} | ci={r.get('ci')} | "
-                         f"unresolved={r.get('unresolved')} | conflicts={r.get('has_conflicts')} | "
-                         f"approved={r.get('approved')}/{r.get('approvals_required')} | "
-                         f"reviewers={r.get('reviewers')} | days={r.get('updated_days')} | "
-                         f"{r.get('title', '')[:70]}")
+            lines.append(
+                f"{i}) MR {r['id']} | bucket={r['bucket']} | ci={r.get('ci')} | "
+                f"треды: ждут автора={r.get('wait_me', r.get('unresolved'))}, "
+                f"ждут ревьюера={sum((r.get('wait_rev') or {}).values())} | "
+                f"conflicts={r.get('has_conflicts')} | "
+                f"approved={r.get('approved')}/{r.get('approvals_required')} | "
+                f"reviewers={r.get('reviewers')} | days={r.get('updated_days')} | "
+                f"{r.get('title', '')[:70]}"
+            )
         else:
             lines.append(f"{i}) ТИКЕТ {u['key']} [{u['status']}] без MR | {u['title'][:70]}")
-    prompt = ("Статус-ассистент. Для КАЖДОГО пункта ниже — ОДНА короткая строка по-русски: "
-              "почему он в этом состоянии и что сделать дальше (конкретное действие, без воды). "
-              "Формат строго `N) текст`.\n\n" + "\n".join(lines))
+        if u.get("events"):  # самое свежее по задаче — в строку батча
+            lines[-1] += " | новое: " + " ; ".join(_clip(e, 160) for e in u["events"][-2:])
+    prompt = (
+        "Статус-ассистент. Для КАЖДОГО пункта ниже — ОДНА короткая строка по-русски: "
+        "почему он в этом состоянии и что сделать дальше (конкретное действие, без воды). "
+        "Формат строго `N) текст`.\n\n" + "\n".join(lines)
+    )
     try:
-        ctrl = ctx.services.llm.control
-        out = ctrl.backend.complete(prompt, model=ctrl.model)
-        if ctrl.usage:
-            ctrl.usage("digest", prompt, out)
+        oc = getattr(ctx.services, "opencode", None)
+        if oc is None:  # офлайн/тест без движка — без нарратива
+            raise RuntimeError("opencode недоступен")
+        out = oc.ask(prompt)
         notes = {}
         for ln in out.splitlines():
             m = re.match(r"\s*(\d+)\)\s*(.+)", ln)
@@ -150,18 +473,57 @@ def narrate(ctx, units):
             (r if r is not None else u)["note"] = notes.get(i, "")
     except Exception as e:  # noqa: BLE001
         ctx.log.warn(f"digest narrate: {type(e).__name__}: {e}")
+    _mark_events(ctx, units, started)
     return units
+
+
+NOTE_MAX = 220  # дайджест читают с телефона: статус задачи — одна строка
+
+
+def _note_lines(note: str) -> list[str]:
+    """Статус задачи → одна строка «→ …» (первая непустая, не длиннее NOTE_MAX)."""
+    line = next((ln.strip() for ln in (note or "").splitlines() if ln.strip()), "")
+    if not line:
+        return []
+    if len(line) > NOTE_MAX:
+        line = line[: NOTE_MAX - 1].rsplit(" ", 1)[0] + "…"
+    return ["     → " + line]
+
+
+STALE_DAYS = 2  # MR без движения дольше — пометка «N дн. без движения»
+
+
+def _idle_days(r: dict, now: float | None = None) -> int:
+    ts = (r.get("mr") or {}).get("updated_at") or r.get("updated_at") or ""
+    try:
+        t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
+    return int(((now or time.time()) - t) // 86400)
+
+
+def _mr_lines(r: dict, with_note: bool) -> list[str]:
+    idle = _idle_days(r)
+    tail = f"   ⏸ {idle} дн. без движения" if idle >= STALE_DAYS else ""
+    out = [f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  {r.get('title', '')[:50]}{tail}"]
+    tl = threads_line(r)
+    if tl:
+        out.append(f"       треды: {tl}")
+    if with_note and r.get("note"):
+        out += _note_lines(r["note"])
+    return out
 
 
 @registry.agent("digest.render")
 def render(ctx, units):
-    from collections import Counter
     counts = Counter(u["bucket"] for u in units)
     you = sum(counts.get(b, 0) for b in ("waiting_author", "stuck", "ready", "no_mr"))
     others = counts.get("waiting_rereview", 0) + counts.get("waiting_review", 0)
-    out = [f"СТАТУС · {sum(counts.values())} задач/MR     "
-           f"🔥 ждут тебя {you} · ⏳ ждут других {others} · "
-           f"📝 драфты {counts.get('draft', 0)} · 💤 {counts.get('stale', 0)}"]
+    out = [
+        f"СТАТУС · {sum(counts.values())} задач/MR     "
+        f"🔥 ждут тебя {you} · ⏳ ждут других {others} · "
+        f"📝 драфты {counts.get('draft', 0)} · 💤 {counts.get('stale', 0)}"
+    ]
     for sec_key, _, title in sorted({v for v in _SECTION.values()}, key=lambda x: x[1]):
         sec_units = [u for u in units if _SECTION[u["bucket"]][0] == sec_key]
         if not sec_units:
@@ -176,23 +538,18 @@ def render(ctx, units):
                 if not u["mrs"]:
                     head += f"   {_MARK.get(u['bucket'], '')} без MR"
                 out.append(head)
-                if not u["mrs"] and u.get("note"):
-                    out.append(f"     → {u['note']}")
+                out += _note_lines(u.get("note", ""))  # статус задачи (сессия) / тикет без MR
                 for r in u["mrs"]:
-                    out.append(f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  "
-                               f"{r.get('title', '')[:50]}")
-                    if r.get("note"):
-                        out.append(f"     → {r['note']}")
+                    out += _mr_lines(r, with_note=not u.get("from_session"))
             else:
                 r = u["mrs"][0]
-                out.append(f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  "
-                           f"{r.get('title', '')[:50]}")
-                if r.get("note"):
-                    out.append(f"     → {r['note']}")
+                out += _mr_lines(r, with_note=not u.get("from_session"))
+                if u.get("from_session"):
+                    out += _note_lines(u["note"])
     text = "\n".join(out)
-    ctx.log.info(out[0])                      # в лог — только шапка; полный текст печатает CLI
+    ctx.log.info(out[0])  # в лог — только шапка; полный текст печатает CLI
     # опциональная доставка в Mattermost (под acting-гейтом)
-    target = ctx.settings.get("digest.notify_channel")
+    target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
     mm = getattr(ctx.services, "mattermost", None)
     if target and mm and ctx.acting("post digest", target):
         mm.post(target, text)

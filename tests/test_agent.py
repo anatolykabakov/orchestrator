@@ -1,10 +1,20 @@
 import unittest
 
-from orchestrator_mvp.core import (
-    Branch, Filter, ForEach, Limit, Parallel, Pipeline, Produce, Retry, Tap,
-    Transient, SkipItem, agent_fn,
+from orchestrator.core import (
+    Branch,
+    Filter,
+    ForEach,
+    Limit,
+    Parallel,
+    Pipeline,
+    Produce,
+    Retry,
+    Tap,
+    Transient,
+    SkipItem,
+    agent_fn,
 )
-from orchestrator_mvp.core.context import Context, Logger
+from orchestrator.core.context import Context, Logger
 
 
 def _ctx():
@@ -28,12 +38,14 @@ class TestCombinators(unittest.TestCase):
             if x == 3:
                 raise SkipItem("skip")
             return x * 10
+
         out = ForEach(flaky, on_error="collect")(_ctx(), [1, 2, 3, 4])
         self.assertEqual(out, [10, 40])
 
     def test_foreach_raise_propagates(self):
         def boom(c, x):
             raise ValueError("x")
+
         with self.assertRaises(ValueError):
             ForEach(boom, on_error="raise")(_ctx(), [1])
 
@@ -72,6 +84,7 @@ class TestCombinators(unittest.TestCase):
             if calls["n"] < 3:
                 raise Transient("flake")
             return "ok"
+
         r = Retry(sometimes, attempts=5, sleep=lambda s: None)
         self.assertEqual(r(_ctx(), None), "ok")
         self.assertEqual(calls["n"], 3)
@@ -79,6 +92,7 @@ class TestCombinators(unittest.TestCase):
     def test_retry_does_not_catch_permanent(self):
         def boom(c, v):
             raise ValueError("permanent")
+
         with self.assertRaises(ValueError):
             Retry(boom, attempts=3, sleep=lambda s: None)(_ctx(), None)
 

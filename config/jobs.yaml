@@ -18,6 +18,13 @@ jobs:
       interval: 1m
     dry_run: false
 
+  # '@qwen ...' в тредах моих MR → ответ в тот же тред (тулзы + юзкейсы, дедуп по тредам)
+  gitlab-chat:
+    pipeline: gitlab_chat
+    trigger:
+      interval: 5m
+    dry_run: false
+
   # ревью MR где я ревьюер → подтверждённые findings (дедуп по head-sha)
   mr-review:
     pipeline: mr_review
@@ -37,4 +44,18 @@ jobs:
     pipeline: fix_pipeline
     trigger:
       interval: 20m
+    dry_run: false
+
+  # окружение не сломалось молча: тесты, чтение кадра бэга, версии Python-пакетов → ❗ в канал
+  selfcheck:
+    pipeline: selfcheck
+    trigger:
+      daily: "08:50"
+    dry_run: false
+
+  # корп-сеть через NetBird (wt0): GitLab/Jira достижимы; сообщает только смену состояния
+  netcheck:
+    pipeline: netcheck
+    trigger:
+      interval: 5m
     dry_run: false

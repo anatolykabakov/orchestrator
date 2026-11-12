@@ -1,0 +1,156 @@
+"""Выборки MR: мои открытые, очередь ревью, команды @qwen в тредах, заметки MR, след задачи."""
+
+from __future__ import annotations
+
+import re
+
+from ..disclosure import is_ai
+from .base import iso_ts, parse_ref
+
+# системные ноты GitLab, значимые для статуса (апрув, Draft/Ready, мерж/закрытие)
+_SYS_KEEP = re.compile(r"approved|marked .*(draft|ready)|merged|closed|reopened", re.I)
+
+
+class MrQueriesMixin:
+    # --- контракт FakeGitlab (read) --------------------------------------
+    def open_mrs(self, projects=None) -> list[dict]:
+        if self.targets:
+            return [self._mr_dict(t) for t in self.targets]
+        """Мои открытые MR: автор я или я в Assignees (без дублей, порядок — сначала свои)."""
+        me = self.me()
+        seen, out = set(), []
+        for who in ("author_username", "assignee_username"):
+            mrs = self.cli.json("GET", f"/api/v4/merge_requests?{who}={me}&state=opened&scope=all&per_page=50")
+            for m in mrs or []:
+                if m["web_url"] not in seen:
+                    seen.add(m["web_url"])
+                    out.append(self._mr_dict(f"{m['web_url']}"))
+        return out
+
+    AGENT_MARK = "<!--qwen-agent-->"  # невидим в rendered-маркдауне; помечает реплики агента
+
+    def qwen_threads(self, trigger: str = "@qwen", limit: int = 10) -> list[dict]:
+        """Мои треды в МОИХ открытых MR, где первое сообщение моё и содержит триггер.
+
+        Это команды агенту ('@qwen ...') в GitLab-тредах — fix_comments их не видит
+        (свои треды отсекаются). Агент отвечает под тем же аккаунтом, что и пользователь,
+        поэтому свои реплики он помечает AGENT_MARK и они НЕ считаются состоянием треда:
+        иначе собственный ответ сдвигал бы last_note_id и агент зацикливался на команде.
+        text — последняя человеческая реплика (команда или ответ на вопрос агента),
+        transcript — предшествующие человеческие реплики (контекст беседы).
+        """
+        out = []
+        for m in self.open_mrs():
+            for d in self._discussions(m["project"], m["iid"]):
+                ns = d.get("notes") or []
+                if not ns:
+                    continue
+                first = ns[0]
+                if first.get("system") or first["author"]["username"] != self.me():
+                    continue
+                if trigger.lower() not in (first.get("body") or "").lower():
+                    continue
+                human = [
+                    n
+                    for n in ns
+                    if not n.get("system") and self.AGENT_MARK not in (n.get("body") or "")
+                    and not is_ai(n.get("body") or "")
+                ]
+                if not human:
+                    continue
+                out.append(
+                    {
+                        "mr": m,
+                        "id": d["id"],
+                        "text": human[-1].get("body", "").strip(),
+                        "last_note_id": human[-1].get("id", ""),
+                        "transcript": [
+                            f"[{n['author']['username']}] {(n.get('body') or '')[:800]}"
+                            for n in human[:-1]
+                        ],
+                    }
+                )
+                if len(out) >= limit:
+                    return out
+        return out
+
+    def review_queue(self, projects=None) -> list[dict]:
+        """MR, где я назначен ревьюером (очередь авто-ревью, не мои авторские)."""
+        if self.targets:
+            return [self._mr_dict(t) for t in self.targets]
+        me = self.me()
+        mrs = self.cli.json(
+            "GET",
+            f"/api/v4/merge_requests?reviewer_username={me}" "&state=opened&scope=all&per_page=50",
+        )
+        out = [self._mr_dict(m["web_url"]) for m in (mrs or [])]
+        seen = {m["web_url"] for m in out}
+        # мои MR (автор/исполнитель) тоже ревьюит ассистент ревью; замечания разбирает ассистент правок
+        return out + [m for m in self.open_mrs() if m["web_url"] not in seen]
+
+    def mr_notes(self, mr_id: str) -> list[dict]:
+        """Все заметки обсуждений MR хронологически: реплики людей и агента + значимые системные
+        (апрув, Draft/Ready, мерж). Для событий дайджеста и MCP mr_discussions."""
+        proj, iid = self._parts(mr_id)
+        disc = self._disc.get(mr_id) or self._discussions(proj, iid)
+        out = []
+        for d in disc:
+            ns = d.get("notes") or []
+            if not ns:
+                continue
+            pos = ns[0].get("position") or {}
+            resolved = bool(ns[0].get("resolvable")) and any(n.get("resolved") for n in ns)
+            for n in ns:
+                body = (n.get("body") or "").strip()
+                if n.get("system") and not _SYS_KEEP.search(body):
+                    continue
+                out.append(
+                    {
+                        "thread": d["id"],
+                        "author": (n.get("author") or {}).get("username", ""),
+                        "at": iso_ts(n.get("created_at", "")),
+                        "system": bool(n.get("system")),
+                        "agent": is_ai(body),
+                        "path": pos.get("new_path") or pos.get("old_path") or "",
+                        "line": pos.get("new_line") or pos.get("old_line") or 0,
+                        "resolved": resolved,
+                        "text": body,
+                    }
+                )
+        return sorted(out, key=lambda x: x["at"])
+
+    def mrs_for_ticket(self, key: str, repo: str | None = None) -> list[dict]:
+        """След задачи: открытые MR с ключом (ADAS-NNNNN) в заголовке/ветке, опц. в одном репо.
+
+        Инвариант «1 задача × 1 репо = 1 MR»: воркер пишет в существующий MR, не плодит.
+        """
+        if not key:
+            return []
+        mrs = (
+            self.cli.json(
+                "GET", f"/api/v4/merge_requests?search={key}&scope=all&state=opened&per_page=30"
+            )
+            or []
+        )
+        out = []
+        for m in mrs:
+            try:
+                proj, iid = parse_ref(m.get("web_url", ""))
+            except ValueError:
+                continue
+            if key not in f"{m.get('title', '')} {m.get('source_branch', '')}":
+                continue
+            if repo and proj != repo:
+                continue
+            out.append(
+                {
+                    "id": f"{proj}!{iid}",
+                    "project": proj,
+                    "iid": iid,
+                    "branch": m.get("source_branch", ""),
+                    "title": m.get("title", ""),
+                    "web_url": m.get("web_url", ""),
+                    "draft": bool(m.get("draft")),
+                }
+            )
+        return out

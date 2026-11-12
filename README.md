@@ -1,135 +1,207 @@
-# orchestrator_mvp
+# orchestrator
 
-Оркестратор ИИ-агентов для разработки ADAS: читает реальные GitLab / Jira / Mattermost,
-гоняет локальную модель (qwen на gmktec) и выполняет рутину вокруг MR — ревью, ответы на
-ревью-комменты с правкой и сборкой, доводку пайплайнов, чат-ассистента, дайджесты.
+Личный демон-ассистент разработчика ADAS (один пользователь — владелец аккаунта). Читает реальные
+GitLab / Jira / Mattermost под его аккаунтом, гоняет локальную модель (qwen на gmktec через
+[opencode](https://opencode.ai); опционально Claude Code) и делает рутину вокруг MR: отвечает на ревью
+правкой со сборкой, доводит пайплайны до мержабл, поднимает пины пакетов, ревьюит чужие MR, отвечает в
+чате, присылает дайджест. Всё, что уходит людям, подписано как ответ ИИ-ассистента; что и при каких
+условиях демон пишет — [`docs/safety.md`](docs/safety.md).
 
-Вырос из вертикального среза дизайна ([`../orchestrator_redesign_plan.md`](../orchestrator_redesign_plan.md)):
-**zero-dep** (только stdlib Python 3.10+), **offline-first** (всё тестируется без сети на
-детерминированном `ScriptedBackend`), **граница MVP↔прод в трёх адаптерах** (см. ниже).
-Боевой режим работает как демон в docker на gmktec.
+## Юзкейсы
 
-## Запуск
+«Мои MR» — где я автор **или** в Assignees (`GitlabLive.open_mrs`). Расписание — `config/jobs.yaml`.
 
-```bash
-cd /home/anatoly/atom/tmp                                     # каталог с пакетом orchestrator_mvp
-python3 -m unittest discover -s orchestrator_mvp/tests -t .   # 88 тестов, ~0.3с, без сети
-
-python3 -m orchestrator_mvp.cli list                          # реестр: пайплайны + агенты
-python3 -m orchestrator_mvp.cli run mr_review                 # dry (деф.) — наружу 0
-python3 -m orchestrator_mvp.cli run fix_comments --live --mr <URL>   # боевой таргет одного MR
-python3 -m orchestrator_mvp.cli run fix_comments --live --mr <URL> --write  # с записью наружу
-python3 -m orchestrator_mvp.cli daemon --live                # демон-планировщик (прод)
-python3 -m orchestrator_mvp.cli daemon --live --dry          # демон, но все джобы форсированы в dry
-python3 -m orchestrator_mvp.cli runs | audit                 # история прогонов / журнал эффектов
-```
-
-Два независимых флага: `--live` = боевые бэкенды (qwen/aider/GitLab/Jira/MM) вместо фейков;
-`--write` = писать наружу (без него — dry: вычисляем намерение, наружу ничего).
-
-## Пайплайны (джобы)
-
-| Пайплайн | Что делает | Боевой триггер |
+| Пайплайн | Что делает | Триггер |
 |---|---|---|
-| `fix_comments` | нерешённые ревью-комменты на МОИХ MR → решение в ЕДИНОМ контексте задачи (covered/fix/discuss) → covered отвечает ссылкой, fix правит кодером и пушит **только после зелёного verify** | 30м |
-| `mr_review` | MR, где я ревьюер → ReAct-анализ с read-only инструментами → подтверждённые findings инлайн (дедуп по head-sha) | 1ч |
-| `fix_pipeline` | мои MR → rebase / retry-флейка / lint-fix / код-фикс до мёржабл | 20м |
-| `chat` | мои `@qwen` в любом канале Mattermost → ответ тредом (дедуп по post_id) | 1м |
-| `task` | тикет → план → правка кодером с self-correction+judge → MR (один MR на репо) | — |
-| `digest` | статус-дайджест → Mattermost | 09:00 |
+| `fix_comments` | нерешённые ревью-треды моих MR → триаж (fix / answer / human / ignore) → правка кодером → verify-сборка → push → ответы в треды | 30 мин |
+| `fix_pipeline` | мои MR до мержабл: ребейз по необходимости (конфликт в коде — merge target моделью), retry инфраструктуры, clang-format, правка кода по трейсу, conan lock-update, нажатие ручных джоб (`fix_pipeline.play_manual`) | 20 мин |
+| ↳ `bump_deps` | шаг `fix_pipeline`: мой MR опубликовал пакет → пин `@atom/mr-N` в связанных MR; MR-источник влит → пин на стабильный пакет тега; lock — только скриптом | в `fix_pipeline` |
+| `mr_review` | MR, где я ревьюер (и мои): одно исчерпывающее ревью → фильтр (critical + ≤3 nit) → замечания на строки; дальше сопровождение своих тредов и апрув по полям GitLab | 1 ч |
+| `task` | тикет Jira → план → правка по шагам → MR (по одному на репо) + комментарий в тикет; открывает сессию задачи | вручную |
+| `chat` | мои `@qwen` в любом канале Mattermost → ответ тредом | 1 мин |
+| `gitlab_chat` | `@qwen …` в тредах моих MR → ответ в тред (в MR с тикетом — ход сессии задачи) | 5 мин |
+| `digest` | статус задач и MR — строка на задачу, «⏸ N дн. без движения» → Mattermost | 09:00 |
+| `selfcheck` | тесты + чтение кадра бэга + сеть + версии Python-пакетов → ❗ в канал, если сломалось | 08:50 |
+| `netcheck` | корп-сеть через NetBird (wt0, DNS, HTTPS GitLab/Jira): упала → ❗ с командой починки, поднялась → «простой с … по …» | 5 мин |
 
-Все джобы — под `ctx.acting`-гейтом (dry/live один код) и дедупом через SQLite-леджер:
-эффект помечается ПОСЛЕ факта, повторный прогон не делает то же дважды.
+Каждый прогон (кроме `notify.skip_jobs`: чаты, дайджест) шлёт одно сообщение «что сделал» в
+`notify.channel` (`~orchestrator`); ❗ — к человеку, один раз на head/тред.
 
-## Ключевая идея fix_comments (почему работает на слабой модели)
+## Как запущено
 
-Урок эксперимента: локальная модель слепа на изолированном комменте, но с **полным
-контекстом задачи** (тикет + все MR задачи с диффами + рунбуки репо) решает верно. Поэтому
-агент собирает единый контекст один раз на MR и спрашивает по каждому треду:
-`covered` (уже сделано в другом MR задачи → ответ-ссылка), `fix` (чинится тут → кодер →
-сборка+тесты → push), `discuss`/`ignore` (человеку). Триаж — структура orchestra, надёжность
-даёт контекст. verify обязателен: нет зелёной сборки → НЕ пушим, тред отдаём человеку.
+Демон живёт в docker-контейнере `orchestrator` на gmktec (образ `docker-dev_container`: ubuntu 22.04 +
+conan + cmake + clang; `restart: always`, host-сеть, `HOME=/workspace` — смонтированная домашняя). Пакет
+лежит в `~/atom/orchestrator`, запуск — из родителя: `python3 -m orchestrator.cli daemon`
+(`deploy/entrypoint.sh`).
 
-## Verify-гейт (сборка+тесты перед пушем)
-
-`services/repo.build_ok` запускает сборку+тесты репо **обычными командами** — оркестратор
-живёт внутри сборочного контейнера (conan/cmake/ninja/clang), отдельный docker-раннер не
-нужен. Per-repo команды — в `config/verify/<project-slug>.sh` (напр. local_map_builder:
-conan install → cmake → ctest, без тяжёлых bag-тестов). `require=True` (как orchestra
-autofix): нет зелёной сборки → `False` → пуша нет. Перед работой с репо — чистый чекаут
-(`ensure_repo`: `git checkout -- .` + `rm -rf build` + fetch + checkout ветки MR).
-
-## Прод-деплой (docker на gmktec)
-
-Демон работает в контейнере `orchestrator` (образ `docker-dev_container` — ubuntu+conan+
-cmake+ninja+clang), docker держит его `restart: always`.
+**Контейнер не удаляется и не пересоздаётся** (`docker rm`, `docker compose down`, `up --force-recreate`):
+в нём локальные зависимости. Перезапуск — только `deploy/restart.sh`.
 
 ```bash
-cd ~/orchestrator_mvp/deploy && docker compose up -d        # поднять демон
-docker compose logs -f                                       # или: tail -f ~/orchestrator_mvp/var/orchestrator.log
+cd ~/atom
+python3 -m unittest discover -s orchestrator/tests -t .    # ~200 тестов, офлайн
+python3 -m orchestrator.cli list                           # пайплайны и агенты
+python3 -m orchestrator.cli run fix_comments --mr <URL>    # один MR, live (по умолчанию пишет!)
+python3 -m orchestrator.cli --dry run mr_review            # dry: наружу ничего
+python3 -m orchestrator.cli --dry-live run task --ticket ADAS-NNNNN  # боевые чтения, правка — патчем в var/traces
+python3 -m orchestrator.cli run task --ticket ADAS-NNNNN [--fresh]   # задача; --fresh — сессия заново
+python3 -m orchestrator.cli tick | daemon | --dry daemon   # один тик / демон / демон с dry у всех джоб
 ```
 
-Compose (`deploy/docker-compose.yml`) минимально отличается от dev-контейнера: `HOME=/workspace`
-(тогда PAT из `~/.services_data_cache/tokens.json`, conan из `~/.conan2`, secrets — всё из
-смонтированной домашней), `command: … daemon --live`, host-сеть (qwen на localhost:8080,
-резолв gitlab.int/nexus). conan-home с remote `atom` лежит в `~/.conan2` на хосте.
-Расписание — `config/jobs.yaml`; `deploy/orchestrator.service` — systemd-вариант (не используется, docker сам рестартит).
+`cli run` по умолчанию **live**; `--dry` и `--dry-live` ставятся до подкоманды. Ручной прогон в
+контейнере: `docker exec -it orchestrator zsh`, дальше те же команды из `/workspace/atom`.
 
-## Граница MVP ↔ прод
+Зависимости: ядро — только стандартная библиотека Python ≥ 3.10 (`pyproject.toml`). Живые адаптеры
+GitLab/Jira/Mattermost — через приватный `atom_services_suite` (берётся из `~/atom/atom_services_suite/src`,
+PAT — `~/.services_data_cache/tokens.json`); бэги — приватные `player_api_py`, `adas_spec` и `numpy`,
+`protobuf` (extra `bags`). Бинарники: `opencode` (`OPENCODE_BIN`), опционально `claude`; `git`,
+`pre-commit`, conan.
 
-Заменить ровно три вещи, остальное (ядро/рантайм/агенты/леджер) неизменно:
-- `services/fakes.FakeGitlab` → **`services/gitlab_live.GitlabLive`** (PAT, по контракту FakeGitlab).
-- `services/llm.ScriptedBackend` → **`services/qwen_backend.QwenBackend`** (HTTP к qwen).
-- `services/llm.Coder` → **`services/aider_coder.AiderCoder`** (aider+qwen в чекауте; порт `implement(wt,prompt,system)`).
+## Движок: opencode и Claude Code
 
-Боевой режим: `build_environment(..., live=True)`. Jira/Mattermost — `JiraLive`/`MattermostLive`
-(password-login из `config/secrets.env`, git-ignored; без него деградируют).
+ИИ-слой — headless `opencode run` на локальном qwen (`~/.config/opencode/opencode.json`: provider
+`local-server` → `localhost:8080`). Агенты с правами — `deploy/opencode-agents.json` (раздел `agent`
+переносится в `opencode.json`): `orc-reader` (чтение, git на чтение, MCP), `orc-dev` (+ правка),
+`orc-coder`. Адаптер — `services/opencode.py` (`ctx.services.opencode`: `run` — агентный ход в рабочем
+дереве, `ask` — чистый трансформ, `dump_session` — транскрипт).
 
-## Архитектура (маппинг на план)
+Свои примитивы отданы модели MCP-серверами: `orcgitlab` (`services/mcp_gitlab.py`: `ci_health`, `ci_trace`,
+`mr_diff`, `mr_info`, `mr_discussions`, `gitlab_file`/`gitlab_grep`/`gitlab_tree` по ref, `gitlab_mrs`,
+`mrs_for_ticket`, `git_read`, `jira_issue`, `jira_search`, `create_mr`) и `orcbags` (ниже).
 
-| Пункт плана | Где в коде |
+Роутер `agents/taskctx.py engine`: движок юзкейса — `engines.<юзкейс>`, иначе `engines.default`
+(`opencode`). `claude` — Claude Code (`claude -p`) по подписке, модель — `claude.model`; те же MCP, роли
+через `--allowedTools`. Юзкейс целиком на одном движке. Разово:
+`ORC_ENGINES__TASK=claude python3 -m orchestrator.cli --dry-live run task --ticket ADAS-NNNNN`.
+
+## Сессии и голоса
+
+**Задача = сессия.** Ключ — тикет из ветки или заголовка MR (`taskctx.parent_ticket`, `session_key`); id
+настоящей сессии (`ses_…`) хранится в ledger как `opencode.session.<тикет>` (у Claude Code —
+`claude.session.<тикет>`). `task`, `fix_comments`, `fix_pipeline`, `gitlab_chat` по MR с тикетом
+продолжают одну сессию — агент помнит, что и почему менял. Свой MR без тикета и чужой MR — сессия по MR
+(`opencode.session.mr-…`), чат — по треду (`thread-<root_id>`). Ход начинается с дельты: в ветку пушил
+человек — «появились коммиты не от тебя»; сессии нет — сначала ход восстановления контекста. Сжатие
+истории — сам opencode (`compaction.auto`).
+
+```bash
+python3 -m orchestrator.cli audit --run <run_id>   # что делал прогон (ses_id в журнале)
+python3 -m orchestrator.cli trace [<run_id>]       # транскрипт: промпт, ходы, тулзы, финал
+opencode -s <ses_id> --continue                    # подключиться к сессии агента руками
+```
+
+**Голоса.** Под одним аккаунтом говорят владелец (без подписи) и ассистенты юзкейсов. Подпись —
+`services/disclosure.py`: видимая строка `🤖 Ответ подготовлен: <роль> · AI-generated` (шаблон —
+`ORC_AI_NOTE`) и в GitLab невидимый тег `<!-- orc:role:<роль> -->`; в Jira и Mattermost тега нет (там он
+был бы виден текстом).
+
+| Роль | Подпись | Где |
+|---|---|---|
+| `review` | ИИ-ассистент ревью | замечания, ответы и закрытие своих тредов, комментарий к апруву |
+| `fix_comments` | ИИ-ассистент правок по ревью | ответы на ревью-треды, описание MR |
+| `chat` | ИИ-ассистент (чат) | ответы `@qwen` в Mattermost и в тредах GitLab |
+| `task` | ИИ-ассистент задачи | MR задачи, комментарий в Jira |
+| `pipeline`, `assistant` | ИИ-ассистент пайплайна / ИИ-ассистент | заведены, сейчас не используются / по умолчанию |
+
+По тегу юзкейсы разводят реплики (`disclosure.voice`): ассистент правок отвечает людям, самому владельцу и
+ассистенту ревью; ассистент ревью сопровождает только свои треды. Отчёты в канал оркестратора и коммиты —
+без подписи.
+
+## Жизненный цикл MR
+
+```
+тикет ──task──► сессия opencode.session.<тикет> ──► ветка + MR (тикет в ветке/заголовке)
+                      ▲ resume той же сессии                    │
+     fix_comments ◄───┤◄──── ревью-комменты ◄───────────── MR открыт
+     fix_pipeline ◄───┘◄──── отстал / красный CI / ручная джоба / свежий пакет
+```
+
+| Событие на MR | Юзкейс | Действие | Гейт перед push |
+|---|---|---|---|
+| новый ревью-коммент | `fix_comments` | триаж → правка (orc-dev) → ответ в тред | verify обязателен (`config/verify/<repo>.sh`) |
+| отстал и (конфликт / красный CI / GitLab требует ребейз; `fix_pipeline.rebase: always` — всегда) | `fix_pipeline` | без конфликта — ребейз GitLab API; lockfile — механически; код — merge target, конфликты решает модель | после merge — verify; push с lease |
+| красный CI | `fix_pipeline` | infra — retry; lint — clang-format версии CI; lock-check — нажать lock-update; код — кодер | verify, если есть скрипт |
+| ручная джоба активна | `fix_pipeline` | нажать (раз на head) | — |
+| мой MR опубликовал пакет / MR-источник влит и вышел тег | `bump_deps` | пин в `conanfile.py` → lock скриптом `config/lock/<repo>.sh` → push | `.lock` в репе без скрипта — не пушим; сборку проверяет CI |
+
+Инварианты: не уверен — к человеку (❗ в канал, в GitLab не пишется); один ход на одно состояние (дедуп по
+head-sha и треду; проваленная попытка — не чаще `fix_pipeline.retry_after`, 4 ч); пустой MR не трогаем;
+демон правит свой клон `<workspace>/.orc/<имя>`, ручные чекауты в `~/atom` не трогает. Цикл кончается,
+когда MR влит или закрыт.
+
+## Промпты, рунбуки, скиллы
+
+Тексты для модели — `config/prompts/<юзкейс>.md` (файл на юзкейс, ходы — секции `<!-- prompt: имя -->`);
+код только подставляет данные: `prompts.render("fix_comments.triage", …)`. Читаются на каждом вызове —
+правка без перезапуска; тест не даёт оставить висячую секцию или ссылку. Рунбуки юзкейсов —
+`config/runbooks/usecases/*.md`; рунбук репы — скилл `config/skills/runbook-<репа>` (модель открывает
+сама). Скиллы — `config/skills/<имя>/SKILL.md`; `~/.config/opencode/skills` — симлинк на этот каталог
+(`ln -sfn ../../atom/orchestrator/config/skills ~/.config/opencode/skills`).
+
+## Бэги проездов (MCP orcbags)
+
+`bag_find`, `bag_topics` (из индекса архива, без скачивания), `bag_fetch` (нужные топики и окно), `bag_read`,
+`bag_grep` (кадры по условию), `bag_stats`, `bag_build`, `bag_nodehealth`. Бэг (3–7 ГБ tar в S3) целиком не
+качается: индекс tar — Range-запросами (`~/atom/bags/.index/`), дальше только нужные члены архива. Кэш —
+`~/atom/bags/<BAG>/` (открывает `player_api_py.BinaryBag`); типы сообщений бэг несёт сам (`params.json`).
+Порядок разбора — скилл `bag-analysis`.
+
+## Эксплуатация
+
+**Перезапуск** — `~/atom/orchestrator/deploy/restart.sh [--no-wait]`: ждёт конца ручных прогонов
+`orchestrator.cli` в контейнере, затем `docker stop -t 3600` (демон по SIGTERM не начинает новых джоб и
+дорабатывает текущую) и `docker start`. Голый `docker restart` убивает джобу через 10 с.
+
+**Сторож на хосте** — `deploy/watchdog.py`, systemd user timer `deploy/orc-watchdog.{service,timer}` раз в
+10 мин (установка — в шапке `.service`): контейнер остановлен → `docker start` + строка в канал; лог молчит
+дольше 90 мин → строка в канал (без перезапуска); идёт `restart.sh` — не вмешивается. Сообщения — раз на
+событие (`~/.cache/orc-watchdog.json`).
+
+**NetBird (корп-доступ).** gmktec в меше `vpn.e-kama.com`, интерфейс `wt0`; демон ходит в GitLab/Jira
+напрямую (`ORC_NO_PROXYCHAINS=1`). Внутри контейнера `netcheck` пишет ❗ при падении. Сторож на хосте при
+отключённом NetBird сам запускает `netbird up --no-browser` и присылает в канал **SSO-ссылку** — открыть,
+войти (почта atom.team + 2ФА); подключился — строка в канал. Вручную:
+
+```bash
+netbird status                                  # NeedsLogin → переподнять
+sudo netbird up -m https://vpn.e-kama.com:443   # ссылка SSO — открыть, команду не прерывать до «Connected»
+curl -s -o /dev/null -w "%{http_code}\n" https://gitlab.int.e-kama.com/api/v4/version   # 401 = достижим (ping закрыт)
+```
+
+**Установка и проверка.** `deploy/install.sh [--watchdog]` — идемпотентно: агенты из
+`deploy/opencode-agents.json` в `~/.config/opencode/opencode.json` (с бэкапом), заготовка
+`config/settings.local.yaml` (CHANGE_ME), с `--watchdog` — сторож; в конце `orc health`. Контейнер не трогает.
+`python3 -m orchestrator.cli [--state DIR] health` — конфиг, GitLab, Jira, Mattermost, модель, свежесть
+демона (последний прогон не старше `--stale`, 30 мин); код выхода 1 — что-то красное.
+
+**Логи и журнал.**
+
+```bash
+docker logs -f orchestrator                     # или ~/atom/orchestrator/var/orchestrator.log
+python3 -m orchestrator.cli runs [--limit N]    # прогоны: run_id, статус, джоба, dry
+python3 -m orchestrator.cli audit [--run ID] [--llm]   # журнал эффектов; --run — целиком
+python3 -m orchestrator.cli trace [ID]          # транскрипт хода (var/traces/*.md)
+```
+
+**Git в контейнере** — свой глобальный конфиг `~/.orc_gitconfig` (entrypoint: `~/.gitconfig` хоста без
+SOCKS-прокси и credential-хелпера); fetch/push — по HTTPS+PAT, при сетевой ошибке через прокси — повтор
+напрямую.
+
+**Вне gmktec** — туннель к qwen (порт 8080 закрыт NAT):
+`ssh -N -o ExitOnForwardFailure=no -L 8080:localhost:8080 gmktec-wan`.
+
+## Где что лежит
+
+| Путь | Что |
 |---|---|
-| §2 Модель `(ctx,value)->value` + комбинаторы | `core/agent.py` (Pipeline/ForEach/Branch/Filter/Limit/Tap/Produce/Parallel/Retry) |
-| §2 Реестр имя→агент; уровни agent/pipeline/job | `core/registry.py`, `agents/*`, `config/jobs.yaml` |
-| §3 Scheduler(что/когда) отдельно от Runner(один триггер) | `runtime/loop.py`, `runtime/runner.py` |
-| §3 Триггеры (interval/at/daily/manual/after) + per-job flock | `runtime/triggers.py`, `runtime/lock.py` |
-| §4 SQLite-леджер: mark-after-effect + audit + runs | `core/ledger.py`, `runtime/runner.py` |
-| §5 Два LLM-порта (Control+Coder), markdown НЕ JSON | `services/llm.py`, `agents/prompts.py` |
-| §6 Read-only ReAct-цикл анализа + песочница пути | `services/agentloop.py`, `services/tools.py`, `agents/review.py` |
-| §7 dry-гейт `ctx.acting` (один код, два режима) | `core/context.py`, виден в `audit` |
-| §8 Grounded self-correction (edit→build→feedback) + judge | `agents/task.py`, `services/repo.py` |
-| §10 Слоёный конфиг (yaml < env < params) + jobs.yaml | `core/settings.py`, `config/*.yaml` |
-| единый контекст задачи для fix_comments | `agents/taskctx.py`, `agents/fix_comments.py` |
-| задача = сессия (память по тикету + компактизация) | `core/session.py` (`TaskSession`), план в [`ROADMAP.md`](ROADMAP.md) |
-
-## Память: 3 плоскости (см. ROADMAP)
-
-Разные законы записи → разные дома, не слить:
-- **Session** (контекст) — `core/session.py`: полный нарратив задачи по тикету (обмены с моделью
-  + `event` план/решение/действие/результат), снапшот `var/sessions/{TICKET}.json`, компактизация
-  при переполнении окна (два бюджета: `recall_tokens` входит в промпт, `threshold/keep` сжимают
-  хранимый транскрипт). Переписывается при сжатии. Это «память, которую читает модель».
-- **Ledger** (control) — `core/ledger.py`: `done`/`mark` (идемпотентность), `audit` (эффекты),
-  `runs` (история), `state` (`set_state/get_state` — вотермарки/sig-дедуп). Append-only. Это
-  «делали ли X / менялся ли контент».
-- **FactMemory** (долговременная) — межзадачные факты репо/проекта, append-only. Пока не сделано.
-
-Песочница `store/` (items/issues/seen) ретайрнута: items→Session, seen→Ledger.state/done,
-issues→JIT из GitLab/Jira (`select_*`) + `agents/backlog.py`.
-
-## Туннель к qwen (локальная разработка)
-
-Боевой кодер ходит в qwen (`halogen-flash-server`, OpenAI-совместимый, `halogen-qwen3.8-flash-next`)
-на gmktec. Порт 8080 наружу закрыт NAT (WAN форвардит только ssh:2222). Для локального запуска —
-SSH-туннель (в самом контейнере на gmktec он не нужен: host-сеть):
-
-```bash
-ssh -N -o ExitOnForwardFailure=no -L 8080:localhost:8080 gmktec-wan
-curl -s localhost:8080/v1/models                # проверка
-```
-
-`ExitOnForwardFailure=no` обязателен: в ssh-конфиге `gmktec-wan` висит reverse-форвард 1080,
-его сбой иначе роняет туннель. Эндпоинт/модель — `config/settings.yaml` (`qwen.base_url`, `qwen.model`).
-
-Намеренно НЕ реализовано (план §11): свой JSON tool-loop кодер, агентный планировщик,
-JSON в control-plane, мульти-агентный debate, вектор-БД/RAG.
+| `config/settings.yaml` | настройки (справочник — [`docs/settings.md`](docs/settings.md)) |
+| `config/settings.local.yaml` | личное поверх (git-ignored) |
+| `config/secrets.env` | пароли для headless-релогина Jira/MM (git-ignored, `env_file` compose) |
+| `config/jobs.yaml` | расписание джоб (формат — в `docs/settings.md`) |
+| `config/prompts/`, `config/runbooks/`, `config/skills/` | промпты, рунбуки, скиллы |
+| `config/verify/<group__proj>.sh` | verify-гейт перед push (сборка + тесты) |
+| `config/lock/<group__proj>.sh` | перегенерация conan lock |
+| `var/` | состояние: `ledger.sqlite3` (прогоны, аудит, дедуп, id сессий), `orchestrator.log`, `traces/`, `locks/` |
+| `deploy/` | Dockerfile, compose, entrypoint, `restart.sh`, сторож |
+| `agents/` | юзкейсы (модуль на юзкейс); `core/`, `runtime/` — реестр, контекст, ledger, планировщик; `services/` — адаптеры |
+| `docs/` | [`safety.md`](docs/safety.md), [`settings.md`](docs/settings.md), дизайн-заметки |

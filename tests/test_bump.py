@@ -1,0 +1,301 @@
+"""bump_deps: пакет из лога публикации → пин в связанных MR (по каналу MR или тикету)."""
+
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from orchestrator.agents import bump_deps as BD
+from orchestrator.agents import fix_pipeline as FP
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import FakeGitlab
+from orchestrator.services.bump import is_forward, parse_uploads, pins, replace_pin
+
+TRACE = """\x1b[0;m-------- Uploading artifacts --------
+ldw/0.2.0-4-g01f9150@atom/mr-29: Uploading recipe 'ldw/0.2.0-4-g01f9150@atom/mr-29#01f9150a6ce8d65e3ceab24eb4519d2e935e2a91' (39.9KB)
+ldw/0.2.0-4-g01f9150@atom/mr-29: Uploading package 'ldw/0.2.0-4-g01f9150@atom/mr-29#01f9150a:29856d54#aa2f'
+Upload completed in 0s
+"""
+
+CONAN = '''        self.requires("ldw/0.2.0@atom/stable")
+        self.requires("navigation/0.14.1-20-geebca02@atom/mr-254", force=True)
+        self.options["navigation/*"].build_adas_bridge = True
+'''
+
+
+class TestPure(unittest.TestCase):
+    def test_parse_uploads(self):
+        self.assertEqual(parse_uploads(TRACE), [("ldw/0.2.0-4-g01f9150@atom/mr-29",
+                                                 "01f9150a6ce8d65e3ceab24eb4519d2e935e2a91")])
+        self.assertEqual(parse_uploads(TRACE.replace("Upload completed", "Upload failed")), [])
+
+    def test_pins_and_replace(self):
+        self.assertEqual(pins(CONAN, "navigation"), [("0.14.1-20-geebca02", "atom/mr-254")])
+        out = replace_pin(CONAN, "navigation", "0.14.1-20-geebca02", "atom/mr-254", "0.14.1-25-gabc", "atom/mr-254")
+        self.assertIn('"navigation/0.14.1-25-gabc@atom/mr-254", force=True', out)
+        self.assertIn('self.options["navigation/*"]', out)  # options не трогаем
+
+    def test_forward(self):
+        self.assertTrue(is_forward("0.2.0", "0.2.0-4-g01f9150"))
+        self.assertTrue(is_forward("0.14.1-20-geebca02", "0.14.1-25-gabc"))
+        self.assertFalse(is_forward("0.2.0", "0.1.9-3-gaaa"))
+        self.assertFalse(is_forward("0.2.0-4-gaaa", "0.2.0-4-gbbb"))
+
+
+class FakeGit:
+    def __init__(self, root):
+        self.root, self.pushed, self.committed = root, False, []
+
+    def prepared_checkout(self, project, branch):
+        return SimpleNamespace(path=self.root, remote_sha="old", project=project)
+
+    def commit_all(self, wt, msg):
+        self.committed.append(msg)
+        return ["conan/conanfile.py"]
+
+    def push_with_lease(self, wt, branch):
+        self.pushed = True
+        return True
+
+    def _git(self, *a):
+        return SimpleNamespace(stdout="", returncode=0)
+
+
+PRODUCER = {"id": "g/ldw!29", "iid": 29, "project": "g/ldw", "title": "ADAS-52486: LDW", "branch": "fix/ADAS-52486",
+            "mine": True, "sha": "01f9150a", "threads": [], "behind": False, "ci": {"status": "success"},
+            "published": [{"ref": "ldw/0.2.0-4-g01f9150@atom/mr-29", "rev": "01f9150a", "job_id": 5554940,
+                           "job_url": "https://gl/job/5554940"}]}
+CONSUMER = {"id": "g/soc!2819", "iid": 2819, "project": "g/soc", "title": "ADAS-52486: LDW в atom_app",
+            "branch": "fix/ADAS-52486", "mine": True, "sha": "c0ffee", "threads": [], "behind": False,
+            "target": "master", "ci": {"status": "failed", "kind": "code", "failed": ["build"]},
+            "web_url": "https://gl/g/soc/-/merge_requests/2819"}
+
+
+class TestFlow(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="bump_")
+        os.makedirs(os.path.join(self.tmp, "traces"))
+        os.makedirs(os.path.join(self.tmp, "conan"))
+        with open(os.path.join(self.tmp, "conan", "conanfile.py"), "w") as f:
+            f.write(CONAN)
+        self.gl = FakeGitlab([dict(PRODUCER), dict(CONSUMER)])
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"): CONAN}
+        self.git = FakeGit(self.tmp)
+        BD._RUN_CACHE.clear(); BD._PLAN_CACHE.clear()
+
+    def _ctx(self, dry=False, **st):
+        ctx = Context(Settings({"workspace": self.tmp, "state_dir": self.tmp, **st}),
+                      SimpleNamespace(gitlab=self.gl, git=self.git),
+                      Ledger(os.path.join(self.tmp, "ledger.sqlite3")), Logger(quiet=True), dry_run=dry,
+                      run_id="r1")
+        ctx.lockdir = self.tmp
+        return ctx
+
+    def test_red_mr_gets_bump_by_ticket_instead_of_coder(self):
+        ctx = self._ctx()
+        with mock.patch.object(FP, "lockdir", return_value=self.tmp), \
+             mock.patch.object(BD, "lock_update", return_value=True) as lock, \
+             mock.patch.object(FP, "_code_fix") as coder:
+            out = FP.fix_pipeline_one(ctx, self.gl.get_mr("g/soc!2819"))
+        self.assertEqual(out["actions"], ["bump"])
+        coder.assert_not_called()
+        lock.assert_called_once()
+        self.assertTrue(self.git.pushed)
+        self.assertIn("Bump ldw to 0.2.0-4-g01f9150@atom/mr-29 (ldw из ldw!29)", self.git.committed[0])
+        with open(os.path.join(self.tmp, "conan", "conanfile.py")) as f:
+            self.assertIn('"ldw/0.2.0-4-g01f9150@atom/mr-29"', f.read())
+        self.assertIn("тикет ADAS-52486", ctx.reports[0])
+        BD._RUN_CACHE.clear(); BD._PLAN_CACHE.clear()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])  # одна попытка на (MR, пакет)
+
+    def test_by_ticket_can_be_disabled(self):
+        ctx = self._ctx(fix_pipeline={"bump_by_ticket": False})
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+
+    def test_pin_on_producer_channel_bumps_without_ticket(self):
+        nav = {**PRODUCER, "id": "g/nav!254", "iid": 254, "project": "g/nav", "title": "feature/aw",
+               "branch": "feature/aw", "published": [{"ref": "navigation/0.14.1-25-gabc@atom/mr-254"}]}
+        self.gl.mrs[0] = nav
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["name"], x["new_ver"], x["why"]) for x in b],
+                         [("navigation", "0.14.1-25-gabc", "пин на этот MR")])
+
+    def test_lockfile_without_script_not_pushed(self):
+        open(os.path.join(self.tmp, "conan", "conan.lock"), "w").write("{}")
+        ctx = self._ctx()
+        with mock.patch.object(BD, "lock_update", return_value=None):
+            with self.assertRaises(FP.SkipItem):
+                BD.apply(ctx, self.gl.get_mr("g/soc!2819"), BD.plan(ctx, self.gl.get_mr("g/soc!2819")))
+        self.assertFalse(self.git.pushed)
+        self.assertTrue(any("нет скрипта lock" in r for r in ctx.reports))
+
+    def test_lock_failure_goes_to_human(self):
+        ctx = self._ctx()
+        with mock.patch.object(BD, "lock_update", return_value=False):
+            with self.assertRaises(FP.SkipItem):
+                BD.apply(ctx, self.gl.get_mr("g/soc!2819"), BD.plan(ctx, self.gl.get_mr("g/soc!2819")))
+        self.assertFalse(self.git.pushed)
+        self.assertTrue(any("lockfile не перегенерировался" in r for r in ctx.reports))
+
+
+
+STABLE_CONAN = '''        self.requires("ldw/0.2.0-4-g01f9150@atom/mr-29")
+'''
+
+
+class TestStable(unittest.TestCase):
+    """Пин на сборку MR, MR влит → стабильный пакет тега (тег и его пайплайн — человек)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="stab_")
+        os.makedirs(os.path.join(self.tmp, "traces"))
+        mr = {**CONSUMER, "ci": {"status": "success"}}
+        self.gl = FakeGitlab([mr])
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"): STABLE_CONAN}
+        self.gl.states = {"g/ldw!29": {"state": "merged", "merge_sha": "m1"}}
+        BD._RUN_CACHE.clear(); BD._PLAN_CACHE.clear()
+
+    def _ctx(self):
+        return Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {"ldw": "g/ldw"}}}),
+                       SimpleNamespace(gitlab=self.gl, git=None),
+                       Ledger(os.path.join(self.tmp, "ledger.sqlite3")), Logger(quiet=True), dry_run=False,
+                       run_id="r1")
+
+    def test_no_tag_yet_reports_once_and_waits(self):
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(len(ctx.reports), 1)
+        self.assertIn("ldw!29 влит, стабильного тега с ним ещё нет", ctx.reports[0])
+
+    def test_tag_published_bumps_to_stable(self):
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.2", "0.2.1"]}
+        self.gl.tag_pubs = {("g/ldw", "0.2.1"): {"status": "success", "refs": ["ldw/0.2.1@atom/stable"],
+                                                 "job_url": "j"}}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["new_ver"], x["new_chan"], x["why"]) for x in b],
+                         [("0.2.1", "atom/stable", "ldw!29 влит, тег 0.2.1")])  # самый ранний тег с мержем
+
+    def test_tag_pipeline_running_waits_failed_reports(self):
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.1"]}
+        self.gl.tag_pubs = {("g/ldw", "0.2.1"): {"status": "running", "refs": [], "job_url": ""}}
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(ctx.reports, [])
+        self.gl.tag_pubs[("g/ldw", "0.2.1")] = {"status": "failed", "refs": [], "job_url": "j"}
+        BD._PLAN_CACHE.clear()  # следующий цикл демона
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertIn("публикация ldw по тегу 0.2.1 упала", ctx.reports[0])
+
+    def test_tag_without_pipeline_asks_to_run_it(self):
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.1"]}
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertIn("тег 0.2.1 с ldw!29 есть, но пакет ldw не опубликован", ctx.reports[0])
+
+    def test_open_foreign_source_new_build_bumped(self):
+        """MR-источник чужой (не в моих open_mrs), открыт, его head опубликовал новую сборку → поднять."""
+        self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": "", "sha": "h2"}}
+        self.gl.pubs = {"g/ldw!29": [{"ref": "ldw/0.2.0-7-gabc1234@atom/mr-29", "job_url": "j"}]}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["new_ver"], x["new_chan"], x["why"]) for x in b],
+                         [("0.2.0-7-gabc1234", "atom/mr-29", "новая сборка ldw!29")])
+
+    def test_open_foreign_source_same_build_or_no_publish_waits(self):
+        self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": "", "sha": "h1"}}
+        self.gl.pubs = {"g/ldw!29": [{"ref": "ldw/0.2.0-4-g01f9150@atom/mr-29"}]}  # то, что уже стоит
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.gl.states["g/ldw!29"]["sha"] = "h2"
+        self.gl.pubs["g/ldw!29"] = []  # новый head, пайплайн ещё идёт
+        BD._PLAN_CACHE.clear()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(ctx.reports, [])
+
+    def test_open_source_mr_not_touched(self):
+        self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": ""}}
+        self.gl.pubs = {"g/ldw!29": []}
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(ctx.reports, [])
+
+
+class TestRelease(unittest.TestCase):
+    """Пин на релиз-кандидат → финальный релиз, когда пайплайн тега его опубликовал."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="rel_")
+        self.gl = FakeGitlab([{**CONSUMER, "ci": {"status": "success"}}])
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
+                         '        self.requires("appware/2.7.0-rc.2@atom/stable")\n'}
+        BD._RUN_CACHE.clear(); BD._PLAN_CACHE.clear()
+
+    def _ctx(self):
+        return Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {"appware": "g/aw"}}}),
+                       SimpleNamespace(gitlab=self.gl, git=None),
+                       Ledger(os.path.join(self.tmp, "ledger.sqlite3")), Logger(quiet=True), dry_run=False,
+                       run_id="r1")
+
+    def test_final_tag_published_bumps(self):
+        self.gl.tag_pubs = {("g/aw", "v2.7.0"): {"status": "success", "refs": ["appware/2.7.0@atom/stable"],
+                                                 "job_url": "j"}}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["old_ver"], x["new_ver"], x["new_chan"], x["why"]) for x in b],
+                         [("2.7.0-rc.2", "2.7.0", "atom/stable", "вышел релиз appware v2.7.0")])
+
+    def test_no_tag_or_running_waits_silently(self):
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.gl.tag_pubs = {("g/aw", "v2.7.0"): {"status": "running", "refs": [], "job_url": ""}}
+        BD._PLAN_CACHE.clear()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(ctx.reports, [])
+    def test_release_pulls_required_dependency(self):
+        """adcu !2841: appware 2.7.0 требует adas-spec 1.26.3, в MR 1.25.1 — бампаем вместе."""
+        self.gl.files[("g/soc", "conan/conanfile.py", "fix/ADAS-52486")] = (
+            '        self.requires("appware/2.7.0-rc.2@atom/stable")\n'
+            '        self.requires("adas-spec/1.25.1@atom/stable", override=True)\n')
+        self.gl.files[("g/aw", "conan/conanfile.py", "v2.7.0")] = '        self.requires("adas-spec/1.26.3@atom/stable")\n'
+        self.gl.tag_pubs = {("g/aw", "v2.7.0"): {"status": "success", "refs": ["appware/2.7.0@atom/stable"],
+                                                 "job_url": "j"}}
+        ctx = Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {
+                          "appware": "g/aw", "adas-spec": "g/spec"}}}),
+                      SimpleNamespace(gitlab=self.gl, git=None), Ledger(os.path.join(self.tmp, "l2.sqlite3")),
+                      Logger(quiet=True), dry_run=False, run_id="r2")
+        b = BD.plan(ctx, self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["name"], x["old_ver"], x["new_ver"], x["why"]) for x in b],
+                         [("appware", "2.7.0-rc.2", "2.7.0", "вышел релиз appware v2.7.0"),
+                          ("adas-spec", "1.25.1", "1.26.3", "требует appware 2.7.0")])
+
+    def test_release_does_not_downgrade_dependency(self):
+        self.gl.files[("g/soc", "conan/conanfile.py", "fix/ADAS-52486")] = (
+            '        self.requires("appware/2.7.0-rc.2@atom/stable")\n'
+            '        self.requires("adas-spec/1.27.0@atom/stable", override=True)\n')
+        self.gl.files[("g/aw", "conan/conanfile.py", "v2.7.0")] = '        self.requires("adas-spec/1.26.3@atom/stable")\n'
+        self.gl.tag_pubs = {("g/aw", "v2.7.0"): {"status": "success", "refs": ["appware/2.7.0@atom/stable"],
+                                                 "job_url": "j"}}
+        ctx = Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {
+                          "appware": "g/aw", "adas-spec": "g/spec"}}}),
+                      SimpleNamespace(gitlab=self.gl, git=None), Ledger(os.path.join(self.tmp, "l3.sqlite3")),
+                      Logger(quiet=True), dry_run=False, run_id="r3")
+        self.assertEqual([x["name"] for x in BD.plan(ctx, self.gl.get_mr("g/soc!2819"))], ["appware"])
+
+
+class TestDropFromLock(unittest.TestCase):
+    def test_old_version_and_overrides_removed(self):
+        import json
+        from orchestrator.services.bump import drop_from_lock
+        lock = {"version": "0.5", "requires": ["adas-spec/1.25.1@atom/stable#c0ca%1", "appware/2.7.0@atom/stable#8e%2"],
+                "overrides": {"adas-spec/1.26.3@atom/stable": ["adas-spec/1.25.1@atom/stable"],
+                              "boost/1.87.0": ["boost/1.86.0"]}}
+        out = json.loads(drop_from_lock(json.dumps(lock), "adas-spec", "1.25.1"))
+        self.assertEqual(out["requires"], ["appware/2.7.0@atom/stable#8e%2"])
+        self.assertEqual(list(out["overrides"]), ["boost/1.87.0"])
+        self.assertEqual(drop_from_lock("не json", "adas-spec", "1.25.1"), "не json")
+
+
+if __name__ == "__main__":
+    unittest.main()
