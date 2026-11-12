@@ -218,7 +218,7 @@ class TestReviewPrompts(Snap):
     def test_first_review(self):
         import json
 
-        from orchestrator.agents import review as R
+        from orchestrator.agents.care import review as R
         from orchestrator.tests import test_review as TR
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -233,7 +233,7 @@ class TestReviewPrompts(Snap):
     def test_followup(self):
         import json
 
-        from orchestrator.agents import review as R
+        from orchestrator.agents.care import review as R
         from orchestrator.tests import test_review as TR
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -328,7 +328,7 @@ class TestFixPipelinePrompts(Snap):
         return tmp, gl, git, eng, ctx
 
     def test_code_fix(self):
-        from orchestrator.agents import fix_pipeline as FP
+        from orchestrator.agents.care import pipeline as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: не объявлена x\nfix: объявил")
         ctx.ledger.set_state("opencode.session.ADAS-1", "ses_t")
@@ -343,7 +343,7 @@ class TestFixPipelinePrompts(Snap):
         self.assertEqual(ctx.ledger.get_state("task.ADAS-1.seen.g/lmb!150"), "head1234567890")
 
     def test_merge_resolve(self):
-        from orchestrator.agents import fix_pipeline as FP
+        from orchestrator.agents.care import pipeline as FP
 
         tmp, gl, git, eng, ctx = self._setup("=== context ===\nконтекст\nготово")
         mr = gl.get_mr("g/lmb!150")
@@ -362,7 +362,7 @@ class TestDigestPrompts(Snap):
     """digest: статус-ход в форке сессии задачи (с дельтой второго MR) и батч остальных."""
 
     def test_session_fork_and_batch(self):
-        from orchestrator.agents import digest as D
+        from orchestrator.agents.reports import digest as D
         from orchestrator.tests import test_digest as TD
 
         tmp = tempfile.mkdtemp(prefix="snap_")

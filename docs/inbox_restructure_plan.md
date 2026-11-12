@@ -112,6 +112,28 @@
   CHANGELOG `v1.1`.
 - `feature/inbox` → `main` (no-ff), тег `v1.1`; демон переходит на `main`.
 
+### Этап 7+. Остальной код — на схему (ветка `feature/inbox-cleanup`)
+Структурно, поведение и промпты прежние (снимки `tests/snapshots/` — добавлены до переноса: `mr_review`,
+`mr_review_followup`, `fix_pipeline_code`, `fix_pipeline_merge`, `digest`).
+- **Раскладка:** `agents/inbox/` · `agents/work.py` · `agents/care/` (`review.py`, `pipeline.py` — бывший
+  `fix_pipeline.py`, `bump_deps.py`) · `agents/task.py` · `agents/reports/` (`digest.py`, `backlog.py`) ·
+  `agents/infra/` (`selfcheck.py`, `netcheck.py`); общие `taskctx.py`, `prompts.py`. Имена пайплайнов, агентов и
+  джоб прежние — `registry.load_all` импортирует пакеты, их `__init__` регистрирует модули.
+- **Запись в git — только `agents/work.py`:** `commit`, `merge_commit`, `push` (acting → push с lease →
+  «сессия знает head»), `commit_push`, `push_branch_mr` (задача: коммит → push ветки → MR). Гейты остаются у
+  юзкейса и не унифицированы: fix_pipeline — clang-format, коммит lockfile после слияния, код-фикс коммитится
+  ДО мягкого гейта сборки (pre-commit дописывает стиль amend), merge-коммит; bump — свой коммит «Bump …».
+- **Ходы с JSON — `work.turn`** (task, inbox). fix_pipeline ходит свободным текстом (`coder_turn` — с повтором
+  «правь сейчас»), review (`eng.run` с повтором на пустой ответ + `eng.ask` фильтра) и digest (`eng.run` в форке
+  сессии + `eng.ask` батча) — тоже свободный текст: оставлены как есть, общий хелпер изменил бы порядок/повторы.
+- **Jira `work` — через очередь** (`jira.work`): триаж помечает комментарий (`jc_seen`) и ставит задание
+  `{ticket, mr, tasks, comments}` на группу (MR / на чтение); джоба `work` — `work.execute` в сессии задачи и
+  ответ в тикет «[~login] Сделал: …» (+ коммит, итог) или «❗ к тебе»; ход сорвался — повтор очереди
+  (`inbox.work_attempts`), затем `failed` и ❗. dry: задание только в лог («would queue»), хода работы нет.
+- **GitLab-треды ревью — синхронно** в `gitlab_comments`: триаж → правка → ответы в треды и описание MR — один
+  связный проход по MR под локом репы (ответ «Поправил в <sha>» только после пуша, кэш вердиктов, лимит правок
+  на MR); в очередь он не делится без потери этой связности.
+
 **Итого:** ~6–7 рабочих дней с проверками.
 
 ## Риски

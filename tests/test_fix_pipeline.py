@@ -6,7 +6,7 @@ import unittest
 import unittest.mock
 from types import SimpleNamespace
 
-from orchestrator.agents import fix_pipeline as FP
+from orchestrator.agents.care import pipeline as FP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger

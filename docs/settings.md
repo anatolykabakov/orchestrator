@@ -23,8 +23,8 @@
 | `user.login` | `""` | Логин в GitLab/Jira/Mattermost; пусто — предупреждение при старте | `services/identity.py login` → `services/jira_live.py` |
 | `git.author_name` | `orchestrator` | Автор коммитов демона в продуктовых репах | `services/identity.py git_author` → `services/repo.py _set_identity`, `services/git.py`, `services/ci_verify.py` |
 | `git.author_email` | `orc@atom.team` | То же, почта | то же |
-| `jira.url` | `https://jira.e-kama.com` | База Jira (ссылки на тикеты, netcheck) | `services/identity.py jira_url` → `agents/netcheck.py`, `services/mcp_gitlab.py` |
-| `gitlab.host` | `gitlab.int.e-kama.com` | Хост GitLab | `services/identity.py gitlab_url` → `services/gitlab_live.py`, `agents/netcheck.py` |
+| `jira.url` | `https://jira.e-kama.com` | База Jira (ссылки на тикеты, netcheck) | `services/identity.py jira_url` → `agents/infra/netcheck.py`, `services/mcp_gitlab.py` |
+| `gitlab.host` | `gitlab.int.e-kama.com` | Хост GitLab | `services/identity.py gitlab_url` → `services/gitlab_live.py`, `agents/infra/netcheck.py` |
 
 Логин GitLab для «мои MR» берётся из токена (`GitlabLive.me()`), а не из `user.login`.
 
@@ -32,13 +32,13 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/review.py`, `agents/inbox/gitlab.py`, `agents/fix_pipeline.py` |
-| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/review.py _cap`, `agents/inbox/gitlab.py`, `agents/fix_pipeline.py` |
-| `review.approve` | `true` | Выключатель апрува | `agents/review.py blockers` |
-| `review.effort` | `high` | Уровень `/code-review <effort>`, если `engines.review: claude` | `agents/review.py` |
-| `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/review.py _filter` |
-| `review.max_nits_per_mr` | `3` | Некритичных замечаний в первом проходе (в повторных — 0) | `agents/review.py _filter` |
-| `review.max_rounds` | `1` | Моих ответов в треде, дальше — к владельцу аккаунта (handoff) | `agents/review.py _apply_threads` |
+| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/care/review.py`, `agents/inbox/gitlab.py`, `agents/care/pipeline.py` |
+| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/care/review.py _cap`, `agents/inbox/gitlab.py`, `agents/care/pipeline.py` |
+| `review.approve` | `true` | Выключатель апрува | `agents/care/review.py blockers` |
+| `review.effort` | `high` | Уровень `/code-review <effort>`, если `engines.review: claude` | `agents/care/review.py` |
+| `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/care/review.py _filter` |
+| `review.max_nits_per_mr` | `3` | Некритичных замечаний в первом проходе (в повторных — 0) | `agents/care/review.py _filter` |
+| `review.max_rounds` | `1` | Моих ответов в треде, дальше — к владельцу аккаунта (handoff) | `agents/care/review.py _apply_threads` |
 
 ### `gitlab_comments`
 
@@ -82,10 +82,10 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `digest.sessions` | `true` | Статус задачи с MR — ход в форке её сессии; `false` — только батч-проза | `agents/digest.py` |
-| `digest.turn_timeout` | `600` | Секунд на ход сессии (восстановление контекста / статус) | `agents/digest.py` |
-| `digest.max_cold_starts` | нет лимита | Сколько холодных стартов сессий за прогон; остальные — батч | `agents/digest.py narrate` |
-| `digest.notify_channel` | `notify.channel` | Куда слать дайджест (`self` — ЛС себе) | `agents/digest.py render` |
+| `digest.sessions` | `true` | Статус задачи с MR — ход в форке её сессии; `false` — только батч-проза | `agents/reports/digest.py` |
+| `digest.turn_timeout` | `600` | Секунд на ход сессии (восстановление контекста / статус) | `agents/reports/digest.py` |
+| `digest.max_cold_starts` | нет лимита | Сколько холодных стартов сессий за прогон; остальные — батч | `agents/reports/digest.py narrate` |
+| `digest.notify_channel` | `notify.channel` | Куда слать дайджест (`self` — ЛС себе) | `agents/reports/digest.py render` |
 
 ### `chat` — Mattermost-ассистент (`@qwen`)
 
@@ -131,14 +131,14 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `fix_pipeline.play_manual.<проект или glob>` | `{}` | Имена ручных джоб, которые демон нажимает сам (раз на head, когда кнопка активна); glob — `fnmatch` | `agents/fix_pipeline.py` |
-| `fix_pipeline.packages.<пакет>` | `{}` | Пакет conan → проект GitLab (для пина на сборку MR и стабильный тег) | `agents/bump_deps.py` |
+| `fix_pipeline.play_manual.<проект или glob>` | `{}` | Имена ручных джоб, которые демон нажимает сам (раз на head, когда кнопка активна); glob — `fnmatch` | `agents/care/pipeline.py` |
+| `fix_pipeline.packages.<пакет>` | `{}` | Пакет conan → проект GitLab (для пина на сборку MR и стабильный тег) | `agents/care/bump_deps.py` |
 
 ### `notify`
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `notify.channel` | — | Канал «что сделал» (id; `self` — ЛС себе; пусто — не слать) | `runtime/runner.py _notify`, `agents/netcheck.py`, `services/identity.py notify_channel` (сторож) |
+| `notify.channel` | — | Канал «что сделал» (id; `self` — ЛС себе; пусто — не слать) | `runtime/runner.py _notify`, `agents/infra/netcheck.py`, `services/identity.py notify_channel` (сторож) |
 | `notify.skip_jobs` | `[]` | Джобы без уведомления (чаты, дайджест) | `runtime/runner.py _notify` |
 
 ## Ключи, которых нет в `settings.yaml`, но код их читает
@@ -154,13 +154,13 @@
 | `task.max_nudges` | `1` | Реплик «доделай» той же сессией при незакрытых шагах | `agents/task.py` |
 | `task.prefetch_bags` | `true` | Индексировать бэги из описания задачи заранее | `agents/task.py _prefetch_bags` |
 | `session.fresh` | `false` | Не резюмить сессии задач (как `cli run --fresh` / `ORC_SESSION_FRESH=1`) | `agents/taskctx.py` |
-| `fix_pipeline.rebase` | `needed` | `always` — ребейз при любом отставании; иначе только при конфликте, красном CI или требовании GitLab | `agents/fix_pipeline.py _rebase_needed` |
-| `fix_pipeline.resolve_conflicts` | `true` | Конфликт в коде — merge target, разрешает модель; `false` — сразу к человеку | `agents/fix_pipeline.py _rebase` |
-| `fix_pipeline.retry_after` | `14400` | Секунд до повтора проваленной попытки | `agents/fix_pipeline.py` |
-| `fix_pipeline.lock_check_job` | `*lock-check*` | Маска джобы проверки lock (упала → нажать lock-update) | `agents/fix_pipeline.py` |
-| `fix_pipeline.lock_update_job` | `*lock-update*` | Маска ручной джобы обновления lock | `agents/fix_pipeline.py _lock_update` |
-| `fix_pipeline.publish_jobs` | `[publish, cpp_publish]` | Джобы публикации пакета (источник для bump_deps) | `agents/bump_deps.py fresh_packages` |
-| `fix_pipeline.bump_by_ticket` | `true` | Связывать MR-источник и потребителя по тикету | `agents/bump_deps.py` |
+| `fix_pipeline.rebase` | `needed` | `always` — ребейз при любом отставании; иначе только при конфликте, красном CI или требовании GitLab | `agents/care/pipeline.py _rebase_needed` |
+| `fix_pipeline.resolve_conflicts` | `true` | Конфликт в коде — merge target, разрешает модель; `false` — сразу к человеку | `agents/care/pipeline.py _rebase` |
+| `fix_pipeline.retry_after` | `14400` | Секунд до повтора проваленной попытки | `agents/care/pipeline.py` |
+| `fix_pipeline.lock_check_job` | `*lock-check*` | Маска джобы проверки lock (упала → нажать lock-update) | `agents/care/pipeline.py` |
+| `fix_pipeline.lock_update_job` | `*lock-update*` | Маска ручной джобы обновления lock | `agents/care/pipeline.py _lock_update` |
+| `fix_pipeline.publish_jobs` | `[publish, cpp_publish]` | Джобы публикации пакета (источник для bump_deps) | `agents/care/bump_deps.py fresh_packages` |
+| `fix_pipeline.bump_by_ticket` | `true` | Связывать MR-источник и потребителя по тикету | `agents/care/bump_deps.py` |
 
 ## Переменные окружения (не через settings)
 
@@ -199,6 +199,6 @@ jobs:
 ручной `cli run` его не берёт, но checkout→commit→push одной репы сериализует `services/repo.py repo_lock`
 (в `gitlab_comments`, `fix_pipeline`, `task`, `mr_review`, `gitlab_chat`). `cli --dry daemon` форсит `dry_run` у всех джоб.
 
-| `fix_pipeline.retry_jobs` | `{}` | Проект/glob → шаблоны имён упавших джоб, которые демон просто перезапускает (HIL на стенде). Порядок шаблонов — порядок перезапуска: поздние (гейты) ждут ранние. Шаг `retry_job` идёт до разбора CI кодером | `agents/fix_pipeline.py _need_retry` |
-| `fix_pipeline.max_job_retries` | `2` | Сколько раз перезапускать одну джобу на один head MR | `agents/fix_pipeline.py _do_retry` |
-| `fix_pipeline.submodules` | `[]` | Проекты сабмодулей, ссылки на которые bump_deps поднимает до головы ветки открытого MR сабмодуля (ссылка стоит на коммите этого MR, ветка ушла вперёд; коммит уже в target сабмодуля или кандидатов несколько — не трогаем). Конфликт ссылки при слиянии снимается для всех сабмодулей: потомок побеждает, разошлись — человеку (`services/git.py _resolve_gitlink`) | `agents/bump_deps.py _submodules` |
+| `fix_pipeline.retry_jobs` | `{}` | Проект/glob → шаблоны имён упавших джоб, которые демон просто перезапускает (HIL на стенде). Порядок шаблонов — порядок перезапуска: поздние (гейты) ждут ранние. Шаг `retry_job` идёт до разбора CI кодером | `agents/care/pipeline.py _need_retry` |
+| `fix_pipeline.max_job_retries` | `2` | Сколько раз перезапускать одну джобу на один head MR | `agents/care/pipeline.py _do_retry` |
+| `fix_pipeline.submodules` | `[]` | Проекты сабмодулей, ссылки на которые bump_deps поднимает до головы ветки открытого MR сабмодуля (ссылка стоит на коммите этого MR, ветка ушла вперёд; коммит уже в target сабмодуля или кандидатов несколько — не трогаем). Конфликт ссылки при слиянии снимается для всех сабмодулей: потомок побеждает, разошлись — человеку (`services/git.py _resolve_gitlink`) | `agents/care/bump_deps.py _submodules` |

@@ -22,15 +22,15 @@ import shutil
 import subprocess
 import sys
 
-from ..core import ForEach, Limit, Produce
-from ..core import registry
-from ..core.errors import SkipItem
-from ..services import build_ok, lock_update, precommit_fix, repo_lock
-from ..services.repo import discard, reset_submodules, touched_locks
-from ..services.gitlab_live import trace_errors
+from ...core import ForEach, Limit, Produce
+from ...core import registry
+from ...core.errors import SkipItem
+from ...services import build_ok, lock_update, precommit_fix, repo_lock
+from ...services.repo import discard, reset_submodules, touched_locks
+from ...services.gitlab_live import trace_errors
 from . import bump_deps as BD
-from . import prompts, work
-from .taskctx import (
+from .. import prompts, work
+from ..taskctx import (
     engine,
     coder_turn,
     lockdir,
@@ -451,7 +451,7 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
     if not ok:
         return False, note
     regen = bool(locks) and os.path.isfile(
-        os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "lock",
+        os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "config", "lock",
                      mr["project"].replace("/", "__") + ".sh")
     )
     if locks and not regen:

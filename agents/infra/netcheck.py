@@ -17,10 +17,10 @@ import ssl
 import urllib.error
 import urllib.request
 
-from ..core import Produce, registry
+from ...core import Produce, registry
 
 def _targets():
-    from ..services import identity
+    from ...services import identity
 
     return (("GitLab", identity.gitlab_url() + "/api/v4/version"), ("Jira", identity.jira_url() + "/status"))
 FIX = ("на gmktec: `netbird status`; `sudo netbird up -m https://vpn.e-kama.com:443` "

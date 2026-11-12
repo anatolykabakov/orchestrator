@@ -16,11 +16,11 @@ import os
 import subprocess
 import sys
 
-from ..core import Produce, registry
+from ...core import Produce, registry
 
 PREFERRED = ("ChassisCommand", "LinuxStats", "ACCPlannerState")
 PACKAGES = ("protobuf", "numpy", "pyyaml", "mattermostdriver", "jira", "python-gitlab")
-_PKG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_PKG_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _versions() -> dict[str, str]:
@@ -47,7 +47,7 @@ def _tests() -> tuple[bool, str]:
 
 def _bag_frame() -> tuple[bool, str]:
     """Первый кадр первого скачанного топика самого свежего бэга."""
-    from ..services import bagread
+    from ...services import bagread
 
     root = bagread.env_root()
     try:

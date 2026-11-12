@@ -24,9 +24,11 @@ GitLab / Jira / Mattermost под его аккаунтом, гоняет лок
 | `work` (`work`) | `inbox/queue.py` | фоновая очередь в ledger (виды `mm.chat`, `jira.work`), без приоритета на модель; незавершённое после перезапуска — заново | 1 мин |
 
 Общая механика «сделай» — `agents/work.py`: ход в сессии, разбор отчёта, посадка правки в MR (lock-файлы →
-стиль → сборка/verify → коммит → push с lease).
+стиль → сборка/verify → коммит → push с lease). Все коммиты и пуши демона (inbox, task, care) — через его
+хелперы `commit` / `merge_commit` / `push` / `commit_push` / `push_branch_mr`.
 
-**Сам находит работу:**
+**Сам находит работу** (`agents/care/`: `pipeline.py`, `bump_deps.py`, `review.py`; задача — `agents/task.py`;
+отчёты — `agents/reports/`; здоровье демона — `agents/infra/`):
 
 | Пайплайн | Что делает | Триггер |
 |---|---|---|

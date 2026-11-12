@@ -24,12 +24,12 @@ import os
 import re
 import subprocess
 
-from ..core import ForEach, Limit, Produce, registry
-from ..core.errors import SkipItem
-from ..services import ensure_repo, repo_lock
-from ..services.opencode import _extract_json
-from . import prompts
-from .taskctx import READER, engine, lockdir
+from ...core import ForEach, Limit, Produce, registry
+from ...core.errors import SkipItem
+from ...services import ensure_repo, repo_lock
+from ...services.opencode import _extract_json
+from .. import prompts
+from ..taskctx import READER, engine, lockdir
 
 CLOSERS = ("resolved", "clarified", "withdraw")
 CLOSING = {"resolved": "Ок, вижу — поправлено.", "clarified": "Ок, принято.", "withdraw": "Согласен, снимаю."}

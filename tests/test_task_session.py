@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from orchestrator.agents import taskctx
 from orchestrator.agents.inbox.gitlab import triage_turn
 from orchestrator.agents.inbox.gitlab import chat_one as handle_one
-from orchestrator.agents.review import review_one
+from orchestrator.agents.care.review import review_one
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

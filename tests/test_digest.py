@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.digest import (
+from orchestrator.agents.reports.digest import (
     collect_events,
     classify_mr,
     extract_key,
@@ -332,7 +332,7 @@ class TestMcpTools(unittest.TestCase):
 
 class TestNoteLine(unittest.TestCase):
     def test_note_is_one_capped_line(self):
-        from orchestrator.agents.digest import NOTE_MAX, _note_lines
+        from orchestrator.agents.reports.digest import NOTE_MAX, _note_lines
         out = _note_lines("слово " * 100 + "\nвторая строка")
         self.assertEqual(len(out), 1)
         self.assertLessEqual(len(out[0]), NOTE_MAX + 8)
@@ -345,7 +345,7 @@ if __name__ == "__main__":
 
 class TestIdle(unittest.TestCase):
     def test_idle_mark(self):
-        from orchestrator.agents.digest import _idle_days, _mr_lines
+        from orchestrator.agents.reports.digest import _idle_days, _mr_lines
         import time as _t
         old = {"id": "g/p!1", "bucket": "draft", "title": "t", "mr": {"updated_at": "2026-11-01T10:00:00Z"}}
         self.assertGreaterEqual(_idle_days(old, _t.mktime((2026, 11, 10, 10, 0, 0, 0, 0, 0))), 8)

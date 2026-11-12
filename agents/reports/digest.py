@@ -18,10 +18,10 @@ import re
 import time
 from collections import Counter
 
-from ..core import Produce
-from ..core import registry
-from . import prompts
-from .taskctx import (
+from ...core import Produce
+from ...core import registry
+from .. import prompts
+from ..taskctx import (
     READER,
     delta_note,
     mark_seen,
