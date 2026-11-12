@@ -189,5 +189,208 @@ class TestInboxTicketPrompts(Snap):
                             "text": "@qwen оформи задачей: гейт скачка полосы"})
         self.check("inbox_ticket", seen, tmp)
 
+
+# --- этап 7: юзкейсы «сам находит работу» (review, pipeline) и отчёты (digest) -----------------------
+_RB = SimpleNamespace(usecase_runbooks=SimpleNamespace(item=lambda n: (n, f"РУНБУК ЮЗКЕЙСА {n}", f"/rb/{n}.md")),
+                      runbooks=SimpleNamespace(item=lambda p: (p, "", "", "runbook-lmb")))
+
+
+class TestReviewPrompts(Snap):
+    """mr_review: первое ревью (review → filter) и сопровождение (followup → filter followup)."""
+
+    def _ctx(self, tmp, gl, eng):
+        svc = SimpleNamespace(gitlab=gl, opencode=eng, usecase_runbooks=_RB.usecase_runbooks,
+                              runbooks=_RB.runbooks)
+        return Context(Settings({"workspace": tmp}), svc, Ledger(os.path.join(tmp, "l.sqlite3")),
+                       Logger(quiet=True), dry_run=False, run_id="r1")
+
+    def _run(self, R, ctx, tmp, mr_id, delta=None):
+        git = lambda wt, *a: SimpleNamespace(stdout="base123456789abc\n" if a[0] == "merge-base" else "", returncode=1)
+        with mock.patch.object(R, "ensure_repo", return_value=tmp), mock.patch.object(R, "_git", side_effect=git), \
+             mock.patch.object(R, "_delta", return_value=delta or ("none", "")):
+            return R.review_one(ctx, ctx.services.gitlab.get_mr(mr_id))
+
+    def test_first_review(self):
+        import json
+
+        from orchestrator.agents import review as R
+        from orchestrator.tests import test_review as TR
+
+        tmp = tempfile.mkdtemp(prefix="snap_")
+        os.makedirs(os.path.join(tmp, "traces"))
+        th = {"id": "t0", "resolved": False, "path": "src/x.cpp", "line": 11, "text": "имя переменной"}
+        gl = FakeGitlab([TR.mr(description="Деление в фильтре", threads=[th])])
+        eng = TR.Eng(run_out="report: деление на ноль в src/x.cpp:12", ask_out=json.dumps({"findings": [
+            {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "Тут деление на ноль"}]}))
+        self._run(R, self._ctx(tmp, gl, eng), tmp, "g/p!5")
+        self.check("mr_review", eng.prompts, tmp)
+
+    def test_followup(self):
+        import json
+
+        from orchestrator.agents import review as R
+        from orchestrator.tests import test_review as TR
+
+        tmp = tempfile.mkdtemp(prefix="snap_")
+        os.makedirs(os.path.join(tmp, "traces"))
+        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "note_id": "n1",
+              "notes": [{"author": "me", "body": "деление на ноль", "voice": "ai:review"},
+                        {"author": "dev", "body": "поправил", "voice": "dev"}]}
+        gl = FakeGitlab([TR.mr(sha="h2", my_threads=[th], pipeline={"status": "success", "sha": "h2"})])
+        eng = TR.Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved"}], "findings": [
+            {"severity": "critical", "file": "src/x.cpp", "line": 11, "comment": "переполнение"}]}),
+            ask_out='{"findings": []}')
+        ctx = self._ctx(tmp, gl, eng)
+        ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1", "comments": 1}))
+        self._run(R, ctx, tmp, "g/p!5", delta=("commits", "Коммиты после прошлого ревью (h1..h2):\n+int c = b;"))
+        self.check("mr_review_followup", eng.prompts, tmp)
+
+
+class _FPGit:
+    """git демона для fix_pipeline: записывает коммиты/пуши/слияния (порядок — поведение посадки)."""
+
+    def __init__(self, path):
+        self.ops, self.path = [], path
+
+    def prepared_checkout(self, project, branch):
+        return SimpleNamespace(path=self.path, project=project, branch=branch, remote_sha="rem0")
+
+    def commit_all(self, wt, msg):
+        self.ops.append(("commit", msg))
+        return ["src/a.cpp"]
+
+    def push_with_lease(self, wt, branch):
+        self.ops.append(("push", branch))
+        return True
+
+    def rev_parse(self, path, ref):
+        return "head1234567890"
+
+    def _git(self, path, *a):
+        self.ops.append(("git", *a))
+        return SimpleNamespace(stdout="base1234567890ab\n", returncode=0)
+
+    def merge_start(self, wt, tsha):
+        self.ops.append(("merge_start", tsha))
+        return True, ["src/a.cpp"], ["src/old.cpp"], [], ""
+
+    def conflict_markers(self, wt, files):
+        return []
+
+    def merge_finish(self, wt, msg, remove=()):
+        self.ops.append(("merge_finish", msg, tuple(remove)))
+
+    def merge_abort(self, wt):
+        self.ops.append(("merge_abort",))
+
+
+class _FPEng:
+    name = "opencode"
+
+    def __init__(self, final):
+        self.final, self.prompts = final, []
+
+    def run(self, prompt, **kw):
+        self.prompts.append(prompt)
+        return self.final, kw.get("resume") or "ses_new"
+
+    def session_exists(self, sid, cwd):
+        return sid == "ses_t"
+
+    def dump_session(self, *a):
+        return ""
+
+
+class TestFixPipelinePrompts(Snap):
+    """fix_pipeline: ход починки CI (тёплая сессия задачи с дельтой) и слияние target (холодный старт)."""
+
+    def _setup(self, final):
+        import subprocess
+
+        tmp = tempfile.mkdtemp(prefix="snap_")
+        os.makedirs(os.path.join(tmp, "var", "traces"))
+        repo = os.path.join(tmp, "lmb")
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        mr = {"id": "g/lmb!150", "project": "g/lmb", "branch": "fix/ADAS-1", "mine": True, "title": "ADAS-1: x",
+              "target": "master", "sha": "newsha123456", "web_url": "https://g/lmb/-/merge_requests/150",
+              "ci": {"status": "failed", "trace": "src/a.cpp:10: error: 'x' was not declared in this scope"}}
+        gl = FakeGitlab([mr])
+        git, eng = _FPGit(repo), _FPEng(final)
+        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(gitlab=gl, git=git, opencode=eng, jira=None,
+                      usecase_runbooks=_RB.usecase_runbooks, runbooks=_RB.runbooks),
+                      Ledger(os.path.join(tmp, "var", "ledger.sqlite3")), Logger(quiet=True), dry_run=False,
+                      run_id="r1")
+        return tmp, gl, git, eng, ctx
+
+    def test_code_fix(self):
+        from orchestrator.agents import fix_pipeline as FP
+
+        tmp, gl, git, eng, ctx = self._setup("cause: не объявлена x\nfix: объявил")
+        ctx.ledger.set_state("opencode.session.ADAS-1", "ses_t")
+        ctx.ledger.set_state("task.ADAS-1.seen.g/lmb!150", "oldsha000000")
+        with mock.patch.object(FP, "build_ok", return_value=True), \
+             mock.patch.object(FP, "precommit_fix") as pc:
+            out = FP._code_fix(ctx, gl.get_mr("g/lmb!150"), [])
+        self.check("fix_pipeline_code", eng.prompts, tmp)
+        self.assertEqual(git.ops, [("commit", "fix: не объявлена x"), ("push", "fix/ADAS-1")])
+        self.assertEqual(pc.call_args.kwargs, {"amend": True})
+        self.assertEqual((out["pushed"], out["actions"]), (True, ["code-fix"]))
+        self.assertEqual(ctx.ledger.get_state("task.ADAS-1.seen.g/lmb!150"), "head1234567890")
+
+    def test_merge_resolve(self):
+        from orchestrator.agents import fix_pipeline as FP
+
+        tmp, gl, git, eng, ctx = self._setup("=== context ===\nконтекст\nготово")
+        mr = gl.get_mr("g/lmb!150")
+        wt = git.prepared_checkout(mr["project"], mr["branch"])
+        with mock.patch.object(FP, "build_ok", return_value=True), mock.patch.object(FP, "discard"):
+            ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "конфликт не в lockfile")
+        self.check("fix_pipeline_merge", eng.prompts, tmp)
+        self.assertEqual((ok, note), (True, "merge master: готово"))
+        self.assertEqual(git.ops, [
+            ("git", "merge-base", "HEAD", "tsha1234567890"), ("merge_start", "tsha1234567890"),
+            ("merge_finish", "Merge branch 'master' into fix/ADAS-1", ("src/old.cpp",)),
+            ("git", "branch", "-f", "orc/merge-150", "HEAD"), ("push", "fix/ADAS-1"), ("merge_abort",)])
+
+
+class TestDigestPrompts(Snap):
+    """digest: статус-ход в форке сессии задачи (с дельтой второго MR) и батч остальных."""
+
+    def test_session_fork_and_batch(self):
+        from orchestrator.agents import digest as D
+        from orchestrator.tests import test_digest as TD
+
+        tmp = tempfile.mkdtemp(prefix="snap_")
+        os.makedirs(os.path.join(tmp, "var", "traces"))
+        ledger = Ledger(os.path.join(tmp, "var", "ledger.sqlite3"))
+        ledger.set_state("opencode.session.ADAS-1", "ses_task")
+        ledger.set_state("task.ADAS-1.digest_at", str(T0))
+        ledger.set_state("task.ADAS-1.seen.g/ldw!7", "old00000")
+        oc = TD.StatusOpencode()
+        mr1 = {"id": "g/lmb!150", "project": "g/lmb", "branch": "fix/ADAS-1", "mine": True, "sha": "s1"}
+        mr2 = {"id": "g/ldw!7", "project": "g/ldw", "branch": "fix/ADAS-1", "mine": True, "sha": "s2"}
+        sig = {"title": "Draft: ADAS-1: x", "bucket": "draft", "ci": "none", "wait_me": 0, "wait_rev": {"nik": 2}}
+        units = [
+            {"kind": "ticket", "key": "ADAS-1", "title": "J3", "status": "In Progress", "bucket": "draft",
+             "mrs": [{**sig, "id": mr1["id"], "mr": mr1}, {**sig, "id": mr2["id"], "mr": mr2}]},
+            {"kind": "ticket", "key": "ADAS-2", "title": "Need info", "status": "Need Info", "mrs": [],
+             "bucket": "no_mr"},
+        ]
+        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=oc, gitlab=None, jira=None,
+                      mattermost=None), ledger, Logger(quiet=True), dry_run=True, run_id="r")
+        tz = os.environ.get("TZ")
+        os.environ["TZ"] = "UTC"
+        __import__("time").tzset()
+        try:
+            D.narrate(ctx, units)
+        finally:
+            if tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = tz
+            __import__("time").tzset()
+        self.check("digest", [r["prompt"] for r in oc.runs] + oc.asks, tmp)
+
+
 if __name__ == "__main__":
     unittest.main()
