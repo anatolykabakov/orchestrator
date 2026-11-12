@@ -71,7 +71,7 @@ class WriteMixin:
                                                   body={"body": note, "position": pos}))
                 except urllib.error.HTTPError:
                     pass  # строки нет в диффе — общим комментом
-        where = f"`{path}:{line}` — " if path else ""
+        where = (f"`{path}:{line}` — " if line else f"`{path}` — ") if path else ""  # без строки — без «:0»
         return _note_id(self.cli.json("POST", f"{base}/discussions", body={"body": where + note}))
 
     def post_note(self, mr_id: str, text: str, role: str = "assistant"):
