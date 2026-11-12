@@ -44,7 +44,9 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `loop.max_concurrency` | — | **Не читается.** Планировщик исполняет джобы тика последовательно (`runtime/loop.py Scheduler.tick`) | — |
+| `loop.max_concurrency` | `4` | Сколько фоновых джоб демона идёт одновременно (каждая — свой поток `job:<имя>`); джобы из `priority_jobs` в лимит не входят; идущая джоба повторно не стартует | `runtime/loop.py Scheduler.launch` |
+| `loop.model_slots` | `1` | Сколько ходов модели (opencode/Claude Code) идёт одновременно на весь процесс — семафор вокруг хода | `core/slots.py`, `bootstrap.py` |
+| `loop.priority_jobs` | `[chat, gitlab-chat]` | Джобы с приоритетом на слот модели: ждущий фоновый ход уступает ждущему ходу чата (идущий ход не прерывается) | `runtime/loop.py`, `core/slots.py` |
 
 ### `digest`
 
@@ -162,7 +164,7 @@ jobs:
 ```
 
 Без `trigger` или `trigger: manual` — только `cli run`. Голая строка `trigger: 5m` — интервал.
-Разбор — `runtime/loop.py load_jobs`, триггеры — `runtime/triggers.py build_trigger`. Джобы тика идут
-последовательно; лок джобы (`var/locks/<джоба>.lock`, `runtime/lock.py`) берёт только планировщик —
+Разбор — `runtime/loop.py load_jobs`, триггеры — `runtime/triggers.py build_trigger`. Джобы демона идут
+параллельно (`loop.max_concurrency`), ходы модели — через семафор (`loop.model_slots`); лок джобы (`var/locks/<джоба>.lock`, `runtime/lock.py`) берёт только планировщик —
 ручной `cli run` его не берёт, но checkout→commit→push одной репы сериализует `services/repo.py repo_lock`
-(в `fix_comments`, `fix_pipeline`, `task`). `cli --dry daemon` форсит `dry_run` у всех джоб.
+(в `fix_comments`, `fix_pipeline`, `task`, `mr_review`, `gitlab_chat`). `cli --dry daemon` форсит `dry_run` у всех джоб.
