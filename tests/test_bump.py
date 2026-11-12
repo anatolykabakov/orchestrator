@@ -253,6 +253,36 @@ class TestRelease(unittest.TestCase):
         BD._PLAN_CACHE.clear()
         self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
         self.assertEqual(ctx.reports, [])
+    def test_release_pulls_required_dependency(self):
+        """adcu !2841: appware 2.7.0 требует adas-spec 1.26.3, в MR 1.25.1 — бампаем вместе."""
+        self.gl.files[("g/soc", "conan/conanfile.py", "fix/ADAS-52486")] = (
+            '        self.requires("appware/2.7.0-rc.2@atom/stable")\n'
+            '        self.requires("adas-spec/1.25.1@atom/stable", override=True)\n')
+        self.gl.files[("g/aw", "conan/conanfile.py", "v2.7.0")] = '        self.requires("adas-spec/1.26.3@atom/stable")\n'
+        self.gl.tag_pubs = {("g/aw", "v2.7.0"): {"status": "success", "refs": ["appware/2.7.0@atom/stable"],
+                                                 "job_url": "j"}}
+        ctx = Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {
+                          "appware": "g/aw", "adas-spec": "g/spec"}}}),
+                      SimpleNamespace(gitlab=self.gl, git=None), Ledger(os.path.join(self.tmp, "l2.sqlite3")),
+                      Logger(quiet=True), dry_run=False, run_id="r2")
+        b = BD.plan(ctx, self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["name"], x["old_ver"], x["new_ver"], x["why"]) for x in b],
+                         [("appware", "2.7.0-rc.2", "2.7.0", "вышел релиз appware v2.7.0"),
+                          ("adas-spec", "1.25.1", "1.26.3", "требует appware 2.7.0")])
+
+    def test_release_does_not_downgrade_dependency(self):
+        self.gl.files[("g/soc", "conan/conanfile.py", "fix/ADAS-52486")] = (
+            '        self.requires("appware/2.7.0-rc.2@atom/stable")\n'
+            '        self.requires("adas-spec/1.27.0@atom/stable", override=True)\n')
+        self.gl.files[("g/aw", "conan/conanfile.py", "v2.7.0")] = '        self.requires("adas-spec/1.26.3@atom/stable")\n'
+        self.gl.tag_pubs = {("g/aw", "v2.7.0"): {"status": "success", "refs": ["appware/2.7.0@atom/stable"],
+                                                 "job_url": "j"}}
+        ctx = Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {
+                          "appware": "g/aw", "adas-spec": "g/spec"}}}),
+                      SimpleNamespace(gitlab=self.gl, git=None), Ledger(os.path.join(self.tmp, "l3.sqlite3")),
+                      Logger(quiet=True), dry_run=False, run_id="r3")
+        self.assertEqual([x["name"] for x in BD.plan(ctx, self.gl.get_mr("g/soc!2819"))], ["appware"])
+
 
 if __name__ == "__main__":
     unittest.main()

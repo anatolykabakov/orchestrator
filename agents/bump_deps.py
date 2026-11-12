@@ -180,6 +180,7 @@ def _release(ctx, mr, path: str, text: str, taken: set) -> list[dict]:
                                 "new_ver": final, "new_chan": old_chan, "why": f"вышел релиз {name} {tag}",
                                 "path": path, "producer": f"{project}@{tag}", "job_url": pub.get("job_url", "")})
                     taken.add(name)
+                    out += _requires(ctx, mr, path, text, name, final, project, tag, taken)
                     break
                 if pub["status"] == "failed":
                     ctx.report(mr, f"❗ к тебе: публикация {name} по тегу {tag} упала {pub.get('job_url', '')}",
@@ -187,6 +188,42 @@ def _release(ctx, mr, path: str, text: str, taken: set) -> list[dict]:
                     break
                 if pub["status"] == "running":
                     break  # пайплайн тега идёт — ждём
+            break
+    return out
+
+
+def _requires(ctx, mr, path: str, text: str, name: str, ver: str, project: str, ref: str,
+              taken: set) -> list[dict]:
+    """Зависимости, которых требует новая версия пакета: её conanfile на `ref` (тег релиза) пинит
+    пакет, который пинит и MR, — версией новее, чем в MR → бамп в том же коммите. Иначе conan не
+    найдёт бинарь под старую зависимость, соберёт пакет из исходников и упадёт (adcu !2875/!2841:
+    appware 2.7.0 требует adas-spec 1.26.3, в MR — 1.25.1 → `NodeHealth::add_thread_pools`)."""
+    gl = ctx.services.gitlab
+    ptext = ""
+    for p in ("conan/conanfile.py", "conanfile.py"):
+        try:
+            ptext = gl.raw_file(project, p, ref) or ""
+        except Exception:  # noqa: BLE001 — нет файла по этому пути / сеть: просто без сопутствующих
+            ptext = ""
+        if ptext:
+            break
+    out = []
+    for dep in ctx.settings.get("fix_pipeline.packages", {}) or {}:
+        if dep in taken or dep == name:
+            continue
+        need = pins(ptext, dep)
+        have = pins(text, dep)
+        if not need or not have:
+            continue
+        new_ver, new_chan = need[0]
+        for old_ver, old_chan in have:
+            if not is_forward(old_ver, new_ver):
+                continue  # в MR не старее — не трогаем
+            out.append({"name": dep, "old_ver": old_ver, "old_chan": old_chan,
+                        "ref": f"{dep}/{new_ver}@{new_chan}", "new_ver": new_ver, "new_chan": new_chan,
+                        "why": f"требует {name} {ver}", "path": path, "producer": f"{project}@{ref}",
+                        "job_url": ""})
+            taken.add(dep)
             break
     return out
 
