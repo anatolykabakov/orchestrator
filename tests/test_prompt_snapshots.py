@@ -167,5 +167,27 @@ class TestChatPrompts(Snap):
         self.check("chat", seen, tmp)
 
 
+
+class TestInboxTicketPrompts(Snap):
+    """Новое (этап 5): пересказ треда MM для тикета — ход inbox.ticket_from_thread."""
+
+    def test_ticket_from_thread(self):
+        from orchestrator.agents.inbox import mm as MM
+
+        tmp = tempfile.mkdtemp(prefix="snap_")
+        os.makedirs(os.path.join(tmp, "traces"))
+        seen = []
+
+        class Oc:
+            def run_json(self, prompt, **kw):
+                seen.append(prompt)
+                return {"summary": "s", "description": "d"}, "ses_c"
+
+        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=Oc(), jira=FakeJira([])),
+                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=True, run_id="r1")
+        MM.handle_one(ctx, {"post_id": "p1", "root_id": "r0", "channel_id": "c1",
+                            "text": "@qwen оформи задачей: гейт скачка полосы"})
+        self.check("inbox_ticket", seen, tmp)
+
 if __name__ == "__main__":
     unittest.main()

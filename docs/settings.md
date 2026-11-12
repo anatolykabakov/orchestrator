@@ -57,6 +57,9 @@
 | `inbox.max_works` | — | Общий запасной для `jira_comments.max_works` | `agents/inbox/core.py limit` |
 | `inbox.mm_work_words` | `[]` (в yaml: проанализируй, разбери, посмотри беги, в фоне) | `@qwen` в MM с одним из этих слов — «похоже на работу»: оркестратор сразу отвечает «взял», тот же ход чата (`chat.mm`, сессия треда) — в очередь `work`, итог — в тред. Пусто — всё отвечается сразу, как раньше | `agents/inbox/mm.py looks_like_work` |
 | `inbox.work_per_run` | `1` | Задач очереди `work` за прогон джобы `work` | `agents/inbox/queue.py take` |
+| `inbox.mm_ticket_words` | `[оформи задачей, заведи задачу]` | `@qwen` в треде MM с этими словами — завести тикет: короткий ход пересказа треда (`inbox.ticket_from_thread` → `{summary, description}`) в сессии треда → `jira.create` → назначение на `user.login` → сессия треда копируется в `opencode.session.<тикет>` → ссылка в тред. dry — только черновик в лог и `traces/oc-ticket-*.md` | `agents/inbox/mm.py wants_ticket, _make_ticket` |
+| `inbox.ticket_project` | `ADAS` | Проект Jira для тикета из треда | `agents/inbox/mm.py _make_ticket` |
+| `inbox.ticket_type` | `Task` | Тип тикета из треда | `agents/inbox/mm.py _make_ticket` |
 | `inbox.work_attempts` | `2` | Попыток на задачу очереди; сбой — снова `queued`, после последней — `failed` и «❗ к тебе» | `agents/inbox/queue.py run_one` |
 
 ### `jira_comments`

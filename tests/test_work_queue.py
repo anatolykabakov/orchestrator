@@ -133,3 +133,68 @@ class TestJobs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTicketFromThread(unittest.TestCase):
+    """«Оформи задачей» в треде MM → тикет на меня, сессия треда = сессия задачи, ссылка в тред."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "traces"))
+        self.ledger = Ledger(os.path.join(self.tmp, "l.sqlite3"))
+        self.ledger.set_state("opencode.session.thread-r0", "ses_thread")
+        self.replies = []
+        self.mm = SimpleNamespace(reply=lambda ch, text, root_id=None: self.replies.append((root_id, text)))
+        self.jira = __import__("orchestrator.services", fromlist=["FakeJira"]).FakeJira([])
+        self.n0 = len(self.jira.tickets)  # FakeJira([]) — с демо-тикетами
+        self.seen = []
+
+    def ctx(self, answer, dry=False, settings=None):
+        seen = self.seen
+
+        class Oc:
+            def run_json(self, prompt, **kw):
+                seen.append(kw)
+                return answer, "ses_thread"
+
+        return Context(Settings({"workspace": self.tmp, **(settings or {})}),
+                       SimpleNamespace(opencode=Oc(), mattermost=self.mm, jira=self.jira),
+                       self.ledger, Logger(quiet=True), dry_run=dry, run_id="r1")
+
+    MSG = {"post_id": "p1", "root_id": "r0", "channel_id": "c1", "text": "@qwen заведи задачу по этому"}
+
+    def test_live_creates_assigns_binds_session(self):
+        ctx = self.ctx({"summary": "Гейт  скачка\nполосы", "description": "что и зачем"},
+                       settings={"inbox": {"ticket_project": "LMB", "ticket_type": "Bug"}})
+        with mock.patch.object(MM.identity, "login", return_value="me"), \
+             mock.patch.object(MM.identity, "jira_url", return_value="https://jira"):
+            out = MM.handle_one(ctx, self.MSG)
+        key = out["ticket"]
+        t = self.jira.tickets[-1]
+        self.assertEqual((t["id"], t["title"], t["type"], t["description"]), (key, "Гейт скачка полосы", "Bug", "что и зачем"))
+        self.assertTrue(key.startswith("LMB-"))
+        self.assertEqual(self.jira.assigned, [(key, "me")])
+        self.assertEqual(self.ledger.get_state(f"opencode.session.{key}"), "ses_thread")
+        self.assertEqual(self.seen[0]["resume"], "ses_thread")  # ход — в сессии треда
+        self.assertEqual(self.seen[0]["agent"], "orc-reader")
+        self.assertIn(f"[{key}](https://jira/browse/{key})", self.replies[0][1])
+        self.assertEqual(self.replies[0][0], "r0")
+        self.assertTrue(self.ledger.done("chat", "p1"))
+
+    def test_dry_only_draft(self):
+        ctx = self.ctx({"summary": "Гейт", "description": "d"}, dry=True)
+        out = MM.handle_one(ctx, self.MSG)
+        self.assertEqual(out["draft"], "Гейт")
+        self.assertEqual(len(self.jira.tickets), self.n0)
+        self.assertEqual(self.replies, [])
+        self.assertFalse(self.ledger.done("chat", "p1"))
+        with open(os.path.join(self.tmp, "traces", "oc-ticket-r1.md"), encoding="utf-8") as f:
+            self.assertIn("# Гейт", f.read())
+
+    def test_unparsed_retried(self):
+        from orchestrator.core.errors import SkipItem
+
+        with self.assertRaises(SkipItem):
+            MM.handle_one(self.ctx({"oops": 1}), self.MSG)
+        self.assertEqual(len(self.jira.tickets), self.n0)
+        self.assertFalse(self.ledger.done("chat", "p1"))

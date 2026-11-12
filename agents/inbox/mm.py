@@ -7,6 +7,10 @@ mrs_for_ticket/jira_search). Dedup по post_id; ответ наружу под 
 Вопрос — ответ сразу (джоба chat с приоритетом на слот модели). Сообщение «похоже на работу» (слова из
 inbox.mm_work_words: «проанализируй», «в фоне»…) — оркестратор сам (без модели) отвечает «взял», а ТОТ ЖЕ
 свободный ход (промпт chat.mm, сессия треда) уходит в очередь work (inbox/queue); итог — в тред.
+«Оформи задачей» / «заведи задачу» (inbox.mm_ticket_words) — один короткий ход пересказа в сессии треда
+(inbox.ticket_from_thread → {summary, description}) → тикет в Jira (inbox.ticket_project / ticket_type) на
+меня → сессия треда становится сессией задачи (opencode.session.<тикет>: дальше комментарии тикета ведёт
+inbox/jira в ней же) → в тред ссылка. dry: тикет не заводится, черновик — в лог и traces.
 """
 
 from __future__ import annotations
@@ -15,8 +19,9 @@ import os
 
 from ...core import ForEach, Limit, Produce, registry
 from ...core.errors import SkipItem
+from ...services import identity
 from .. import prompts
-from ..taskctx import resolve_ticket
+from ..taskctx import READER, resolve_ticket, session_key
 from . import core, queue
 
 WORK_KIND = "mm.chat"
@@ -59,6 +64,11 @@ def looks_like_work(ctx, query: str) -> bool:
     return _has_words(ctx, query, "inbox.mm_work_words")
 
 
+def wants_ticket(ctx, query: str) -> bool:
+    """«Оформи задачей» / «заведи задачу» — завести тикет из треда."""
+    return _has_words(ctx, query, "inbox.mm_ticket_words", ("оформи задачей", "заведи задачу"))
+
+
 def _short(text: str, n: int = 120) -> str:
     one = " ".join((text or "").split())
     return one[:n] + ("…" if len(one) > n else "")
@@ -94,6 +104,61 @@ def answer(ctx, msg, query: str) -> int:
     return len(text)
 
 
+def _make_ticket(ctx, msg, query: str) -> dict:
+    """Тред → тикет на меня; сессия треда — сессия задачи; в тред ссылка."""
+    root = os.path.expanduser(ctx.settings.get("chat.root", "~") or "~")
+    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    skey = thread_key(msg)
+    resume = ctx.ledger.get_state(skey, "") or ""
+    data, sid = ctx.services.opencode.run_json(
+        prompts.render("inbox.ticket_from_thread", query=query),
+        cwd=root,
+        resume=resume,
+        agent=READER,
+        stream_path=os.path.join(tracedir, f"oc-ticket-{ctx.run_id}.jsonl"),
+    )
+    sid = sid or resume
+    if sid and not ctx.dry_run:
+        ctx.ledger.set_state(skey, sid)
+    data = data if isinstance(data, dict) else {}
+    summary = " ".join(str(data.get("summary") or "").split())[:200]
+    description = str(data.get("description") or "").strip()[:20000]
+    if not summary:  # не помечаем: следующий тик повторит
+        raise SkipItem(f"{msg['post_id']}: пересказ треда не разобран — повторю")
+    project = ctx.settings.get("inbox.ticket_project", "ADAS") or "ADAS"
+    itype = ctx.settings.get("inbox.ticket_type", "Task") or "Task"
+    if ctx.dry_run:
+        dest = os.path.join(tracedir, f"oc-ticket-{ctx.run_id}.md")
+        os.makedirs(tracedir, exist_ok=True)
+        with open(dest, "w", encoding="utf-8") as f:
+            f.write(f"{project} / {itype}\n# {summary}\n\n{description}\n")
+        ctx.log.info(f"[dry] would create jira {project}/{itype} «{summary}» — черновик → {dest}")
+        return {"post": msg["post_id"], "draft": summary}
+    jira = ctx.services.jira
+    if jira is None or not hasattr(jira, "create"):
+        raise SkipItem(f"{msg['post_id']}: Jira недоступна — тикет заведу следующим тиком")
+    key = jira.create(project, itype, summary, description)
+    if not key:
+        raise RuntimeError("Jira не вернула ключ тикета")
+    core.mark(ctx, "chat", msg["post_id"])  # тикет заведён — повтор не должен завести второй
+    ctx.ledger.audit("inbox.ticket", key, "ok", f"{msg['post_id']} {summary[:60]}", run_id=ctx.run_id)
+    assigned = ""
+    if hasattr(jira, "assign"):
+        try:
+            jira.assign(key, identity.login())
+            assigned = "на тебя"
+        except Exception as e:  # noqa: BLE001 — тикет есть, назначение вторично
+            ctx.log.warn(f"{key}: не назначился ({type(e).__name__}: {e})"[:200])
+    if sid:  # сессия треда → сессия задачи: комментарии тикета inbox/jira ведёт в ней же
+        ctx.ledger.set_state(session_key(ticket=key), sid)
+    url = f"{identity.jira_url().rstrip('/')}/browse/{key}"
+    text = (f"Завёл задачу [{key}]({url}) {assigned or '(назначь на себя — не назначилась)'}: {summary}"
+            + ("\nСессия этого треда — теперь сессия задачи: комментарии тикета веду в ней." if sid else ""))
+    if ctx.acting("reply mattermost", msg["post_id"]):
+        ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
+    return {"post": msg["post_id"], "ticket": key}
+
+
 def _take_work(ctx, msg, query: str) -> dict:
     """«Похоже на работу»: в очередь work + «взял» в тред (без модели)."""
     wid = queue.enqueue(ctx, WORK_KIND, msg["post_id"], msg)
@@ -111,6 +176,8 @@ def handle_one(ctx, msg):
     query = _query(ctx, msg)
     if not query:
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
+    if wants_ticket(ctx, query):
+        return _make_ticket(ctx, msg, query)
     if looks_like_work(ctx, query):
         return _take_work(ctx, msg, query)
     chars = answer(ctx, msg, query)

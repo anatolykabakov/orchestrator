@@ -141,3 +141,7 @@ class JiraLive:
         key = getattr(iss, "key", "") or ""
         self.created.append((project, key, summary))
         return key
+
+    def assign(self, key: str, login: str) -> None:
+        """Назначить тикет (логин Jira)."""
+        self._c().assign_issue(key, login)

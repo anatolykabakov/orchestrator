@@ -206,6 +206,14 @@ class FakeJira:
     def transition(self, key: str, to_status: str):
         self.transitions.append((key, to_status))
 
+    def create(self, project: str, issue_type: str, summary: str, description: str = "") -> str:
+        key = f"{project}-{900 + len(self.tickets)}"
+        self.tickets.append({"id": key, "title": summary, "description": description, "type": issue_type})
+        return key
+
+    def assign(self, key: str, login: str) -> None:
+        self.assigned = getattr(self, "assigned", []) + [(key, login)]
+
 
 _DEMO_MRS = [
     {
