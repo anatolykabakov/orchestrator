@@ -140,6 +140,17 @@ class TestReview(unittest.TestCase):
         self.assertEqual(gl.replies, [])
         self.assertTrue(any("❗ к тебе: тред ревью" in r for r in ctx.reports))
 
+    def test_no_self_withdraw_without_author_reply(self):
+        """lmb!151: замечание о поведении снято по доке без ответа автора — нельзя, только wait."""
+        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "me",
+              "notes": [{"author": "me", "body": "гейт режет лид на кривых"}]}
+        gl = FakeGitlab([mr(sha="h2", my_threads=[th])])
+        eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "clarified", "reply": "снимаю"}]}))
+        ctx = self._ctx(gl, eng)
+        ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))
+        out = self._run(ctx, mr())
+        self.assertEqual(out["closed"], 0)
+        self.assertEqual((gl.replies, gl.resolved), ([], []))
 
     def test_my_mr_reviewed_but_not_approved(self):
         gl = FakeGitlab([mr(mine=True)])

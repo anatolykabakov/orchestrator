@@ -223,6 +223,10 @@ def _apply_threads(ctx, gl, mr, data, threads, me, links=None) -> dict:
         mine = sum(1 for n in t["notes"][1:] if _is_mine(n, me, mr))
         if verdict == "reply" and (not reply or _is_mine(t["notes"][-1] if t.get("notes") else {}, me, mr)):
             verdict = "wait"  # без текста или два моих подряд — не пишем
+        # своё замечание снимаем только после ответа автора: без чужой реплики после моего замечания
+        # clarified/withdraw — это я сам себя убедил (lmb!151: cut-in-гейт снят по доке, без автора)
+        if verdict in ("clarified", "withdraw") and not any(not _is_mine(n, me, mr) for n in t["notes"][1:]):
+            verdict = "wait"
         if verdict == "reply" and mine >= max_rounds:
             verdict, v["why"] = "handoff", v.get("why") or "автор не согласен, а я уже отвечал"
         if verdict in CLOSERS:
