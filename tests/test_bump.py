@@ -222,5 +222,37 @@ class TestStable(unittest.TestCase):
         self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
         self.assertEqual(ctx.reports, [])
 
+
+class TestRelease(unittest.TestCase):
+    """Пин на релиз-кандидат → финальный релиз, когда пайплайн тега его опубликовал."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="rel_")
+        self.gl = FakeGitlab([{**CONSUMER, "ci": {"status": "success"}}])
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
+                         '        self.requires("appware/2.7.0-rc.2@atom/stable")\n'}
+        BD._RUN_CACHE.clear(); BD._PLAN_CACHE.clear()
+
+    def _ctx(self):
+        return Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {"appware": "g/aw"}}}),
+                       SimpleNamespace(gitlab=self.gl, git=None),
+                       Ledger(os.path.join(self.tmp, "ledger.sqlite3")), Logger(quiet=True), dry_run=False,
+                       run_id="r1")
+
+    def test_final_tag_published_bumps(self):
+        self.gl.tag_pubs = {("g/aw", "v2.7.0"): {"status": "success", "refs": ["appware/2.7.0@atom/stable"],
+                                                 "job_url": "j"}}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["old_ver"], x["new_ver"], x["new_chan"], x["why"]) for x in b],
+                         [("2.7.0-rc.2", "2.7.0", "atom/stable", "вышел релиз appware v2.7.0")])
+
+    def test_no_tag_or_running_waits_silently(self):
+        ctx = self._ctx()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.gl.tag_pubs = {("g/aw", "v2.7.0"): {"status": "running", "refs": [], "job_url": ""}}
+        BD._PLAN_CACHE.clear()
+        self.assertEqual(BD.plan(ctx, self.gl.get_mr("g/soc!2819")), [])
+        self.assertEqual(ctx.reports, [])
+
 if __name__ == "__main__":
     unittest.main()

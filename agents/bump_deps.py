@@ -149,6 +149,48 @@ def _pinned(ctx, mr, path: str, text: str) -> list[dict]:
     return out
 
 
+_RC = re.compile(r"^(\d+(?:\.\d+)+)-rc[.\-]?\d+$")
+
+
+def _release(ctx, mr, path: str, text: str, taken: set) -> list[dict]:
+    """Пин на релиз-кандидат (`appware/2.7.0-rc.2@atom/stable`) → финальный релиз, когда его тег
+    (`v2.7.0` / `2.7.0`) вышел и пайплайн тега опубликовал `<пакет>/2.7.0@<тот же канал>`. Тег и его
+    пайплайн — человек; пока пакета нет — ждём молча, упала публикация — одна строка в канал."""
+    gl = ctx.services.gitlab
+    if not getattr(gl, "tag_published", None):
+        return []
+    packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
+    names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
+    out = []
+    for name, project in packages.items():
+        if name in taken:
+            continue
+        for old_ver, old_chan in pins(text, name):
+            m = _RC.match(old_ver)
+            if not m or re.fullmatch(r"atom/mr-\d+", old_chan):
+                continue
+            final = m.group(1)
+            want = f"{name}/{final}@{old_chan}"
+            if ctx.ledger.done("bump", f"{mr['id']}:{want}"):
+                continue
+            for tag in (f"v{final}", final):
+                pub = gl.tag_published(project, tag, names)
+                if pub["status"] == "success" and want in pub["refs"]:
+                    out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": want,
+                                "new_ver": final, "new_chan": old_chan, "why": f"вышел релиз {name} {tag}",
+                                "path": path, "producer": f"{project}@{tag}", "job_url": pub.get("job_url", "")})
+                    taken.add(name)
+                    break
+                if pub["status"] == "failed":
+                    ctx.report(mr, f"❗ к тебе: публикация {name} по тегу {tag} упала {pub.get('job_url', '')}",
+                               once=f"bump-relfail:{mr['id']}:{name}:{tag}")
+                    break
+                if pub["status"] == "running":
+                    break  # пайплайн тега идёт — ждём
+            break
+    return out
+
+
 _PLAN_CACHE: dict[tuple, list] = {}
 
 
@@ -170,6 +212,7 @@ def _plan(ctx, mr) -> list[dict]:
         return []
     out = _pinned(ctx, mr, path, text)
     taken = {b["name"] for b in out}
+    out += _release(ctx, mr, path, text, taken)
     pkgs = [p for p in fresh_packages(ctx) if p["producer"]["id"] != mr["id"]]
     ticket = parent_ticket(mr)
     by_ticket = ctx.settings.get("fix_pipeline.bump_by_ticket", True)
