@@ -151,7 +151,12 @@ def stage_all(wt: str) -> None:
     if path and os.path.isfile(path):
         with open(path, encoding="utf-8") as f:
             foreign = [ln.rstrip("/") for ln in f.read().splitlines() if ln.strip()]
-    _run(["git", "-C", wt, "add", "-A", "--", ".", *(f":(exclude){p}" for p in foreign)])
+    # ссылки на подмодули правкой не меняем: кодер их не трогает, а грязный подмодуль от прошлого MR
+    # иначе уезжает в коммит (adcu !2841: atom_addon переставлен на коммит !2875)
+    subs = [ln.split(" ", 1)[1] for ln in _run(
+        ["git", "-C", wt, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]
+    ).stdout.splitlines() if " " in ln] if os.path.exists(os.path.join(wt, ".gitmodules")) else []
+    _run(["git", "-C", wt, "add", "-A", "--", ".", *(f":(exclude){p}" for p in foreign + subs)])
 
 
 def git_authurl(gitlab, project: str) -> str | None:

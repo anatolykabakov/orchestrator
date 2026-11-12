@@ -157,3 +157,25 @@ class TestResetSubmodules(unittest.TestCase):
             os.environ.pop("GIT_CONFIG_PARAMETERS", None)
         self.assertEqual(g("rev-parse", "HEAD", cwd=dep), c1)
         self.assertEqual(open(os.path.join(dep, "cfg")).read(), "v1\n")
+
+
+class TestStageAllSkipsSubmodules(unittest.TestCase):
+    def test_moved_submodule_pin_is_not_staged(self):
+        import subprocess, tempfile, os
+        from orchestrator.services.repo import stage_all
+
+        def g(*a, cwd):
+            return subprocess.run(["git", "-c", "protocol.file.allow=always", "-c", "user.name=t", "-c", "user.email=t@t",
+                                   *a], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+        root = tempfile.mkdtemp(prefix="stg_")
+        sub, sup = os.path.join(root, "sub"), os.path.join(root, "sup")
+        os.makedirs(sub); g("init", "-q", cwd=sub)
+        for v in ("v1", "v2"):
+            open(os.path.join(sub, "f"), "w").write(v); g("add", ".", cwd=sub); g("commit", "-qm", v, cwd=sub)
+        os.makedirs(sup); g("init", "-q", cwd=sup)
+        g("submodule", "-q", "add", sub, "dep", cwd=sup); g("commit", "-qm", "pin", cwd=sup)
+        g("checkout", "-q", "HEAD~1", cwd=os.path.join(sup, "dep"))      # подмодуль уехал
+        open(os.path.join(sup, "code.cpp"), "w").write("fix\n")           # правка кодера
+        stage_all(sup)
+        staged = g("diff", "--cached", "--name-only", cwd=sup).split()
+        self.assertEqual(staged, ["code.cpp"])
