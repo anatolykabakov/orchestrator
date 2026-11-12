@@ -85,9 +85,12 @@ def main(argv=None) -> int:
                 elif st == "success":
                     print(f"ci_verify: сборка зелёная {job.get('web_url', '')}")
                     return 0
-                elif st in ("failed", "canceled") or (not job and pl.get("status") in ("failed", "canceled")):
-                    print(f"ci_verify: сборка {st or pl.get('status')} {(job or pl).get('web_url', '')}",
-                          file=sys.stderr)
+                elif st in ("failed", "canceled", "skipped") or pl.get("status") in ("failed", "canceled"):
+                    # сборка пропущена (упала ранняя джоба: conan-lock-check, линт) или пайплайн упал —
+                    # сборка уже не запустится, ждать нечего
+                    bad = next((j for j in jobs if j.get("status") == "failed" and not j.get("allow_failure")), None)
+                    why = f"упала «{bad['name']}» {bad.get('web_url', '')}" if bad else f"{st or pl.get('status')}"
+                    print(f"ci_verify: сборка {st or pl.get('status')} — {why}", file=sys.stderr)
                     return 1
             time.sleep(30)
         print(f"ci_verify: не дождался за {a.timeout_min} мин", file=sys.stderr)
