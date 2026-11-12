@@ -8,6 +8,16 @@ set -uo pipefail
 ORC_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [ "${ORC_ADCU_VERIFY:-local}" = "local" ]; then
   export MAKEOPTS="-j$(nproc)"
+  # Чекаут демона один на все ветки, а сборка инкрементальная: out/obj от другой ветки (!2841 с appware 2.7)
+  # make не пересобирает (заголовки старого пакета на месте, флаги он не отслеживает) — линковка с другим
+  # appware падает undefined reference (!2819, 12.11). Сменились conan-зависимости — out/ с нуля (ccache
+  # сохраняется, пересборка быстрая).
+  deps=$(cat conan/conanfile.py conan/conan.lock 2>/dev/null | sha256sum | cut -c1-16)
+  if [ -d out ] && [ "$(cat out/.orc-deps 2>/dev/null)" != "$deps" ]; then
+    echo "verify: conan-зависимости сменились — чищу out/" >&2
+    rm -rf out
+  fi
+  mkdir -p out && echo "$deps" > out/.orc-deps
   log=$(mktemp); trap 'rm -f "$log"' EXIT
   for target in all tests; do
     ./apmhelper.sh -b "$target" 2>&1 | tee -a "$log"
