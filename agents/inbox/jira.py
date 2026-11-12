@@ -99,7 +99,7 @@ def _ticket_mrs(ctx, key: str) -> list[dict]:
     return out
 
 
-def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None):
+def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None, prefix: str = ""):
     """Второй ход той же сессии: задачи `work` (по одному MR или на чтение без MR) — agents/work.execute.
     → ({n: {summary, result}}, {n: reason}, sha|'', pushed, sid, failed)."""
     tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)
@@ -108,7 +108,9 @@ def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None)
         where = (prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo,
                                 rules=prompts.text("gitlab_comments.fix_rules"))
                  if repo is not None else prompts.text("jira_comments.work_read"))
-        return prompts.render("jira_comments.work", ticket=key, where=where, tasks=tasks)
+        # prefix — дельта тёплой сессии или бриф, если восстановление контекста не вышло (задание из очереди
+        # идёт отдельным прогоном — контекст триажа в этом ходе не подразумевается)
+        return prefix + prompts.render("jira_comments.work", ticket=key, where=where, tasks=tasks)
 
     def message_for(done):
         return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" ({key})"
@@ -210,8 +212,8 @@ def run_queued(ctx, p) -> dict:
     works = [(int(n), v) for n, v in p["tasks"]]
     eng = engine(ctx, "jira_comments")
     skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
-    sid, _prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
-    done, skipped, sha, pushed, sid, bad = _do_work(ctx, eng, sid, key, works, mr)
+    sid, prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
+    done, skipped, sha, pushed, sid, bad = _do_work(ctx, eng, sid, key, works, mr, prefix)
     if sid and not ctx.dry_run:
         save_session(ctx, skey, sid, "jirawork", eng)
     if bad:
