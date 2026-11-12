@@ -65,12 +65,19 @@ class Scheduler:
         """Исполнить все due-job'ы; вернуть список RunOutcome. Событийно дёрнуть after-цепочки."""
         outcomes = []
         for j in self.due(now):
+            if getattr(self, "_stop", False):
+                # пришёл сигнал останова — новые джобы тика не начинаем (иначе stop ждёт весь тик:
+                # ревью + fix-comments + fix-pipeline со сборкой — и упирается в час docker stop)
+                self.log.info(f"loop: останов — {j.name} не начинаю")
+                break
             outcomes.append(self._dispatch(j, now))
             # перепланировать СТРОГО после текущего момента (не зациклиться на слоте)
             j._next = j.trigger.next_after(now + 1e-6)
         # after-цепочки: job'ы, слушающие финиш отработавших
         finished = {o.name for o in outcomes if o.status == "ok"}
         for j in self.jobs:
+            if getattr(self, "_stop", False):
+                break
             if isinstance(j.trigger, AfterTrigger) and j.trigger.job in finished:
                 outcomes.append(self._dispatch(j, now))
         return outcomes

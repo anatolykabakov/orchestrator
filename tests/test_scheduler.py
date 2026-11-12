@@ -87,3 +87,20 @@ class TestScheduler(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStopBetweenJobs(unittest.TestCase):
+    def test_signal_stops_before_next_job_of_the_tick(self):
+        from orchestrator.runtime import loop as L
+        ran = []
+
+        class Runner:
+            def run(self, agent, value=None, dry_run=False, job=""):
+                ran.append(job)
+                sched._stop = True  # сигнал пришёл во время первой джобы
+                return type("O", (), {"name": job, "status": "ok"})()
+
+        jobs = [L.Job(name=n, pipeline="netcheck", trigger_spec={"interval": "1m"}) for n in ("a", "b")]
+        sched = L.Scheduler(jobs, Runner(), log=type("Lg", (), {"info": lambda *a: None, "warn": lambda *a: None})())
+        sched.tick(0.0)
+        self.assertEqual(ran, ["a"])
