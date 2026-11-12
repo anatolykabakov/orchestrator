@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# verify-гейт adcu_soc_sw — через CI: локально ветки на appware 2.7 не линкуют `bev` (в CI зелёные).
-# Рабочее дерево MR (с незакоммиченной правкой — временным коммитом) пушится во временную ветку
-# orc/verify/<sha> без MR → push-пайплайн → нажимаем «build eng TDA4 SOC» → ждём (~25 мин) →
-# пайплайн отменяем, ветку удаляем. Деплой/тесты на стендах в таком пайплайне только ручные.
-# Локальная сборка (как CI .unit_tests) — ORC_ADCU_VERIFY=local.
+# verify-гейт adcu_soc_sw — по умолчанию локально в контейнере (как CI .unit_tests): apmhelper -b all,
+# -b tests, ctest — ~8 мин (проверено 12.11 на !2875: 15/15 тестов, bev линкуется на appware 2.7).
+# ORC_ADCU_VERIFY=ci — через CI (раньше по умолчанию, когда локально не линковался `bev`): рабочее дерево
+# MR (с незакоммиченной правкой — временным коммитом) пушится во временную ветку orc/verify/<sha> без MR
+# → push-пайплайн → нажимаем «build eng TDA4 SOC» → ждём (~25–40 мин) → пайплайн отменяем, ветку удаляем.
 set -uo pipefail
 ORC_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-if [ "${ORC_ADCU_VERIFY:-ci}" = "local" ]; then
+if [ "${ORC_ADCU_VERIFY:-local}" = "local" ]; then
   export MAKEOPTS="-j$(nproc)"
   log=$(mktemp); trap 'rm -f "$log"' EXIT
   for target in all tests; do
