@@ -144,7 +144,7 @@ class TestFlow(unittest.TestCase):
         gl.me = lambda: "me"
         services = SimpleNamespace(opencode=oc, gitlab=gl, git=git, jira=None)
         ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry)
-        with mock.patch("orchestrator.agents.fix_comments.build_ok", return_value=True):
+        with mock.patch("orchestrator.agents.fix_comments.land_check", return_value=""):
             return fix_comments_one(ctx, gl.mrs[0]), gl
 
     def test_one_turn_fix_push_reply_and_description(self):
@@ -176,12 +176,13 @@ class TestFlow(unittest.TestCase):
 
     def test_dry_writes_nothing_and_resets(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
-        with mock.patch("orchestrator.agents.fix_comments.discard") as discard:
+        with mock.patch("orchestrator.agents.fix_comments.dry_patch") as dry_patch:
             out, gl = self._run(DevOpencode(), git, dry=True)
         self.assertEqual(gl.replies, [])
         self.assertNotIn("g/lmb!150", gl.descriptions)
         self.assertFalse(git.pushed)
-        discard.assert_any_call(git.path, "HEAD")  # откат правки
+        dry_patch.assert_called_once()  # правка → патч, чекаут откатан
+        self.assertEqual(dry_patch.call_args[0][0], git.path)
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "var", "traces")))
         self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_t")
 

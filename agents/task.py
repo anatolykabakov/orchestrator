@@ -29,14 +29,12 @@ import subprocess
 from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
-from ..services.repo import discard, reset_submodules
+from ..services.repo import discard, dry_patch, land_check, reset_submodules
 from ..services import (
     stage_all,
-    build_ok,
     ensure_repo,
     fresh_worktree,
     git_authurl,
-    precommit_fix,
     push_branch,
     repo_lock,
 )
@@ -412,18 +410,17 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
     if not _git(wt, "status", "--porcelain").strip():
         mark("кодер отчитался, но файлы не изменены", done)
         return
-    precommit_fix(wt, log=ctx.log)  # стиль репы — до сборки, не блокирует
-    green = build_ok(ctx.settings, repo, wt, ctx.log, require=True)
-    if ctx.dry_run:
-        stage_all(wt)
-        dest = os.path.join(tracedir(ctx), f"oc-taskdiff-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
-        with open(dest, "w", encoding="utf-8") as f:
-            f.write(_git(wt, "diff", "--cached"))
-        _discard(wt)
-        ctx.log.info(f"[dry] {repo}: правка → {dest}; сборка {'зелёная' if green else 'КРАСНАЯ'}")
-        mark("dry: сборка зелёная" if green else "dry: сборка красная", done)
+    why = land_check(ctx.settings, repo, wt, ctx.log)  # lock-файлы → стиль → сборка
+    if why.startswith("кодер правил lock"):
+        mark(why, done)
         return
-    if not green:
+    if ctx.dry_run:
+        dest = os.path.join(tracedir(ctx), f"oc-taskdiff-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
+        dry_patch(wt, dest)
+        ctx.log.info(f"[dry] {repo}: правка → {dest}; сборка {'КРАСНАЯ' if why else 'зелёная'}")
+        mark("dry: сборка красная" if why else "dry: сборка зелёная", done)
+        return
+    if why:
         _discard(wt)
         mark("сборка красная — не пушу", done)
         return

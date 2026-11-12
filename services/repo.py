@@ -416,3 +416,25 @@ def discard(wt: str, ref: str = "HEAD") -> None:
     stage_all(wt)
     _run(["git", "-C", wt, "reset", "-q", "--hard", ref])
     reset_submodules(wt)
+
+
+def land_check(settings, project: str, wt: str, log=None) -> str:
+    """Общий шлюз перед коммитом правки модели (fix_comments, task): lock-файлы → стиль репы → сборка.
+    → '' — можно коммитить; иначе причина (правка уже откатана). Чекаут с непустой правкой."""
+    locks = touched_locks(wt)
+    if locks:  # lock — только скрипт/CI
+        discard(wt, "HEAD")
+        return f"кодер правил lock-файл ({', '.join(locks)}) — откатил"
+    precommit_fix(wt, log=log)  # стиль — до сборки, чтобы собиралось то, что уйдёт в пуш; не блокирует
+    if not build_ok(settings, project, wt, log, require=True):
+        return "сборка красная/не настроена"
+    return ""
+
+
+def dry_patch(wt: str, dest: str) -> None:
+    """dry: правка → патч в dest, чекаут откатан."""
+    stage_all(wt)
+    patch = subprocess.run(["git", "-C", wt, "diff", "--cached"], capture_output=True, text=True).stdout
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(patch)
+    discard(wt, "HEAD")

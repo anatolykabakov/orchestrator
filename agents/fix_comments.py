@@ -23,8 +23,8 @@ import time
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import build_ok, precommit_fix, repo_lock, stage_all
-from ..services.repo import discard, reset_submodules, touched_locks
+from ..services import repo_lock
+from ..services.repo import discard, dry_patch, land_check, reset_submodules
 from . import prompts
 from .taskctx import (
     DEV,
@@ -397,30 +397,21 @@ def _land(ctx, mr, wt, want_fix, message="fix: address review comments"):
         if want_fix:
             ctx.log.info(f"{mr['id']}: кодер отчитался о правке, но файлы не изменены — к человеку")
         return False, ""
-    locks = touched_locks(wt.path)
-    if locks:  # lock — только скрипт/CI: правку с изменённым lock не коммитим, тред — человеку
-        ctx.log.info(f"{mr['id']}: кодер правил lock-файл ({', '.join(locks)}) — откатываю, к человеку")
-        discard(wt.path, "HEAD")
-        return False, ""
     if not want_fix:  # правил, но ничего не addressed — не пушим непрошеное
         ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")
         discard(wt.path, "HEAD")
         return False, ""
-    # стиль репы (pre-commit: clang-format…) — до сборки, чтобы собиралось то, что уйдёт в пуш;
-    # лучшее усилие, не блокирует
-    precommit_fix(wt.path, log=ctx.log)
-    green = build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True)
+    why = land_check(ctx.settings, mr["project"], wt.path, ctx.log)
+    if why.startswith("кодер правил lock"):
+        ctx.log.info(f"{mr['id']}: {why}, к человеку")
+        return False, ""
     if ctx.dry_run:
-        stage_all(wt.path)
-        patch = git._git(wt.path, "diff", "--cached").stdout
         dest = os.path.join(tracedir(ctx), f"oc-fixdiff-{ctx.run_id}.patch")
-        with open(dest, "w", encoding="utf-8") as f:
-            f.write(patch)
-        discard(wt.path, "HEAD")
-        ctx.log.info(f"[dry] правка → {dest}; сборка {'зелёная' if green else 'КРАСНАЯ'}; откатил")
-        return False, ("<sha>" if green else "")
-    if not green:
-        ctx.log.info(f"{mr['id']}: сборка красная/не настроена — НЕ пушу, откатываю, к человеку")
+        dry_patch(wt.path, dest)
+        ctx.log.info(f"[dry] правка → {dest}; сборка {'КРАСНАЯ' if why else 'зелёная'}; откатил")
+        return False, ("" if why else "<sha>")
+    if why:
+        ctx.log.info(f"{mr['id']}: {why} — НЕ пушу, откатываю, к человеку")
         discard(wt.path, "HEAD")
         return False, ""
     git.commit_all(wt, message)

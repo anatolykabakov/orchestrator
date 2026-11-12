@@ -78,7 +78,7 @@ class TestTask(unittest.TestCase):
         ctx, jira = self._ctx(oc)
         with mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")), \
              mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
-             mock.patch.object(T, "precommit_fix"), mock.patch.object(T, "build_ok", return_value=True), \
+             mock.patch.object(T, "land_check", return_value=""), \
              mock.patch.object(T, "push_branch", return_value=True), mock.patch.object(T, "git_authurl"), \
              mock.patch.object(T, "repo_dir", return_value="lmb"):
             out = T.task_one(ctx, {"id": "ADAS-1"})
@@ -124,7 +124,7 @@ class TestTask(unittest.TestCase):
         co = {"g/lmb": ("/lmb", "orc/ADAS-1", ""), "g/soc": ("/soc", "orc/ADAS-1", "")}
         with mock.patch.object(T, "_checkout", side_effect=lambda c, k, r: co[r]), \
              mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
-             mock.patch.object(T, "precommit_fix"), mock.patch.object(T, "build_ok", return_value=True), \
+             mock.patch.object(T, "land_check", return_value=""), \
              mock.patch.object(T, "push_branch", return_value=True) as push, mock.patch.object(T, "git_authurl"), \
              mock.patch.object(T, "repo_dir", side_effect=lambda c, wt: wt.strip("/")), \
              mock.patch.object(gl, "default_branch", return_value="master", create=True):
