@@ -26,7 +26,7 @@ from ..core import ForEach, Limit, Produce
 from ..core import registry
 from ..core.errors import SkipItem
 from ..services import build_ok, lock_update, precommit_fix, repo_lock
-from ..services.repo import reset_submodules
+from ..services.repo import reset_submodules, touched_locks
 from ..services.gitlab_live import trace_errors
 from . import bump_deps as BD
 from . import prompts
@@ -506,6 +506,11 @@ def _code_fix(ctx, mr, actions):
     if sid:
         ctx.ledger.audit("fix_pipeline.opencode", mr["id"], "ok", sid, run_id=ctx.run_id)
     diagnosis = (final or "").strip()
+    locks = touched_locks(wt.path)
+    if locks:  # lock — только скрипт/CI (conan-lock-update), не модель
+        git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)
+        reset_submodules(wt.path)
+        _human(ctx, mr, f"кодер правил lock-файл ({', '.join(locks)}) — не пушу; lock перегенерирует скрипт/conan-lock-update")
     files = git.commit_all(wt, _fix_msg(diagnosis))  # opencode не коммитит — коммитим сами
     if not files:
         ctx.log.warn(f"{mr['id']}: кодер не дал правок — {final[:160]}")

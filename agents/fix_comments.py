@@ -24,7 +24,7 @@ import time
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
 from ..services import build_ok, precommit_fix, repo_lock, stage_all
-from ..services.repo import reset_submodules
+from ..services.repo import reset_submodules, touched_locks
 from . import prompts
 from .taskctx import (
     DEV,
@@ -390,6 +390,13 @@ def _land(ctx, mr, wt, want_fix):
     if not git.dirty(wt.path):
         if want_fix:
             ctx.log.info(f"{mr['id']}: кодер отчитался о правке, но файлы не изменены — к человеку")
+        return False, ""
+    locks = touched_locks(wt.path)
+    if locks:  # lock — только скрипт/CI: правку с изменённым lock не коммитим, тред — человеку
+        ctx.log.info(f"{mr['id']}: кодер правил lock-файл ({', '.join(locks)}) — откатываю, к человеку")
+        stage_all(wt.path)
+        git._git(wt.path, "reset", "-q", "--hard", "HEAD")
+        reset_submodules(wt.path)
         return False, ""
     if not want_fix:  # правил, но ничего не addressed — не пушим непрошеное
         ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")

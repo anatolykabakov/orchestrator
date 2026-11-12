@@ -41,9 +41,24 @@ class _Include(dict):
         return text(name)
 
 
+class _Fields(dict):
+    """Данные шаблона; поле, которое шаблон ждёт, а код не передал (промпт выкатили раньше кода —
+    файлы читаются на каждом вызове, код — при старте демона), — пусто и предупреждение, не KeyError."""
+
+    def __init__(self, name, **kw):
+        super().__init__(**kw)
+        self._name = name
+
+    def __missing__(self, key):
+        import logging
+
+        logging.getLogger("orchestrator.prompts").warning(f"промпт {self._name}: нет поля {{{key}}} — пусто")
+        return ""
+
+
 def render(name: str, **data) -> str:
     """Шаблон хода с данными; {p[x]} внутри — вставка фрагмента x.md."""
-    return text(name).format(p=_Include(), **data)
+    return text(name).format_map(_Fields(name, p=_Include(), **data))
 
 
 def block(s: str) -> str:

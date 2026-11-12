@@ -179,3 +179,20 @@ class TestStageAllSkipsSubmodules(unittest.TestCase):
         stage_all(sup)
         staged = g("diff", "--cached", "--name-only", cwd=sup).split()
         self.assertEqual(staged, ["code.cpp"])
+
+
+class TestTouchedLocks(unittest.TestCase):
+    def test_lock_edit_detected(self):
+        import subprocess, tempfile, os
+        from orchestrator.services.repo import touched_locks
+        d = tempfile.mkdtemp(prefix="lk_")
+        g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, check=True,
+                                      capture_output=True)
+        g("init", "-q"); os.makedirs(os.path.join(d, "conan"))
+        for f in ("conan/conan.lock", "a.cpp"):
+            open(os.path.join(d, f), "w").write("x\n")
+        g("add", "."); g("commit", "-qm", "i")
+        open(os.path.join(d, "a.cpp"), "w").write("y\n")
+        self.assertEqual(touched_locks(d), [])
+        open(os.path.join(d, "conan/conan.lock"), "w").write("y\n")
+        self.assertEqual(touched_locks(d), ["conan/conan.lock"])

@@ -147,3 +147,10 @@ class TestDecisions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLenientRender(unittest.TestCase):
+    def test_missing_field_is_empty_not_keyerror(self):
+        s = prompts.render("fix_comments.triage", context="", runbook="", rules="", mr="m", ticket="",
+                           branch="b", repo="r", resume="", title="t", description="d", threads="#1")
+        self.assertIn("#1", s)  # {decisions} не передан — пусто, а не KeyError

@@ -181,6 +181,8 @@ cmake+ninja+clang), docker держит его `restart: always`.
 cd ~/atom/orchestrator/deploy && docker compose up -d     # поднять демон
 docker compose logs -f                                       # или: tail -f ~/atom/orchestrator/var/orchestrator.log
 ~/atom/orchestrator/deploy/restart.sh                        # перезапуск (НЕ пересоздаёт контейнер)
+
+Сторож на хосте — `deploy/watchdog.py` (systemd user timer `deploy/orc-watchdog.{service,timer}`, раз в 10 мин): контейнер остановлен → `docker start` + строка в канал; лог молчит > 90 мин → строка в канал. netcheck/selfcheck живут в контейнере и падают вместе с ним.
 ```
 
 Перезапуск — только `deploy/restart.sh`: ждёт конца ручных прогонов в контейнере (`cli run …`), потом

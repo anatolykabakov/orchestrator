@@ -394,3 +394,10 @@ def repo_lock(lock_dir: str, project: str):
             fcntl.flock(f, fcntl.LOCK_UN)
         finally:
             f.close()
+
+
+def touched_locks(wt: str) -> list[str]:
+    """Lock-файлы, изменённые в рабочем дереве (правка кодера). Lock перегенерирует скрипт
+    (config/lock/<repo>.sh) или CI-джоба conan-lock-update, не модель (adcu !2875: conan.lock руками)."""
+    out = _run(["git", "-C", wt, "status", "--porcelain", "--untracked-files=no"]).stdout
+    return [ln[3:].strip() for ln in out.splitlines() if ln[3:].strip().endswith(".lock")]
