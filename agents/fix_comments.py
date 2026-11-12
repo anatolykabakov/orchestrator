@@ -301,7 +301,7 @@ def fix_comments_one(ctx, mr):
                 ctx.log.warn(f"{mr['id']}: кодер не ответил — треды на правку повторю в следующий прогон")
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
-        pushed, sha = _land(ctx, mr, wt, bool(addressed)) if wt else (False, "")
+        pushed, sha = _land(ctx, mr, wt, bool(addressed), _commit_msg(threads, addressed)) if wt else (False, "")
         if sid:
             if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
                 eng.dump_session(
@@ -381,7 +381,15 @@ def fix_comments_one(ctx, mr):
     }
 
 
-def _land(ctx, mr, wt, want_fix):
+def _commit_msg(threads, addressed) -> str:
+    """Сообщение коммита правок: заголовок + по строке на тред (где, кто — что сделано)."""
+    lines = [f"- {_who(threads[n - 1])}: {_short(addressed[n], 100)}"
+             for n in sorted(addressed) if 0 < n <= len(threads)]
+    head = f"fix: review comments ({len(lines)})" if lines else "fix: address review comments"
+    return head + ("\n\n" + "\n".join(lines) if lines else "")
+
+
+def _land(ctx, mr, wt, want_fix, message="fix: address review comments"):
     """Правка модели в чекауте → сборка → коммит+push (live) | патч в traces и откат (dry).
     → (pushed, sha). dry: sha='<sha>' при непустой зелёной правке — для показа ответов."""
     git = ctx.services.git
@@ -415,7 +423,7 @@ def _land(ctx, mr, wt, want_fix):
         ctx.log.info(f"{mr['id']}: сборка красная/не настроена — НЕ пушу, откатываю, к человеку")
         discard(wt.path, "HEAD")
         return False, ""
-    git.commit_all(wt, "fix: address review comments")
+    git.commit_all(wt, message)
     if not ctx.acting("push branch", mr["id"]):
         return False, ""
     if not git.push_with_lease(wt, mr.get("branch", "")):

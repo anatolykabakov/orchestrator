@@ -13,9 +13,6 @@
       "description": "Read-only в сессии задачи: триаж ревью, план, восстановление контекста, чат в MR. Читает код (read/grep/glob/list, git/rg на чтение) и MCP, ничего не правит.",
       "mode": "primary",
       "tools": {
-        "edit": false,
-        "write": false,
-        "patch": false,
         "webfetch": false,
         "task": false
       },

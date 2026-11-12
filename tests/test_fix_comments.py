@@ -245,3 +245,14 @@ class TestVoices(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommitMsgTest(unittest.TestCase):
+    def test_lists_threads(self):
+        from orchestrator.agents.fix_comments import _commit_msg
+        threads = [{"path": "a.cpp", "line": 3, "author": "zein"}, {"author": "ivan"}]
+        msg = _commit_msg(threads, {1: "убрал persistent", 2: "переименовал"})
+        self.assertTrue(msg.startswith("fix: review comments (2)\n\n"))
+        self.assertIn("- zein (a.cpp:3): убрал persistent", msg)
+        self.assertIn("- ivan: переименовал", msg)
+        self.assertEqual(_commit_msg(threads, {}), "fix: address review comments")
