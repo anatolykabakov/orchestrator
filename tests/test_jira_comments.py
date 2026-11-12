@@ -22,11 +22,14 @@ def _c(i, login, body, ago_h=1):
 
 
 class Eng:
-    def __init__(self, items):
-        self.items, self.prompts = items, []
+    def __init__(self, items, work=None):
+        self.items, self.work, self.prompts, self.agents = items, work, [], []
 
     def run_json(self, prompt, **kw):
         self.prompts.append(prompt)
+        self.agents.append(kw.get("agent"))
+        if len(self.prompts) > 1:
+            return self.work, "ses_t"
         return {"items": self.items}, "ses_t"
 
     def dump_session(self, *a):
@@ -76,6 +79,52 @@ class TestJiraComments(unittest.TestCase):
         self.assertIn("#2 Dan", eng.prompts[0])
         for i in ("4", "5", "6"):
             self.assertTrue(self.ledger.done("jc_seen", i))
+
+    def test_work_read_only_analysis_answers_with_result(self):
+        """«проанализируй беги» → work без MR: ход на чтение, итог — ответом в тикет."""
+        eng = Eng([{"n": 1, "verdict": "work", "task": "посмотреть беги 08_20, порог cut-in"},
+                   {"n": 2, "verdict": "human", "why": "сроки"}, {"n": 3, "verdict": "ignore"}],
+                  work={"addressed": [{"n": 1, "summary": "разобрал беги 08_20",
+                                       "result": "v_y на дуге до 3.8 м/с, гейт режет лид 41% кадров"}]})
+        ctx = self._ctx(eng)
+        with mock.patch.object(JC.identity, "login", return_value="me"), \
+             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+            out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
+        self.assertEqual(eng.agents, ["orc-reader", "orc-reader"])  # анализ — на чтение
+        self.assertIn("Работа только на чтение", eng.prompts[1])
+        body = self.jira.commented[0][1]
+        self.assertTrue(body.startswith("[~ivan] Сделал: разобрал беги 08_20."))
+        self.assertIn("гейт режет лид 41% кадров", body)
+        self.assertEqual((out["work"], out["human"]), (1, 1))
+
+    def test_work_in_mr_lands_and_links_commit(self):
+        mr = {"id": "g/lmb!151", "project": "g/lmb", "branch": "feat", "mine": True, "web_url": "https://g/lmb/-/merge_requests/151"}
+        eng = Eng([{"n": 1, "verdict": "work", "task": "поднять порог до 1.5", "mr": "g/lmb!151"},
+                   {"n": 2, "verdict": "ignore"}, {"n": 3, "verdict": "ignore"}],
+                  work={"addressed": [{"n": 1, "summary": "порог 1.5 м/с"}]})
+        ctx = self._ctx(eng)
+        ctx.services.git = SimpleNamespace(prepared_checkout=lambda p, b: SimpleNamespace(path=self.tmp, project=p),
+                                           dirty=lambda p: True)
+        with mock.patch.object(JC.identity, "login", return_value="me"), \
+             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")), \
+             mock.patch.object(JC, "_ticket_mrs", return_value=[mr]), \
+             mock.patch("orchestrator.agents.fix_comments._land", return_value=(True, "abc123def456")) as land:
+            out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
+        self.assertEqual(eng.agents[1], "orc-dev")
+        land.assert_called_once()
+        self.assertIn("Коммит `abc123def456` в [lmb!151|https://g/lmb/-/merge_requests/151]", self.jira.commented[0][1])
+        self.assertEqual(out["work"], 1)
+
+    def test_work_coder_failed_is_retried(self):
+        eng = Eng([{"n": 1, "verdict": "work", "task": "анализ"}, {"n": 2, "verdict": "ignore"},
+                   {"n": 3, "verdict": "ignore"}], work=None)
+        ctx = self._ctx(eng)
+        with mock.patch.object(JC.identity, "login", return_value="me"), \
+             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+            JC.handle_one(ctx, JC.poll(ctx, None)[0])
+        self.assertFalse(self.ledger.done("jc_seen", "4"))  # ход работы сорвался — повтор
+        self.assertTrue(self.ledger.done("jc_seen", "5"))
+        self.assertEqual(self.jira.commented, [])
 
     def test_unparsed_model_answer_is_retried_later(self):
         class Bad(Eng):

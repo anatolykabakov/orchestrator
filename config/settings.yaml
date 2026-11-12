@@ -68,6 +68,7 @@ fix_comments:
 jira_comments:
   max_age_days: 3
   max_tickets_per_run: 3
+  max_works: 3               # задач `work` (правка/анализ) за тикет за прогон; остальное — следующим прогоном
 # Движок ходов по юзкейсу (тонкий роутер, agents/taskctx.engine): opencode — qwen локально,
 # claude — Claude Code по подписке `claude`. Юзкейс целиком на одном движке (одна сессия задачи).
 engines:
