@@ -108,10 +108,16 @@ def _context(mr) -> str:
 
 # --- модель ----------------------------------------------------------------------------------------
 def _run(ctx, eng, prompt, wt, tag):
+    """Ход модели в чекауте MR. Пустой ответ (обрыв соединения с qwen — ECONNRESET, таймаут) — одна
+    повторная попытка; снова пусто — '' (ревью не засчитывается, см. review_one)."""
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    final, _sid = eng.run(prompt, cwd=wt, agent=READER,
-                          stream_path=os.path.join(tracedir, f"oc-review-{tag}-{ctx.run_id}.jsonl"))
-    return final or ""
+    for attempt in (1, 2):
+        final, _sid = eng.run(prompt, cwd=wt, agent=READER,
+                              stream_path=os.path.join(tracedir, f"oc-review-{tag}-{ctx.run_id}-{attempt}.jsonl"))
+        if (final or "").strip():
+            return final
+        ctx.log.warn(f"ревью {tag}: пустой ответ модели (попытка {attempt})")
+    return ""
 
 
 def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list[dict]:
