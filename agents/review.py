@@ -332,7 +332,10 @@ def review_one(ctx, mr):
     target = mr.get("target") or "master"
     runbook, _sent = prompts.runbooks_once(ctx, "", [
         ctx.services.usecase_runbooks.item("mr_review"), ctx.services.runbooks.item(mr["project"])])
-    diff_anchors = anchors(gl.diff(mr["id"]))
+    # строки для привязки — из локального диффа чекаута: API /changes обрезает дифф больших файлов,
+    # и замечания по ним уходили общими комментариями (lmb!151: ekf_lane_estimator.cpp:0)
+    local = _git(wt, "diff", "--unified=0", f"origin/{target}...HEAD").stdout
+    diff_anchors = anchors(local) if local.strip() else anchors(gl.diff(mr["id"]))
     out = {"mr": mr["id"], "mode": "review" if first else "followup", "findings": [], "posted": 0}
 
     if first:
