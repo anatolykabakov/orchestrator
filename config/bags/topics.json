@@ -1,1 +1,6 @@
-{}
+{
+  "DaDebug": "DaDebugSnapshot",
+  "ch/ADCUDA": "atom.can.ch.ADCUDA",
+  "ch/ADCUACC02": "atom.can.ch.ADCUACC02",
+  "ch/ADCUAEB01": "atom.can.ch.ADCUAEB01"
+}
