@@ -24,15 +24,14 @@ import time
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
 from ..services import repo_lock
-from ..services.repo import discard, dry_patch, land_check, reset_submodules
-from . import prompts
+from ..services.repo import discard, reset_submodules
+from . import prompts, work
 from .taskctx import (
     DEV,
     READER,
     engine,
     delta_note,
     lockdir,
-    mark_seen,
     parent_ticket,
     repo_dir,
     repo_dir_for,
@@ -116,14 +115,8 @@ def _norm(item: dict) -> dict:
 
 
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
-    data, new = eng.run_json(
-        prompt,
-        cwd=workspace(ctx),
-        resume=sid,
-        agent=agent,
-        stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"),
-    )
-    return (data if isinstance(data, dict) else {}), (new or sid)
+    data, sid = work.turn(ctx, eng, prompt, sid, agent, tag)
+    return (data if data is not None else {}), sid
 
 
 VERDICT_TTL = 24 * 3600  # решение триажа по треду живёт сутки (тред не менялся)
@@ -205,16 +198,8 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
     if not isinstance(data, dict) or not ("addressed" in data or "skipped" in data):
         return None, {}, sid  # ход кодера сорвался (таймаут, останов демона) — не «решать человеку»
 
-    def pick(key, field):
-        out = {}
-        for it in data.get(key) or []:
-            try:
-                out[int(str(it.get("n", "")).lstrip("#"))] = str(it.get(field, "")).strip()
-            except ValueError:
-                continue
-        return out
-
-    return pick("addressed", "summary"), pick("skipped", "reason"), sid
+    done, skipped = work.parse_report(data)
+    return {n: d["summary"] for n, d in done.items()}, skipped, sid
 
 
 def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (), eng=None) -> bool:
@@ -416,39 +401,7 @@ def _commit_msg(threads, addressed) -> str:
     return head + ("\n\n" + "\n".join(lines) if lines else "")
 
 
-def _land(ctx, mr, wt, want_fix, message="fix: address review comments"):
-    """Правка модели в чекауте → сборка → коммит+push (live) | патч в traces и откат (dry).
-    → (pushed, sha). dry: sha='<sha>' при непустой зелёной правке — для показа ответов."""
-    git = ctx.services.git
-    if not git.dirty(wt.path):
-        if want_fix:
-            ctx.log.info(f"{mr['id']}: кодер отчитался о правке, но файлы не изменены — к человеку")
-        return False, ""
-    if not want_fix:  # правил, но ничего не addressed — не пушим непрошеное
-        ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")
-        discard(wt.path, "HEAD")
-        return False, ""
-    why = land_check(ctx.settings, mr["project"], wt.path, ctx.log)
-    if why.startswith("кодер правил lock"):
-        ctx.log.info(f"{mr['id']}: {why}, к человеку")
-        return False, ""
-    if ctx.dry_run:
-        dest = os.path.join(tracedir(ctx), f"oc-fixdiff-{ctx.run_id}.patch")
-        dry_patch(wt.path, dest)
-        ctx.log.info(f"[dry] правка → {dest}; сборка {'КРАСНАЯ' if why else 'зелёная'}; откатил")
-        return False, ("" if why else "<sha>")
-    if why:
-        ctx.log.info(f"{mr['id']}: {why} — НЕ пушу, откатываю, к человеку")
-        discard(wt.path, "HEAD")
-        return False, ""
-    git.commit_all(wt, message)
-    if not ctx.acting("push branch", mr["id"]):
-        return False, ""
-    if not git.push_with_lease(wt, mr.get("branch", "")):
-        raise SkipItem(f"{mr['id']}: push не удался")
-    head = git.rev_parse(wt.path, "HEAD")
-    mark_seen(ctx, session_key(mr), mr["id"], head)  # свой пуш — не «коммиты не от тебя»
-    return True, head[:12]
+_land = work.land  # посадка правки — общая (agents/work.py)
 
 
 @registry.agent("gitlab_comments.report")

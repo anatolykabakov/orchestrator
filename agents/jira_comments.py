@@ -18,16 +18,13 @@ from __future__ import annotations
 import re
 import time
 
-from contextlib import ExitStack
-
 from ..core import ForEach, Limit, Produce, registry
 from ..core.context import mr_short
 from ..core.errors import SkipItem
-from ..services import identity, repo_lock
+from ..services import identity
 from ..services.disclosure import role_of
-from . import prompts
-from .taskctx import (DEV, READER, engine, lockdir, open_task_session, repo_dir, save_session, session_key,
-                      tracedir, workspace)
+from . import prompts, work
+from .taskctx import READER, engine, open_task_session, save_session, session_key
 
 ANSWER, WORK, HUMAN, IGNORE = "answer", "work", "human", "ignore"
 _ROBOT = re.compile(r"GitLab Robot|gitlab-integration|mentioned this issue in", re.I)
@@ -98,53 +95,21 @@ def _ticket_mrs(ctx, key: str) -> list[dict]:
     return out
 
 
-def _turn(ctx, eng, prompt, sid, agent, tag):
-    data, new = eng.run_json(prompt, cwd=workspace(ctx), resume=sid, agent=agent,
-                             stream_path=f"{tracedir(ctx)}/oc-{tag}-{ctx.run_id}.jsonl")
-    return (data if isinstance(data, dict) else None), (new or sid)
-
-
 def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None):
-    """Второй ход той же сессии: задачи `work` (по одному MR или на чтение без MR).
+    """Второй ход той же сессии: задачи `work` (по одному MR или на чтение без MR) — agents/work.execute.
     → ({n: {summary, result}}, {n: reason}, sha|'', pushed, sid, failed)."""
-    from .gitlab_comments import _land  # посадка правки — та же, что у тредов ревью
-
     tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)
-    with ExitStack() as stack:
-        wt = None
-        if mr is not None:
-            stack.enter_context(repo_lock(lockdir(ctx), mr["project"]))
-            wt = ctx.services.git.prepared_checkout(mr["project"], mr.get("branch", "")) if ctx.services.git else None
-            if wt is None:
-                return {}, {n: "нет чекаута ветки MR" for n, _ in works}, "", False, sid, False
-        where = (prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo_dir(ctx, wt.path),
+
+    def prompt_for(repo):
+        where = (prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo,
                                 rules=prompts.text("gitlab_comments.fix_rules"))
-                 if mr is not None else prompts.text("jira_comments.work_read"))
-        data, sid = _turn(ctx, eng, prompts.render("jira_comments.work", ticket=key, where=where, tasks=tasks),
-                          sid, DEV if mr is not None else READER, "jirawork")
-        if data is None:
-            if wt is not None and ctx.services.git.dirty(wt.path):
-                from ..services.repo import discard
-                discard(wt.path, "HEAD")
-            return {}, {}, "", False, sid, True  # ход сорвался — не помечаем, следующий прогон повторит
-        done = {}
-        for it in data.get("addressed") or []:
-            try:
-                done[int(str(it.get("n", "")).lstrip("#"))] = {"summary": str(it.get("summary") or ""),
-                                                                "result": str(it.get("result") or "")}
-            except ValueError:
-                continue
-        skipped = {}
-        for it in data.get("skipped") or []:
-            try:
-                skipped[int(str(it.get("n", "")).lstrip("#"))] = str(it.get("reason") or "")
-            except ValueError:
-                continue
-        pushed, sha = False, ""
-        if wt is not None:
-            msg = "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" ({key})"
-            pushed, sha = _land(ctx, mr, wt, bool(done), msg)
-        return done, skipped, sha, pushed, sid, False
+                 if repo is not None else prompts.text("jira_comments.work_read"))
+        return prompts.render("jira_comments.work", ticket=key, where=where, tasks=tasks)
+
+    def message_for(done):
+        return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" ({key})"
+
+    return work.execute(ctx, eng, sid, mr, prompt_for, "jirawork", message_for, ns=[n for n, _ in works])
 
 
 @registry.agent("jira_comments.handle_one")
@@ -158,7 +123,7 @@ def handle_one(ctx, item):
     mrs_txt = "\n".join(f"- {m['id']} «{m.get('title', '')}» (ветка {m.get('branch', '')})" for m in mrs) or "(нет)"
     prompt = prompts.render("jira_comments.triage", context=prefix, ticket=key, title=item.get("title", ""),
                             url=_url(key), comments=_render(comments), mrs=mrs_txt)
-    data, sid = _turn(ctx, eng, prompt, sid, READER, "jiracomments")
+    data, sid = work.turn(ctx, eng, prompt, sid, READER, "jiracomments")
     if data is None or "items" not in data:
         raise SkipItem(f"{key}: ответ модели не разобран — повторю")  # не помечаем: следующий прогон
     by_n = {}

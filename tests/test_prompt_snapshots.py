@@ -53,7 +53,7 @@ class TestGitlabCommentsPrompts(Snap):
         oc = TG.DevOpencode()
         ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=oc, gitlab=gl, jira=None,
                       git=TG.FakeGit(os.path.join(tmp, "lmb"))), ledger, Logger(quiet=True), dry_run=False)
-        with mock.patch.object(GC, "land_check", return_value=""):
+        with mock.patch("orchestrator.agents.work.land_check", return_value=""):
             GC.gitlab_comments_one(ctx, gl.mrs[0])
         self.check("gitlab_comments", [r["prompt"] for r in oc.runs], tmp)
 
@@ -103,7 +103,7 @@ class TestJiraCommentsPrompts(Snap):
              mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")), \
              mock.patch.object(JC, "_ticket_mrs", return_value=list(mrs)), \
              mock.patch.object(JC.time, "localtime", side_effect=lambda t: __import__("time").gmtime(t)), \
-             mock.patch("orchestrator.agents.gitlab_comments._land", return_value=(False, "")):
+             mock.patch("orchestrator.agents.work.land", return_value=(False, "")):
             JC.handle_one(ctx, JC.poll(ctx, None)[0])
         return eng.prompts, tmp
 
