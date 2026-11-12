@@ -25,6 +25,13 @@ jobs:
       interval: 5m
     dry_run: false
 
+  # комментарии людей в моих тикетах Jira → ответ в тикет / «к тебе» (как треды ревью в MR)
+  jira-comments:
+    pipeline: jira_comments
+    trigger:
+      interval: 15m
+    dry_run: false
+
   # ревью MR где я ревьюер → подтверждённые findings (дедуп по head-sha)
   mr-review:
     pipeline: mr_review

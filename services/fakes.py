@@ -189,8 +189,12 @@ class FakeJira:
     def poll(self) -> list[dict]:
         return list(self.tickets)
 
-    def add_comment(self, key: str, body: str):
+    def add_comment(self, key: str, body: str, role: str = "task"):
         self.commented.append((key, body))
+
+    def comments_full(self, key: str) -> list[dict]:
+        t = next((t for t in self.tickets if t.get("id") == key or t.get("key") == key), {})
+        return list(t.get("comments_full", []))
 
     def issue(self, key: str) -> dict:
         t = next((t for t in self.tickets if t.get("id") == key or t.get("key") == key), {})

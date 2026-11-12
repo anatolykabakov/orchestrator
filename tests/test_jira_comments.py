@@ -1,0 +1,95 @@
+"""jira_comments: комментарии людей в моих тикетах — ответ в тикет / к человеку / игнор, как треды MR."""
+
+import os
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from orchestrator.agents import jira_comments as JC
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import FakeJira
+from orchestrator.services.disclosure import mark
+
+NOW = time.time()
+
+
+def _c(i, login, body, ago_h=1):
+    return {"id": str(i), "author": login.title(), "login": login, "at": NOW - ago_h * 3600, "body": body}
+
+
+class Eng:
+    def __init__(self, items):
+        self.items, self.prompts = items, []
+
+    def run_json(self, prompt, **kw):
+        self.prompts.append(prompt)
+        return {"items": self.items}, "ses_t"
+
+    def dump_session(self, *a):
+        return ""
+
+
+class TestJiraComments(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "traces"))
+        self.ledger = Ledger(os.path.join(self.tmp, "ledger.sqlite3"))
+        self.ledger.set_state("opencode.session.ADAS-1", "ses_t")
+        comments = [
+            _c(1, "ivan", "старый вопрос, на который уже ответили", ago_h=5),
+            _c(2, "me", mark("ответ ассистента", "jira", hidden=False), ago_h=4),
+            _c(3, "gitlab-integration", "GitLab Robot mentioned this issue in MR !5"),
+            _c(4, "ivan", "почему порог 1 м/с?"),
+            _c(5, "dan", "переделай на 2 м/с к пятнице"),
+            _c(6, "me", "заметка: проверить бег 08_20"),
+            _c(7, "ivan", "ок", ago_h=24 * 10),  # старше max_age_days
+        ]
+        self.jira = FakeJira([{"id": "ADAS-1", "title": "Порог", "comments_full": comments}])
+
+    def _ctx(self, eng):
+        services = SimpleNamespace(jira=self.jira, opencode=eng, gitlab=None)
+        return Context(Settings({"workspace": self.tmp}), services, self.ledger, Logger(quiet=True), dry_run=False, run_id="r1")
+
+    def test_pending_after_last_ai_reply_skips_robots_and_old(self):
+        with mock.patch.object(JC.identity, "login", return_value="me"):
+            items = JC.poll(self._ctx(Eng([])), None)
+        self.assertEqual([c["id"] for c in items[0]["comments"]], ["4", "5", "6"])
+        self.assertTrue(items[0]["comments"][2]["mine"])
+
+    def test_answer_human_ignore(self):
+        eng = Eng([{"n": 1, "verdict": "answer", "reply": "порог из ТЗ, ekf_lane_estimator.hpp:84"},
+                   {"n": 2, "verdict": "human", "why": "просят поменять порог и срок"},
+                   {"n": 3, "verdict": "ignore"}])
+        ctx = self._ctx(eng)
+        with mock.patch.object(JC.identity, "login", return_value="me"), \
+             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+            item = JC.poll(ctx, None)[0]
+            out = JC.handle_one(ctx, item)
+        self.assertEqual((out["answer"], out["human"], out["ignore"]), (1, 1, 1))
+        self.assertEqual(len(self.jira.commented), 1)
+        self.assertTrue(self.jira.commented[0][1].startswith("[~ivan] порог из ТЗ"))
+        self.assertTrue(any("❗ к тебе" in r and "Dan" in r for r in ctx.reports))
+        self.assertIn("#2 Dan", eng.prompts[0])
+        for i in ("4", "5", "6"):
+            self.assertTrue(self.ledger.done("jc_seen", i))
+
+    def test_unparsed_model_answer_is_retried_later(self):
+        class Bad(Eng):
+            def run_json(self, prompt, **kw):
+                return "мусор", "ses_t"
+        ctx = self._ctx(Bad([]))
+        with mock.patch.object(JC.identity, "login", return_value="me"), \
+             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+            item = JC.poll(ctx, None)[0]
+            with self.assertRaises(Exception):
+                JC.handle_one(ctx, item)
+        self.assertFalse(self.ledger.done("jc_seen", "4"))
+        self.assertEqual(self.jira.commented, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

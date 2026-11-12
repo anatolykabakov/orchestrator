@@ -116,7 +116,10 @@ class JiraLive:
 
         out = [
             {
+                "id": str(getattr(c, "id", "") or ""),
                 "author": getattr(c, "author", "") or "",
+                # логин (для «это я» и упоминания [~login]); displayName — в author
+                "login": ((getattr(c, "raw", {}) or {}).get("author") or {}).get("name", ""),
                 "at": iso_ts(getattr(c, "created", "") or ""),
                 "body": getattr(c, "body", "") or "",
             }

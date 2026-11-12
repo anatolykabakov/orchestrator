@@ -63,6 +63,11 @@ usecase_runbooks:
 # локальная модель делает хуже; остальные треды берёт следующий прогон (без ответа и без дедупа).
 fix_comments:
   max_fixes_per_mr: 5
+# Комментарии людей в моих тикетах Jira (как треды ревью в MR): свежие — не старше max_age_days,
+# тикетов за прогон — max_tickets_per_run.
+jira_comments:
+  max_age_days: 3
+  max_tickets_per_run: 3
 # Движок ходов по юзкейсу (тонкий роутер, agents/taskctx.engine): opencode — qwen локально,
 # claude — Claude Code по подписке `claude`. Юзкейс целиком на одном движке (одна сессия задачи).
 engines:

@@ -22,11 +22,13 @@ ROLES = {
     "chat": "ИИ-ассистент (чат)",
     "task": "ИИ-ассистент задачи",
     "pipeline": "ИИ-ассистент пайплайна",
+    "jira": "ИИ-ассистент задачи (Jira)",
     "assistant": "ИИ-ассистент",
 }
 DEFAULT = "🤖 _Ответ подготовлен: {role} · AI-generated_"
 _TAG = "<!-- orc:role:{} -->"
 _TAG_RE = re.compile(r"<!--\s*orc:role:([\w-]+)\s*-->")
+_VISIBLE_RE = re.compile(r"Ответ подготовлен:\s*([^·_\n]+?)\s*·\s*AI-generated")
 # метки до подписей по ролям — те же голоса
 _LEGACY = (("<!-- orc:fix-comments -->", "fix_comments"), ("<!--qwen-agent-->", "chat"),
            ("<!--orc-review-closed-->", "review"))
@@ -42,11 +44,18 @@ def footer(role: str = "assistant") -> str:
 
 
 def role_of(body: str) -> str:
-    """Роль ассистента по подписи; '' — подписи нет (написал человек)."""
+    """Роль ассистента по подписи; '' — подписи нет (написал человек). Тег — в GitLab; в Jira и
+    Mattermost тега нет (виден текстом) — там по видимому футеру «Ответ подготовлен: <роль>»."""
     m = _TAG_RE.search(body or "")
     if m:
         return m.group(1)
-    return next((r for mark_, r in _LEGACY if mark_ in (body or "")), "")
+    legacy = next((r for mark_, r in _LEGACY if mark_ in (body or "")), "")
+    if legacy:
+        return legacy
+    v = _VISIBLE_RE.search(body or "")
+    if v:
+        return next((r for r, txt in ROLES.items() if txt == v.group(1).strip()), "assistant")
+    return ""
 
 
 def voice(author: str, body: str, me: str) -> str:
