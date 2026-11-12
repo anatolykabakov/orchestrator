@@ -111,9 +111,26 @@ class WriteMixin:
         # push — это git в чекауте, не API; делает coder-flow. Здесь только трек.
         self.pushes.append(mr_id)
 
-    def rebase(self, mr_id: str):
-        """Серверный rebase (API, без чекаута). На конфликте GitLab вернёт ошибку."""
+    def rebase(self, mr_id: str, wait: float = 180.0, poll: float = 3.0) -> str:
+        """Серверный rebase (API, без чекаута). Асинхронный: PUT лишь ставит его в очередь — ждём конца
+        (`rebase_in_progress`) и читаем `merge_error`. → '' — ветка перебазирована; иначе причина
+        (конфликт по коммитам при has_conflicts=false — навигация !254; таймаут)."""
+        import time
+
         proj, iid = self._parts(mr_id)
-        self.cli.json("PUT", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/rebase")
-        self.rebased.append(mr_id)
+        base = f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}"
+        before = (self.cli.json("GET", base) or {}).get("sha", "")
+        self.cli.json("PUT", f"{base}/rebase")
         self._invalidate()
+        deadline = time.time() + wait
+        while True:
+            m = self.cli.json("GET", f"{base}?include_rebase_in_progress=true") or {}
+            if not m.get("rebase_in_progress"):
+                err = (m.get("merge_error") or "").strip()
+                if err and "rebase" in err.lower() and m.get("sha") == before:
+                    return err
+                self.rebased.append(mr_id)
+                return ""
+            if time.time() > deadline:
+                return f"серверный rebase не закончился за {int(wait)} с"
+            time.sleep(poll)

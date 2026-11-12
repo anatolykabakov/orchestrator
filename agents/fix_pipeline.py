@@ -356,9 +356,13 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
     gl, git = ctx.services.gitlab, ctx.services.git
     target = mr.get("target") or gl.default_branch(mr["project"])
     if not mr.get("has_conflicts"):
-        if ctx.acting("rebase (GitLab API)", mr["id"]):
-            gl.rebase(mr["id"])
-        return True, f"серверный rebase на {target}"
+        if not ctx.acting("rebase (GitLab API)", mr["id"]):
+            return True, f"серверный rebase на {target}"
+        err = gl.rebase(mr["id"])
+        if not err:
+            return True, f"серверный rebase на {target}"
+        # merge без конфликта, а ребейз по коммитам — с конфликтом: дальше локально (как при has_conflicts)
+        ctx.log.info(f"{mr['id']}: серверный rebase не прошёл ({err[:120]}) — локально")
     wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
     if not wt:
         return False, "нет чекаута для локального rebase"

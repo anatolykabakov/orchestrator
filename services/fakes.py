@@ -100,11 +100,14 @@ class FakeGitlab:
     def is_empty(self, mr_id: str) -> bool:
         return bool((self.get_mr(mr_id) or {}).get("empty"))
 
-    def rebase(self, mr_id: str):
+    def rebase(self, mr_id: str) -> str:
         m = self.get_mr(mr_id)
+        if m and m.get("rebase_error"):  # серверный rebase падает (конфликт по коммитам)
+            return m["rebase_error"]
         if m:
             m["behind"] = False
         self.rebased.append(mr_id)
+        return ""
 
     def retry_pipeline(self, mr_id: str):
         m = self.get_mr(mr_id)

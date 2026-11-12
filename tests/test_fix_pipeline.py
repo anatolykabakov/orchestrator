@@ -48,6 +48,27 @@ class TestFixPipeline(unittest.TestCase):
             out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual(out["actions"], ["rebase"])
 
+    def test_failed_server_rebase_is_not_reported_done(self):
+        """navigation!254: merge без конфликта, а серверный ребейз по коммитам упал — не «rebase сделан»,
+        дальше локальный путь (здесь чекаута нет — честный отказ)."""
+        ctx, gl = self._ctx({**MR, "merge_status": "need_rebase", "rebase_error": "Rebase failed: Rebase locally"})
+        ctx.dry_run = False
+        done, note = FP._rebase(ctx, gl.get_mr("g/p!1"))
+        self.assertFalse(done)
+        self.assertIn("чекаута", note)
+        self.assertEqual(gl.rebased, [])
+
+    def test_live_rebase_waits_and_reads_merge_error(self):
+        from orchestrator.services.gitlab_live import GitlabLive
+        states = iter([{"sha": "a"}, {"rebase_in_progress": True, "sha": "a"},
+                       {"rebase_in_progress": False, "sha": "a", "merge_error": "Rebase failed: conflicts"}])
+        gl = GitlabLive.__new__(GitlabLive)
+        gl.cli = SimpleNamespace(json=lambda m, p, body=None: None if m == "PUT" else next(states))
+        gl.rebased, gl._cache = [], {}
+        gl._invalidate = lambda *a, **k: None
+        self.assertIn("Rebase failed", gl.rebase("g/p!1", poll=0))
+        self.assertEqual(gl.rebased, [])
+
 
     def test_green_mr_plays_configured_manual_jobs_once(self):
         mr = {**MR, "behind": False, "manual": [{"id": 1, "name": "build"}, {"id": 2, "name": "cpp_publish"},
