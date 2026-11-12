@@ -44,7 +44,7 @@ from .taskctx import (
     workspace,
 )
 
-MARKER = "<!-- orc:fix-comments -->"
+MARKER = "<!-- orc:fix-comments -->"  # старая метка: только распознаётся (disclosure._LEGACY), не ставится
 FIX, ANSWER, HUMAN, IGNORE = "fix", "answer", "human", "ignore"
 
 def _origin(mr, tid):
@@ -74,7 +74,7 @@ def _answered(t, me) -> bool:
 
 
 def _reply(gl, mr, tid, text):
-    return gl.reply_thread(mr["id"], tid, text + "\n" + MARKER, role="fix_comments")
+    return gl.reply_thread(mr["id"], tid, text, role="fix_comments")  # подпись и тег роли — mark()
 
 
 def _mark(ctx, mr, t):

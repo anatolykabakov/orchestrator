@@ -162,7 +162,7 @@ class TestFlow(unittest.TestCase):
         self.assertTrue(replies["t1"].startswith("Поправил в 1234567890ab: сегмент"))
         self.assertIn("Остаётся (не закрыто этим MR, к обсуждению): перенос в позу", replies["t1"])
         self.assertNotIn("t2", replies)  # человеку — в GitLab молчим
-        self.assertTrue(replies["t3"].rstrip().endswith("Описание MR поправлено.\n<!-- orc:fix-comments -->"))
+        self.assertTrue(replies["t3"].rstrip().endswith("Описание MR поправлено."))  # подпись ставит mark() в GitlabLive
         self.assertNotIn("правится", replies["t3"])  # фраза модели про описание вырезана
         self.assertIn("позже заполнит", gl.descriptions["g/lmb!150"])
         desc = next(r for r in oc.runs if "=== description ===" in r["prompt"])

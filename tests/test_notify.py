@@ -92,6 +92,15 @@ class TestDisclosure(unittest.TestCase):
         self.assertEqual(mark(out, "fix_comments"), out)  # повторно не ставим
         self.assertEqual(mark(""), "")
 
+    def test_legacy_marker_does_not_suppress_footer(self):
+        """claude-plugins!4: ответы со старой меткой <!-- orc:fix-comments --> уходили без подписи ИИ."""
+        from orchestrator.services.disclosure import mark, role_of
+
+        out = mark("Поправил.\n<!-- orc:fix-comments -->", "fix_comments")
+        self.assertIn("ИИ-ассистент правок по ревью", out)
+        self.assertIn("<!-- orc:role:fix_comments -->", out)
+        self.assertEqual(role_of("x <!-- orc:fix-comments -->"), "fix_comments")  # читаем по-прежнему
+
     def test_voices(self):
         from orchestrator.services.disclosure import mark, voice
 

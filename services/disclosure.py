@@ -66,7 +66,9 @@ def mark(text: str, role: str = "assistant", hidden: bool = True) -> str:
     hidden=False — без невидимого тега: Jira и Mattermost HTML-комментарий не скрывают, а показывают
     текстом; голоса по тегу разводятся только в GitLab."""
     f = footer(role)
-    if not text or role_of(text) or (not hidden and f and f in text):
+    # уже подписано — только новым тегом роли или видимым футером; старые метки (<!-- orc:fix-comments -->
+    # и др.) подписью не считаются: с ними ответ уходил без футера и без тега
+    if not text or _TAG_RE.search(text) or (f and f in text):
         return text
     tail = (f + ("\n" if hidden else "") if f else "") + (tag(role) if hidden else "")
     return text.rstrip() + "\n\n" + tail if tail else text
