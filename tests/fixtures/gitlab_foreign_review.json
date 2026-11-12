@@ -1,0 +1,1409 @@
+{
+ "mr": {
+  "iid": 1,
+  "title": "MR title",
+  "description": "MR description",
+  "author": {
+   "username": "u1"
+  },
+  "assignees": [],
+  "reviewers": [
+   {
+    "username": "me"
+   },
+   {
+    "username": "u3"
+   },
+   {
+    "username": "u2"
+   }
+  ],
+  "source_branch": "feature/x",
+  "target_branch": "dev",
+  "web_url": "https://gitlab.example/g/p/-/merge_requests/1",
+  "draft": false,
+  "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "has_conflicts": false,
+  "blocking_discussions_resolved": true,
+  "head_pipeline": {
+   "status": "success",
+   "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "detailed_merge_status": "mergeable",
+  "updated_at": "2026-11-12T00:00:00Z"
+ },
+ "discussions": [
+  {
+   "id": "d001",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 101,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d002",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 201,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d003",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 301,
+     "system": false,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 1",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d004",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 401,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d005",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 501,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "added 3 commits",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d006",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 601,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "marked this merge request as **ready",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d007",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 701,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d008",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 801,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d009",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 901,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d010",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1001,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 2",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 17,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1002,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 3",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 17,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1003,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 4",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 17,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1004,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 5\n<!--orc-review-closed-->",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 17,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d011",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1101,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 6",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 22,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1102,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 7",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 22,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1103,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "changed this line",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 22,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1104,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 8",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 22,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1105,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 9\n<!--orc-review-closed-->",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 22,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d012",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1201,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 10",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 151,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1202,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 11",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 151,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1203,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "changed this line",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 151,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1204,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 12",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 151,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1205,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 13",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 151,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d013",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1301,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 14",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 74,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1302,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 15",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 74,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1303,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "changed this line",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 74,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1304,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 16",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 74,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1305,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 17",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 74,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d014",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1401,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 18",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 226,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1402,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 19",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 226,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1403,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "changed this line",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 226,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1404,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 20",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 226,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1405,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 21",
+     "position": {
+      "new_path": "src/file2.proto",
+      "old_path": "src/file2.proto",
+      "new_line": 226,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d015",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1501,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 22",
+     "position": {
+      "new_path": "src/file3.cpp",
+      "old_path": "src/file3.cpp",
+      "new_line": 664,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1502,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 23",
+     "position": {
+      "new_path": "src/file3.cpp",
+      "old_path": "src/file3.cpp",
+      "new_line": 664,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1503,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 24",
+     "position": {
+      "new_path": "src/file3.cpp",
+      "old_path": "src/file3.cpp",
+      "new_line": 664,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1504,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 25",
+     "position": {
+      "new_path": "src/file3.cpp",
+      "old_path": "src/file3.cpp",
+      "new_line": 664,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d016",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1601,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u3"
+     },
+     "body": "реплика 26",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 51,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1602,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 27",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 51,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1603,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 28",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 51,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d017",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1701,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u3"
+     },
+     "body": "реплика 29",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 43,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1702,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 30",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 43,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1703,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "changed this line",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 43,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1704,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 31",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 43,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d018",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1801,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u3"
+     },
+     "body": "реплика 32",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 63,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1802,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 33",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 63,
+      "old_line": null
+     }
+    },
+    {
+     "id": 1803,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 34",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 63,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d019",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 1901,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d020",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2001,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d021",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2101,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u2"
+     },
+     "body": "approved",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d022",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2201,
+     "system": false,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 35",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d023",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2301,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "approved",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d024",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2401,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d025",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2501,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d026",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2601,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d027",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2701,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d028",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2801,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u2"
+     },
+     "body": "approved",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d029",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 2901,
+     "system": false,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 36",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d030",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 3001,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d031",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 3101,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d032",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 3201,
+     "system": false,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 37",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d033",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 3301,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u2"
+     },
+     "body": "approved",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d034",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 3401,
+     "system": false,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u2"
+     },
+     "body": "реплика 38",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d035",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 3501,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 39\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 35,
+      "old_line": null
+     }
+    },
+    {
+     "id": 3502,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "changed this line",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 35,
+      "old_line": null
+     }
+    },
+    {
+     "id": 3503,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 40",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 35,
+      "old_line": null
+     }
+    },
+    {
+     "id": 3504,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 41\n<!--orc-review-closed-->",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 35,
+      "old_line": null
+     }
+    },
+    {
+     "id": 3505,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 42",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 35,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d036",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 3601,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 43\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 52,
+      "old_line": null
+     }
+    },
+    {
+     "id": 3602,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "changed this line",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 52,
+      "old_line": null
+     }
+    },
+    {
+     "id": 3603,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 44",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 52,
+      "old_line": null
+     }
+    },
+    {
+     "id": 3604,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 45\n<!--orc-review-closed-->",
+     "position": {
+      "new_path": "src/file1.proto",
+      "old_path": "src/file1.proto",
+      "new_line": 52,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d037",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 3701,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 46\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": null
+    },
+    {
+     "id": 3702,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 47",
+     "position": null
+    },
+    {
+     "id": 3703,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 48\n<!--orc-review-closed-->",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d038",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 3801,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 49\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": null
+    },
+    {
+     "id": 3802,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 50",
+     "position": null
+    },
+    {
+     "id": 3803,
+     "system": false,
+     "resolvable": true,
+     "resolved": true,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 51\n<!--orc-review-closed-->",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d039",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 3901,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d040",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 4001,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d041",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 4101,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  }
+ ]
+}

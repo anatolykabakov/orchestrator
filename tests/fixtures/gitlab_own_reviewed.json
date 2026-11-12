@@ -1,0 +1,376 @@
+{
+ "mr": {
+  "iid": 1,
+  "title": "MR title",
+  "description": "MR description",
+  "author": {
+   "username": "me"
+  },
+  "assignees": [
+   {
+    "username": "me"
+   }
+  ],
+  "reviewers": [],
+  "source_branch": "feature/x",
+  "target_branch": "dev",
+  "web_url": "https://gitlab.example/g/p/-/merge_requests/1",
+  "draft": true,
+  "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "has_conflicts": false,
+  "blocking_discussions_resolved": true,
+  "head_pipeline": {
+   "status": "manual",
+   "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "detailed_merge_status": "draft_status",
+  "updated_at": "2026-11-12T00:00:00Z"
+ },
+ "discussions": [
+  {
+   "id": "d001",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 101,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d002",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 201,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d003",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 301,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 2 commits",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d004",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 401,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d005",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 501,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d006",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 601,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d007",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 701,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d008",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 801,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 2 commits",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d009",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 901,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "system event",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d010",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 1001,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d011",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 1101,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 1 commit",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d012",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 1201,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "marked this merge request as **draft",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d013",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 1301,
+     "system": false,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "u1"
+     },
+     "body": "реплика 1",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d014",
+   "individual_note": true,
+   "notes": [
+    {
+     "id": 1401,
+     "system": true,
+     "resolvable": false,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "added 11 commits",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d015",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1501,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 2\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d016",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1601,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 3\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d017",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1701,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 4\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d018",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1801,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 5\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": {
+      "new_path": "src/file1.cpp",
+      "old_path": "src/file1.cpp",
+      "new_line": 357,
+      "old_line": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "d019",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 1901,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 6\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": null
+    }
+   ]
+  },
+  {
+   "id": "d020",
+   "individual_note": false,
+   "notes": [
+    {
+     "id": 2001,
+     "system": false,
+     "resolvable": true,
+     "resolved": false,
+     "author": {
+      "username": "me"
+     },
+     "body": "реплика 7\n\n🤖 _Ответ подготовлен: ИИ-ассистент · AI-generated_\n<!-- orc:role:review -->",
+     "position": null
+    }
+   ]
+  }
+ ]
+}
