@@ -58,10 +58,30 @@ def _notify(ctx, job: str, name: str, dry_run: bool):
     mm = getattr(ctx.services, "mattermost", None)
     if not target or not mm or job in (st.get("notify.skip_jobs", []) or []):
         return
+    head = f"**{job if job != '-' else name}**"
     try:
-        mm.post(target, f"**{job if job != '-' else name}**\n" + "\n".join(f"• {ln}" for ln in lines))
+        for msg in _chunks(head, [f"• {ln}" for ln in lines]):
+            mm.post(target, msg)
     except Exception as e:  # noqa: BLE001 — уведомление вторично
         ctx.log.warn(f"notify: не отправилось ({type(e).__name__}: {e})")
+
+
+MM_LIMIT = 9000  # Mattermost режет посты длиннее 10000 символов (claude-plugins!4: 19 тредов со ссылками)
+
+
+def _chunks(head: str, lines: list[str], limit: int = MM_LIMIT) -> list[str]:
+    """Строки уведомления → сообщения не длиннее limit, по границам строк; продолжение — с «(N/M)»."""
+    parts, cur = [], []
+    for ln in lines:
+        ln = ln if len(ln) <= limit - 200 else ln[: limit - 201] + "…"
+        if cur and len(head) + sum(len(x) + 1 for x in cur) + len(ln) + 20 > limit:
+            parts.append(cur)
+            cur = []
+        cur.append(ln)
+    if cur:
+        parts.append(cur)
+    n = len(parts)
+    return [f"{head}" + (f" ({i}/{n})" if n > 1 else "") + "\n" + "\n".join(p) for i, p in enumerate(parts, 1)]
 
 
 class Runner:

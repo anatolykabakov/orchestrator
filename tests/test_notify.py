@@ -130,3 +130,15 @@ class TestDisclosure(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotifyChunksTest(unittest.TestCase):
+    def test_long_report_is_split_by_lines(self):
+        from orchestrator.runtime.runner import _chunks
+        lines = [f"• тред {i}: " + "x" * 600 for i in range(30)]
+        msgs = _chunks("**fix-comments**", lines, limit=9000)
+        self.assertGreater(len(msgs), 1)
+        self.assertTrue(all(len(m) <= 9000 for m in msgs))
+        self.assertTrue(msgs[0].startswith(f"**fix-comments** (1/{len(msgs)})"))
+        self.assertEqual(sum(m.count("• тред") for m in msgs), 30)  # ни одна строка не потеряна
+        self.assertEqual(_chunks("**x**", ["• a"]), ["**x**\n• a"])
