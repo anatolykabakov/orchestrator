@@ -1,0 +1,103 @@
+"""Слоты модели: сколько ходов LLM идёт одновременно на весь процесс.
+
+Джобы исполняются параллельно (runtime/loop), а у локального сервера qwen 2 слота и он медленный —
+ходов модели не больше `loop.model_slots` (по умолчанию 1), сколько бы джоб ни работало.
+
+Приоритет чата: ждущий ход чат-джобы (`loop.priority_jobs`) берёт освободившийся слот раньше
+ждущих фоновых. Выбран приоритетный семафор, а не резервный слот: при model_slots=1 резервировать
+нечего, а «чат вперёд очереди» работает при любом N и не простаивает слотами. Начатый фоновый ход
+не прерывается — чат ждёт максимум один ход. Фоновые при непрерывном потоке чата могут ждать —
+чат редкий, это приемлемо.
+
+Приоритет — свойство потока (джоба = поток, его ставит Scheduler): `with priority(True): ...`.
+Вложенный ход в том же потоке (ask → run) слот повторно не берёт.
+"""
+
+from __future__ import annotations
+
+import threading
+from contextlib import contextmanager
+
+_tls = threading.local()
+
+
+def is_priority() -> bool:
+    return bool(getattr(_tls, "priority", False))
+
+
+@contextmanager
+def priority(high: bool = True):
+    """Ходы модели в этом потоке — приоритетные (чат)."""
+    old = getattr(_tls, "priority", False)
+    _tls.priority = bool(high)
+    try:
+        yield
+    finally:
+        _tls.priority = old
+
+
+class ModelSlots:
+    """Семафор на N ходов с приоритетом: фоновый ждёт, пока есть ждущий приоритетный."""
+
+    def __init__(self, n: int = 1):
+        self._cv = threading.Condition()
+        self._n = max(1, int(n or 1))
+        self._busy = 0
+        self._high_wait = 0
+        self._held = threading.local()  # глубина в потоке — вложенный ход слот не берёт
+
+    @property
+    def size(self) -> int:
+        return self._n
+
+    def configure(self, n) -> None:
+        with self._cv:
+            self._n = max(1, int(n or 1))
+            self._cv.notify_all()
+
+    def acquire(self, high: bool | None = None) -> None:
+        depth = getattr(self._held, "depth", 0)
+        if depth:
+            self._held.depth = depth + 1
+            return
+        high = is_priority() if high is None else high
+        with self._cv:
+            if high:
+                self._high_wait += 1
+            try:
+                while self._busy >= self._n or (not high and self._high_wait):
+                    self._cv.wait()
+            finally:
+                if high:
+                    self._high_wait -= 1
+                    self._cv.notify_all()  # фоновые ждали этого приоритетного — пусть перепроверят
+            self._busy += 1
+        self._held.depth = 1
+
+    def release(self) -> None:
+        self._held.depth -= 1
+        if self._held.depth:
+            return
+        with self._cv:
+            self._busy -= 1
+            self._cv.notify_all()
+
+    @contextmanager
+    def turn(self, high: bool | None = None):
+        self.acquire(high)
+        try:
+            yield
+        finally:
+            self.release()
+
+
+MODEL = ModelSlots(1)  # общий на процесс; размер — bootstrap из settings loop.model_slots
+
+
+def model_turn():
+    """`with model_turn(): subprocess.run(<ход модели>)` — держать ТОЛЬКО на время хода."""
+    return MODEL.turn()
+
+
+def configure(n) -> None:
+    MODEL.configure(n)

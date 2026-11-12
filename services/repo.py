@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from contextlib import contextmanager
 
 _ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # не висеть на запросе кредов (headless)
@@ -385,21 +386,39 @@ def fresh_worktree(
     return wt
 
 
+class RepoBusy(RuntimeError):
+    """Репа занята другой джобой (repo_lock(wait=False))."""
+
+
+_held = threading.local()  # репы, чей лок держит текущий поток — вложенный repo_lock не дедлочит
+
+
 @contextmanager
-def repo_lock(lock_dir: str, project: str):
-    """Блокирующий flock на репу: checkout→commit→push одной репы не пересекаются между процессами
-    (демон и ручной `orc run` в общем workspace ~/atom). Ждёт, а не пропускает — работа по задаче
-    не теряется из-за соседа. Kernel сбрасывает лок при краше процесса."""
+def repo_lock(lock_dir: str, project: str, wait: bool = True):
+    """Блокирующий flock на репу: checkout→commit→push одной репы не пересекаются ни между процессами
+    (демон и ручной `orc run` в общем workspace ~/atom), ни между параллельными джобами демона (flock
+    на своём open() у каждого потока — потоки одного процесса тоже исключают друг друга). Ждёт, а не
+    пропускает — работа по задаче не теряется из-за соседа; wait=False — занято → RepoBusy.
+    Повторный вход того же потока в ту же репу — без нового flock. Kernel сбрасывает лок при краше."""
+    held = _held.__dict__.setdefault("repos", set())
+    if project in held:
+        yield
+        return
     os.makedirs(lock_dir, exist_ok=True)
     f = open(os.path.join(lock_dir, f"repo-{project.replace('/', '__')}.lock"), "w")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
-    finally:
         try:
-            fcntl.flock(f, fcntl.LOCK_UN)
+            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError as e:
+            raise RepoBusy(f"репа {project} занята другой джобой") from e
+        held.add(project)
+        try:
+            yield
         finally:
-            f.close()
+            held.discard(project)
+            fcntl.flock(f, fcntl.LOCK_UN)
+    finally:
+        f.close()
 
 
 def touched_locks(wt: str) -> list[str]:

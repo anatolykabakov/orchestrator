@@ -95,7 +95,14 @@ def cmd_daemon(args):
         env.log.info("daemon: --dry — все джобы форсированы в dry (наружу не пишем)")
     runner = Runner(env.ctx_factory, env.ledger)
     state = args.state or os.path.join(_HERE, "var")
-    sched = Scheduler(jobs, runner, env.log, lock_dir=os.path.join(state, "locks"))
+    sched = Scheduler(
+        jobs,
+        runner,
+        env.log,
+        lock_dir=os.path.join(state, "locks"),
+        max_concurrency=env.settings.get("loop.max_concurrency", 4),
+        priority_jobs=env.settings.get("loop.priority_jobs", ["chat", "gitlab-chat"]),
+    )
     sched.run_forever(
         tick_interval=args.interval, stop_after=args.stop_after, max_ticks=args.max_ticks
     )

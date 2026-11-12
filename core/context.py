@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
@@ -17,18 +18,23 @@ class Logger:
         self.quiet = quiet
         self.records: list[tuple[str, str]] = []
         self._fh = None
+        self._lock = threading.Lock()  # джобы пишут из своих потоков — строки не перемешиваются
         if logfile:
             os.makedirs(os.path.dirname(logfile), exist_ok=True)
             self._fh = open(logfile, "a", encoding="utf-8")
 
     def _emit(self, level: str, msg: str):
-        self.records.append((level, msg))
-        line = f"[{level}] {msg}"
-        if not self.quiet:
-            print(line, file=sys.stderr)
-        if self._fh:
-            self._fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
-            self._fh.flush()
+        th = threading.current_thread()
+        # поток джобы назван её именем (runtime/loop) — в параллельном логе видно, чья строка
+        who = f"[{th.name}] " if th is not threading.main_thread() and th.name.startswith("job:") else ""
+        line = f"[{level}] {who}{msg}"
+        with self._lock:
+            self.records.append((level, msg))
+            if not self.quiet:
+                print(line, file=sys.stderr)
+            if self._fh:
+                self._fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
+                self._fh.flush()
 
     def info(self, msg: str):
         self._emit("info", msg)

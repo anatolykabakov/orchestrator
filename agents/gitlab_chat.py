@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import ExitStack
 
 from ..core import ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import ensure_repo
+from ..services import RepoBusy, ensure_repo, repo_lock
 from . import prompts
 from .taskctx import (
     READER,
+    lockdir,
     open_task_session,
     parent_ticket,
     save_session,
@@ -47,6 +49,11 @@ def poll(ctx, _params):
 
 @registry.agent("gitlab_chat.handle_one")
 def handle_one(ctx, item):
+    with ExitStack() as stack:  # repo_lock чекаута MR — до конца ответа
+        return _handle(ctx, item, stack)
+
+
+def _handle(ctx, item, stack):
     gl = ctx.services.gitlab
     mr = item["mr"]
     trigger = ctx.settings.get("chat.trigger", "@qwen")
@@ -62,6 +69,12 @@ def handle_one(ctx, item):
     else:
         skey = "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}")
         resume, prefix, agent = ctx.ledger.get_state(skey, "") or "", "", None
+        # чекаут демона общий с fix-*/ревью (джобы параллельны): ensure_repo переключает ветку —
+        # не посреди чужой сборки. Занят — не ждём (сборка до часа), ответим следующим тиком
+        try:
+            stack.enter_context(repo_lock(lockdir(ctx), mr["project"], wait=False))
+        except RepoBusy as e:
+            raise SkipItem(f"{mr['id']}#{item['id']}: {e} — отвечу следующим тиком") from e
         wt = ensure_repo(
             ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log
         ) or os.path.expanduser("~")
