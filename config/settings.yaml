@@ -19,13 +19,8 @@ review:
   max_nits_per_mr: 3
   max_rounds: 1             # моих ответов в треде, дальше — к владельцу аккаунта
 
-# задача = сессия. Окно flash-next ~256k токенов. ДВА разных бюджета:
-session:
-  summary_model: qwen
-  recall_tokens: 24000      # сколько памяти задачи ВХОДИТ в промпт (digest); остальное окно —
-                            # под JIT-контекст (диффы), системный промпт и ответ. «не забить окно»
-  threshold_tokens: 160000  # когда ХРАНИМЫЙ транскрипт сам сжимается в сводку (~62% окна)
-  keep_tokens: 48000        # дословный хвост при компактизации (указатели/свежие решения)
+# задача = сессия opencode; сжатие истории при подходе к окну (262k) — сам opencode
+# (~/.config/opencode/opencode.json: compaction.auto, limit.context/output у модели)
 paths:
   state_dir: var
 loop:
