@@ -42,5 +42,16 @@ class HealthTest(unittest.TestCase):
         self.assertIn("не запускался", res["daemon"][1])
 
 
+class CloseInterruptedTest(unittest.TestCase):
+    def test_running_from_previous_process_marked_interrupted(self):
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        led.start_run("a", "fix-comments", "fix_comments", "interval", False)
+        led.start_run("b", "chat", "chat", "interval", False)
+        led.finish_run("b", "ok")
+        self.assertEqual(led.close_interrupted(), 1)
+        self.assertEqual({r["run_id"]: r["status"] for r in led.recent_runs()}, {"a": "interrupted", "b": "ok"})
+        self.assertEqual(led.close_interrupted(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

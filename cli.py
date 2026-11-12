@@ -95,6 +95,10 @@ def cmd_daemon(args):
             j.dry_run = True
         env.log.info("daemon: --dry — все джобы форсированы в dry (наружу не пишем)")
     runner = Runner(env.ctx_factory, env.ledger)
+    # старт демона: незакрытые прогоны прошлого процесса — оборваны (убит при остановке), не «идут»
+    stale = env.ledger.close_interrupted()
+    if stale:
+        env.log.info(f"daemon: {stale} прогон(ов) прошлого процесса помечены interrupted")
     state = args.state or os.path.join(_HERE, "var")
     sched = Scheduler(
         jobs,

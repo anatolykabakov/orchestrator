@@ -113,6 +113,17 @@ class Ledger:
             (self._clock(), status, detail, run_id),
         )
 
+    def close_interrupted(self, detail: str = "оборван перезапуском демона") -> int:
+        """Прогоны в `running` от прошлого процесса демона — `interrupted`. Зовётся на старте демона: процесс
+        убит (docker stop по таймауту, kill) — finish_run не вызвался, запись висела бы `running` навсегда."""
+        n = len(self._q("SELECT run_id FROM runs WHERE status='running'"))
+        if n:
+            self._w(
+                "UPDATE runs SET finished=?, status='interrupted', detail=? WHERE status='running'",
+                (self._clock(), detail),
+            )
+        return n
+
     def recent_runs(self, limit: int = 20) -> list[dict]:
         return [dict(r) for r in self._q("SELECT * FROM runs ORDER BY started DESC LIMIT ?", (limit,))]
 
