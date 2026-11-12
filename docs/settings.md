@@ -85,7 +85,7 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `chat.trigger` | `@qwen` | Триггер в моих сообщениях (и в тредах GitLab для `gitlab_chat`) | `agents/chat.py`, `agents/gitlab_chat.py` |
+| `chat.trigger` | `@qwen` | Триггер в моих сообщениях (и в тредах GitLab для `gitlab_chat`) | `agents/chat.py`, `agents/inbox/gitlab.py` (`gitlab_chat`) |
 | `chat.root` | `~` | Рабочая папка сессии (cwd bash/read/write); пусто — дом | `agents/chat.py` |
 | `chat.max_per_run` | `5` | Сообщений за тик | `agents/chat.py` |
 | `chat.poll_limit` | `20` | Сколько последних упоминаний смотреть | `agents/chat.py` |
@@ -139,9 +139,9 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `gitlab_chat.max_per_run` | `2` | Команд `@qwen` в GitLab за тик | `agents/gitlab_chat.py` |
-| `gitlab_chat.poll_limit` | `10` | Сколько тредов смотреть | `agents/gitlab_chat.py` |
-| `gitlab_chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/gitlab_chat.py` |
+| `gitlab_chat.max_per_run` | `2` | Команд `@qwen` в GitLab за тик | `agents/inbox/gitlab.py` (`gitlab_chat`) |
+| `gitlab_chat.poll_limit` | `10` | Сколько тредов смотреть | `agents/inbox/gitlab.py` (`gitlab_chat`) |
+| `gitlab_chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/gitlab.py` (`gitlab_chat`) |
 | `task.tickets` | `""` | Явные тикеты через запятую (ставит `cli run task --ticket`) | `agents/task.py select` |
 | `task.jql` | `assignee = currentUser() AND status = "In Progress" …` | Отбор тикетов без явных | `agents/task.py select` |
 | `task.max_per_run` | `1` | Тикетов за прогон | `agents/task.py` |

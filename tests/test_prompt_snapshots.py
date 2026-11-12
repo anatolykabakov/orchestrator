@@ -119,7 +119,7 @@ class TestJiraCommentsPrompts(Snap):
 
 class TestGitlabChatPrompts(Snap):
     def test_task_chat(self):
-        from orchestrator.agents import gitlab_chat as GCH
+        from orchestrator.agents.inbox import gitlab as GCH
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "traces"))
@@ -141,7 +141,7 @@ class TestGitlabChatPrompts(Snap):
         item = {"mr": mr, "id": "t1", "text": "@qwen почему сегмент пустой?", "last_note_id": "n1",
                 "transcript": ["[nik] старая линия уезжает"]}
         with mock.patch.object(GCH, "open_task_session", return_value=("ses_t", "КОНТЕКСТ\n")):
-            GCH.handle_one(ctx, item)
+            GCH.chat_one(ctx, item)
         self.check("gitlab_chat", seen, tmp)
 
 

@@ -58,8 +58,44 @@ class TestInboxCore(unittest.TestCase):
         from orchestrator.core import registry
 
         registry.load_all()
-        for name in ("gitlab_comments", "jira_comments"):
+        for name in ("gitlab_comments", "jira_comments", "gitlab_chat"):
             self.assertIn(name, registry.list_pipelines())
+
+
+class TestGitlabChatAdapter(unittest.TestCase):
+    """«@qwen» в тредах MR опрашивает адаптер GitLab; дедуп glc — прежний ключ mr#тред#последняя нота."""
+
+    def _ctx(self, threads, dry=False):
+        import os
+        import tempfile
+
+        tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(tmp, "traces"))
+        replies = []
+        gl = SimpleNamespace(qwen_threads=lambda trigger, limit: threads, AGENT_MARK="<!-- a -->",
+                             reply_thread=lambda mr, tid, text, role: replies.append((mr, tid, role)))
+        oc = SimpleNamespace(run=lambda prompt, **kw: ("ответ", "ses_g"))
+        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(gitlab=gl, opencode=oc),
+                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=dry, run_id="r1")
+        return ctx, replies
+
+    def test_old_glc_marks_respected_and_new_answered(self):
+        from unittest import mock
+
+        from orchestrator.agents.inbox import gitlab as G
+
+        mr = {"id": "g/p!7", "project": "g/p", "branch": "f", "mine": False, "title": "x"}
+        old = {"mr": mr, "id": "t1", "last_note_id": "n1", "text": "@qwen старое"}
+        new = {"mr": mr, "id": "t2", "last_note_id": "n5", "text": "@qwen новое"}
+        ctx, replies = self._ctx([old, new])
+        ctx.ledger.mark("glc", "g/p!7#t1#n1")  # отвечено до переезда
+        fresh = G.chat_poll(ctx, None)
+        self.assertEqual([t["id"] for t in fresh], ["t2"])
+        with mock.patch.object(G, "ensure_repo", return_value=""), mock.patch.object(G, "repo_lock"):
+            G.chat_one(ctx, fresh[0])
+        self.assertEqual(replies, [("g/p!7", "t2", "chat")])
+        self.assertTrue(ctx.ledger.done("glc", "g/p!7#t2#n5"))
+        self.assertEqual(ctx.ledger.get_state("opencode.session.glthread-g-p-7-t2"), "ses_g")
 
 
 if __name__ == "__main__":
