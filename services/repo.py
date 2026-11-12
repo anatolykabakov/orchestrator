@@ -407,3 +407,12 @@ def touched_locks(wt: str) -> list[str]:
     (config/lock/<repo>.sh) или CI-джоба conan-lock-update, не модель (adcu !2875: conan.lock руками)."""
     out = _run(["git", "-C", wt, "status", "--porcelain", "--untracked-files=no"]).stdout
     return [ln[3:].strip() for ln in out.splitlines() if ln[3:].strip().endswith(".lock")]
+
+
+def discard(wt: str, ref: str = "HEAD") -> None:
+    """Откатить рабочее дерево к ref целиком: правки и новые файлы (stage_all, затем reset --hard) и
+    подмодули — на коммиты ref. Единственный способ отката правки кодера (раньше — 11 копий, и сброс
+    подмодулей приходилось дописывать в каждую)."""
+    stage_all(wt)
+    _run(["git", "-C", wt, "reset", "-q", "--hard", ref])
+    reset_submodules(wt)

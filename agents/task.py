@@ -29,7 +29,7 @@ import subprocess
 from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
-from ..services.repo import reset_submodules
+from ..services.repo import discard, reset_submodules
 from ..services import (
     stage_all,
     build_ok,
@@ -334,9 +334,7 @@ def _git(wt, *a):
 
 
 def _discard(wt):
-    stage_all(wt)
-    _git(wt, "reset", "-q", "--hard", "HEAD")  # снимает и новые (staged) файлы
-    reset_submodules(wt)
+    discard(wt, "HEAD")
 
 
 def _pick(data: dict, key: str, field: str) -> dict[int, str]:

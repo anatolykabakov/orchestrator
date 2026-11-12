@@ -176,11 +176,12 @@ class TestFlow(unittest.TestCase):
 
     def test_dry_writes_nothing_and_resets(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
-        out, gl = self._run(DevOpencode(), git, dry=True)
+        with mock.patch("orchestrator.agents.fix_comments.discard") as discard:
+            out, gl = self._run(DevOpencode(), git, dry=True)
         self.assertEqual(gl.replies, [])
         self.assertNotIn("g/lmb!150", gl.descriptions)
         self.assertFalse(git.pushed)
-        self.assertIn(("reset", "-q", "--hard", "HEAD"), git.calls)
+        discard.assert_any_call(git.path, "HEAD")  # откат правки
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "var", "traces")))
         self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_t")
 

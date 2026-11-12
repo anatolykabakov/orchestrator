@@ -26,7 +26,7 @@ import re
 
 from ..core.errors import SkipItem
 from ..services import lock_update
-from ..services.repo import reset_submodules
+from ..services.repo import discard, reset_submodules
 from ..services.bump import is_forward, pins, replace_pin, split_ref, version_key
 from ..core.context import mr_short as _short
 from .taskctx import parent_ticket
@@ -277,8 +277,7 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
     if not files:
         raise SkipItem(f"{mr['id']}: bump {what} — изменений нет")
     if not ctx.acting("push bump", mr["id"]):
-        git._git(wt.path, "reset", "-q", "--hard", wt.remote_sha)
-        reset_submodules(wt.path)
+        discard(wt.path, wt.remote_sha)
         return f"bump (dry): {what}"
     if not git.push_with_lease(wt, mr.get("branch", "")):
         raise SkipItem(f"{mr['id']}: push bump отклонён (ветку двигали?)")

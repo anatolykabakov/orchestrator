@@ -24,7 +24,7 @@ import time
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
 from ..services import build_ok, precommit_fix, repo_lock, stage_all
-from ..services.repo import reset_submodules, touched_locks
+from ..services.repo import discard, reset_submodules, touched_locks
 from . import prompts
 from .taskctx import (
     DEV,
@@ -291,9 +291,7 @@ def fix_comments_one(ctx, mr):
             _store_verdicts(ctx, mr, threads, verdicts)
         if wt and git.dirty(wt.path):  # триаж только читает: что-то изменил — не в коммит
             ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
-            stage_all(wt.path)
-            git._git(wt.path, "reset", "-q", "--hard", "HEAD")
-            reset_submodules(wt.path)
+            discard(wt.path, "HEAD")
         for t, v in zip(threads, verdicts):
             ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
         if wt and any(v["verdict"] == FIX for v in verdicts):
@@ -394,15 +392,11 @@ def _land(ctx, mr, wt, want_fix):
     locks = touched_locks(wt.path)
     if locks:  # lock — только скрипт/CI: правку с изменённым lock не коммитим, тред — человеку
         ctx.log.info(f"{mr['id']}: кодер правил lock-файл ({', '.join(locks)}) — откатываю, к человеку")
-        stage_all(wt.path)
-        git._git(wt.path, "reset", "-q", "--hard", "HEAD")
-        reset_submodules(wt.path)
+        discard(wt.path, "HEAD")
         return False, ""
     if not want_fix:  # правил, но ничего не addressed — не пушим непрошеное
         ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")
-        stage_all(wt.path)
-        git._git(wt.path, "reset", "-q", "--hard", "HEAD")
-        reset_submodules(wt.path)
+        discard(wt.path, "HEAD")
         return False, ""
     # стиль репы (pre-commit: clang-format…) — до сборки, чтобы собиралось то, что уйдёт в пуш;
     # лучшее усилие, не блокирует
@@ -414,15 +408,12 @@ def _land(ctx, mr, wt, want_fix):
         dest = os.path.join(tracedir(ctx), f"oc-fixdiff-{ctx.run_id}.patch")
         with open(dest, "w", encoding="utf-8") as f:
             f.write(patch)
-        git._git(wt.path, "reset", "-q", "--hard", "HEAD")  # снимает и новые (staged) файлы
-        reset_submodules(wt.path)
+        discard(wt.path, "HEAD")
         ctx.log.info(f"[dry] правка → {dest}; сборка {'зелёная' if green else 'КРАСНАЯ'}; откатил")
         return False, ("<sha>" if green else "")
     if not green:
         ctx.log.info(f"{mr['id']}: сборка красная/не настроена — НЕ пушу, откатываю, к человеку")
-        stage_all(wt.path)
-        git._git(wt.path, "reset", "-q", "--hard", "HEAD")
-        reset_submodules(wt.path)
+        discard(wt.path, "HEAD")
         return False, ""
     git.commit_all(wt, "fix: address review comments")
     if not ctx.acting("push branch", mr["id"]):
