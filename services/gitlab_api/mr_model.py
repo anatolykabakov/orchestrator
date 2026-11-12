@@ -39,7 +39,7 @@ class MrModelMixin:
                 # мои треды ревью (ассистент ревью; в чужом MR — и мои ручные замечания) — сопровождение
                 pos = first.get("position") or {}
                 my_threads.append({
-                    "id": d["id"], "resolved": any(n.get("resolved") for n in ns),
+                    "id": d["id"], "note_id": first.get("id", ""), "resolved": any(n.get("resolved") for n in ns),
                     "path": pos.get("new_path") or pos.get("old_path", ""),
                     "line": pos.get("new_line") or pos.get("old_line") or 0,
                     "last_author": human_all[-1]["author"]["username"],

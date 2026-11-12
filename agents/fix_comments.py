@@ -74,7 +74,7 @@ def _answered(t, me) -> bool:
 
 
 def _reply(gl, mr, tid, text):
-    gl.reply_thread(mr["id"], tid, text + "\n" + MARKER, role="fix_comments")
+    return gl.reply_thread(mr["id"], tid, text + "\n" + MARKER, role="fix_comments")
 
 
 def _mark(ctx, mr, t):
@@ -257,9 +257,13 @@ def select_my_mrs(ctx, _p):
     return ctx.services.gitlab.open_mrs(projects or None)
 
 
-def _who(t) -> str:
+def _who(t, mr=None, note_id="") -> str:
+    """«автор (path:line)»; с MR и id ноты — ссылкой на ноту (Mattermost: [текст](url#note_id))."""
     where = f" ({t['path']}:{t.get('line') or 0})" if t.get("path") else ""
-    return f"{t.get('last_author') or t.get('author') or '?'}{where}"
+    text = f"{t.get('last_author') or t.get('author') or '?'}{where}"
+    nid = note_id or t.get("last_note_id", "")
+    url = (mr or {}).get("web_url", "")
+    return f"[{text}]({url}#note_{nid})" if url and nid else text
 
 
 def _short(text: str, n: int = 160) -> str:
@@ -349,9 +353,9 @@ def fix_comments_one(ctx, mr):
             if ctx.dry_run:
                 ctx.log.info(f"[dry] ответ {_origin(mr, t['id'])}:\n{reply}")
             if ctx.acting("reply thread", _origin(mr, t["id"])):
-                _reply(gl, mr, t["id"], reply)
+                nid = _reply(gl, mr, t["id"], reply)
                 posted += 1
-                ctx.report(mr, f"тред {_who(t)}: " + (
+                ctx.report(mr, f"тред {_who(t, mr, nid)}: " + (
                     f"поправил в {sha} — {_short(addressed[n])}" if verdict == FIX else f"ответил — {_short(reply)}"
                 ))
                 ctx.ledger.audit(f"fix_comments.{verdict}", mr["id"], "ok", reply[:80], run_id=ctx.run_id)
@@ -360,7 +364,7 @@ def fix_comments_one(ctx, mr):
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("fix_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
             why = skipped.get(n) or (v["task"] and f"правка не легла: {v['task']}") or v["reply"] or "триаж: решать тебе"
-            ctx.report(mr, f"❗ к тебе: тред {_who(t)} — {_short(why)}",
+            ctx.report(mr, f"❗ к тебе: тред {_who(t, mr)} — {_short(why)}",
                        once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}")
             n_human += 1
         else:

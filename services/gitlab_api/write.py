@@ -8,6 +8,15 @@ import urllib.error
 from ..disclosure import mark
 
 
+def _note_id(r) -> str:
+    """id созданной ноты из ответа API (дискуссия → её первая нота; нота → сама) — для ссылки #note_<id>."""
+    if not isinstance(r, dict):
+        return ""
+    if r.get("notes"):
+        return str(r["notes"][-1].get("id") or "")
+    return str(r.get("id") or "") if "body" in r else ""
+
+
 class WriteMixin:
     def create_mr(
         self, project: str, source: str, target: str, title: str, description: str = "", role: str = "task"
@@ -30,10 +39,11 @@ class WriteMixin:
         proj, iid = self._parts(mr_id)
         base = f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}"
         try:  # обычный тред: добавить ноту в дискуссию
-            self.cli.json("POST", f"{base}/discussions/{thread_id}/notes", body={"body": text})
+            r = self.cli.json("POST", f"{base}/discussions/{thread_id}/notes", body={"body": text})
         except urllib.error.HTTPError:  # individual note (не тред) → общий коммент MR
-            self.cli.json("POST", f"{base}/notes", body={"body": text})
+            r = self.cli.json("POST", f"{base}/notes", body={"body": text})
         self.replies.append({"mr": mr_id, "thread": thread_id, "text": text})
+        return _note_id(r)
 
     def resolve_thread(self, mr_id: str, thread_id: str):
         proj, iid = self._parts(mr_id)
@@ -57,12 +67,12 @@ class WriteMixin:
                        "start_sha": refs.get("start_sha"), "head_sha": refs["head_sha"],
                        "new_path": path, "old_path": path, "new_line": int(line)}
                 try:
-                    self.cli.json("POST", f"{base}/discussions", body={"body": note, "position": pos})
-                    return
+                    return _note_id(self.cli.json("POST", f"{base}/discussions",
+                                                  body={"body": note, "position": pos}))
                 except urllib.error.HTTPError:
                     pass  # строки нет в диффе — общим комментом
         where = f"`{path}:{line}` — " if path else ""
-        self.cli.json("POST", f"{base}/discussions", body={"body": where + note})
+        return _note_id(self.cli.json("POST", f"{base}/discussions", body={"body": where + note}))
 
     def post_note(self, mr_id: str, text: str, role: str = "assistant"):
         """Общий комментарий MR (не тред на строке)."""

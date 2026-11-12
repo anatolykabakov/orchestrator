@@ -81,7 +81,7 @@ class TestReview(unittest.TestCase):
         self.assertEqual(out["posted"], 2)
         self.assertEqual([(p["path"], p["line"]) for p in gl.posted], [("src/x.cpp", 12), ("src/x.cpp", 0)])
         self.assertEqual(out["approval"], "")  # есть замечания — не апрувим
-        self.assertIn("ревью: 2 замечаний", ctx.reports[0])
+        self.assertIn("ревью: замечаний 2", ctx.reports[0])
 
     def test_clean_first_review_approves(self):
         gl = FakeGitlab([mr()])
@@ -180,3 +180,20 @@ class TestReview(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReportLinksTest(unittest.TestCase):
+    def test_links_to_notes(self):
+        from orchestrator.core.context import Context
+        mr = {"web_url": "https://g/p/-/merge_requests/5"}
+        self.assertEqual(Context.links(mr, ["11", "12"], "замечаний"),
+                         "замечаний 2: [#1](https://g/p/-/merge_requests/5#note_11), "
+                         "[#2](https://g/p/-/merge_requests/5#note_12)")
+        self.assertEqual(Context.links(mr, ["", ""], "закрыл тредов"), "закрыл тредов 2")  # id нет — число
+        self.assertEqual(Context.links({}, ["11"], "ответил"), "ответил 1")
+
+    def test_note_id_from_api_answer(self):
+        from orchestrator.services.gitlab_api.write import _note_id
+        self.assertEqual(_note_id({"id": "d1", "notes": [{"id": 77}]}), "77")  # новая дискуссия
+        self.assertEqual(_note_id({"id": 78, "body": "x"}), "78")  # нота
+        self.assertEqual(_note_id(None), "")

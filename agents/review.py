@@ -148,7 +148,7 @@ def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list
 
 
 # --- публикация ------------------------------------------------------------------------------------
-def _post(ctx, gl, mr, findings, st) -> int:
+def _post(ctx, gl, mr, findings, st, ids=None) -> int:
     budget = int(ctx.settings.get("review.max_comments_per_mr", 6)) - int(st.get("comments", 0))
     seen = {(t.get("path"), t.get("line")) for t in mr.get("my_threads", [])}
     posted = 0
@@ -156,8 +156,10 @@ def _post(ctx, gl, mr, findings, st) -> int:
         if posted >= budget or (f["file"], f["line"]) in seen and f["line"]:
             continue
         if ctx.acting("post review comment", f"{mr['id']} {f['file']}:{f['line']}"):
-            gl.post_comment(mr["id"], f["line"], f["comment"], path=f["file"])
+            nid = gl.post_comment(mr["id"], f["line"], f["comment"], path=f["file"])
             posted += 1
+            if ids is not None:
+                ids.append(nid or "")
         ctx.ledger.audit("review.comment", mr["id"], "ok" if not ctx.dry_run else "dry",
                          f["comment"][:60], run_id=ctx.run_id)
     return posted
@@ -208,7 +210,7 @@ def _who(n: dict, me: str, mr: dict | None) -> str:
     return {"me": "автор MR (владелец аккаунта, сам)", "ai:fix_comments": "автор MR (ассистент правок)"}.get(v, v)
 
 
-def _apply_threads(ctx, gl, mr, data, threads, me) -> dict:
+def _apply_threads(ctx, gl, mr, data, threads, me, links=None) -> dict:
     by_id = {t["id"]: t for t in threads}
     max_rounds = int(ctx.settings.get("review.max_rounds", 1))
     counts = {"closed": 0, "replied": 0, "handed": 0}
@@ -226,16 +228,25 @@ def _apply_threads(ctx, gl, mr, data, threads, me) -> dict:
         if verdict in CLOSERS:
             if not ctx.acting(f"close thread [{verdict}]", f"{mr['id']} {t['id']}"):
                 continue
+            nid = t.get("note_id", "")
             if not any(CLOSED_TAG in n["body"] for n in t["notes"] if _is_mine(n, me, mr)):
-                gl.reply_thread(mr["id"], t["id"], f"{reply or CLOSING[verdict]}\n{CLOSED_TAG}", role="review")
+                nid = gl.reply_thread(mr["id"], t["id"], f"{reply or CLOSING[verdict]}\n{CLOSED_TAG}",
+                                      role="review") or nid
             gl.resolve_thread(mr["id"], t["id"])
             counts["closed"] += 1
+            if links is not None:
+                links["closed"].append(nid)
         elif verdict == "reply":
             if ctx.acting("answer thread", f"{mr['id']} {t['id']}"):
-                gl.reply_thread(mr["id"], t["id"], reply, role="review")
+                nid = gl.reply_thread(mr["id"], t["id"], reply, role="review")
                 counts["replied"] += 1
+                if links is not None:
+                    links["replied"].append(nid or t.get("note_id", ""))
         elif verdict == "handoff":
-            ctx.report(mr, f"❗ к тебе: тред ревью {t.get('path') or ''}:{t.get('line') or ''} — "
+            where = f"тред ревью {t.get('path') or ''}:{t.get('line') or ''}"
+            if mr.get("web_url") and t.get("note_id"):
+                where = f"[{where}]({mr['web_url']}#note_{t['note_id']})"
+            ctx.report(mr, f"❗ к тебе: {where} — "
                            f"{str(v.get('why') or '')[:150]}", once=f"review-handoff:{mr['id']}:{t['id']}")
             counts["handed"] += 1
     return counts
@@ -346,6 +357,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
     local = _git(wt, "diff", "--unified=0", f"origin/{target}...HEAD").stdout
     diff_anchors = anchors(local) if local.strip() else anchors(gl.diff(mr["id"]))
     out = {"mr": mr["id"], "mode": "review" if first else "followup", "findings": [], "posted": 0}
+    links = {"posted": [], "closed": [], "replied": []}  # id нот — ссылки в уведомлении
 
     if first:
         base = _git(wt, "merge-base", f"origin/{target}", "HEAD").stdout.strip()[:12] or f"origin/{target}"
@@ -357,7 +369,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
             # таймаут/сбой модели — это не «замечаний нет»: не помечаем ревьюенным и не апрувим
             raise SkipItem(f"{mr['id']}: ревью не получилось (пустой ответ модели) — повторю в следующий раз")
         out["findings"] = _filter(ctx, eng, report, mr, diff_anchors)
-        out["posted"] = _post(ctx, gl, mr, out["findings"], st)
+        out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
         _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
         delta_kind = "none"
     else:
@@ -369,29 +381,29 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
             wt, "followup"))
         if not isinstance(data, dict) or not ("threads" in data or "findings" in data):
             raise SkipItem(f"{mr['id']}: сопровождение не получилось (ответ модели не разобран) — повторю")
-        out.update(_apply_threads(ctx, gl, mr, data, open_mine, me))
+        out.update(_apply_threads(ctx, gl, mr, data, open_mine, me, links))
         raw = data.get("findings") if isinstance(data, dict) and delta_kind != "none" else []
         if raw:
             report = "\n".join(f"- [{f.get('severity', 'critical')}] {f.get('file', '')}:{f.get('line', '')} "
                                f"{f.get('comment', '')}" for f in raw if isinstance(f, dict))
             out["findings"] = _filter(ctx, eng, report, mr, diff_anchors, follow_up=True)
-            out["posted"] = _post(ctx, gl, mr, out["findings"], st)
+            out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
         _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
 
     out["approval"] = _approve(ctx, gl, mr, findings=out["posted"], delta_kind=delta_kind, first=first)
     parts = []
     if out["posted"]:
-        parts.append(f"{out['posted']} замечаний")
+        parts.append(ctx.links(mr, links["posted"], "замечаний"))
     if out.get("closed"):
-        parts.append(f"закрыл тредов: {out['closed']}")
+        parts.append(ctx.links(mr, links["closed"], "закрыл тредов"))
     if out.get("replied"):
-        parts.append(f"ответил: {out['replied']}")
+        parts.append(ctx.links(mr, links["replied"], "ответил"))
     if out["approval"] == "approved":
         parts.append("апрув")
     if not parts and first and not ctx.dry_run:
         parts.append("замечаний нет")
     if parts:
-        ctx.report(mr, "ревью: " + ", ".join(parts))
+        ctx.report(mr, "ревью: " + "; ".join(parts))
     ctx.ledger.audit("review.run", mr["id"], "ok", json.dumps({k: v for k, v in out.items() if k != "findings"},
                                                              ensure_ascii=False)[:200], run_id=ctx.run_id)
     return out
