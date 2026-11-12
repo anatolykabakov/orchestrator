@@ -17,6 +17,8 @@ import sys
 
 sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортировать orchestrator вне cwd
 
+from orchestrator.services import identity  # noqa: E402
+
 
 def _send(msg):
     sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
@@ -102,7 +104,7 @@ def _jira_search(a):
     rows = _jira().search(a["jql"], int(a.get("limit", 20)))
     return (
         "\n".join(
-            f"[{r.get('key')}](https://jira.e-kama.com/browse/{r.get('key')}): "
+            f"[{r.get('key')}]({identity.jira_url()}/browse/{r.get('key')}): "
             f"{r.get('summary', '')}"
             for r in rows
         )
@@ -238,7 +240,7 @@ def _jira_issue(a):
     """Тикет с описанием и комментами (автор, дата)."""
     it = _jira().issue(a["key"])
     out = [
-        f"[{it.get('key', a['key'])}](https://jira.e-kama.com/browse/{a['key']}): "
+        f"[{it.get('key', a['key'])}]({identity.jira_url()}/browse/{a['key']}): "
         f"{it.get('summary', '')} [{it.get('status', '')}] исполнитель: {it.get('assignee', '')}",
         (it.get("description") or "").strip(),
         "## Комментарии",

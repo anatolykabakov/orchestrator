@@ -26,9 +26,12 @@ def _run(args: list[str]) -> subprocess.CompletedProcess:
 
 
 def _set_identity(wt: str) -> None:
-    """Локальная git-identity, чтобы коммиты кодера были от пользователя, а не 'Your Name'."""
-    _run(["git", "-C", wt, "config", "user.name", "Anatoly Kabakov"])
-    _run(["git", "-C", wt, "config", "user.email", "anatoly.kabakov@mail.ru"])
+    """Автор коммитов демона в клоне (git.author_name / git.author_email), а не 'Your Name'."""
+    from .identity import git_author
+
+    name, email = git_author()
+    _run(["git", "-C", wt, "config", "user.name", name])
+    _run(["git", "-C", wt, "config", "user.email", email])
 
 
 def lock_update(project: str, wt: str, log=None) -> bool | None:

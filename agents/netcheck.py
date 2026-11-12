@@ -19,7 +19,10 @@ import urllib.request
 
 from ..core import Produce, registry
 
-TARGETS = (("GitLab", "https://gitlab.int.e-kama.com/api/v4/version"), ("Jira", "https://jira.e-kama.com/status"))
+def _targets():
+    from ..services import identity
+
+    return (("GitLab", identity.gitlab_url() + "/api/v4/version"), ("Jira", identity.jira_url() + "/status"))
 FIX = ("на gmktec: `netbird status`; `sudo netbird up -m https://vpn.e-kama.com:443` "
        "(если напечатал ссылку SSO — открыть, войти, дождаться Connected); README «NetBird»")
 
@@ -44,10 +47,10 @@ def probe() -> dict:
     if not os.path.exists("/sys/class/net/wt0"):
         problems.append("интерфейса wt0 нет (NetBird не поднят)")
     try:
-        socket.getaddrinfo("gitlab.int.e-kama.com", 443)
+        socket.getaddrinfo(_targets()[0][1].split("/")[2], 443)
     except OSError as e:
         problems.append(f"DNS gitlab.int: {e}")
-    for name, url in TARGETS:
+    for name, url in _targets():
         err = _http(url)
         if err:
             problems.append(f"{name}: {err}")

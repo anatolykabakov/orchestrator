@@ -549,7 +549,7 @@ def render(ctx, units):
     text = "\n".join(out)
     ctx.log.info(out[0])  # в лог — только шапка; полный текст печатает CLI
     # опциональная доставка в Mattermost (под acting-гейтом)
-    target = ctx.settings.get("digest.notify_channel")
+    target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
     mm = getattr(ctx.services, "mattermost", None)
     if target and mm and ctx.acting("post digest", target):
         mm.post(target, text)

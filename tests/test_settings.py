@@ -59,3 +59,18 @@ class TestSettings(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestValidate(unittest.TestCase):
+    def test_unknown_section_and_missing_login(self):
+        from orchestrator.core.settings import Settings, validate
+        probs = validate(Settings({"reveiw": {}, "user": {}}))
+        self.assertTrue(any("reveiw" in p for p in probs))
+        self.assertTrue(any("user.login" in p for p in probs))
+        self.assertEqual(validate(Settings({"review": {}, "user": {"login": "x"}})), [])
+
+    def test_shipped_settings_are_clean(self):
+        import os
+        from orchestrator.core.settings import load_settings, validate
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.assertEqual(validate(load_settings(open(os.path.join(here, "config", "settings.yaml")).read())), [])

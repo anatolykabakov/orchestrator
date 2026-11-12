@@ -7,10 +7,12 @@ Duck-typed под FakeJira (poll/transition). Jira не на PAT, а на suite-
 from __future__ import annotations
 
 import os
+
+from . import identity
 import pathlib
 import sys
 
-JIRA_JQL = "assignee = anatoly.kabakov AND statusCategory != Done ORDER BY updated DESC"
+JIRA_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
 _SUITE_SRC = pathlib.Path.home() / "atom" / "atom_services_suite" / "src"
 
 
@@ -43,7 +45,7 @@ class JiraLive:
                 login["username"] = (
                     login.get("username")
                     or (cfg.get("user") or {}).get("jira_username")
-                    or "anatoly.kabakov"
+                    or identity.login()
                 )
             self._client = build_jira(cfg)
         return self._client

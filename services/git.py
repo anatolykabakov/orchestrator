@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from .repo import ensure_repo, git_authurl, git_net, stage_all
+from .identity import git_author
 
 
 @dataclass
@@ -124,8 +125,9 @@ class GitService:
             if self.log:
                 self.log.info(f"git worktree add упал: {(add.stderr or '')[:160]}")
             return None
-        self._git(path, "config", "user.email", "orc@atom.team")
-        self._git(path, "config", "user.name", "orchestrator")
+        name, email = git_author()
+        self._git(path, "config", "user.email", email)
+        self._git(path, "config", "user.name", name)
         return Worktree(
             path=path,
             branch=wbranch,
@@ -251,8 +253,9 @@ class GitService:
         base = ensure_repo(self.settings, self.gitlab, project, source_branch, self.log)
         if not base:
             return None
-        self._git(base, "config", "user.email", "orc@atom.team")
-        self._git(base, "config", "user.name", "orchestrator")
+        name, email = git_author()
+        self._git(base, "config", "user.email", email)
+        self._git(base, "config", "user.name", name)
         return Worktree(
             path=base,
             branch=source_branch,

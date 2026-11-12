@@ -24,7 +24,7 @@ import sys
 NAME = os.environ.get("ORC_CONTAINER", "orchestrator")
 SILENT_MIN = int(os.environ.get("ORC_WATCHDOG_SILENT_MIN", "90"))
 STATE = pathlib.Path.home() / ".cache" / "orc-watchdog.json"
-CHANNEL = os.environ.get("ORC_NOTIFY_CHANNEL", "oec8yhx4s78ifqnzzaw7dqz3pr")
+CHANNEL = os.environ.get("ORC_NOTIFY_CHANNEL", "")  # пусто — из settings (notify.channel)
 
 
 def _sh(*cmd) -> subprocess.CompletedProcess:
@@ -36,7 +36,9 @@ def _post(text: str) -> bool:
     try:
         from orchestrator.services.mattermost_live import MattermostLive
 
-        MattermostLive().post(CHANNEL, f"**watchdog**\n• {text}")
+        from orchestrator.services.identity import notify_channel
+
+        MattermostLive().post(CHANNEL or notify_channel(), f"**watchdog**\n• {text}")
         return True
     except Exception as e:  # noqa: BLE001 — нет сети: повторим на следующем запуске
         print(f"watchdog: в канал не ушло ({type(e).__name__}: {e})", file=sys.stderr)

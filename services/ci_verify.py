@@ -43,7 +43,10 @@ def snapshot_sha() -> str:
     _git("add", "-A", "--", ".", *(f":(exclude){p}" for p in foreign), env=env)
     tree = _git("write-tree", env=env).stdout.strip()
     os.remove(idx)
-    return _git("-c", "user.name=orchestrator", "-c", "user.email=orc@atom.team", "commit-tree", tree,
+    from orchestrator.services.identity import git_author
+
+    name, email = git_author()
+    return _git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit-tree", tree,
                 "-p", "HEAD", "-m", "orc verify").stdout.strip()
 
 

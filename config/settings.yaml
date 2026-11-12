@@ -1,6 +1,11 @@
 # Базовые настройки (слой 2; секреты — в settings.local.yaml, git-ignored).
+# кто я: логин в GitLab/Jira/Mattermost; автор коммитов демона в продуктовых репах
 user:
   display_name: anatoly
+  login: anatoly.kabakov
+git:
+  author_name: orchestrator
+  author_email: orc@atom.team
 jira:
   url: https://jira.e-kama.com
 gitlab:
@@ -10,7 +15,6 @@ review:
     - adas/software/appware
     - adas/software/local_map_builder
   max_mrs_per_run: 10
-  review_model: qwen
   # схема orchestra: одно ревью (исчерпывающее → фильтр), дальше сопровождение тредов; апрув — когда
   # замечаний нет / мои треды закрыты, обсуждения решены, пайплайн зелёный на head
   approve: true
@@ -26,8 +30,6 @@ paths:
 loop:
   max_concurrency: 2
 digest:
-  notify_channel: oec8yhx4s78ifqnzzaw7dqz3pr  # канал ~orchestrator (team atom); self=ЛС себе; пусто=не постить
-  triage_cap: 6
   sessions: true             # статус задачи с MR — ход в её сессии opencode (иначе только батч)
   turn_timeout: 600          # сек на ход сессии (восстановление контекста / статус)
   # max_cold_starts: 3       # лимит холодных стартов за прогон (нет = без лимита); остальные — батч
@@ -36,11 +38,7 @@ chat:
   trigger: "@qwen"
   # root пусто → дом сервера (~); рабочая папка bash/read/write
   root:
-  max_steps: 10              # потолок tool-вызовов на один запрос
   max_per_run: 5             # сколько сообщений обрабатывать за тик
-  bash_timeout: 120
-  max_reply_chars: 8000
-  tool_truncate: 6000        # потолок текста одного tool-результата (списки Jira/MR длинные)
 # Рунбуки на проект — читаются первыми в run_analysis (re-read на каждый прогон).
 # Дублируем ключ полным путём (MR) и коротким именем (task-шаг из спеки).
 # Рунбук репы = скилл runbook-<репа> (config/skills): модель открывает его сама, когда нужна карта репы.
@@ -72,16 +70,10 @@ claude:
 # Боевой LLM/кодер — qwen (halogen-flash-server на gmktec EVO X2, OpenAI-совместимый).
 # Порт 8080 наружу закрыт NAT → через SSH-туннель (см. README «Туннель к qwen»).
 qwen:
-  base_url: http://localhost:8080/v1
   model: halogen-qwen3.8-flash-next
-  api_key: x
-  think: true               # enable_thinking → reasoning_content в трейс/сессию (### Ход с мыслью)
 coder:
-  engine: opencode                    # opencode run (тул-кодер на локальном qwen); aider — fallback
   opencode_model: local-server/halogen-qwen3.8-flash-next
   timeout: 3000
-  model: halogen-qwen3.8-flash-next
-  base_url: http://localhost:8080/v1
 # Общий каталог реп — cwd всех сессий задач (задача = одна сессия opencode на тикет, правки
 # прямо в рабочих репах; docs/task_session_plan.md). Репа <group>/<имя> берётся из
 # <workspace>/<имя>; нет — оркестратор клонирует её туда же (полная история).

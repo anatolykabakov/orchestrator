@@ -169,3 +169,20 @@ def load_settings(*yaml_texts: str, env_prefix: str = "ORC_") -> Settings:
         if text:
             s = s.merged(parse_yaml(text))
     return s.with_env(env_prefix)
+
+
+# Верхний уровень settings.yaml, который читает код (опечатка в имени секции — молча не работала бы).
+KNOWN_SECTIONS = frozenset({
+    "builds", "chat", "checkout_links", "checkouts", "claude", "coder", "digest", "engines", "fix_pipeline",
+    "git", "gitlab", "gitlab_chat", "jira", "loop", "notify", "paths", "qwen", "review", "runbooks",
+    "session", "task", "usecase_runbooks", "user", "workspace",
+})
+
+
+def validate(settings: "Settings") -> list[str]:
+    """Проблемы конфига → строки для лога (пусто — всё в порядке): неизвестные секции, нет user.login."""
+    out = [f"settings: неизвестная секция `{k}` — опечатка? (известные: config/settings.yaml)"
+           for k in sorted(getattr(settings, "_data", {}) or {}) if k not in KNOWN_SECTIONS]
+    if not settings.get("user.login"):
+        out.append("settings: не задан user.login — логин в GitLab/Jira/Mattermost (config/settings.yaml)")
+    return out

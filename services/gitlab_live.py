@@ -16,9 +16,10 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from . import identity
 from .disclosure import is_ai, mark, voice
 
-GITLAB = "https://gitlab.int.e-kama.com"
+GITLAB = identity.gitlab_url()  # gitlab.host в settings
 
 
 def iso_ts(iso: str) -> float:
