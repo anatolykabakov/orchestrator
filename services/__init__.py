@@ -15,6 +15,7 @@ from .repo import (
     git_authurl,
     push_branch,
     repo_lock,
+    RepoBusy,
 )
 from .git import GitService, Worktree
 
@@ -38,6 +39,7 @@ __all__ = [
     "git_authurl",
     "push_branch",
     "repo_lock",
+    "RepoBusy",
     "GitService",
     "Worktree",
 ]

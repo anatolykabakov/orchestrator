@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from ..core.slots import model_turn
 from .opencode import _extract_json
 
 _HERE = Path(__file__).resolve().parent
@@ -73,8 +74,9 @@ class ClaudeCodeService:
         if resume:
             cmd += ["--resume", resume] + (["--fork-session"] if fork else [])
         try:
-            r = subprocess.run(cmd, cwd=cwd, input=prompt, capture_output=True, text=True,
-                               timeout=timeout or self.timeout)
+            with model_turn():  # слот модели на процесс (core/slots): только на время хода
+                r = subprocess.run(cmd, cwd=cwd, input=prompt, capture_output=True, text=True,
+                                   timeout=timeout or self.timeout)
         except subprocess.TimeoutExpired:
             if self.log:
                 self.log.warn("claude: таймаут")

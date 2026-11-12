@@ -20,6 +20,8 @@ import os
 import subprocess
 import tempfile
 
+from ..core.slots import model_turn
+
 
 def _bin() -> str:
     return os.path.expanduser(os.environ.get("OPENCODE_BIN", "~/.opencode/bin/opencode"))
@@ -73,14 +75,15 @@ class OpencodeService:
             cmd += ["-s", resume] + (["--fork"] if fork else [])
         cmd.append(prompt)
         try:
-            r = subprocess.run(
-                cmd,
-                cwd=cwd,
-                env=_env(),
-                capture_output=True,
-                text=True,
-                timeout=timeout or self.timeout,
-            )
+            with model_turn():  # слот модели на процесс (core/slots): только на время хода
+                r = subprocess.run(
+                    cmd,
+                    cwd=cwd,
+                    env=_env(),
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout or self.timeout,
+                )
         except subprocess.TimeoutExpired:
             if self.log:
                 self.log.warn("opencode run: таймаут")

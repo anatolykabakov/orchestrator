@@ -2,15 +2,23 @@
 
 Loop НЕ агент: агент — чистый (ctx,value)->value,
 а планирование/lock/dry/бюджет — здесь. tick(now) отделён от исполнения → тестируемо.
+
+Демон (run_forever → launch) исполняет джобы параллельно, каждую в своём потоке `job:<имя>`:
+долгая джоба (fix-pipeline ждёт сборку час) не держит чат и остальные. Джоба ещё идёт —
+повторно не стартует (слот пропущен). Фоновых одновременно не больше max_concurrency
+(`loop.max_concurrency`); чат-джобы (`loop.priority_jobs`) в лимит не входят и ходы модели берут
+вне очереди (core/slots). Ходов модели одновременно — `loop.model_slots`, сколько бы джоб ни шло.
+`tick` — синхронный однократный прогон (cli tick, тесты).
 """
 
 from __future__ import annotations
 
 import signal
+import threading
 import time
 from dataclasses import dataclass, field
 
-from ..core import registry
+from ..core import registry, slots
 from .lock import job_lock
 from .triggers import AfterTrigger, build_trigger
 
@@ -46,11 +54,25 @@ def load_jobs(cfg: dict) -> list[Job]:
 
 
 class Scheduler:
-    def __init__(self, jobs: list[Job], runner, log, lock_dir: str | None = None):
+    def __init__(
+        self,
+        jobs: list[Job],
+        runner,
+        log,
+        lock_dir: str | None = None,
+        max_concurrency: int = 4,
+        priority_jobs=("chat", "gitlab-chat"),
+    ):
         self.jobs = jobs
         self.runner = runner
         self.log = log
         self.lock_dir = lock_dir
+        self.max_concurrency = max(1, int(max_concurrency or 1))
+        self.priority_jobs = set(priority_jobs or ())
+        self._stop = False
+        self._mu = threading.Lock()
+        self._running: dict[str, threading.Thread] = {}  # имя джобы → её живой поток
+        self._finished: list = []  # RunOutcome завершившихся потоков (забирает launch)
 
     def _plan(self, now: float):
         for j in self.jobs:
@@ -65,7 +87,7 @@ class Scheduler:
         """Исполнить все due-job'ы; вернуть список RunOutcome. Событийно дёрнуть after-цепочки."""
         outcomes = []
         for j in self.due(now):
-            if getattr(self, "_stop", False):
+            if self._stop:
                 # пришёл сигнал останова — новые джобы тика не начинаем (иначе stop ждёт весь тик:
                 # ревью + fix-comments + fix-pipeline со сборкой — и упирается в час docker stop)
                 self.log.info(f"loop: останов — {j.name} не начинаю")
@@ -76,11 +98,86 @@ class Scheduler:
         # after-цепочки: job'ы, слушающие финиш отработавших
         finished = {o.name for o in outcomes if o.status == "ok"}
         for j in self.jobs:
-            if getattr(self, "_stop", False):
+            if self._stop:
                 break
             if isinstance(j.trigger, AfterTrigger) and j.trigger.job in finished:
                 outcomes.append(self._dispatch(j, now))
         return outcomes
+
+    # --- параллельный режим (демон) --------------------------------------------------------
+    def running(self) -> list[str]:
+        with self._mu:  # запись снимает сам поток в конце (до старта is_alive ещё False)
+            return list(self._running)
+
+    def _collect(self) -> list:
+        """Забрать итоги завершившихся потоков."""
+        with self._mu:
+            done, self._finished = self._finished, []
+        return done
+
+    def _start(self, job: Job, now: float) -> bool:
+        """Запустить джобу в своём потоке. False — не запущена (ещё идёт / лимит фоновых)."""
+        high = job.name in self.priority_jobs
+        with self._mu:
+            alive = set(self._running)
+            if job.name in alive:
+                return False
+            if not high and len(alive - self.priority_jobs) >= self.max_concurrency:
+                return False
+
+            def body():
+                out = None
+                try:
+                    with slots.priority(high):  # ходы модели чат-джобы — вне очереди
+                        out = self._dispatch(job, now)
+                except Exception as e:  # noqa: BLE001 — Runner ловит сам; это сбой обвязки
+                    self.log.error(f"loop: {job.name} упал вне Runner: {type(e).__name__}: {e}")
+                finally:
+                    with self._mu:
+                        if out is not None:
+                            self._finished.append(out)
+                        if self._running.get(job.name) is threading.current_thread():
+                            del self._running[job.name]
+
+            t = threading.Thread(target=body, name=f"job:{job.name}")
+            self._running[job.name] = t
+            t.start()  # под замком: wait() не увидит не стартовавший поток
+        return True
+
+    def launch(self, now: float) -> tuple[list[str], list]:
+        """Тик демона: due-джобы — по потокам, не дожидаясь. → (запущенные, итоги завершившихся
+        с прошлого тика). После сигнала останова новых не запускает."""
+        outcomes = self._collect()
+        started = []
+        for j in self.due(now):
+            if self._stop:
+                break
+            if j.name in self.running():
+                # прошлый прогон ещё идёт — этот слот пропускаем (не копим очередь прогонов)
+                j._next = j.trigger.next_after(now + 1e-6)
+                continue
+            if self._start(j, now):
+                started.append(j.name)
+                j._next = j.trigger.next_after(now + 1e-6)
+            # иначе лимит фоновых занят — джоба остаётся due и стартует, когда место освободится
+        # after-цепочки: по успешному финишу слушаемой джобы
+        finished = {o.name for o in outcomes if o.status == "ok"}
+        for j in self.jobs:
+            if self._stop:
+                break
+            if isinstance(j.trigger, AfterTrigger) and j.trigger.job in finished and self._start(j, now):
+                started.append(j.name)
+        return started, outcomes
+
+    def wait(self, poll: float = 60.0) -> list:
+        """Дождаться всех запущенных потоков (останов); раз в poll — какие ещё идут."""
+        while True:
+            with self._mu:
+                alive = list(self._running.values())
+            if not alive:
+                return self._collect()
+            self.log.info("loop: жду завершения " + ", ".join(t.name for t in alive))
+            alive[0].join(poll)
 
     def _dispatch(self, job: Job, now: float):
         agent = registry.resolve(job.pipeline)
@@ -119,15 +216,22 @@ class Scheduler:
 
         start = clock()
         ticks = 0
-        self.log.info(f"loop: старт, {len(self.jobs)} джоб(ы), tick={tick_interval}s")
+        self.log.info(
+            f"loop: старт, {len(self.jobs)} джоб(ы), tick={tick_interval}s, "
+            f"фоновых одновременно ≤{self.max_concurrency}, слотов модели {slots.MODEL.size}"
+        )
         while not self._stop:
-            outs = self.tick(clock())
+            _started, outs = self.launch(clock())
             ticks += 1
             if outs:
-                self.log.info("loop tick: " + ", ".join(f"{o.name}={o.status}" for o in outs))
+                self.log.info("loop: " + ", ".join(f"{o.name}={o.status}" for o in outs))
             if max_ticks is not None and ticks >= max_ticks:
                 break
             if stop_after is not None and (clock() - start) >= stop_after:
                 break
             sleep(tick_interval)
+        # останов: новых не начинаем, начатые доделываем (поток — не прерываем посреди push)
+        outs = self.wait()
+        if outs:
+            self.log.info("loop: " + ", ".join(f"{o.name}={o.status}" for o in outs))
         self.log.info(f"loop: остановлен после {ticks} тиков")

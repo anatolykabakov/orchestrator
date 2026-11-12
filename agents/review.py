@@ -26,10 +26,10 @@ import subprocess
 
 from ..core import ForEach, Limit, Produce, registry
 from ..core.errors import SkipItem
-from ..services import ensure_repo
+from ..services import ensure_repo, repo_lock
 from ..services.opencode import _extract_json
 from . import prompts
-from .taskctx import READER, engine
+from .taskctx import READER, engine, lockdir
 
 CLOSERS = ("resolved", "clarified", "withdraw")
 CLOSING = {"resolved": "Ок, вижу — поправлено.", "clarified": "Ок, принято.", "withdraw": "Согласен, снимаю."}
@@ -325,6 +325,15 @@ def review_one(ctx, mr):
             ctx.report(mr, "ревью: апрув")
         raise SkipItem(f"{mr['id']}: без изменений @{sha[:8]}" + (" — апрув" if res == "approved" else ""))
 
+    # чекаут демона общий с fix-comments/fix-pipeline (джобы параллельны): ensure_repo переключает
+    # ветку и чистит дерево — не посреди чужой правки/сборки; ждём, пока репу отпустят
+    with repo_lock(lockdir(ctx), mr["project"]):
+        return _review_at(ctx, gl, mr, me=me, st=st, sha=sha, first=first,
+                          open_mine=open_mine)
+
+
+def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
+    """Ревью в чекауте демона (под repo_lock)."""
     wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
     if not wt:
         raise SkipItem(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
