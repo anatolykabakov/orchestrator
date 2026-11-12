@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      # тесты импортируют orchestrator.* — репозиторий кладём в каталог с именем пакета
+      - uses: actions/checkout@v4
+        with:
+          path: orchestrator
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: git identity (тесты делают коммиты во временных репах)
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - name: unittest
+        # тесты бэгов без приватных player_api_py/adas_spec пропускаются
+        run: python -m unittest discover -s orchestrator/tests -t .
