@@ -340,7 +340,7 @@ def review_one(ctx, mr):
             ctx.report(mr, "ревью: апрув")
         raise SkipItem(f"{mr['id']}: без изменений @{sha[:8]}" + (" — апрув" if res == "approved" else ""))
 
-    # чекаут демона общий с fix-comments/fix-pipeline (джобы параллельны): ensure_repo переключает
+    # чекаут демона общий с gitlab-comments/fix-pipeline (джобы параллельны): ensure_repo переключает
     # ветку и чистит дерево — не посреди чужой правки/сборки; ждём, пока репу отпустят
     with repo_lock(lockdir(ctx), mr["project"]):
         return _review_at(ctx, gl, mr, me=me, st=st, sha=sha, first=first,

@@ -1,12 +1,12 @@
-"""jira_comments — комментарии людей в моих тикетах Jira, как треды ревью в MR (fix_comments).
+"""jira_comments — комментарии людей в моих тикетах Jira, как треды ревью в MR (gitlab_comments).
 
 Тикеты — мои открытые (JQL `jira.poll`). Новые комментарии людей — коллег и мои без подписи ИИ — после
 последнего ответа ассистента, не старше `jira_comments.max_age_days`, не роботы (GitLab Robot) и не
 служебные (orc-backlog). По тикету — один ход триажа в СЕССИИ ЗАДАЧИ (opencode.session.<тикет>,
-orc-reader, только чтение): по каждому комментарию answer / work / human / ignore — как fix_comments.
+orc-reader, только чтение): по каждому комментарию answer / work / human / ignore — как gitlab_comments.
   answer — ответ комментарием в тикет: упоминание автора [~login], подпись ИИ (видимая — тега в Jira нет);
   work   — понятно, ЧТО сделать: правка в моём MR задачи (второй ход той же сессии, orc-dev в чекауте
-           ветки MR, посадка — fix_comments._land: lock-файлы → стиль → сборка → коммит → push) или работа
+           ветки MR, посадка — gitlab_comments._land: lock-файлы → стиль → сборка → коммит → push) или работа
            на чтение (анализ бегов/CI/кода, orc-reader со скиллом bag-analysis); итог — ответом в тикет;
   human  — «❗ к тебе» в канал: решение, сроки, спор, неясно что делать — решает владелец;
   ignore — информационное.
@@ -107,7 +107,7 @@ def _turn(ctx, eng, prompt, sid, agent, tag):
 def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None):
     """Второй ход той же сессии: задачи `work` (по одному MR или на чтение без MR).
     → ({n: {summary, result}}, {n: reason}, sha|'', pushed, sid, failed)."""
-    from .fix_comments import _land  # посадка правки — та же, что у тредов ревью
+    from .gitlab_comments import _land  # посадка правки — та же, что у тредов ревью
 
     tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)
     with ExitStack() as stack:
@@ -118,7 +118,7 @@ def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None)
             if wt is None:
                 return {}, {n: "нет чекаута ветки MR" for n, _ in works}, "", False, sid, False
         where = (prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo_dir(ctx, wt.path),
-                                rules=prompts.text("fix_comments.fix_rules"))
+                                rules=prompts.text("gitlab_comments.fix_rules"))
                  if mr is not None else prompts.text("jira_comments.work_read"))
         data, sid = _turn(ctx, eng, prompts.render("jira_comments.work", ticket=key, where=where, tasks=tasks),
                           sid, DEV if mr is not None else READER, "jirawork")

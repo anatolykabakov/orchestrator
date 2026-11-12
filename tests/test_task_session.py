@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.agents import taskctx
-from orchestrator.agents.fix_comments import triage_turn
+from orchestrator.agents.gitlab_comments import triage_turn
 from orchestrator.agents.gitlab_chat import handle_one
 from orchestrator.agents.review import review_one
 from orchestrator.core.context import Context, Logger
@@ -169,7 +169,7 @@ class TaskSessionTest(unittest.TestCase):
         self.assertEqual(self.ledger.get_state("task.ADAS-1.seen.g/lmb!151"), MR["sha"])
 
     # --- роли ---------------------------------------------------------------
-    def test_fix_comments_triage_resumes_task_session(self):
+    def test_gitlab_comments_triage_resumes_task_session(self):
         key = taskctx.session_key(MR)
         self.ledger.set_state(key, "ses_task")
         oc = RecOpencode(known={"ses_task"}, json_data={"items": [{"n": 1, "verdict": "human"}]})

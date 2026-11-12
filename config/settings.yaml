@@ -56,12 +56,12 @@ runbooks:
 # скармливается в т.ч. кодеру (anti-галлюцинация, кросс-репо: adcu_soc_sw).
 usecase_runbooks:
   mr_review: config/runbooks/usecases/mr_review.md
-  fix_comments: config/runbooks/usecases/fix_comments.md
+  gitlab_comments: config/runbooks/usecases/gitlab_comments.md
   fix_pipeline: config/runbooks/usecases/fix_pipeline.md
   chat: config/runbooks/usecases/chat.md
 # Правки по ревью: не больше N правок за один ход кодера (как autofix orchestra) — длинный список задач
 # локальная модель делает хуже; остальные треды берёт следующий прогон (без ответа и без дедупа).
-fix_comments:
+gitlab_comments:
   max_fixes_per_mr: 5
 # Комментарии людей в моих тикетах Jira (как треды ревью в MR): свежие — не старше max_age_days,
 # тикетов за прогон — max_tickets_per_run.
@@ -75,7 +75,7 @@ engines:
   default: opencode
   # task: claude
   # review: claude          # первое ревью через /code-review (находит больше, чем qwen)
-  # fix_comments: claude
+  # gitlab_comments: claude
 # модель Claude Code: пусто — по умолчанию (opus); напр. claude-sonnet-5-5 — дешевле по лимитам
 claude:
   model: ""

@@ -1,4 +1,4 @@
-"""ensure_repo — рабочее дерево на ветке MR для пишущих джоб (fix-comments/fix-pipeline).
+"""ensure_repo — рабочее дерево на ветке MR для пишущих джоб (gitlab-comments/fix-pipeline).
 
 Все репы живут в workspace (~/atom/<имя>, или явный путь из settings.checkouts): есть —
 fetch+checkout ветки MR в ней (тёплый build-кеш); нет — полный клон туда же. Сеть — HTTPS+PAT
@@ -213,7 +213,7 @@ def push_branch(wt: str, branch: str, log=None, remote: str | None = None) -> bo
     """Реальный git push ветки MR из рабочего дерева. True только при успехе.
 
     remote — HTTPS+PAT URL (origin чекаута — SSH, из контейнера не пушится). Без пуша
-    fix-comments/fix-pipeline резолвили треды, не запушив правку (ложное «адресовано»).
+    gitlab-comments/fix-pipeline резолвили треды, не запушив правку (ложное «адресовано»).
     """
     if not wt or not branch:
         return False
@@ -455,7 +455,7 @@ def discard(wt: str, ref: str = "HEAD") -> None:
 
 
 def land_check(settings, project: str, wt: str, log=None) -> str:
-    """Общий шлюз перед коммитом правки модели (fix_comments, task): lock-файлы → стиль репы → сборка.
+    """Общий шлюз перед коммитом правки модели (gitlab_comments, task): lock-файлы → стиль репы → сборка.
     → '' — можно коммитить; иначе причина (правка уже откатана). Чекаут с непустой правкой."""
     locks = touched_locks(wt)
     if locks:  # lock — только скрипт/CI

@@ -1,4 +1,4 @@
-"""fix_comments: один ход orc-dev → правка/ответ/человеку/пропуск, описание MR, честные «Поправил»."""
+"""gitlab_comments: один ход orc-dev → правка/ответ/человеку/пропуск, описание MR, честные «Поправил»."""
 
 import json
 import os
@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.fix_comments import _norm, fix_comments_one, render_threads
+from orchestrator.agents.gitlab_comments import _norm, gitlab_comments_one, render_threads
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -108,7 +108,7 @@ class TestParse(unittest.TestCase):
         self.assertEqual(d["items"][0]["task"], "a {b}")
 
     def test_drop_desc_mentions(self):
-        from orchestrator.agents.fix_comments import _drop_desc_mentions
+        from orchestrator.agents.gitlab_comments import _drop_desc_mentions
         self.assertEqual(
             _drop_desc_mentions("Верно: line (a.cpp:1). Описание привожу в соответствие."),
             "Верно: line (a.cpp:1).",
@@ -144,8 +144,8 @@ class TestFlow(unittest.TestCase):
         gl.me = lambda: "me"
         services = SimpleNamespace(opencode=oc, gitlab=gl, git=git, jira=None)
         ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry)
-        with mock.patch("orchestrator.agents.fix_comments.land_check", return_value=""):
-            return fix_comments_one(ctx, gl.mrs[0]), gl
+        with mock.patch("orchestrator.agents.gitlab_comments.land_check", return_value=""):
+            return gitlab_comments_one(ctx, gl.mrs[0]), gl
 
     def test_one_turn_fix_push_reply_and_description(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
@@ -171,7 +171,7 @@ class TestFlow(unittest.TestCase):
 
     def test_fix_cap_postpones_extra_threads(self):
         """Не больше max_fixes_per_mr правок за ход: лишние — без ответа, не человеку, не в дедуп."""
-        self.settings = Settings({"workspace": self.tmp, "fix_comments": {"max_fixes_per_mr": 1}})
+        self.settings = Settings({"workspace": self.tmp, "gitlab_comments": {"max_fixes_per_mr": 1}})
         tri = {"items": [{"n": 1, "verdict": "fix", "task": "сегмент только на кадрах с замером"},
                          {"n": 2, "verdict": "fix", "task": "переименовать"},
                          {"n": 3, "verdict": "fix", "task": "добавить convert.cpp"}]}
@@ -193,7 +193,7 @@ class TestFlow(unittest.TestCase):
 
     def test_dry_writes_nothing_and_resets(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
-        with mock.patch("orchestrator.agents.fix_comments.dry_patch") as dry_patch:
+        with mock.patch("orchestrator.agents.gitlab_comments.dry_patch") as dry_patch:
             out, gl = self._run(DevOpencode(), git, dry=True)
         self.assertEqual(gl.replies, [])
         self.assertNotIn("g/lmb!150", gl.descriptions)
@@ -236,7 +236,7 @@ class TestVerdictCache(unittest.TestCase):
     """Сорвавшаяся попытка (push/прокси) — повтор без триажа, пока в треде нет новых реплик."""
 
     def test_cache_hit_until_new_reply(self):
-        from orchestrator.agents import fix_comments as FC
+        from orchestrator.agents import gitlab_comments as FC
         tmp = tempfile.mkdtemp(prefix="vc_")
         ctx = Context(Settings({}), SimpleNamespace(), Ledger(os.path.join(tmp, "l.sqlite3")),
                       Logger(quiet=True), dry_run=False)
@@ -253,7 +253,7 @@ class TestVerdictCache(unittest.TestCase):
 
 class TestVoices(unittest.TestCase):
     def test_answered_by_voice(self):
-        from orchestrator.agents.fix_comments import _answered
+        from orchestrator.agents.gitlab_comments import _answered
 
         self.assertTrue(_answered({"last_voice": "ai:fix_comments"}, "me"))
         self.assertFalse(_answered({"last_voice": "me"}, "me"))          # мой ответ без подписи — реагируем
@@ -267,7 +267,7 @@ if __name__ == "__main__":
 
 class CommitMsgTest(unittest.TestCase):
     def test_lists_threads(self):
-        from orchestrator.agents.fix_comments import _commit_msg
+        from orchestrator.agents.gitlab_comments import _commit_msg
         threads = [{"path": "a.cpp", "line": 3, "author": "zein"}, {"author": "ivan"}]
         msg = _commit_msg(threads, {1: "убрал persistent", 2: "переименовал"})
         self.assertTrue(msg.startswith("fix: review comments (2)\n\n"))

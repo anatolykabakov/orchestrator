@@ -17,10 +17,10 @@
 
 - ✅ Движок — opencode + MCP (`orcgitlab`, `orcbags`); свои сессии `core/session.py`, tool-loop и aider-кодер
   удалены. Второй движок — Claude Code, роутер по юзкейсу.
-- ✅ Задача = сессия на всех юзкейсах (`task`, `fix_comments`, `fix_pipeline`, `gitlab_chat`, `digest` в форке),
+- ✅ Задача = сессия на всех юзкейсах (`task`, `gitlab_comments`, `fix_pipeline`, `gitlab_chat`, `digest` в форке),
   дельта «коммиты не от тебя», холодный ход восстановления. Бывшие фазы 1–3, 5, 5б, 6 — закрыты этим.
 - ✅ Стабилизация демона: ребейз отстающих, фетч/пуш по HTTPS+PAT, degrade-to-human вместо петли (фаза 0).
-- ✅ fix_comments: триаж → фикс двумя ходами одной сессии; триаж читает код сам (заменяет «decide не
+- ✅ gitlab_comments: триаж → фикс двумя ходами одной сессии; триаж читает код сам (заменяет «decide не
   грунтуется в файлах» фазы 9б); push с `--force-with-lease`; verify обязателен.
 - ✅ Сопровождение MR до мержа (фаза 12): план задачи, ребейз/merge моделью, ручные джобы, bump_deps,
   notify, `stage_all` без чужого.
@@ -42,7 +42,7 @@
 - [x] MCP `create_mr` выключен агентам пайплайнов (остался чату).
 - [ ] `fix_pipeline._code_fix` пушит без сборки, если для репы нет verify-скрипта (`build_ok` без `require`);
   решить: `require=True` или явный список реп «проверяет CI».
-- [x] `task` проверяет lock-файлы — общий шлюз `repo.land_check` с `fix_comments`.
+- [x] `task` проверяет lock-файлы — общий шлюз `repo.land_check` с `gitlab_comments`.
 - [ ] Action-тиры с подтверждением владельца (`pending_action` → «да» → выполнить) для рискованных
   действий, пред-пост-проверки (секреты, уверенность, `superseded`) — идея из helpdesk.
 

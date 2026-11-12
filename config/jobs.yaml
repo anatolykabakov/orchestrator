@@ -40,8 +40,8 @@ jobs:
     dry_run: false
 
   # мои MR: адресовать нерешённые ревью-комменты и запушить
-  fix-comments:
-    pipeline: fix_comments
+  gitlab-comments:
+    pipeline: gitlab_comments
     trigger:
       interval: 30m
     dry_run: false

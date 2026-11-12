@@ -1,4 +1,4 @@
-<!-- fix_comments: триаж → фикс → описание MR. Секции начинаются маркером «prompt: имя» в HTML-комментарии; в коде — prompts.render("fix_comments.имя", ...). -->
+<!-- gitlab_comments: триаж → фикс → описание MR. Секции начинаются маркером «prompt: имя» в HTML-комментарии; в коде — prompts.render("gitlab_comments.имя", ...). -->
 
 <!-- prompt: triage -->
 {context}{runbook}Ты автор MR {mr}{ticket}. Ветка MR {branch} вычекана в {repo}/ — код читай там (read/grep,

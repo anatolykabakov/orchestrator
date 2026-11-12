@@ -13,7 +13,7 @@ GitLab / Jira / Mattermost под его аккаунтом, гоняет лок
 
 | Пайплайн | Что делает | Триггер |
 |---|---|---|
-| `fix_comments` | нерешённые ревью-треды моих MR → триаж (fix / answer / human / ignore) → правка кодером → verify-сборка → push → ответы в треды | 30 мин |
+| `gitlab_comments` | нерешённые ревью-треды моих MR → триаж (fix / answer / human / ignore) → правка кодером → verify-сборка → push → ответы в треды | 30 мин |
 | `fix_pipeline` | мои MR до мержабл: ребейз по необходимости (конфликт в коде — merge target моделью), retry инфраструктуры, clang-format, правка кода по трейсу, conan lock-update, нажатие ручных джоб (`fix_pipeline.play_manual`) | 20 мин |
 | ↳ `bump_deps` | шаг `fix_pipeline`: мой MR опубликовал пакет → пин `@atom/mr-N` в связанных MR; MR-источник влит → пин на стабильный пакет тега; lock — только скриптом | в `fix_pipeline` |
 | `mr_review` | MR, где я ревьюер (и мои): одно исчерпывающее ревью → фильтр (critical + ≤3 nit) → замечания на строки; дальше сопровождение своих тредов и апрув по полям GitLab | 1 ч |
@@ -29,7 +29,7 @@ GitLab / Jira / Mattermost под его аккаунтом, гоняет лок
 
 Комментарии Jira (`jira_comments`, джоба `jira-comments`, раз в 15 мин): новые комментарии людей в моих
 открытых тикетах — коллег и мои без подписи ИИ — после последнего ответа ассистента идут триажом в сессию
-задачи тикета, как треды ревью в MR (fix_comments): `answer` — ответ комментарием с упоминанием автора и
+задачи тикета, как треды ревью в MR (gitlab_comments): `answer` — ответ комментарием с упоминанием автора и
 подписью ИИ; `work` — понятно, что сделать: правка в моём MR задачи (orc-dev, сборка, push) или анализ на
 чтение (беги, CI, код) — итог ответом в тикет; `human` — «❗ к тебе» (решения, сроки, споры);
 `ignore` — информационное.
@@ -48,7 +48,7 @@ conan + cmake + clang; `restart: always`, host-сеть, `HOME=/workspace` — �
 cd ~/atom
 python3 -m unittest discover -s orchestrator/tests -t .    # ~200 тестов, офлайн
 python3 -m orchestrator.cli list                           # пайплайны и агенты
-python3 -m orchestrator.cli run fix_comments --mr <URL>    # один MR, live (по умолчанию пишет!)
+python3 -m orchestrator.cli run gitlab_comments --mr <URL>    # один MR, live (по умолчанию пишет!)
 python3 -m orchestrator.cli --dry run mr_review            # dry: наружу ничего
 python3 -m orchestrator.cli --dry-live run task --ticket ADAS-NNNNN  # боевые чтения, правка — патчем в var/traces
 python3 -m orchestrator.cli run task --ticket ADAS-NNNNN [--fresh]   # задача; --fresh — сессия заново
@@ -85,7 +85,7 @@ PAT — `~/.services_data_cache/tokens.json`); бэги — приватные `
 
 **Задача = сессия.** Ключ — тикет из ветки или заголовка MR (`taskctx.parent_ticket`, `session_key`); id
 настоящей сессии (`ses_…`) хранится в ledger как `opencode.session.<тикет>` (у Claude Code —
-`claude.session.<тикет>`). `task`, `fix_comments`, `fix_pipeline`, `gitlab_chat` по MR с тикетом
+`claude.session.<тикет>`). `task`, `gitlab_comments`, `fix_pipeline`, `gitlab_chat` по MR с тикетом
 продолжают одну сессию — агент помнит, что и почему менял. Свой MR без тикета и чужой MR — сессия по MR
 (`opencode.session.mr-…`), чат — по треду (`thread-<root_id>`). Ход начинается с дельты: в ветку пушил
 человек — «появились коммиты не от тебя»; сессии нет — сначала ход восстановления контекста. Сжатие
@@ -105,7 +105,7 @@ opencode -s <ses_id> --continue                    # подключиться к
 | Роль | Подпись | Где |
 |---|---|---|
 | `review` | ИИ-ассистент ревью | замечания, ответы и закрытие своих тредов, комментарий к апруву |
-| `fix_comments` | ИИ-ассистент правок по ревью | ответы на ревью-треды, описание MR |
+| `gitlab_comments` | ИИ-ассистент правок по ревью | ответы на ревью-треды, описание MR |
 | `chat` | ИИ-ассистент (чат) | ответы `@qwen` в Mattermost и в тредах GitLab |
 | `task` | ИИ-ассистент задачи | MR задачи, комментарий в Jira |
 | `pipeline`, `assistant` | ИИ-ассистент пайплайна / ИИ-ассистент | заведены, сейчас не используются / по умолчанию |
@@ -119,13 +119,13 @@ opencode -s <ses_id> --continue                    # подключиться к
 ```
 тикет ──task──► сессия opencode.session.<тикет> ──► ветка + MR (тикет в ветке/заголовке)
                       ▲ resume той же сессии                    │
-     fix_comments ◄───┤◄──── ревью-комменты ◄───────────── MR открыт
+     gitlab_comments ◄───┤◄──── ревью-комменты ◄───────────── MR открыт
      fix_pipeline ◄───┘◄──── отстал / красный CI / ручная джоба / свежий пакет
 ```
 
 | Событие на MR | Юзкейс | Действие | Гейт перед push |
 |---|---|---|---|
-| новый ревью-коммент | `fix_comments` | триаж → правка (orc-dev) → ответ в тред | verify обязателен (`config/verify/<repo>.sh`) |
+| новый ревью-коммент | `gitlab_comments` | триаж → правка (orc-dev) → ответ в тред | verify обязателен (`config/verify/<repo>.sh`) |
 | отстал и (конфликт / красный CI / GitLab требует ребейз; `fix_pipeline.rebase: always` — всегда) | `fix_pipeline` | без конфликта — ребейз GitLab API; lockfile — механически; код — merge target, конфликты решает модель | после merge — verify; push с lease |
 | красный CI | `fix_pipeline` | infra — retry; lint — clang-format версии CI; lock-check — нажать lock-update; код — кодер | verify, если есть скрипт |
 | ручная джоба активна | `fix_pipeline` | нажать (раз на head) | — |
@@ -139,7 +139,7 @@ head-sha и треду; проваленная попытка — не чаще 
 ## Промпты, рунбуки, скиллы
 
 Тексты для модели — `config/prompts/<юзкейс>.md` (файл на юзкейс, ходы — секции `<!-- prompt: имя -->`);
-код только подставляет данные: `prompts.render("fix_comments.triage", …)`. Читаются на каждом вызове —
+код только подставляет данные: `prompts.render("gitlab_comments.triage", …)`. Читаются на каждом вызове —
 правка без перезапуска; тест не даёт оставить висячую секцию или ссылку. Рунбуки юзкейсов —
 `config/runbooks/usecases/*.md`; рунбук репы — скилл `config/skills/runbook-<репа>` (модель открывает
 сама). Скиллы — `config/skills/<имя>/SKILL.md`; `~/.config/opencode/skills` — симлинк на этот каталог

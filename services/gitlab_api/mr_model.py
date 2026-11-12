@@ -60,7 +60,7 @@ class MrModelMixin:
                                "voice": voice(n["author"]["username"], n.get("body") or "", me)}
                               for n in human_all],
                 })
-            # для fix_comments: реплики людей, мои без подписи ИИ (кроме команд чату) и ассистента ревью;
+            # для gitlab_comments: реплики людей, мои без подписи ИИ (кроме команд чату) и ассистента ревью;
             # треды других ассистентов (свои ответы правок, чат, задача) — мимо
             if first.get("resolvable") and any(n.get("resolved") for n in ns):
                 # журнал решений MR: решённый тред одной записью (что просили → чем кончилось) —
@@ -106,7 +106,7 @@ class MrModelMixin:
                     # вердиктов без ответа (fc_seen): новый ответ ревьюера меняет его
                     "last_note_id": (human or ns)[-1].get("id", ""),
                     "path": pos.get("new_path") or pos.get("old_path", ""),
-                    # реплики после первой (люди и агент) — тред целиком для fix_comments
+                    # реплики после первой (люди и агент) — тред целиком для gitlab_comments
                     "replies": [
                         {"author": n["author"]["username"], "text": (n.get("body") or "").strip()}
                         for n in human[1:]

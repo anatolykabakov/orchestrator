@@ -4,13 +4,13 @@ python3 -m orchestrator.cli list
 python3 -m orchestrator.cli run status
 python3 -m orchestrator.cli run mr_review                  # live (деф.): боевые бэкенды, пишет
 python3 -m orchestrator.cli --dry run mr_review            # dry: наружу ничего не пишем
-python3 -m orchestrator.cli run fix_comments --mr <URL>
+python3 -m orchestrator.cli run gitlab_comments --mr <URL>
 python3 -m orchestrator.cli tick                     # один тик Scheduler по jobs.yaml
 python3 -m orchestrator.cli daemon                   # демон-планировщик (prod: systemd)
 python3 -m orchestrator.cli --dry daemon             # демон, все джобы форсированы в dry
 python3 -m orchestrator.cli runs | audit
 python3 -m orchestrator.cli health                   # конфиг, GitLab, Jira, MM, модель, демон
-python3 -m orchestrator.cli --workdir ~/repos run fix_comments --mr <URL>
+python3 -m orchestrator.cli --workdir ~/repos run gitlab_comments --mr <URL>
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ def cmd_list(args):
 def cmd_run(args):
     if getattr(args, "fresh", False):  # сессии задач — заново (холодный старт), см. taskctx
         os.environ["ORC_SESSION_FRESH"] = "1"
-    if getattr(args, "ticket", None):  # явные тикеты для task.select (как --mr для fix_comments)
+    if getattr(args, "ticket", None):  # явные тикеты для task.select (как --mr для gitlab_comments)
         os.environ["ORC_TASK__TICKETS"] = ",".join(args.ticket)
     env = _env(args)
     agent = registry.resolve(args.name)

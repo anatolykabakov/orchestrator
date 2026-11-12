@@ -89,7 +89,7 @@ class Scheduler:
         for j in self.due(now):
             if self._stop:
                 # пришёл сигнал останова — новые джобы тика не начинаем (иначе stop ждёт весь тик:
-                # ревью + fix-comments + fix-pipeline со сборкой — и упирается в час docker stop)
+                # ревью + gitlab-comments + fix-pipeline со сборкой — и упирается в час docker stop)
                 self.log.info(f"loop: останов — {j.name} не начинаю")
                 break
             outcomes.append(self._dispatch(j, now))

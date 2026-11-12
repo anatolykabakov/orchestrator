@@ -108,7 +108,7 @@ class TestJiraComments(unittest.TestCase):
         with mock.patch.object(JC.identity, "login", return_value="me"), \
              mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")), \
              mock.patch.object(JC, "_ticket_mrs", return_value=[mr]), \
-             mock.patch("orchestrator.agents.fix_comments._land", return_value=(True, "abc123def456")) as land:
+             mock.patch("orchestrator.agents.gitlab_comments._land", return_value=(True, "abc123def456")) as land:
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
         self.assertEqual(eng.agents[1], "orc-dev")
         land.assert_called_once()

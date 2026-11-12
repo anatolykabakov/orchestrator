@@ -16,7 +16,7 @@ class FakeGitlab:
         # deepcopy — демо-данные модульные и мутируются (resolve_thread); изоляция прогонов
         self.mrs = copy.deepcopy(mrs or _DEMO_MRS)
         self.posted: list[dict] = []  # инлайн-комменты ревьюера (review)
-        self.replies: list[dict] = []  # ответы в тредах (fix_comments)
+        self.replies: list[dict] = []  # ответы в тредах (gitlab_comments)
         self.resolved: list[tuple] = []  # (mr_id, thread_id)
         self.descriptions: dict[str, str] = {}
         self.pushes: list[str] = []

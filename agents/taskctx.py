@@ -56,7 +56,7 @@ def resolve_ticket(ctx, text: str, mr: dict | None = None) -> str:
 # в каталоге, где сессия создана, поэтому cwd у всех ходов задачи один. Роль хода — через --agent.
 # ---------------------------------------------------------------------------
 READER = "orc-reader"
-DEV = "orc-dev"  # правки (fix_comments, task, fix_pipeline): читает код, git на чтение, MCP, правит
+DEV = "orc-dev"  # правки (gitlab_comments, task, fix_pipeline): читает код, git на чтение, MCP, правит
 
 _FRESHENED: set = set()  # (run_id, key): --fresh срабатывает один раз на ключ за прогон
 

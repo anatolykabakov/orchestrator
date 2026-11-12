@@ -7,9 +7,9 @@
 
 | Куда | Что | Кто |
 |---|---|---|
-| GitLab, ветки **моих** MR | коммиты правок, ребейз/слияние target, пины пакетов, clang-format | `fix_comments`, `fix_pipeline`, `bump_deps` |
+| GitLab, ветки **моих** MR | коммиты правок, ребейз/слияние target, пины пакетов, clang-format | `gitlab_comments`, `fix_pipeline`, `bump_deps` |
 | GitLab, новые ветки + MR | правка по задаче | `task` (вручную, `cli run task`) |
-| GitLab, треды и заметки | ответы на ревью, замечания ревью, закрытие своих тредов, апрув, ответы `@qwen`, описание MR | `fix_comments`, `mr_review`, `gitlab_chat` |
+| GitLab, треды и заметки | ответы на ревью, замечания ревью, закрытие своих тредов, апрув, ответы `@qwen`, описание MR | `gitlab_comments`, `mr_review`, `gitlab_chat` |
 | GitLab, пайплайны | retry, нажатие ручных джоб из `fix_pipeline.play_manual`, lock-update | `fix_pipeline` |
 | Jira | комментарий-итог в тикет | `task` |
 | Mattermost | ответы `@qwen` тредом; отчёт «что сделал» и дайджест в канал `notify.channel` | `chat`, `runtime/runner.py _notify`, `digest`, `netcheck`, сторож |
@@ -24,7 +24,7 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 
 **Push только после зелёной проверки.** `services/repo.py build_ok`: скрипт `config/verify/<group__proj>.sh`,
 иначе `settings.builds.<проект>`. С `require=True` нет команды = не проверено = не пушим:
-- `agents/fix_comments.py _land` — `require=True`; красная/не настроена — откат, тред человеку;
+- `agents/gitlab_comments.py _land` — `require=True`; красная/не настроена — откат, тред человеку;
 - `agents/task.py` (приземление правки по репе) — `require=True`;
 - `agents/fix_pipeline.py _merge_resolve` (слияние target с разрешением конфликтов моделью) — `require=True`.
 
@@ -36,7 +36,7 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 - серверный ребейз без конфликтов — `gl.rebase` (GitLab API), сборки нет.
 
 **Force-push — только своя переписанная история и только с lease.** Все пуши в ветку MR из
-`fix_comments`/`fix_pipeline`/`bump_deps` идут через `services/git.py GitService.push_with_lease`:
+`gitlab_comments`/`fix_pipeline`/`bump_deps` идут через `services/git.py GitService.push_with_lease`:
 `--force-with-lease=refs/heads/<ветка>:<sha, зафетченный при подготовке чекаута>`. Без ребейза это
 обычный fast-forward; после локального ребейза (`agents/fix_pipeline.py _rebase`) — замена ветки, но
 только если в ней с момента fetch ничего не появилось (иначе отказ «ветку двигали?», к человеку).
@@ -45,7 +45,7 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 MCP `git_read` запрещает `--force` и флаги записи (`services/mcp_gitlab.py _git_read`).
 
 **Lock-файлы — только скрипт или CI.** `services/repo.py touched_locks` — изменённые `*.lock` в рабочем
-дереве после хода кодера. `fix_comments._land` и `fix_pipeline._code_fix` при непустом списке откатывают
+дереве после хода кодера. `gitlab_comments._land` и `fix_pipeline._code_fix` при непустом списке откатывают
 правку целиком и отдают человеку. Lock перегенерирует `config/lock/<repo>.sh` (`services/repo.py
 lock_update`) или ручная CI-джоба lock-update (`fix_pipeline._lock_update`). `bump_deps.apply`: в репе есть
 `.lock`, а скрипта нет — не пушит (❗ в канал).
@@ -79,7 +79,7 @@ GitLab вернул состояние апрувов, я ещё не апрув
 «Мой MR» — я автор **или** в Assignees: `services/gitlab_live.py open_mrs` (два запроса
 `author_username` и `assignee_username`) и `_mr_dict` (`mine = me in {author, *assignees}`).
 
-- `fix_comments` — только `mine` (`agents/fix_comments.py`, фильтр пайплайна).
+- `gitlab_comments` — только `mine` (`agents/gitlab_comments.py`, фильтр пайплайна).
 - `fix_pipeline` и `bump_deps` — только `mine`; исключение — явный `cli run fix_pipeline --mr <URL>`
   (`agents/fix_pipeline.py select_mrs`, `targeted`). Сессия чужого MR — по MR, не по тикету (`taskctx.session_key`).
 - `gitlab_chat` — команды `@qwen` только в тредах моих MR, где первое сообщение моё.

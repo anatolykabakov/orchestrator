@@ -50,10 +50,10 @@ class TestPromptFiles(unittest.TestCase):
 
     def test_turn_templates_render(self):
         r = prompts.render
-        r("fix_comments.triage", context="", runbook="", rules="", decisions="", mr="m", ticket="", branch="b", repo="r",
+        r("gitlab_comments.triage", context="", runbook="", rules="", decisions="", mr="m", ticket="", branch="b", repo="r",
           resume="", title="t", description="d", threads="#1")
-        r("fix_comments.fix", repo="r", tasks="#1 x", rules="")
-        r("fix_comments.description", mr="m", notes="-", done="-", body="b")
+        r("gitlab_comments.fix", repo="r", tasks="#1 x", rules="")
+        r("gitlab_comments.description", mr="m", notes="-", done="-", body="b")
         r("fix_pipeline.fix_ci", tools="", context="", runbook="", rules="", mr="m", sha="s", trace="t", repo_dir="r")
         r("task.plan", tools="", runbook="", key="K", status="s", summary="S", description="d",
           comments="c", ws="w", repos="-")
@@ -83,15 +83,15 @@ class TestOncePerSession(unittest.TestCase):
 
     def test_rules_once_then_ref_then_refresh(self):
         ctx = self._ctx()
-        full, sent = prompts.rules(ctx, "", "fix_comments.triage_rules", "Т")  # новая сессия
+        full, sent = prompts.rules(ctx, "", "gitlab_comments.triage_rules", "Т")  # новая сессия
         self.assertIn("По каждому треду реши", full)
         prompts.mark_sent(ctx, "ses1", sent)
-        ref, sent = prompts.rules(ctx, "ses1", "fix_comments.triage_rules", "Т")
+        ref, sent = prompts.rules(ctx, "ses1", "gitlab_comments.triage_rules", "Т")
         self.assertNotIn("По каждому треду реши", ref)
         self.assertIn("те же, что выше", ref)
         for _ in range(prompts.REFRESH_TURNS):
             prompts.mark_sent(ctx, "ses1", [])
-        again, _ = prompts.rules(ctx, "ses1", "fix_comments.triage_rules", "Т")
+        again, _ = prompts.rules(ctx, "ses1", "gitlab_comments.triage_rules", "Т")
         self.assertIn("По каждому треду реши", again)
 
     def test_skill_runbook_is_one_line(self):
@@ -151,6 +151,6 @@ if __name__ == "__main__":
 
 class TestLenientRender(unittest.TestCase):
     def test_missing_field_is_empty_not_keyerror(self):
-        s = prompts.render("fix_comments.triage", context="", runbook="", rules="", mr="m", ticket="",
+        s = prompts.render("gitlab_comments.triage", context="", runbook="", rules="", mr="m", ticket="",
                            branch="b", repo="r", resume="", title="t", description="d", threads="#1")
         self.assertIn("#1", s)  # {decisions} не передан — пусто, а не KeyError

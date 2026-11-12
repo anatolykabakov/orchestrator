@@ -89,7 +89,7 @@ class TestDisclosure(unittest.TestCase):
         out = mark("Поправил.", "fix_comments")
         self.assertIn("ИИ-ассистент правок по ревью", out)
         self.assertEqual(role_of(out), "fix_comments")
-        self.assertEqual(mark(out, "fix_comments"), out)  # повторно не ставим
+        self.assertEqual(mark(out, "gitlab_comments"), out)  # повторно не ставим
         self.assertEqual(mark(""), "")
 
     def test_legacy_marker_does_not_suppress_footer(self):
@@ -136,9 +136,9 @@ class NotifyChunksTest(unittest.TestCase):
     def test_long_report_is_split_by_lines(self):
         from orchestrator.runtime.runner import _chunks
         lines = [f"• тред {i}: " + "x" * 600 for i in range(30)]
-        msgs = _chunks("**fix-comments**", lines, limit=9000)
+        msgs = _chunks("**gitlab-comments**", lines, limit=9000)
         self.assertGreater(len(msgs), 1)
         self.assertTrue(all(len(m) <= 9000 for m in msgs))
-        self.assertTrue(msgs[0].startswith(f"**fix-comments** (1/{len(msgs)})"))
+        self.assertTrue(msgs[0].startswith(f"**gitlab-comments** (1/{len(msgs)})"))
         self.assertEqual(sum(m.count("• тред") for m in msgs), 30)  # ни одна строка не потеряна
         self.assertEqual(_chunks("**x**", ["• a"]), ["**x**\n• a"])

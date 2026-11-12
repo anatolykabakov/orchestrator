@@ -32,19 +32,19 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/review.py`, `agents/fix_comments.py`, `agents/fix_pipeline.py` |
-| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `fix_comments`; `fix_pipeline` | `agents/review.py _cap`, `agents/fix_comments.py`, `agents/fix_pipeline.py` |
+| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/review.py`, `agents/gitlab_comments.py`, `agents/fix_pipeline.py` |
+| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/review.py _cap`, `agents/gitlab_comments.py`, `agents/fix_pipeline.py` |
 | `review.approve` | `true` | Выключатель апрува | `agents/review.py blockers` |
 | `review.effort` | `high` | Уровень `/code-review <effort>`, если `engines.review: claude` | `agents/review.py` |
 | `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/review.py _filter` |
 | `review.max_nits_per_mr` | `3` | Некритичных замечаний в первом проходе (в повторных — 0) | `agents/review.py _filter` |
 | `review.max_rounds` | `1` | Моих ответов в треде, дальше — к владельцу аккаунта (handoff) | `agents/review.py _apply_threads` |
 
-### `fix_comments`
+### `gitlab_comments`
 
 | Ключ | По умолчанию | Что делает | Кто читает |
 |---|---|---|---|
-| `fix_comments.max_fixes_per_mr` | `5` | Сколько тредов с вердиктом `fix` уходит кодеру за один ход; остальные — без ответа и без дедупа, их берёт следующий прогон | `agents/fix_comments.py` |
+| `gitlab_comments.max_fixes_per_mr` | `5` | Сколько тредов с вердиктом `fix` уходит кодеру за один ход; остальные — без ответа и без дедупа, их берёт следующий прогон | `agents/gitlab_comments.py` |
 
 ### `jira_comments`
 
@@ -94,7 +94,7 @@
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
 | `engines.default` | `opencode` | Движок по умолчанию | `agents/taskctx.py engine` |
-| `engines.<юзкейс>` | `engines.default` | `opencode` (qwen) или `claude` (Claude Code по подписке) для юзкейса: `task`, `review`, `fix_comments`, `fix_pipeline`, … Юзкейс целиком на одном движке | `agents/taskctx.py engine` |
+| `engines.<юзкейс>` | `engines.default` | `opencode` (qwen) или `claude` (Claude Code по подписке) для юзкейса: `task`, `review`, `gitlab_comments`, `fix_pipeline`, … Юзкейс целиком на одном движке | `agents/taskctx.py engine` |
 | `claude.model` | пусто → модель CLI по умолчанию | Модель Claude Code | `bootstrap.py` |
 | `qwen.model` | `halogen-qwen3.8-flash-next` | Имя модели; из него — деф. `coder.opencode_model` | `bootstrap.py` |
 | `coder.opencode_model` | `local-server/<qwen.model>` | Модель opencode (`provider/model`) | `bootstrap.py` |
@@ -181,7 +181,7 @@ jobs:
 Разбор — `runtime/loop.py load_jobs`, триггеры — `runtime/triggers.py build_trigger`. Джобы демона идут
 параллельно (`loop.max_concurrency`), ходы модели — через семафор (`loop.model_slots`); лок джобы (`var/locks/<джоба>.lock`, `runtime/lock.py`) берёт только планировщик —
 ручной `cli run` его не берёт, но checkout→commit→push одной репы сериализует `services/repo.py repo_lock`
-(в `fix_comments`, `fix_pipeline`, `task`, `mr_review`, `gitlab_chat`). `cli --dry daemon` форсит `dry_run` у всех джоб.
+(в `gitlab_comments`, `fix_pipeline`, `task`, `mr_review`, `gitlab_chat`). `cli --dry daemon` форсит `dry_run` у всех джоб.
 
 | `fix_pipeline.retry_jobs` | `{}` | Проект/glob → шаблоны имён упавших джоб, которые демон просто перезапускает (HIL на стенде). Порядок шаблонов — порядок перезапуска: поздние (гейты) ждут ранние. Шаг `retry_job` идёт до разбора CI кодером | `agents/fix_pipeline.py _need_retry` |
 | `fix_pipeline.max_job_retries` | `2` | Сколько раз перезапускать одну джобу на один head MR | `agents/fix_pipeline.py _do_retry` |

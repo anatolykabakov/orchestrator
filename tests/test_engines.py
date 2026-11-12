@@ -41,7 +41,7 @@ class TestRouter(unittest.TestCase):
     def test_route_by_usecase_default_opencode(self):
         ctx = self.ctx({"task": "claude"})
         self.assertIs(taskctx.engine(ctx, "task"), self.cc)
-        self.assertIs(taskctx.engine(ctx, "fix_comments"), self.oc)
+        self.assertIs(taskctx.engine(ctx, "gitlab_comments"), self.oc)
         self.assertIs(self.ctx({"default": "claude"}) and taskctx.engine(self.ctx({"default": "claude"}), "x"), self.cc)
 
     def test_unknown_engine_falls_back_to_opencode(self):

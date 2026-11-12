@@ -346,7 +346,7 @@ def _pick(data: dict, key: str, field: str) -> dict[int, str]:
 
 
 def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str]:
-    """Ход 2 — ОДИН на все шаги (как фикс в fix_comments): чекауты всех реп до хода, правка, затем
+    """Ход 2 — ОДИН на все шаги (как фикс в gitlab_comments): чекауты всех реп до хода, правка, затем
     по каждой репе отдельно стиль → сборка → push+MR (live) | патч (dry). → (итог по шагам, sid)."""
     steps = plan["steps"]
     repos = sorted({s["repo"] for s in steps})  # сортировка — один порядок локов у всех процессов

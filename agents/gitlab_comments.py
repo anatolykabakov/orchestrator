@@ -1,4 +1,4 @@
-"""fix_comments — ответить на ревью своего MR: триаж → фикс.
+"""gitlab_comments — ответить на ревью своего MR: триаж → фикс.
 
 Два хода ОДНОЙ сессии задачи (ledger opencode.session.<тикет>), коротких промптов:
 1. ТРИАЖ (orc-reader: read/grep/glob + git на чтение + MCP, без правок) — по каждому треду
@@ -160,11 +160,11 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     ticket = parent_ticket(mr)
     rb = getattr(ctx.services, "runbooks", None)  # карта кода проекта — быстрее ориентироваться
     runbook, sent = prompts.runbooks_once(ctx, sid, [rb.item(mr["project"])] if rb else [])
-    rules, sent2 = prompts.rules(ctx, sid, "fix_comments.triage_rules", "Правила триажа тредов")
+    rules, sent2 = prompts.rules(ctx, sid, "gitlab_comments.triage_rules", "Правила триажа тредов")
     decisions, sent3 = prompts.decisions_once(ctx, sid, mr.get("resolved_log") or [],
                                               [t.get("path", "") for t in threads])
     prompt = prompts.render(
-        "fix_comments.triage",
+        "gitlab_comments.triage",
         context=delta_note(ctx, session_key(mr), mr) if sid else "",
         runbook=runbook,
         rules=rules,
@@ -198,8 +198,8 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
         for n, (t, v) in enumerate(zip(threads, verdicts), 1)
         if v["verdict"] == FIX
     )
-    rules, sent = prompts.rules(ctx, sid, "fix_comments.fix_rules", "Правила правки по ревью")
-    data, sid = _turn(ctx, prompts.render("fix_comments.fix", repo=repo, tasks=tasks, rules=rules),
+    rules, sent = prompts.rules(ctx, sid, "gitlab_comments.fix_rules", "Правила правки по ревью")
+    data, sid = _turn(ctx, prompts.render("gitlab_comments.fix", repo=repo, tasks=tasks, rules=rules),
                       sid=sid, agent=DEV, tag="fix", eng=eng)
     prompts.mark_sent(ctx, sid, sent)
     if not isinstance(data, dict) or not ("addressed" in data or "skipped" in data):
@@ -226,7 +226,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
         return False
     lst = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (нет)"  # noqa: E731
     final, _ = (eng or ctx.services.opencode).run(
-        prompts.render("fix_comments.description", mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
+        prompts.render("gitlab_comments.description", mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
         cwd=workspace(ctx),
         resume=sid,
         agent=READER,
@@ -246,12 +246,12 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
         return False
     gl.set_description(mr["id"], text)
     ctx.ledger.audit(
-        "fix_comments.description", mr["id"], "ok", "; ".join([*notes, *done])[:80], run_id=ctx.run_id
+        "gitlab_comments.description", mr["id"], "ok", "; ".join([*notes, *done])[:80], run_id=ctx.run_id
     )
     return True
 
 
-@registry.agent("fix_comments.select")
+@registry.agent("gitlab_comments.select")
 def select_my_mrs(ctx, _p):
     projects = ctx.settings.get("review.projects", [])
     return ctx.services.gitlab.open_mrs(projects or None)
@@ -277,14 +277,14 @@ def _short(text: str, n: int = 160) -> str:
     return one[:n] + ("…" if len(one) > n else "")
 
 
-@registry.agent("fix_comments.one_mr")
-def fix_comments_one(ctx, mr):
+@registry.agent("gitlab_comments.one_mr")
+def gitlab_comments_one(ctx, mr):
     gl, git = ctx.services.gitlab, ctx.services.git
     threads = _actionable(ctx, mr)
     if not threads:
         raise SkipItem(f"{mr['id']}: нет тредов, ждущих меня")
     key = session_key(mr)
-    eng = engine(ctx, "fix_comments")
+    eng = engine(ctx, "gitlab_comments")
     addressed, skipped = {}, {}
     coder_failed = False
     with repo_lock(lockdir(ctx), mr["project"]):
@@ -307,7 +307,7 @@ def fix_comments_one(ctx, mr):
         # не больше max_fixes_per_mr правок за ход кодера (как autofix orchestra): длинный список задач
         # qwen делает хуже, а лишние треды не теряются — следующий прогон возьмёт их (без ответа и дедупа)
         fix_ns = [n for n, v in enumerate(verdicts, 1) if v["verdict"] == FIX]
-        postponed = set(fix_ns[int(ctx.settings.get("fix_comments.max_fixes_per_mr", 5)):])
+        postponed = set(fix_ns[int(ctx.settings.get("gitlab_comments.max_fixes_per_mr", 5)):])
         if postponed:
             ctx.log.info(f"{mr['id']}: правок {len(fix_ns)} — беру {len(fix_ns) - len(postponed)}, "
                          f"остальные {len(postponed)} в следующий прогон")
@@ -328,7 +328,7 @@ def fix_comments_one(ctx, mr):
                 ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
             else:
                 save_session(ctx, key, sid, "fixcomments", eng)
-            ctx.ledger.audit("fix_comments.session", mr["id"], "ok", sid, run_id=ctx.run_id)
+            ctx.ledger.audit("gitlab_comments.session", mr["id"], "ok", sid, run_id=ctx.run_id)
     # описание — до ответов: ответ упоминает правку описания, только если она реально прошла
     landed = pushed or (ctx.dry_run and bool(sha))  # правка реально в ветке (dry — зелёная)
     # описание правим только по тому, что реально в ветке: desc у fix — когда правка легла
@@ -374,11 +374,11 @@ def fix_comments_one(ctx, mr):
                 nid = _reply(gl, mr, t["id"], reply)
                 posted += 1
                 links[verdict].append(nid or t.get("last_note_id", ""))
-                ctx.ledger.audit(f"fix_comments.{verdict}", mr["id"], "ok", reply[:80], run_id=ctx.run_id)
+                ctx.ledger.audit(f"gitlab_comments.{verdict}", mr["id"], "ok", reply[:80], run_id=ctx.run_id)
             n_fix += verdict == FIX
             n_ans += verdict == ANSWER
         elif verdict == HUMAN:  # в GitLab не пишем
-            ctx.ledger.audit("fix_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
+            ctx.ledger.audit("gitlab_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
             why = skipped.get(n) or (v["task"] and f"правка не легла: {v['task']}") or v["reply"] or "триаж: решать тебе"
             ctx.report(mr, f"❗ к тебе: {_thread_link(mr, t)} — {_short(why, 100)}",
                        once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}")
@@ -451,7 +451,7 @@ def _land(ctx, mr, wt, want_fix, message="fix: address review comments"):
     return True, head[:12]
 
 
-@registry.agent("fix_comments.report")
+@registry.agent("gitlab_comments.report")
 def report(ctx, results):
     results = [r for r in results if r]
     s = {
@@ -459,14 +459,14 @@ def report(ctx, results):
         for k in ("fixed", "answered", "human", "skipped", "replied")
     }
     ctx.log.info(
-        f"fix-comments готово: MR={len(results)} правка={s['fixed']} ответ={s['answered']} "
+        f"gitlab-comments готово: MR={len(results)} правка={s['fixed']} ответ={s['answered']} "
         f"человеку={s['human']} пропуск={s['skipped']}"
     )
     return {"mrs": len(results), **s, "details": results}
 
 
-fix_comments = registry.pipeline(
-    "fix_comments",
+gitlab_comments = registry.pipeline(
+    "gitlab_comments",
     [
         Produce(lambda ctx: None),
         select_my_mrs,
@@ -474,7 +474,7 @@ fix_comments = registry.pipeline(
             lambda m: m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))
         ),
         Limit(lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3)),
-        ForEach(fix_comments_one, on_error="collect"),
+        ForEach(gitlab_comments_one, on_error="collect"),
         report,
     ],
 )

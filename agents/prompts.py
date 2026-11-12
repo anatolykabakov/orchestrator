@@ -167,4 +167,4 @@ def decisions_once(ctx, sid: str, log: list[dict], focus_paths=()) -> tuple[str,
         kinds.append(kind)
     if not rows:
         return "", []
-    return block(render("fix_comments.decisions", items="\n".join(rows))), kinds
+    return block(render("gitlab_comments.decisions", items="\n".join(rows))), kinds

@@ -1,8 +1,8 @@
 """orc-backlog — протокол сообщений между агентами через комменты Jira-тикета.
 
 Дисциплина ack-and-steer (из курса) на ДОЛГОЖИВУЩЕЙ шине — тикет переживает раны:
-  open (fix-comments: запрос) → in-progress (task: ack) → done+result (task: steer-back)
-  → close читает владелец треда (fix-comments).
+  open (gitlab-comments: запрос) → in-progress (task: ack) → done+result (task: steer-back)
+  → close читает владелец треда (gitlab-comments).
 Append-only, состояние пункта = ПОСЛЕДНИЙ orc-backlog по его `origin`. Идемпотентность —
 по `origin` (аналог steer_id). Это не «молчаливое состояние», а явные сообщения со статусом.
 """
