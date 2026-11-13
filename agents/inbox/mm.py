@@ -7,7 +7,8 @@ mrs_for_ticket/jira_search). Dedup по post_id; ответ наружу под 
 Вопрос — ответ сразу (джоба chat с приоритетом на слот модели). Остальное решает модель по смыслу, слов-триггеров
 нет: в ходе chat.mm она отвечает одной строкой «В ФОН: <что сделать>» — оркестратор пишет «взял», задача уходит в
 очередь work (inbox/queue), там ход chat.mm_background в той же сессии треда, итог — в тред; «ЗАДАЧА: <что
-оформить>» — ход inbox.ticket_from_thread (пересказ треда и ссылок) → тикет на меня.
+оформить>» — ход inbox.ticket_from_thread (пересказ треда и ссылок) → тикет на меня; «СДЕЛАТЬ: <ключ>» — тикет мой →
+в очередь work пайплайн task по тикету (анализ, правки, MR по репам) → «взял», по итогу ссылки на MR в тред.
 «ЗАДАЧА: …» от модели — один короткий ход пересказа в сессии треда
 (inbox.ticket_from_thread → {summary, description}) → тикет в Jira (inbox.ticket_project / ticket_type) на
 меня → сессия треда становится сессией задачи (opencode.session.<тикет>: дальше комментарии тикета ведёт
@@ -17,6 +18,7 @@ inbox/jira в ней же) → в тред ссылка. dry: тикет не з
 from __future__ import annotations
 
 import os
+import re
 
 from ...core import ForEach, Limit, Produce, registry
 from ...core.errors import SkipItem
@@ -61,6 +63,8 @@ def _short(text: str, n: int = 120) -> str:
 
 BG_MARK = "В ФОН:"
 TICKET_MARK = "ЗАДАЧА:"
+TASK_MARK = "СДЕЛАТЬ:"
+TASK_KIND = "task.run"
 
 
 def _turn(ctx, msg, prompt: str) -> str:
@@ -118,6 +122,9 @@ def answer(ctx, msg, query: str) -> dict:
     task = background_task(text)
     if task:
         return _take_work(ctx, msg, task)
+    todo = marker(text, TASK_MARK)
+    if todo:  # модель поняла просьбу выполнить задачу — пайплайн task по тикету, в очереди
+        return _take_task(ctx, msg, todo)
     what = marker(text, TICKET_MARK)
     if what:  # модель поняла просьбу завести задачу — пересказ треда (со ссылками) и тикет
         return _make_ticket(ctx, msg, f"{query}\n\n(что оформить: {what})")
@@ -191,6 +198,60 @@ def _take_work(ctx, msg, task: str) -> dict:
     ctx.ledger.audit("chat.queued", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60],
                      run_id=ctx.run_id)
     return {"post": msg["post_id"], "queued": wid}
+
+
+_KEY = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
+
+
+def _take_task(ctx, msg, todo: str) -> dict:
+    """«СДЕЛАТЬ: <ключ>»: проверка (тикет есть и назначен на меня) → в очередь work задание task.run → «взял».
+    Без модели. Чужой / несуществующий тикет — ответ в тред, без очереди."""
+    m = _KEY.search(todo.upper())
+    key = m.group(1) if m else ""
+    jira = ctx.services.jira
+    rows = jira.search(f"key = {key} AND assignee = currentUser()", limit=1) if key and jira else []
+    if not rows:
+        text = (f"не беру: {key} не найдена или назначена не на тебя" if key
+                else f"не беру: не понял, какую задачу ({_short(todo, 80)})")
+        if ctx.acting("reply mattermost", msg["post_id"]):
+            ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
+        core.mark(ctx, "chat", msg["post_id"])
+        return {"post": msg["post_id"], "refused": key or todo}
+    busy = [w for st in ("queued", "running") for w in ctx.ledger.work_items(st)
+            if w["kind"] == TASK_KIND and w["key"].startswith(f"{key}#")]
+    wid = None if busy else queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}", {**msg, "ticket": key})
+    text = (f"{key} уже в работе — итог напишу в её тред" if busy
+            else f"взял: {key} — {rows[0].get('summary', '')}. Делаю: анализ, правки, MR по репам; ссылки пришлю сюда")
+    if (busy or wid) and ctx.acting("reply mattermost", msg["post_id"]):
+        ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
+    core.mark(ctx, "chat", msg["post_id"])
+    ctx.ledger.audit("chat.task", msg["post_id"], "ok" if not ctx.dry_run else "dry", key, run_id=ctx.run_id)
+    return {"post": msg["post_id"], "task": key, "queued": wid}
+
+
+def _mr_link(ref: str) -> str:
+    proj, _, iid = ref.partition("!")
+    return f"[{ref.rsplit('/', 1)[-1]}]({identity.gitlab_url()}/{proj}/-/merge_requests/{iid})" if iid else ref
+
+
+@queue.handler(TASK_KIND)
+def run_task(ctx, msg) -> dict:
+    """Задание task.run: пайплайн task по тикету (те же код и промпты, что `orc run task --ticket`), итог — в тред:
+    ссылки на MR по репам и что по каждому шагу."""
+    from ..task import task_one
+
+    key = msg["ticket"]
+    out = task_one(ctx, {"id": key}) or {}
+    lines = []
+    for r in out.get("details") or []:
+        what = r.get("title") or (r.get("action") or "")[:60]
+        lines.append(f"- {r.get('repo', '')}: {what} — " + (_mr_link(r["mr"]) if r.get("mr") else r.get("status", "")))
+    if lines:
+        text = f"{key}: " + (f"MR — {out.get('opened', 0)}" if out.get("opened") else "MR не открыты") + "\n" + "\n".join(lines)
+    else:
+        text = f"{key}: шагов с правками нет — " + (out.get("needs") or out.get("verdict") or "итог в комментарии тикета")
+    _reply(ctx, msg, text)
+    return {"post": msg["post_id"], "ticket": key, "opened": out.get("opened", 0)}
 
 
 @registry.agent("chat.handle_one")

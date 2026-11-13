@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import copy
+import re
 
 
 class FakeGitlab:
@@ -212,6 +213,15 @@ class FakeJira:
         self.tickets.append({"id": key, "title": summary, "description": description, "type": issue_type,
                              "extra": dict(extra or {})})
         return key
+
+    def search(self, jql: str, limit: int = 20, desc_max: int = 2500) -> list[dict]:
+        """Минимум для проверок: `key = X [AND assignee = currentUser()]`."""
+        m = re.search(r"key\s*=\s*([A-Z][A-Z0-9]*-\d+)", jql)
+        mine = "currentUser()" in jql
+        out = [{"key": t.get("id") or t.get("key"), "summary": t.get("title") or t.get("summary", "")}
+               for t in self.tickets if m and (t.get("id") or t.get("key")) == m.group(1)
+               and (not mine or t.get("mine", True))]
+        return out[:limit]
 
     def assign(self, key: str, login: str) -> None:
         self.assigned = getattr(self, "assigned", []) + [(key, login)]

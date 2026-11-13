@@ -225,3 +225,66 @@ class TestTicketFromThread(unittest.TestCase):
             MM.handle_one(self.ctx({"oops": 1}), self.MSG)
         self.assertEqual(len(self.jira.tickets), self.n0)
         self.assertFalse(self.ledger.done("chat", "p1"))
+
+
+class TestTaskFromChat(unittest.TestCase):
+    """«СДЕЛАТЬ: <ключ>» от модели → проверка тикета → очередь → пайплайн task → ссылки на MR в тред."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "traces"))
+        self.ledger = Ledger(os.path.join(self.tmp, "l.sqlite3"))
+        self.replies = []
+        self.mm = SimpleNamespace(reply=lambda ch, text, root_id=None: self.replies.append((root_id, text)))
+        from orchestrator.services import FakeJira
+        self.jira = FakeJira([{"id": "ADAS-54775", "title": "Поля DaDebug"},
+                              {"id": "ADAS-1", "title": "чужая", "mine": False}])
+
+    def ctx(self, out="СДЕЛАТЬ: ADAS-54775", dry=False):
+        class Oc:
+            def run(self, prompt, **kw):
+                return out, "ses_t"
+        return Context(Settings({"workspace": self.tmp}), SimpleNamespace(opencode=Oc(), mattermost=self.mm, jira=self.jira),
+                       self.ledger, Logger(quiet=True), dry_run=dry, run_id="r1")
+
+    MSG = {"post_id": "p1", "root_id": "r0", "channel_id": "c1", "text": "@qwen сделай задачу про поля DaDebug"}
+    RESULT = {"ticket": "ADAS-54775", "opened": 2, "needs": "", "details": [
+        {"repo": "adas/adas-spec", "title": "поля в DaDebugSnapshot", "action": "", "mr": "adas/adas-spec!160"},
+        {"repo": "adas/software/navigation/navigation", "title": "бамп и конверсия", "action": "",
+         "mr": "adas/software/navigation/navigation!420"}]}
+
+    def test_queued_then_task_runs_and_links_mrs(self):
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            out = MM.handle_one(self.ctx(), self.MSG)
+        self.assertTrue(out["queued"])
+        self.assertTrue(self.replies[0][1].startswith("взял: ADAS-54775 — Поля DaDebug"))
+        self.assertTrue(self.ledger.done("chat", "p1"))
+        with mock.patch("orchestrator.agents.task.task_one", return_value=self.RESULT) as task, \
+             mock.patch.object(MM.identity, "gitlab_url", return_value="https://g"):
+            res = Q.work_queue(self.ctx(), None)
+        task.assert_called_once()
+        self.assertEqual(task.call_args[0][1], {"id": "ADAS-54775"})
+        self.assertEqual(res["done"], 1)
+        last = self.replies[-1][1]
+        self.assertIn("[adas-spec!160](https://g/adas/adas-spec/-/merge_requests/160)", last)
+        self.assertIn("[navigation!420](https://g/adas/software/navigation/navigation/-/merge_requests/420)", last)
+
+    def test_foreign_or_unknown_ticket_refused(self):
+        for out in ("СДЕЛАТЬ: ADAS-1", "СДЕЛАТЬ: ADAS-999", "СДЕЛАТЬ: эту"):
+            self.replies.clear()
+            with mock.patch.object(MM, "resolve_ticket", return_value=""):
+                MM.handle_one(self.ctx(out), {**self.MSG, "post_id": out})
+            self.assertTrue(self.replies[0][1].startswith("не беру"), self.replies)
+        self.assertEqual(self.ledger.work_items(), [])
+
+    def test_same_ticket_not_doubled(self):
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(self.ctx(), self.MSG)
+            MM.handle_one(self.ctx(), {**self.MSG, "post_id": "p2"})
+        self.assertEqual(len(self.ledger.work_items("queued")), 1)
+        self.assertIn("уже в работе", self.replies[-1][1])
+
+    def test_dry_nothing(self):
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(self.ctx(dry=True), self.MSG)
+        self.assertEqual((self.ledger.work_items(), self.replies), ([], []))
