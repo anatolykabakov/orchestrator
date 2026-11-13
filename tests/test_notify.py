@@ -53,7 +53,7 @@ class TestNotify(unittest.TestCase):
         self.assertEqual(target, "chan")
         self.assertIn("**fix-pipeline**", text)
         self.assertIn("• [p!7](https://gl/g/p/-/merge_requests/7) — ребейз, push", text)
-        self.assertIn("• ADAS-1 — комментарий в задаче", text)
+        self.assertIn("• [ADAS-1](https://jira.e-kama.com/browse/ADAS-1) — комментарий в задаче", text)
         self.assertNotIn("audit --run", text)  # служебная строка прогона убрана
 
     def test_silent_when_dry_empty_or_skipped_job(self):

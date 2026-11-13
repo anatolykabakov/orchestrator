@@ -362,6 +362,27 @@ class TestFixPipelinePrompts(Snap):
             ("git", "branch", "-f", "orc/merge-150", "HEAD"), ("push", "fix/ADAS-1"), ("merge_abort",)])
 
 
+    def test_merge_attempt_marked_after_not_before(self):
+        """Метка попытки — после неё: оборванная перезапуском (сборка убита) не блокирует повтор на 4 ч."""
+        from orchestrator.agents.care import pipeline as FP
+
+        tmp, gl, git, eng, ctx = self._setup("готово")
+        mr = gl.get_mr("g/lmb!150")
+        tag = f"{mr['id']}@{mr.get('sha', '')[:12]}+tsha12345678"
+        seen = []
+
+        def attempt(*a):
+            seen.append(ctx.ledger.age("fp_merge", tag))
+            return True, "ok"
+
+        with mock.patch.object(FP, "_merge_attempt", side_effect=attempt):
+            FP._merge_resolve(ctx, mr, None, "master", "tsha1234567890", "")
+        self.assertEqual(seen, [None])  # во время попытки метки нет
+        self.assertIsNotNone(ctx.ledger.age("fp_merge", tag))
+        ok, note = FP._merge_resolve(ctx, mr, None, "master", "tsha1234567890", "")
+        self.assertIn("уже пробовали", note)
+
+
 class TestDigestPrompts(Snap):
     """digest: статус-ход в форке сессии задачи (с дельтой второго MR) и батч остальных."""
 

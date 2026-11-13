@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 import time
@@ -94,6 +95,9 @@ class Context:
             ref = f"[{short}]({mr['web_url']})" if mr.get("web_url") else short
         else:
             ref = str(mr or "")
+            if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", ref):  # тикет — ссылкой, как MR
+                base = str(self.settings.get("jira.url", "https://jira.e-kama.com")).rstrip("/")
+                ref = f"[{ref}]({base}/browse/{ref})"
         self.reports.append(f"{ref} — {text}" if ref else text)
 
     def acting(self, action: str, target: str = "") -> bool:

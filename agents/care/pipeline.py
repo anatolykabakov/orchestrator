@@ -441,7 +441,18 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
         age = ctx.ledger.age("fp_merge", tag)
         if age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600):
             return False, f"слияние этой пары head уже пробовали {int(age // 60)} мин назад"
-        ctx.ledger.mark("fp_merge", tag)
+    # метка — ПОСЛЕ попытки (итог или ошибка): оборванная перезапуском демона попытка (сборка убита
+    # посреди) не считается — следующий проход повторит, а не «уже пробовали» на 4 ч (adcu !2819)
+    try:
+        return _merge_attempt(ctx, mr, wt, target, tsha)
+    finally:
+        if not ctx.dry_run:
+            ctx.ledger.mark("fp_merge", tag)
+
+
+def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
+    """Сама попытка слияния (см. _merge_resolve)."""
+    git = ctx.services.git
     eng = engine(ctx, "fix_pipeline")
     key = session_key(mr)
     # сессию — ДО merge: ход восстановления контекста должен видеть чистый чекаут
