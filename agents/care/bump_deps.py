@@ -190,6 +190,7 @@ def _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, shas, name
 def _released_builds(ctx, mr, path: str, text: str, changed: set, taken: set) -> list[dict]:
     """Пины этого MR на сборки не из канала MR (atom/temp, atom/dev, …): коммит сборки из версии
     (`…-g<hash>`, `0.0.0-<hash>`) вошёл в вышедший тег пакета → самый новый опубликованный тег."""
+    gl = ctx.services.gitlab
     packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
     names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
     out = []
@@ -201,8 +202,14 @@ def _released_builds(ctx, mr, path: str, text: str, changed: set, taken: set) ->
             m = _BUILD_SHA.search(old_ver)
             if not (project and m):
                 continue
+            shas = [m.group(1)]
+            # ветку MR переписали перед вливанием (navigation!394): коммита сборки в теге нет — берём
+            # merge-коммит влитого MR, в который сборка входила
+            if not any(gl.tags_containing(project, x) for x in shas) and getattr(gl, "commit_mrs", None):
+                shas += [c["merge_sha"] for c in gl.commit_mrs(project, m.group(1))
+                         if c["state"] == "merged" and c["merge_sha"]]
             b = _to_release(ctx, mr, name, project, old_ver, old_chan, path, f"{name} {old_ver}@{old_chan}",
-                            [m.group(1)], names)
+                            shas, names)
             if b:
                 out.append(b)
                 taken.add(name)

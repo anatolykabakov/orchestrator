@@ -92,10 +92,31 @@ class CiMixin:
 
     def tags_containing(self, project: str, sha: str) -> list[str]:
         """Теги репы, в истории которых есть коммит sha."""
-        refs = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(project)}/repository/commits/{sha}/refs?type=tag&per_page=100"
-        ) or []
-        return [r["name"] for r in refs if r.get("type") == "tag"]
+        enc = self._enc(project)
+        refs = self.cli.json("GET", f"/api/v4/projects/{enc}/repository/commits/{sha}/refs?type=tag&per_page=100") or []
+        names = [r["name"] for r in refs if r.get("type") == "tag"]
+        if names:
+            return names
+        # индекс «коммит → теги» GitLab заполняет с задержкой: свежий тег (navigation v0.15.0 на мерже !394)
+        # API не видит часами — проверяем последние теги напрямую через merge-base
+        full = (self.cli.json("GET", f"/api/v4/projects/{enc}/repository/commits/{sha}") or {}).get("id") or ""
+        if not full:
+            return []
+        out = []
+        for t in self.cli.json("GET", f"/api/v4/projects/{enc}/repository/tags?per_page=20") or []:
+            tip = (t.get("commit") or {}).get("id") or ""
+            if not tip:
+                continue
+            mb = self.cli.json("GET", f"/api/v4/projects/{enc}/repository/merge_base?refs[]={full}&refs[]={tip}") or {}
+            if mb.get("id") == full:
+                out.append(t["name"])
+        return out
+
+    def commit_mrs(self, project: str, sha: str) -> list[dict]:
+        """MR, в которые входил коммит: [{iid, state, merge_sha}] (сборка из temp/dev → её MR)."""
+        rows = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/commits/{sha}/merge_requests") or []
+        return [{"iid": m["iid"], "state": m.get("state", ""),
+                 "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""} for m in rows]
 
     def tag_published(self, project: str, tag: str, names) -> dict:
         """Публикация пакета пайплайном тега: {status: success|running|failed|none, refs, job_url}."""
@@ -106,30 +127,28 @@ class CiMixin:
         pls = self.cli.json(
             "GET", f"/api/v4/projects/{self._enc(project)}/pipelines?ref={quote(tag, safe='')}&per_page=5"
         ) or []
-        if not pls:
-            return {"status": "none", "refs": [], "job_url": ""}
-        jobs = self._pipeline_jobs(project, pls[0]["id"])
-        pub = [j for j in jobs if _is_publish(j.get("name", ""), names)]
-        if not pub:
-            return {"status": "none", "refs": [], "job_url": ""}
-        # несколько джоб публикации (sfs: publish_only_src ок, publish_arm8/asan упали — armv8 соберёт
-        # adcu из исходников): пакет есть, если хоть одна успешная выгрузила ссылки
-        refs, url = [], ""
-        for j in pub:
-            if j.get("status") != "success":
-                continue
-            trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(project)}/jobs/{j['id']}/trace") or ""
-            got = [r for r, _ in parse_uploads(trace)]
-            if got:
-                refs += [r for r in got if r not in refs]
-                url = url or j.get("web_url", "")
+        # у тега бывает несколько пайплайнов (push + ручной перезапуск): пакет есть, если хоть одна
+        # успешная джоба публикации в любом из них его выгрузила (navigation v0.15.0: push — ок, ручной — отменён)
+        refs, url, statuses = [], "", []
+        for pl in pls:
+            pub = [j for j in self._pipeline_jobs(project, pl["id"]) if _is_publish(j.get("name", ""), names)]
+            statuses += [j.get("status") for j in pub]
+            for j in pub:
+                if j.get("status") != "success":
+                    continue
+                trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(project)}/jobs/{j['id']}/trace") or ""
+                got = [r for r, _ in parse_uploads(trace)]
+                if got:
+                    refs += [r for r in got if r not in refs]
+                    url = url or j.get("web_url", "")
         if refs:
             return {"status": "success", "refs": refs, "job_url": url}
-        if any(j.get("status") in ("created", "pending", "running", "waiting_for_resource", "preparing")
-               for j in pub):
-            return {"status": "running", "refs": [], "job_url": pub[0].get("web_url", "")}
-        if all(j.get("status") in ("failed", "canceled") for j in pub):
-            return {"status": "failed", "refs": [], "job_url": pub[0].get("web_url", "")}
+        if not statuses:
+            return {"status": "none", "refs": [], "job_url": ""}
+        if any(st in ("created", "pending", "running", "waiting_for_resource", "preparing") for st in statuses):
+            return {"status": "running", "refs": [], "job_url": ""}
+        if all(st in ("failed", "canceled") for st in statuses):
+            return {"status": "failed", "refs": [], "job_url": ""}
         return {"status": "none", "refs": [], "job_url": ""}
 
     def published(self, mr_id: str, names) -> list[dict]:

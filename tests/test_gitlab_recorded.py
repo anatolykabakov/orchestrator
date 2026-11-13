@@ -132,3 +132,21 @@ class TagPublishedTest(unittest.TestCase):
         gl = self._gl([{"id": 1, "name": "publish_arm8", "status": "failed"},
                        {"id": 2, "name": "cpp_publish", "status": "canceled"}])
         self.assertEqual(gl.tag_published("g/x", "1.0.0", ["cpp_publish"])["status"], "failed")
+
+
+class _TwoPipelinesCli(_TagCli):
+    """navigation v0.15.0: push-пайплайн опубликовал, ручной (новее) — отменён."""
+
+    def json(self, method, path, body=None):
+        if "/pipelines?ref=" in path:
+            return [{"id": 2}, {"id": 1}]  # новый первым
+        if "/pipelines/2/jobs" in path:
+            return [{"id": 9, "name": "cpp_publish", "status": "canceled"}]
+        return [{"id": 3, "name": "cpp_publish", "status": "success"}]
+
+
+class TagPublishedPipelinesTest(unittest.TestCase):
+    def test_any_pipeline_of_tag_counts(self):
+        gl = GitlabLive.__new__(GitlabLive)
+        gl.cli, gl.targets, gl._me, gl._disc, gl._cache = _TwoPipelinesCli([]), [], "me", {}, {}
+        self.assertEqual(gl.tag_published("g/nav", "v0.15.0", ["cpp_publish"])["status"], "success")

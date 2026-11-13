@@ -250,6 +250,17 @@ class TestStable(unittest.TestCase):
         self.assertEqual([(x["old_chan"], x["new_ver"], x["new_chan"]) for x in b],
                          [("atom/temp", "0.14.3", "atom/stable")])
 
+    def test_temp_build_of_rewritten_mr_found_via_its_merge(self):
+        """navigation!394: ветку переписали перед вливанием — коммита сборки в теге нет; MR сборки влит,
+        его merge-коммит в теге v0.15.0 — переводим."""
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
+                         '        self.requires("ldw/0.14.1-18-g4026b9b33@atom/temp")\n'}
+        self.gl.commit_mr = {("g/ldw", "4026b9b33"): [{"iid": 394, "state": "merged", "merge_sha": "8a9fc3c9"}]}
+        self.gl.tags = {("g/ldw", "8a9fc3c9"): ["v0.15.0"]}
+        self.gl.tag_pubs = {("g/ldw", "v0.15.0"): {"status": "success", "refs": ["ldw/0.15.0@atom/stable"], "job_url": "j"}}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["old_chan"], x["new_ver"]) for x in b], [("atom/temp", "0.15.0")])
+
     def test_build_not_in_any_tag_stays(self):
         """turning_assistant 3.0.0-5-g4f888ae@atom/dev: в 3.4.0 (другая линия) коммита нет — не трогаем."""
         self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
