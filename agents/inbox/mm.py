@@ -174,8 +174,7 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     if sid:  # сессия треда → сессия задачи: комментарии тикета inbox/jira ведёт в ней же
         ctx.ledger.set_state(session_key(ticket=key), sid)
     url = f"{identity.jira_url().rstrip('/')}/browse/{key}"
-    text = (f"Завёл задачу [{key}]({url}) {assigned or '(назначь на себя — не назначилась)'}: {summary}"
-            + ("\nСессия этого треда — теперь сессия задачи: комментарии тикета веду в ней." if sid else ""))
+    text = f"Завёл задачу [{key}]({url}) {assigned or '(назначь на себя — не назначилась)'}: {summary}"
     if ctx.acting("reply mattermost", msg["post_id"]):
         ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
     return {"post": msg["post_id"], "ticket": key}
