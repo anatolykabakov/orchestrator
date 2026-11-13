@@ -150,8 +150,8 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     data = data if isinstance(data, dict) else {}
     summary = " ".join(str(data.get("summary") or "").split())[:200]
     description = str(data.get("description") or "").strip()[:20000]
-    if not summary:  # не помечаем: следующий тик повторит
-        raise SkipItem(f"{msg['post_id']}: пересказ треда не разобран — повторю")
+    if not summary:  # сбой хода — через inbox.chat_attempts: ответ в тред, повтор, потом пометка
+        raise RuntimeError("пересказ треда для тикета не разобран (нет summary в JSON)")
     project = ctx.settings.get("inbox.ticket_project", "ADAS") or "ADAS"
     itype = ctx.settings.get("inbox.ticket_type", "Task") or "Task"
     if ctx.dry_run:

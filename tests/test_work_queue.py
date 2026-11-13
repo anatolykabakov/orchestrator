@@ -218,13 +218,17 @@ class TestTicketFromThread(unittest.TestCase):
         self.assertIn("— попробую ещё раз", self.replies[-2][1])  # первый сбой — сразу в тред
         self.assertIn("не получилось (2 попытки)", self.replies[-1][1])
 
-    def test_unparsed_retried(self):
-        from orchestrator.core.errors import SkipItem
-
-        with self.assertRaises(SkipItem), mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(self.ctx({"oops": 1}), self.MSG)
+    def test_unparsed_retried_then_capped(self):
+        """Пересказ не разобран — сбой через inbox.chat_attempts: сразу в тред, повтор, потом пометка
+        (раньше SkipItem — молча, ход модели раз в минуту бесконечно)."""
+        for _ in range(3):
+            with self.assertRaises(RuntimeError), mock.patch.object(MM, "resolve_ticket", return_value=""):
+                MM.handle_one(self.ctx({"oops": 1}), self.MSG)
         self.assertEqual(len(self.jira.tickets), self.n0)
-        self.assertFalse(self.ledger.done("chat", "p1"))
+        self.assertTrue(self.ledger.done("chat", "p1"))
+        self.assertEqual(len(self.replies), 2)
+        self.assertIn("попробую ещё раз", self.replies[0][1])
+        self.assertIn("3 попытки", self.replies[1][1])
 
 
 class TestTaskFromChat(unittest.TestCase):

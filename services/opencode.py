@@ -283,7 +283,8 @@ def _close_brackets(s: str) -> str:
 
 
 def _extract_json(text: str):
-    """Достать JSON из ответа модели (возможен ```json, текст вокруг, оборванная скобка в конце)."""
+    """Достать JSON из ответа модели (возможен ```json, текст вокруг, оборванная скобка в конце).
+    strict=False: модель пишет переносы строк прямо внутри строк (описание тикета) — принимаем."""
     s = (text or "").strip()
     if "```" in s:
         import re
@@ -292,13 +293,13 @@ def _extract_json(text: str):
         if m:
             s = m.group(1).strip()
     try:
-        return json.loads(s)
+        return json.loads(s, strict=False)
     except (json.JSONDecodeError, ValueError):
         pass
     # Рассуждение перед JSON бывает со своими скобками (`x{true}`, `{}` в коде) — первая `{`
     # тогда не начало ответа. Берём ПОСЛЕДНИЙ цельный объект верхнего уровня (raw_decode с
     # каждой `{`; разобранный перескакиваем, чтобы не взять вложенный).
-    dec, k, last = json.JSONDecoder(), s.find("{"), None
+    dec, k, last = json.JSONDecoder(strict=False), s.find("{"), None
     while k >= 0:
         try:
             obj, end = dec.raw_decode(s, k)
@@ -307,7 +308,7 @@ def _extract_json(text: str):
             k = s.find("{", end)
         except (json.JSONDecodeError, ValueError):
             try:  # ответ оборван (нет последних скобок) — объект с этой `{` до конца текста
-                obj = json.loads(_close_brackets(s[k:]))
+                obj = json.loads(_close_brackets(s[k:]), strict=False)
                 if isinstance(obj, dict) and obj:
                     last = obj
                     break
@@ -321,7 +322,7 @@ def _extract_json(text: str):
         if not cand:
             continue
         try:
-            return json.loads(cand)
+            return json.loads(cand, strict=False)
         except (json.JSONDecodeError, ValueError):
             continue
     return {}

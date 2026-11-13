@@ -107,6 +107,14 @@ class TestParse(unittest.TestCase):
         d = _extract_json('итог:\n{"items": [{"n": 1, "verdict": "fix", "task": "a {b}"}]')
         self.assertEqual(d["items"][0]["task"], "a {b}")
 
+    def test_extract_json_raw_newlines_in_string(self):
+        """Тикет из треда MM: модель пишет переносы строк прямо внутри строки description."""
+        from orchestrator.services.opencode import _extract_json
+        raw = '{"summary": "Доки appware", "description": "Контекст:' + chr(10) + 'h3. Шаги' + chr(10) + '* раз"}'
+        d = _extract_json(raw)
+        self.assertEqual(d["summary"], "Доки appware")
+        self.assertIn("h3. Шаги", d["description"])
+
     def test_drop_desc_mentions(self):
         from orchestrator.agents.inbox.gitlab import _drop_desc_mentions
         self.assertEqual(
