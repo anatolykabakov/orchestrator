@@ -184,14 +184,18 @@ class TestInboxTicketPrompts(Snap):
         seen = []
 
         class Oc:
+            def run(self, prompt, **kw):  # ход чата: модель поняла просьбу завести задачу
+                return "ЗАДАЧА: гейт скачка полосы", "ses_c"
+
             def run_json(self, prompt, **kw):
                 seen.append(prompt)
                 return {"summary": "s", "description": "d"}, "ses_c"
 
         ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=Oc(), jira=FakeJira([])),
                       Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=True, run_id="r1")
-        MM.handle_one(ctx, {"post_id": "p1", "root_id": "r0", "channel_id": "c1",
-                            "text": "@qwen оформи задачей: гейт скачка полосы"})
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(ctx, {"post_id": "p1", "root_id": "r0", "channel_id": "c1",
+                                "text": "@qwen оформи задачей: гейт скачка полосы"})
         self.check("inbox_ticket", seen, tmp)
 
 

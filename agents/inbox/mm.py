@@ -4,11 +4,11 @@
 резюмится между сообщениями → человек тоже может подключиться `opencode -s <id> --continue`.
 opencode сам ходит read/grep/bash и зовёт MCP-тулзы (ci_health/mr_diff/gitlab_file/gitlab_grep/
 mrs_for_ticket/jira_search). Dedup по post_id; ответ наружу под acting-гейтом.
-Вопрос — ответ сразу (джоба chat с приоритетом на слот модели). Долгую работу решает модель: в ходе chat.mm
-она отвечает одной строкой «В ФОН: <что сделать>» — оркестратор пишет «взял», задача уходит в очередь work
-(inbox/queue), там ход chat.mm_background в той же сессии треда; итог — в тред. Явное «в фоне» в сообщении
-(inbox.mm_work_words) — сразу в очередь, без хода.
-«Оформи задачей» / «заведи задачу» (inbox.mm_ticket_words) — один короткий ход пересказа в сессии треда
+Вопрос — ответ сразу (джоба chat с приоритетом на слот модели). Остальное решает модель по смыслу, слов-триггеров
+нет: в ходе chat.mm она отвечает одной строкой «В ФОН: <что сделать>» — оркестратор пишет «взял», задача уходит в
+очередь work (inbox/queue), там ход chat.mm_background в той же сессии треда, итог — в тред; «ЗАДАЧА: <что
+оформить>» — ход inbox.ticket_from_thread (пересказ треда и ссылок) → тикет на меня.
+«ЗАДАЧА: …» от модели — один короткий ход пересказа в сессии треда
 (inbox.ticket_from_thread → {summary, description}) → тикет в Jira (inbox.ticket_project / ticket_type) на
 меня → сессия треда становится сессией задачи (opencode.session.<тикет>: дальше комментарии тикета ведёт
 inbox/jira в ней же) → в тред ссылка. dry: тикет не заводится, черновик — в лог и traces.
@@ -54,29 +54,13 @@ def thread_key(msg) -> str:
     return f"opencode.session.thread-{msg.get('root_id') or msg['post_id']}"
 
 
-def _has_words(ctx, query: str, setting: str, default=()) -> bool:
-    low = query.lower()
-    words = ctx.settings.get(setting)
-    return any(str(w).lower() in low for w in (default if words is None else words) or [] if w)
-
-
-def looks_like_work(ctx, query: str) -> bool:
-    """Явное «в фоне» от владельца (inbox.mm_work_words) — в очередь без хода; остальное решает модель
-    (ответ «В ФОН: …» — см. answer)."""
-    return _has_words(ctx, query, "inbox.mm_work_words")
-
-
-def wants_ticket(ctx, query: str) -> bool:
-    """«Оформи задачей» / «заведи задачу» — завести тикет из треда."""
-    return _has_words(ctx, query, "inbox.mm_ticket_words", ("оформи задачей", "заведи задачу"))
-
-
 def _short(text: str, n: int = 120) -> str:
     one = " ".join((text or "").split())
     return one[:n] + ("…" if len(one) > n else "")
 
 
 BG_MARK = "В ФОН:"
+TICKET_MARK = "ЗАДАЧА:"
 
 
 def _turn(ctx, msg, prompt: str) -> str:
@@ -108,17 +92,22 @@ def _reply(ctx, msg, text: str) -> int:
     return len(text)
 
 
-def background_task(text: str) -> str:
-    """Ответ модели — «В ФОН: <что сделать>» одной строкой → задача; иначе ''. Маркер в середине ответа
-    или в многострочном ответе — это обычный ответ, не просьба уйти в фон."""
+def marker(text: str, mark: str) -> str:
+    """Ответ модели — «<маркер> <текст>» одной строкой → текст; иначе ''. Маркер в середине ответа или в
+    многострочном ответе — обычный ответ."""
     t = text.strip()
-    if "\n" in t or not t.startswith(BG_MARK):
+    if "\n" in t or not t.startswith(mark):
         return ""
-    return t[len(BG_MARK):].strip()
+    return t[len(mark):].strip()
+
+
+def background_task(text: str) -> str:
+    return marker(text, BG_MARK)
 
 
 def answer(ctx, msg, query: str) -> dict:
-    """Ход chat.mm. Модель сама решает: ответ сразу — в тред; «В ФОН: …» — в очередь work + «взял»."""
+    """Ход chat.mm. Модель сама решает: ответ сразу — в тред; «В ФОН: …» — в очередь work + «взял»;
+    «ЗАДАЧА: …» — тикет из треда."""
     ticket = resolve_ticket(ctx, query)  # распознан тикет → подсказать контекст задачи
     prompt = prompts.render(
         "chat.mm",
@@ -129,6 +118,9 @@ def answer(ctx, msg, query: str) -> dict:
     task = background_task(text)
     if task:
         return _take_work(ctx, msg, task)
+    what = marker(text, TICKET_MARK)
+    if what:  # модель поняла просьбу завести задачу — пересказ треда (со ссылками) и тикет
+        return _make_ticket(ctx, msg, f"{query}\n\n(что оформить: {what})")
     return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
 
 
@@ -205,10 +197,6 @@ def handle_one(ctx, msg):
     query = _query(ctx, msg)
     if not query:
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
-    if wants_ticket(ctx, query):
-        return _make_ticket(ctx, msg, query)
-    if looks_like_work(ctx, query):  # явное «в фоне» от владельца — сразу в очередь, без хода
-        return _take_work(ctx, msg, query)
     out = answer(ctx, msg, query)
     if "chars" in out:
         core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)

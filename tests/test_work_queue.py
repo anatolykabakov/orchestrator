@@ -14,7 +14,7 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings, parse_yaml
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WORDS = {"inbox": {"mm_work_words": ["в фоне"]}}
+WORDS = {}
 
 
 class TestLedgerQueue(unittest.TestCase):
@@ -65,7 +65,6 @@ class TestMmQueue(unittest.TestCase):
                        self.ledger, Logger(quiet=True), dry_run=dry, run_id="r1")
 
     MSG = {"post_id": "p1", "root_id": "r0", "channel_id": "c1", "text": "@qwen проанализируй беги ADAS-1"}
-    BG = {**MSG, "text": "@qwen в фоне разбери беги 08_20"}
 
     def test_question_answered_now(self):
         oc = Oc()
@@ -99,22 +98,12 @@ class TestMmQueue(unittest.TestCase):
             self.assertEqual(self.replies, [("r0", text)])
         self.assertEqual(self.ledger.work_items(), [])
 
-    def test_explicit_background_word_queues_without_model(self):
-        oc = Oc(["итог"])
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            out = MM.handle_one(self.ctx(oc), self.BG)
-            self.assertEqual(oc.prompts, [])
-            self.assertTrue(out["queued"])
-            self.assertEqual(MM.handle_one(self.ctx(oc), self.BG)["queued"], None)  # повтор — не дублируем
-            Q.work_queue(self.ctx(oc), None)
-        self.assertIn("разбери беги 08_20", oc.prompts[0])
-        self.assertEqual(self.replies[-1], ("r0", "итог"))
-
     def test_failure_retried_then_failed_to_human(self):
-        oc = Oc(fail=5)
+        oc = Oc(["В ФОН: разобрать беги"])
         ctx = self.ctx(oc)
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(ctx, self.BG)
+            MM.handle_one(ctx, self.MSG)
+            oc.fail = 5
             Q.work_queue(self.ctx(oc), None)
             self.assertEqual(self.ledger.work_items("queued")[0]["attempts"], 1)  # повторю
             c2 = self.ctx(oc)
@@ -123,9 +112,9 @@ class TestMmQueue(unittest.TestCase):
         self.assertTrue(any("❗ к тебе" in r for r in c2.reports))
 
     def test_dry_does_not_queue(self):
-        oc = Oc()
+        oc = Oc(["В ФОН: разобрать беги"])
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(self.ctx(oc, dry=True), self.BG)
+            MM.handle_one(self.ctx(oc, dry=True), self.MSG)
         self.assertEqual(self.ledger.work_items(), [])
         self.assertFalse(self.ledger.done("chat", "p1"))
         self.assertEqual(self.replies, [])
@@ -165,8 +154,11 @@ class TestTicketFromThread(unittest.TestCase):
         seen = self.seen
 
         class Oc:
+            def run(self, prompt, **kw):  # ход чата: модель поняла просьбу завести задачу
+                return "ЗАДАЧА: добавить поля DaDebug в adas-spec", "ses_thread"
+
             def run_json(self, prompt, **kw):
-                seen.append(kw)
+                seen.append({**kw, "prompt": prompt})
                 return answer, "ses_thread"
 
         return Context(Settings({"workspace": self.tmp, **(settings or {})}),
@@ -180,7 +172,8 @@ class TestTicketFromThread(unittest.TestCase):
                        settings={"inbox": {"ticket_project": "LMB", "ticket_type": "Bug"}})
         with mock.patch.object(MM.identity, "login", return_value="me"), \
              mock.patch.object(MM.identity, "jira_url", return_value="https://jira"):
-            out = MM.handle_one(ctx, self.MSG)
+            with mock.patch.object(MM, "resolve_ticket", return_value=""):
+                out = MM.handle_one(ctx, self.MSG)
         key = out["ticket"]
         t = self.jira.tickets[-1]
         self.assertEqual((t["id"], t["title"], t["type"], t["description"]), (key, "Гейт скачка полосы", "Bug", "что и зачем"))
@@ -189,13 +182,15 @@ class TestTicketFromThread(unittest.TestCase):
         self.assertEqual(self.ledger.get_state(f"opencode.session.{key}"), "ses_thread")
         self.assertEqual(self.seen[0]["resume"], "ses_thread")  # ход — в сессии треда
         self.assertEqual(self.seen[0]["agent"], "orc-reader")
+        self.assertIn("(что оформить: добавить поля DaDebug в adas-spec)", self.seen[0]["prompt"])
         self.assertIn(f"[{key}](https://jira/browse/{key})", self.replies[0][1])
         self.assertEqual(self.replies[0][0], "r0")
         self.assertTrue(self.ledger.done("chat", "p1"))
 
     def test_dry_only_draft(self):
         ctx = self.ctx({"summary": "Гейт", "description": "d"}, dry=True)
-        out = MM.handle_one(ctx, self.MSG)
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            out = MM.handle_one(ctx, self.MSG)
         self.assertEqual(out["draft"], "Гейт")
         self.assertEqual(len(self.jira.tickets), self.n0)
         self.assertEqual(self.replies, [])
@@ -206,7 +201,7 @@ class TestTicketFromThread(unittest.TestCase):
     def test_unparsed_retried(self):
         from orchestrator.core.errors import SkipItem
 
-        with self.assertRaises(SkipItem):
+        with self.assertRaises(SkipItem), mock.patch.object(MM, "resolve_ticket", return_value=""):
             MM.handle_one(self.ctx({"oops": 1}), self.MSG)
         self.assertEqual(len(self.jira.tickets), self.n0)
         self.assertFalse(self.ledger.done("chat", "p1"))
