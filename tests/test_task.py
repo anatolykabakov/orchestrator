@@ -91,6 +91,20 @@ class TestTask(unittest.TestCase):
         self.assertEqual(out["opened"], 1)
         self.assertIn("- g/lmb!7 — не прыгать на соседнюю", jira.commented[0][1])
 
+    def test_key_in_model_title_not_doubled(self):
+        """Модель начинает заголовок с ключа — в коммите/MR ключ один раз («ADAS-1: ADAS-1: …» — было)."""
+        plan = {"analysis": "a", "jira_comment": "ответ",
+                "steps": [{"repo": "g/lmb", "title": "ADAS-1: бамп пакета", "action": "бамп", "test": ""}]}
+        ctx, _ = self._ctx(Oc(plan))
+        with mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "")), \
+             mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
+             mock.patch.object(T, "land_check", return_value=""), \
+             mock.patch.object(T.work, "push_branch_mr", return_value=("pushed", "g/lmb!8")) as push, \
+             mock.patch.object(T, "repo_dir", return_value="lmb"):
+            T.task_one(ctx, {"id": "ADAS-1"})
+        self.assertEqual(push.call_args[0][4], "ADAS-1: бамп пакета")
+        self.assertEqual(push.call_args[1]["mr_title"], "ADAS-1: бамп пакета")
+
     def test_step_not_done_is_reported_not_pushed(self):
         plan = {"analysis": "a", "jira_comment": "",
                 "steps": [{"repo": "g/lmb", "title": "t", "action": "x", "test": ""}]}

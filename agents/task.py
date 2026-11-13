@@ -416,6 +416,8 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
         if len(done) == 1
         else plan.get("summary") or key
     )
+    # ключ — один раз: модель часто сама начинает заголовок с «ADAS-N: »
+    title = re.sub(rf"^\s*(?:{re.escape(key)}\s*[:\-—]\s*)+", "", title).strip() or title
     body = "\n\n".join(
         f"- {results[n - 1]['title'] or results[n - 1]['action'][:60]}: {results[n - 1]['action']}"
         f"\n  Тест: {results[n - 1]['test']}"
