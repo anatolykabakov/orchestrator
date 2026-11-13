@@ -154,6 +154,12 @@ class MrModelMixin:
         return {"state": m.get("state", ""), "web_url": m.get("web_url", ""), "sha": m.get("sha") or "",
                 "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""}
 
+    def mr_base_sha(self, mr_id: str) -> str:
+        """Точка ответвления MR от target (diff_refs.base_sha) — то, с чем сравнивает дифф MR GitLab."""
+        proj, iid = self._parts(mr_id)
+        m = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}") or {}
+        return (m.get("diff_refs") or {}).get("base_sha") or ""
+
     def mr_signals(self, mr: dict) -> dict:
         """Сигналы для digest-классификатора (approvals/треды/конфликт/застой/CI)."""
         mid = mr["id"]

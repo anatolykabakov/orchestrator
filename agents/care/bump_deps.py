@@ -137,10 +137,11 @@ _BUILD_SHA = re.compile(r"(?:-g|^\d+(?:\.\d+)*-)([0-9a-f]{7,40})$")
 
 
 def _changed(ctx, mr, path: str, text: str) -> set:
-    """Пакеты, чьи пины этот MR поменял в conanfile относительно target."""
+    """Пакеты, чьи пины этот MR поменял в conanfile — относительно точки ответвления от target (как дифф
+    MR в GitLab), а не текущего target: отставший MR иначе «меняет» всё, что ушло вперёд в target (!2751)."""
     gl = ctx.services.gitlab
-    target = mr.get("target") or ""
-    base = gl.raw_file(mr["project"], path, target) if target and getattr(gl, "raw_file", None) else ""
+    ref = (gl.mr_base_sha(mr["id"]) if getattr(gl, "mr_base_sha", None) else "") or mr.get("target") or ""
+    base = gl.raw_file(mr["project"], path, ref) if ref and getattr(gl, "raw_file", None) else ""
     packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
     return {n for n in packages if pins(text, n) != pins(base or "", n)}
 

@@ -230,6 +230,15 @@ class TestStable(unittest.TestCase):
         self.gl.tag_pubs = {("g/ldw", "0.2.1"): {"status": "success", "refs": ["ldw/0.2.1@atom/stable"], "job_url": "j"}}
         self.assertEqual(BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819")), [])
 
+    def test_changed_is_against_merge_base_not_current_target(self):
+        """Отставший MR: пин совпадает с точкой ответвления, target ушёл вперёд — это не изменение MR (!2751)."""
+        self.gl.bases = {"g/soc!2819": "base1"}
+        self.gl.files[("g/soc", "conan/conanfile.py", "base1")] = STABLE_CONAN
+        self.gl.files[("g/soc", "conan/conanfile.py", "master")] = '        self.requires("ldw/0.3.0@atom/stable")\n'
+        ctx = self._ctx()
+        path, text = BD._conanfile(ctx, self.gl.get_mr("g/soc!2819"))
+        self.assertEqual(BD._changed(ctx, self.gl.get_mr("g/soc!2819"), path, text), set())
+
     def test_temp_build_in_tag_goes_to_latest_release(self):
         """navigation@atom/temp из !394: коммит сборки вошёл в тег — переводим на самый новый опубликованный."""
         self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
