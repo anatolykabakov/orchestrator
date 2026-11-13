@@ -105,6 +105,21 @@ class TestTask(unittest.TestCase):
         self.assertEqual(push.call_args[0][4], "ADAS-1: бамп пакета")
         self.assertEqual(push.call_args[1]["mr_title"], "ADAS-1: бамп пакета")
 
+    def test_repoless_steps_go_to_coder_in_neighbour_repo(self):
+        """ADAS-54796: repo только у первого шага — доки (шаги 2, 3) тоже уходят кодеру, в ту же репу."""
+        plan = {"analysis": "a", "jira_comment": "ответ", "type": "feature",
+                "steps": [{"repo": "g/aw", "title": "пример", "action": "main.cpp", "test": ""},
+                          {"repo": "", "title": "", "action": "docs/tutorials/18.md", "test": ""},
+                          {"repo": "", "title": "", "action": "docs/user-guide/pm.md", "test": ""}]}
+        oc = Oc(plan)
+        ctx, _ = self._ctx(oc)
+        with mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "")), \
+             mock.patch.object(T, "_git", return_value=""), mock.patch.object(T, "repo_dir", return_value="aw"):
+            T.task_one(ctx, {"id": "ADAS-1"})
+        dev = oc.runs[1]["prompt"]
+        self.assertIn("docs/tutorials/18.md", dev)
+        self.assertIn("docs/user-guide/pm.md", dev)
+
     def test_step_not_done_is_reported_not_pushed(self):
         plan = {"analysis": "a", "jira_comment": "",
                 "steps": [{"repo": "g/lmb", "title": "t", "action": "x", "test": ""}]}

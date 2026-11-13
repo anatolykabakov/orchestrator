@@ -470,7 +470,15 @@ def task_one(ctx, ticket):
     plan["summary"] = tk.get("summary", "")
     code = [s for s in plan["steps"] if s["repo"]]
     if plan["type"] != "analysis" and code:
-        plan["steps"] = code  # правка: шаги без репы (проверки) — в рамках правки
+        # правка: шаг без репы — в репе соседнего шага (предыдущего, для первых — первого с репой), а не
+        # выброшен: планировщик часто ставит repo только первому шагу (ADAS-54796: доки туториала
+        # и user guide в той же appware не дошли до кодера — в MR только пример)
+        last = code[0]["repo"]
+        for st in plan["steps"]:
+            if st["repo"]:
+                last = st["repo"]
+            else:
+                st["repo"] = last
         results, sid = implement(ctx, key, plan, sid, eng)
     elif plan["steps"]:
         results, sid = solve_turn(ctx, key, plan, sid, eng)
