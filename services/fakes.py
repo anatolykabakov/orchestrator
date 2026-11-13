@@ -143,6 +143,9 @@ class FakeGitlab:
     def mr_state(self, project: str, iid: int) -> dict:
         return getattr(self, "states", {}).get(f"{project}!{iid}", {"state": "opened", "merge_sha": ""})
 
+    def branch_sha(self, project: str, branch: str) -> str:
+        return getattr(self, "branches", {}).get((project, branch), "")
+
     def commit_mrs(self, project: str, sha: str) -> list[dict]:
         return getattr(self, "commit_mr", {}).get((project, sha), [])
 

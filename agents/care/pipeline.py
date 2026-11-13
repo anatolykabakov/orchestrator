@@ -382,10 +382,16 @@ def fix_pipeline_one(ctx, mr):
     # пустой MR (ветка совпала с target): ребейзить и чинить нечего — пуш только гонял бы CI
     if getattr(gl, "is_empty", None) and gl.is_empty(mr["id"]):
         raise SkipItem(f"{mr['id']}: в MR нет изменений — пропуск (закрыть или наполнить — человеку)")
-    for _name, need, do in STEPS:
+    for name, need, do in STEPS:
         arg = need(ctx, gl, mr)
-        if arg:
+        if not arg:
+            continue
+        if name != "bump":
             return do(ctx, gl, mr, arg)
+        try:  # бамп не вышел (не зафетчилось, lock не собрался) — MR не стопорим: дальше play/retry/ci
+            return do(ctx, gl, mr, arg)
+        except SkipItem as e:
+            ctx.log.info(f"{mr['id']}: бамп не вышел ({e}) — следующий шаг")
     raise SkipItem(f"{mr['id']}: зелёный и свежий — делать нечего")
 
 

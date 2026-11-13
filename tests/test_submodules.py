@@ -51,6 +51,35 @@ class TestSubmodulePlan(unittest.TestCase):
         self.assertEqual(BD.plan(_ctx(self.gl), MR), [])
 
 
+    def test_same_name_branch_tip_wins(self):
+        """Ветка сабмодуля с именем ветки MR — указатель на её вершину (после ребейза тоже)."""
+        self.gl.ancestry = {}
+        self.gl.branches = {(SUB, "mig"): "eeee5555"}
+        b = BD.plan(_ctx(self.gl), MR)
+        self.assertEqual([(x["old_ver"], x["new_ver"], x["branch"]) for x in b], [("aaaa1111", "eeee5555", "mig")])
+
+    def test_gitmodules_branch_first(self):
+        """branch = … в .gitmodules — главнее одноимённой ветки."""
+        self.gl.ancestry = {}
+        self.gl.subs[("g/soc", "mig")][0]["branch"] = "release/x"
+        self.gl.branches = {(SUB, "mig"): "eeee5555", (SUB, "release/x"): "ffff6666"}
+        b = BD.plan(_ctx(self.gl), MR)
+        self.assertEqual([(x["new_ver"], x["branch"]) for x in b], [("ffff6666", "release/x")])
+
+    def test_same_name_branch_at_pointer_does_nothing(self):
+        self.gl.branches = {(SUB, "mig"): "aaaa1111"}
+        self.assertEqual(BD.plan(_ctx(self.gl), MR), [])
+
+    def test_rebased_mr_followed_via_commit_mrs(self):
+        """atom_addon!328 переребейзили: старого коммита нет в ветке, потомков нет — идём на новую голову MR,
+        в который коммит входил (было: брался чужой !334 или ничего)."""
+        self.gl.ancestry = {}  # после ребейза новая голова — не потомок
+        self.gl.sub_mrs[SUB][0].update(iid=328, ref=f"{SUB}!328", sha="dddd4444", branch="mig-addon")
+        self.gl.commit_mr = {(SUB, "aaaa1111"): [{"iid": 328, "state": "opened", "merge_sha": ""}]}
+        b = BD.plan(_ctx(self.gl), MR)
+        self.assertEqual([(x["old_ver"], x["new_ver"], x["branch"]) for x in b], [("aaaa1111", "dddd4444", "mig-addon")])
+
+
 def _git(cwd, *a):
     return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", *a],
                           capture_output=True, text=True, check=True).stdout.strip()

@@ -130,8 +130,8 @@ class RepoFilesMixin:
 
     # --- сабмодули (bump_deps / слияние) ------------------------------------------------------
     def submodules(self, project: str, ref: str) -> list[dict]:
-        """Сабмодули репы на ref: [{path, project, sha}] — путь, проект в GitLab (из url .gitmodules),
-        коммит, на который указывает ссылка (gitlink)."""
+        """Сабмодули репы на ref: [{path, project, sha, branch}] — путь, проект в GitLab (из url .gitmodules),
+        коммит, на который указывает ссылка (gitlink), ветка из `branch = …` в .gitmodules ('' — не задана)."""
         import re as _re
 
         text = self.raw_file(project, ".gitmodules", ref) or ""
@@ -140,6 +140,7 @@ class RepoFilesMixin:
             body = m.group(1)
             path = (_re.search(r"path\s*=\s*(\S+)", body) or [None, ""])[1]
             url = (_re.search(r"url\s*=\s*(\S+)", body) or [None, ""])[1]
+            branch = (_re.search(r"branch\s*=\s*(\S+)", body) or [None, ""])[1]
             sub = submodule_project(url, project)
             if not (path and sub):
                 continue
@@ -147,8 +148,20 @@ class RepoFilesMixin:
                 "GET", f"/api/v4/projects/{self._enc(project)}/repository/files/"
                        f"{self._enc(path)}?ref={self._enc(ref)}") or {}
             if info.get("blob_id"):
-                out.append({"path": path, "project": sub, "sha": info["blob_id"]})
+                out.append({"path": path, "project": sub, "sha": info["blob_id"], "branch": branch})
         return out
+
+    def branch_sha(self, project: str, branch: str) -> str:
+        """Вершина ветки в репе project ('' — ветки нет)."""
+        from urllib.parse import quote
+
+        if not branch:
+            return ""
+        try:
+            b = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/branches/{quote(branch, safe='')}") or {}
+        except Exception:  # noqa: BLE001 — 404: ветки с таким именем нет
+            return ""
+        return (b.get("commit") or {}).get("id") or ""
 
     def is_ancestor(self, project: str, a: str, b: str) -> bool:
         """a — предок b (или тот же коммит) в репе project."""

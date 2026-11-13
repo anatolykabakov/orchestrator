@@ -38,6 +38,16 @@ _RUN_CACHE: dict[str, list[dict]] = {}
 
 
 
+
+def _tried(ctx, key: str) -> bool:
+    """Бамп (MR, пакет→ref) уже делали: успешно — навсегда; неудачно — повтор после fix_pipeline.retry_after
+    (4 ч). Раньше метка «сделано» ставилась ДО применения на весь набор: сорвался один (сабмодуль не
+    зафетчился) — остальные (suggest, dms_aw_perception в adcu!2830) больше не пробовались никогда."""
+    if ctx.ledger.done("bump", key):
+        return True
+    age = ctx.ledger.age("bump_fail", key) if hasattr(ctx.ledger, "age") else None
+    return age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600)
+
 def fresh_packages(ctx) -> list[dict]:
     """Пакеты, опубликованные моими открытыми MR (на их текущем head). Раз на прогон."""
     if ctx.run_id in _RUN_CACHE:
@@ -93,6 +103,8 @@ def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
     names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
     out = []
     for name, project in packages.items():
+        if name not in changed:  # пин не из этого MR (пришёл из target) — его ведёт тот, кто поставил
+            continue
         for old_ver, old_chan in pins(text, name):
             m = re.fullmatch(r"atom/mr-(\d+)", old_chan)
             if not m:
@@ -114,15 +126,13 @@ def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
                 if not is_forward(old_ver, new_ver):
                     ctx.log.info(f"{mr['id']}: {name} {old_ver}@{old_chan} → {pub['ref']} не вперёд — не трогаю")
                     continue
-                if ctx.ledger.done("bump", f"{mr['id']}:{pub['ref']}"):
+                if _tried(ctx, f"{mr['id']}:{pub['ref']}"):
                     continue
                 out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": pub["ref"],
                             "new_ver": new_ver, "new_chan": new_chan, "why": f"новая сборка {_short(src)}",
                             "path": path, "producer": src, "job_url": pub.get("job_url", "")})
                 break
             if st["state"] != "merged" or not st["merge_sha"]:
-                continue
-            if name not in changed:  # пин не из этого MR — его ведёт тот, кто поставил
                 continue
             b = _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, [st["merge_sha"]], names,
                             notag=True)
@@ -180,11 +190,12 @@ def _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, shas, name
     # тег содержит сборку — это вперёд, даже если её версию не разобрать («0.0.0-c49da6ad»)
     if version_key(old_ver) is not None and not is_forward(old_ver, new_ver):
         return None
-    if ctx.ledger.done("bump", f"{mr['id']}:{ref}"):
+    if _tried(ctx, f"{mr['id']}:{ref}"):
         return None
     return {"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": ref, "new_ver": new_ver,
             "new_chan": new_chan, "why": f"{_short(src)} вошёл в тег {tag}" if "!" not in src
-            else f"{_short(src)} влит, тег {tag}", "path": path, "producer": src, "job_url": pub.get("job_url", "")}
+            else f"{_short(src)} влит, тег {tag}", "path": path, "producer": src, "job_url": pub.get("job_url", ""),
+            "tag": tag, "project": project}
 
 
 def _released_builds(ctx, mr, path: str, text: str, changed: set, taken: set) -> list[dict]:
@@ -217,6 +228,28 @@ def _released_builds(ctx, mr, path: str, text: str, changed: set, taken: set) ->
     return out
 
 
+
+def _companions(ctx, mr, path: str, text: str, changed: set, taken: set) -> list[dict]:
+    """Зависимости релизов, которые стоят в MR: пакет этого MR на stable требует (conanfile по своему тегу)
+    пакет, который MR пинит старее → поднять в том же MR. Проверка по состоянию ветки на каждом проходе,
+    а не только в момент бампа (adcu!2830: navigation 0.15.0 требует adas-spec 1.26.5, в MR 1.26.4 —
+    navigation собирался из исходников против старого adas-spec и падал)."""
+    packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
+    out = []
+    for name in sorted(changed):
+        project = packages.get(name)
+        if not project:
+            continue
+        for ver, chan in pins(text, name):
+            if chan != "atom/stable":
+                continue
+            for ref in (f"v{ver}", ver):
+                got = _requires(ctx, mr, path, text, name, ver, project, ref, taken)
+                if got:
+                    out += got
+                    break
+    return out
+
 _RC = re.compile(r"^(\d+(?:\.\d+)+)-rc[.\-]?\d+$")
 
 
@@ -239,7 +272,7 @@ def _release(ctx, mr, path: str, text: str, taken: set) -> list[dict]:
                 continue
             final = m.group(1)
             want = f"{name}/{final}@{old_chan}"
-            if ctx.ledger.done("bump", f"{mr['id']}:{want}"):
+            if _tried(ctx, f"{mr['id']}:{want}"):
                 continue
             for tag in (f"v{final}", final):
                 pub = gl.tag_published(project, tag, names)
@@ -311,18 +344,51 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
         if sm["project"] not in allowed or sm["path"] in taken:
             continue
         cur, cands = sm["sha"], []
+        # ветка сабмодуля с тем же именем, что ветка MR (adcu!2830 n.guzhva/appware-2.7.0-migration ↔
+        # atom_addon!328 — та же ветка): указатель — на её вершину, что бы с ней ни делали (ребейз, новые
+        # коммиты). Нет такой ветки — ищем MR по коммиту ниже
+        # «своя» ветка сабмодуля: `branch = …` в .gitmodules ветки MR (`.` — та же, что у MR), иначе — ветка
+        # с именем ветки MR; указатель — на её вершину
+        want = sm.get("branch") or ""
+        if want == ".":
+            want = mr.get("branch", "")
+        tip = ""
+        for br in [b for b in (want, mr.get("branch", "")) if b]:
+            tip = gl.branch_sha(sm["project"], br) if getattr(gl, "branch_sha", None) else ""
+            if tip:
+                sm_branch = br
+                break
+        if tip:
+            if tip != cur:
+                ref = f"{sm['path']}@{tip[:12]}"
+                if not _tried(ctx, f"{mr['id']}:{ref}"):
+                    out.append({"kind": "submodule", "name": sm["path"], "old_ver": cur[:8], "old_chan": "",
+                                "new_ver": tip[:8], "new_chan": "", "ref": ref, "sha": tip,
+                                "sub_project": sm["project"], "branch": sm_branch,
+                                "why": f"вершина ветки {sm_branch}", "path": sm["path"],
+                                "producer": f"{sm['project']}@{sm_branch}", "job_url": ""})
+                    taken.add(sm["path"])
+            continue
         for m in gl.project_mrs(sm["project"]):
             if not m["sha"] or m["sha"] == cur:
                 continue
             if gl.is_ancestor(sm["project"], cur, m["sha"]) and not gl.is_ancestor(sm["project"], cur, m["target"]):
                 cands.append(m)
+        if not cands and getattr(gl, "commit_mrs", None):
+            # ветку MR сабмодуля переребейзили (fix_pipeline сам ребейзит мои MR): текущего коммита в ней нет,
+            # потомков нет — находим MR, в который коммит входил, и идём на его новую голову (atom_addon!328)
+            heads = {m["iid"]: m for m in gl.project_mrs(sm["project"])}
+            for c in gl.commit_mrs(sm["project"], cur):
+                m = heads.get(c["iid"])
+                if c["state"] == "opened" and m and m["sha"] and m["sha"] != cur:
+                    cands.append(m)
         if len(cands) != 1:
             if cands:
                 ctx.log.info(f"{mr['id']}: {sm['path']} @{cur[:8]} — в нескольких MR ({', '.join(c['ref'] for c in cands)}), не трогаю")
             continue
         m = cands[0]
         ref = f"{sm['path']}@{m['sha'][:12]}"
-        if ctx.ledger.done("bump", f"{mr['id']}:{ref}"):
+        if _tried(ctx, f"{mr['id']}:{ref}"):
             continue
         out.append({"kind": "submodule", "name": sm["path"], "old_ver": cur[:8], "old_chan": "",
                     "new_ver": m["sha"][:8], "new_chan": "", "ref": ref, "sha": m["sha"],
@@ -344,7 +410,7 @@ def plan(ctx, mr) -> list[dict]:
         if len(_PLAN_CACHE) > 500:
             _PLAN_CACHE.clear()
         _PLAN_CACHE[key] = _plan(ctx, mr)
-    return [b for b in _PLAN_CACHE[key] if not ctx.ledger.done("bump", f"{mr['id']}:{b['ref']}")]
+    return [b for b in _PLAN_CACHE[key] if not _tried(ctx, f"{mr['id']}:{b['ref']}")]
 
 
 def _plan(ctx, mr) -> list[dict]:
@@ -357,6 +423,10 @@ def _plan(ctx, mr) -> list[dict]:
     taken = {b["name"] for b in out}
     out += _release(ctx, mr, path, text, taken)
     out += _released_builds(ctx, mr, path, text, changed, taken)
+    for b in list(out):  # релиз, поставленный этим же проходом, — его зависимости в тот же коммит
+        if b.get("tag") and b.get("project"):
+            out += _requires(ctx, mr, path, text, b["name"], b["new_ver"], b["project"], b["tag"], taken)
+    out += _companions(ctx, mr, path, text, changed, taken)
     pkgs = [p for p in fresh_packages(ctx) if p["producer"]["id"] != mr["id"]]
     ticket = parent_ticket(mr)
     by_ticket = ctx.settings.get("fix_pipeline.bump_by_ticket", True)
@@ -378,7 +448,7 @@ def _plan(ctx, mr) -> list[dict]:
             if not is_forward(old_ver, new_ver):
                 ctx.log.info(f"{mr['id']}: {name} {old_ver}@{old_chan} → {p['ref']} не вперёд — не трогаю")
                 continue
-            if ctx.ledger.done("bump", f"{mr['id']}:{p['ref']}"):
+            if _tried(ctx, f"{mr['id']}:{p['ref']}"):
                 continue
             out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": p["ref"],
                         "new_ver": new_ver, "new_chan": new_chan, "why": why, "path": path,
@@ -394,9 +464,21 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
     git = ctx.services.git
     what = ", ".join(f"{b['name']} {b['old_ver']}" + (f"@{b['old_chan']}" if b.get("old_chan") else "")
                      + f" → {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "") for b in bumps)
+    try:
+        res = _apply(ctx, mr, bumps, what)
+    except SkipItem:
+        if not ctx.dry_run:
+            for b in bumps:
+                ctx.ledger.mark("bump_fail", f"{mr['id']}:{b['ref']}")
+        raise
     if not ctx.dry_run:
         for b in bumps:
             ctx.ledger.mark("bump", f"{mr['id']}:{b['ref']}")
+    return res
+
+
+def _apply(ctx, mr, bumps: list[dict], what: str) -> str:
+    git = ctx.services.git
     wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
     if not wt:
         raise SkipItem(f"{mr['id']}: bump {what} — нет чекаута")

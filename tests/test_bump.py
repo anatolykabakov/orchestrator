@@ -261,6 +261,19 @@ class TestStable(unittest.TestCase):
         b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
         self.assertEqual([(x["old_chan"], x["new_ver"]) for x in b], [("atom/temp", "0.15.0")])
 
+    def test_release_in_mr_requires_newer_dependency(self):
+        """adcu!2830: navigation 0.15.0 (уже stable в MR) требует adas-spec 1.26.5, в MR 1.26.4 → поднять."""
+        conan = ('        self.requires("ldw/0.15.0@atom/stable")\n'
+                 '        self.requires("adas-spec/1.26.4@atom/stable")\n')
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"): conan,
+                         ("g/ldw", "conan/conanfile.py", "v0.15.0"): '    "adas-spec/1.26.5@atom/stable",\n'}
+        ctx = Context(Settings({"workspace": self.tmp, "fix_pipeline": {"packages": {"ldw": "g/ldw",
+                                                                                     "adas-spec": "g/spec"}}}),
+                      SimpleNamespace(gitlab=self.gl, git=None), Ledger(os.path.join(self.tmp, "l2.sqlite3")),
+                      Logger(quiet=True), dry_run=False, run_id="r1")
+        b = BD.plan(ctx, self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["name"], x["old_ver"], x["new_ver"]) for x in b], [("adas-spec", "1.26.4", "1.26.5")])
+
     def test_build_not_in_any_tag_stays(self):
         """turning_assistant 3.0.0-5-g4f888ae@atom/dev: в 3.4.0 (другая линия) коммита нет — не трогаем."""
         self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
