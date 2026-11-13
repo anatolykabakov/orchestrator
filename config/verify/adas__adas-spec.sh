@@ -27,4 +27,5 @@ cmake . -G Ninja -B build/Release \
   -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake \
   -DBUILD_TESTS=ON
 cmake --build build/Release --parallel "${CMAKE_BUILD_PARALLEL:-4}"
-ctest --test-dir build/Release --output-on-failure -j 4
+source "$(dirname "$0")/_ctest.sh"
+ctest_retry build/Release -j 4

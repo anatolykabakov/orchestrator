@@ -298,7 +298,9 @@ def _plan(ctx, mr) -> list[dict]:
         for old_ver, old_chan in pins(text, name):
             if (old_ver, old_chan) == (new_ver, new_chan):
                 break  # уже стоит
-            if old_chan == new_chan:
+            if old_chan == new_chan and re.fullmatch(r"atom/mr-\d+", old_chan):
+                # канал MR уникален; atom/temp, atom/dev — общие для всех MR пакета: по ним связи нет
+                # (adcu!2830: navigation@atom/temp «поднялся» сборкой чужого по смыслу navigation!413)
                 why = "пин на этот MR"
             elif by_ticket and ticket and ticket == parent_ticket(p["producer"]):
                 why = f"тикет {ticket}"

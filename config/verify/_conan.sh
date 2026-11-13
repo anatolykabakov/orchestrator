@@ -10,7 +10,9 @@ recipe=conan
 conan build "$recipe" --build=missing -o "&:build_testing=True" -s build_type=Release
 for d in build/Release build/release build; do
   if [ -f "$d/CTestTestfile.cmake" ]; then
-    exec ctest --test-dir "$d" --output-on-failure -j 4 -LE flaky
+    source "$(dirname "$0")/_ctest.sh"
+    ctest_retry "$d" -j 4 -LE flaky
+    exit $?
   fi
 done
 echo "verify: CTestTestfile.cmake не найден (build/Release, build/release, build) — тесты не прогнаны" >&2

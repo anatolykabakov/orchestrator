@@ -130,6 +130,17 @@ class TestFlow(unittest.TestCase):
         self.assertEqual([(x["name"], x["new_ver"], x["why"]) for x in b],
                          [("navigation", "0.14.1-25-gabc", "пин на этот MR")])
 
+    def test_shared_temp_channel_does_not_link(self):
+        """adcu!2830: пин navigation@atom/temp — канал общий для всех MR navigation; мой MR с публикацией
+        в temp — не источник этого пина (было «пин на этот MR» и бамп чужой по смыслу сборкой)."""
+        temp = CONAN.replace("navigation/0.14.1-20-geebca02@atom/mr-254", "navigation/0.14.1-7-g6541c8f@atom/temp")
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"): temp}
+        nav = {**PRODUCER, "id": "g/nav!413", "iid": 413, "project": "g/nav", "title": "ADAS-1: x",
+               "branch": "orc/ADAS-1", "published": [{"ref": "navigation/0.14.1-11-g2fd5ed0@atom/temp"}]}
+        self.gl.mrs[0] = nav
+        b = BD.plan(self._ctx(fix_pipeline={"bump_by_ticket": False}), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([x["name"] for x in b], [])
+
     def test_lockfile_without_script_not_pushed(self):
         open(os.path.join(self.tmp, "conan", "conan.lock"), "w").write("{}")
         ctx = self._ctx()

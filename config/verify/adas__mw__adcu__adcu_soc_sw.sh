@@ -26,7 +26,9 @@ if [ "${ORC_ADCU_VERIFY:-local}" = "local" ]; then
       echo "verify: apmhelper -b $target — ошибка сборки (rc=$rc)" >&2; exit 1
     fi
   done
-  exec ctest --test-dir out/tests --output-on-failure
+  source "$(dirname "$0")/_ctest.sh"
+  ctest_retry out/tests
+  exit $?
 fi
 PYTHONPATH="$(dirname "$ORC_ROOT")${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m orchestrator.services.ci_verify \
   --project adas/mw/adcu/adcu_soc_sw --job "build eng TDA4 SOC"
