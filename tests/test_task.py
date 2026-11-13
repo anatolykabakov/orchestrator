@@ -177,6 +177,15 @@ class TestTaskPlanSolve(unittest.TestCase):
         self.assertEqual((out["type"], out["verdict"]), ("analysis", "H2"))
         self.assertEqual(jira.commented, [("ADAS-1", "Вывод: H2")])
 
+    def test_chat_request_reaches_plan_as_latest_comment(self):
+        """«тег выпустил — продолжай» из MM: в план — последним комментарием, а не теряется."""
+        oc = Seq(PLAN, {"steps": [{"n": 1, "result": "r", "evidence": "e"}, {"n": 2, "result": "r", "evidence": "e"}],
+                        "verdict": "v", "jira_comment": "c"})
+        ctx, _ = self._ctx(oc)
+        T.task_one(ctx, {"id": "ADAS-1", "request": "155 смержен, тег 1.26.5, продолжай"})
+        plan = oc.runs[0]["prompt"]
+        self.assertIn("--- владелец задачи (Mattermost, сейчас):\n155 смержен, тег 1.26.5, продолжай", plan)
+
     def test_unclosed_step_nudged_once_then_reported(self):
         solve = {"steps": [{"n": 1, "result": "размах 1.6°", "evidence": "10_32_27"}],
                  "verdict": "H2", "jira_comment": "Вывод: H2"}

@@ -241,7 +241,7 @@ def run_task(ctx, msg) -> dict:
     from ..task import task_one
 
     key = msg["ticket"]
-    out = task_one(ctx, {"id": key}) or {}
+    out = task_one(ctx, {"id": key, "request": _query(ctx, msg)}) or {}
     lines = []
     for r in out.get("details") or []:
         what = r.get("title") or (r.get("action") or "")[:60]

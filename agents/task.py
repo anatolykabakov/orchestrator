@@ -452,6 +452,10 @@ def task_one(ctx, ticket):
         tk = ticket if "comments" in ticket else _ticket(ctx, key)
     else:
         key, tk = str(ticket), _ticket(ctx, str(ticket))
+    request = (ticket.get("request") or "").strip() if isinstance(ticket, dict) else ""
+    if request:  # просьба из чата («тег выпустил — продолжай») — свежее всех комментариев тикета
+        tk = {**tk, "comments": [*(tk.get("comments") or []), {"author": "владелец задачи (Mattermost, сейчас)",
+                                                              "body": request}]}
     skey = session_key(ticket=key)
     eng = engine(ctx, "task")
     _prefetch_bags(ctx, tk)

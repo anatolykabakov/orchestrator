@@ -267,7 +267,8 @@ class TestTaskFromChat(unittest.TestCase):
              mock.patch.object(MM.identity, "gitlab_url", return_value="https://g"):
             res = Q.work_queue(self.ctx(), None)
         task.assert_called_once()
-        self.assertEqual(task.call_args[0][1], {"id": "ADAS-54775"})
+        self.assertEqual(task.call_args[0][1]["id"], "ADAS-54775")
+        self.assertEqual(task.call_args[0][1]["request"], self.MSG["text"].replace("@qwen", "").strip())
         self.assertEqual(res["done"], 1)
         last = self.replies[-1][1]
         self.assertIn("[adas-spec!160](https://g/adas/adas-spec/-/merge_requests/160)", last)

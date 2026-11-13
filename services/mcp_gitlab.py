@@ -149,11 +149,11 @@ def _git_read(a):
 _MISSING_REV = __import__("re").compile(r"unknown revision|Not a valid object name|bad object|bad revision")
 
 
-REFRESH_S = 600
+REFRESH_S = 120  # просьбу «тег выпустил — продолжай» пишут сразу после тега
 
 
 def _refresh_remote(path: str) -> None:
-    """origin/* в чекауте — не старше REFRESH_S: `git fetch origin` раз в 10 мин на репу. Трогает только
+    """origin/* в чекауте — не старше REFRESH_S: `git fetch origin` (с тегами) раз в 2 мин на репу. Трогает только
     ссылки удалённых веток (рабочее дерево и локальные ветки — нет). Сеть упала — читаем что есть."""
     import time
 
@@ -165,7 +165,7 @@ def _refresh_remote(path: str) -> None:
         pass
     from orchestrator.services.repo import git_net
 
-    git_net(["git", "-C", path, "fetch", "-q", "--no-tags", "origin"])
+    git_net(["git", "-C", path, "fetch", "-q", "--tags", "--force", "origin"])  # теги — для describe/бампа пинов
     try:
         with open(stamp, "w"):
             pass
