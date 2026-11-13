@@ -134,9 +134,10 @@ class JiraLive:
         row = rows[0] if rows else {"key": key}
         return {**row, "comments": self.comments_full(key)}
 
-    def create(self, project: str, issue_type: str, summary: str, description: str = "") -> str:
-        """Создать задачу; вернуть ключ (ADAS-NNNNN)."""
-        fields = {"description": description} if description else None
+    def create(self, project: str, issue_type: str, summary: str, description: str = "",
+               extra: dict | None = None) -> str:
+        """Создать задачу; вернуть ключ (ADAS-NNNNN). extra — обязательные поля проекта (Team и т.п.)."""
+        fields = {**({"description": description} if description else {}), **(extra or {})} or None
         iss = self._c().create_issue(project, issue_type or "Task", summary, fields=fields)
         key = getattr(iss, "key", "") or ""
         self.created.append((project, key, summary))

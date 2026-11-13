@@ -157,7 +157,9 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     jira = ctx.services.jira
     if jira is None or not hasattr(jira, "create"):
         raise SkipItem(f"{msg['post_id']}: Jira недоступна — тикет заведу следующим тиком")
-    key = jira.create(project, itype, summary, description)
+    extra = ctx.settings.get("inbox.ticket_fields", {}) or {}  # обязательные поля проекта (ADAS: Team)
+    key = jira.create(project, itype, summary, description, extra=extra) if extra else \
+        jira.create(project, itype, summary, description)
     if not key:
         raise RuntimeError("Jira не вернула ключ тикета")
     core.mark(ctx, "chat", msg["post_id"])  # тикет заведён — повтор не должен завести второй
@@ -197,12 +199,34 @@ def handle_one(ctx, msg):
     query = _query(ctx, msg)
     if not query:
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
-    out = answer(ctx, msg, query)
+    try:
+        out = answer(ctx, msg, query)
+    except SkipItem:
+        raise
+    except Exception as e:  # noqa: BLE001 — сообщение не теряем, но и не крутим ход модели каждую минуту
+        _give_up_after(ctx, msg, query, e)
+        raise
     if "chars" in out:
         core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
         ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", query[:60],
                          run_id=ctx.run_id)
     return out
+
+
+def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
+    """Сбой на сообщении: до inbox.chat_attempts (3) — повтор следующим тиком; дальше — помечаем
+    обработанным и пишем ошибку в тред (иначе ход модели раз в минуту с приоритетом, бесконечно)."""
+    if ctx.dry_run:
+        return
+    key = f"chat.attempts.{msg['post_id']}"
+    n = int(ctx.ledger.get_state(key, "0") or 0) + 1
+    ctx.ledger.set_state(key, str(n))
+    if n >= int(ctx.settings.get("inbox.chat_attempts", 3)):
+        core.mark(ctx, "chat", msg["post_id"])
+        # отчёты джобы chat в канал не идут (notify.skip_jobs) — пишем в тот же тред
+        ctx.services.mattermost.reply(
+            msg["channel_id"], f"не получилось ({n} попытки): {type(err).__name__}: {str(err)[:300]}",
+            root_id=msg["root_id"])
 
 
 @queue.handler(WORK_KIND)

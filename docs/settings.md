@@ -58,6 +58,8 @@
 | `inbox.work_per_run` | `1` | Задач очереди `work` за прогон джобы `work` | `agents/inbox/queue.py take` |
 | `inbox.ticket_project` | `ADAS` | Проект Jira для тикета из треда | `agents/inbox/mm.py _make_ticket` |
 | `inbox.ticket_type` | `Task` | Тип тикета из треда | `agents/inbox/mm.py _make_ticket` |
+| `inbox.ticket_fields` | `{}` (в yaml: `customfield_10111: "1455"` — Team = ADAS Appware) | Обязательные поля проекта при создании тикета из треда | `agents/inbox/mm.py _make_ticket` |
+| `inbox.chat_attempts` | `3` | Сбоев на одном сообщении MM до отказа: дальше сообщение помечено, ошибка — в тред | `agents/inbox/mm.py` |
 | `inbox.work_attempts` | `2` | Попыток на задачу очереди; сбой — снова `queued`, после последней — `failed` и «❗ к тебе» | `agents/inbox/queue.py run_one` |
 
 ### `jira_comments`

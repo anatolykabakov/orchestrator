@@ -198,6 +198,25 @@ class TestTicketFromThread(unittest.TestCase):
         with open(os.path.join(self.tmp, "traces", "oc-ticket-r1.md"), encoding="utf-8") as f:
             self.assertIn("# Гейт", f.read())
 
+    def test_required_fields_passed_and_failures_capped(self):
+        ctx = self.ctx({"summary": "Поля DaDebug", "description": "d"},
+                       settings={"inbox": {"ticket_fields": {"customfield_10111": "1455"}, "chat_attempts": 2}})
+        with mock.patch.object(MM.identity, "login", return_value="me"), \
+             mock.patch.object(MM.identity, "jira_url", return_value="https://jira"), \
+             mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(ctx, self.MSG)
+        self.assertEqual(self.jira.tickets[-1]["extra"], {"customfield_10111": "1455"})
+        # Jira отказывает — 2 попытки, потом сообщение помечено и ошибка в треде
+        self.jira.create = mock.Mock(side_effect=RuntimeError("customfield_10111 required"))
+        msg = {**self.MSG, "post_id": "p2"}
+        for _ in range(2):
+            with self.assertRaises(RuntimeError), mock.patch.object(MM, "resolve_ticket", return_value=""), \
+                 mock.patch.object(MM.identity, "login", return_value="me"):
+                MM.handle_one(self.ctx({"summary": "s", "description": "d"},
+                                       settings={"inbox": {"chat_attempts": 2}}), msg)
+        self.assertTrue(self.ledger.done("chat", "p2"))
+        self.assertIn("не получилось (2 попытки)", self.replies[-1][1])
+
     def test_unparsed_retried(self):
         from orchestrator.core.errors import SkipItem
 
