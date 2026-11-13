@@ -248,6 +248,8 @@ def run_task(ctx, msg) -> dict:
         lines.append(f"- {r.get('repo', '')}: {what} — " + (_mr_link(r["mr"]) if r.get("mr") else r.get("status", "")))
     if lines:
         text = f"{key}: " + (f"MR — {out.get('opened', 0)}" if out.get("opened") else "MR не открыты") + "\n" + "\n".join(lines)
+        if out.get("needs"):  # шаг отложен до зависимости (MR/тег)
+            text += f"\nждём: {out['needs']}"
     else:
         text = f"{key}: шагов с правками нет — " + (out.get("needs") or out.get("verdict") or "итог в комментарии тикета")
     _reply(ctx, msg, text)

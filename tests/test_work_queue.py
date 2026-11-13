@@ -273,6 +273,23 @@ class TestTaskFromChat(unittest.TestCase):
         self.assertIn("[adas-spec!160](https://g/adas/adas-spec/-/merge_requests/160)", last)
         self.assertIn("[navigation!420](https://g/adas/software/navigation/navigation/-/merge_requests/420)", last)
 
+    def test_deferred_step_needs_in_reply(self):
+        """Шаг отложен до зависимости (нет тега) — в тред «ждём: …» рядом с MR других шагов."""
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(self.ctx(), self.MSG)
+        res = {**self.RESULT, "needs": "тег adas-spec с !155"}
+        with mock.patch("orchestrator.agents.task.task_one", return_value=res), \
+             mock.patch.object(MM.identity, "gitlab_url", return_value="https://g"):
+            Q.work_queue(self.ctx(), None)
+        self.assertIn("ждём: тег adas-spec с !155", self.replies[-1][1])
+
+    def test_jira_comment_says_what_we_wait_for(self):
+        from orchestrator.agents.task import jira_comment
+        plan = {"jira_comment": "Поля добавлены в adas-spec.", "needs": "тег adas-spec с !155"}
+        body = jira_comment(plan, [{"mr": "adas/adas-spec!155", "title": "поля", "action": "x"}])
+        self.assertIn("Ждём: тег adas-spec с !155", body)
+        self.assertNotIn("Ждём", jira_comment({**plan, "jira_comment": "нечего делать"}, []))
+
     def test_foreign_or_unknown_ticket_refused(self):
         for out in ("СДЕЛАТЬ: ADAS-1", "СДЕЛАТЬ: ADAS-999", "СДЕЛАТЬ: эту"):
             self.replies.clear()

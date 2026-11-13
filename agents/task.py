@@ -439,6 +439,8 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
     mrs = [f"- {r['mr']} — {r['title'] or r['action'][:60]}" for r in results if r.get("mr")]
     if mrs:
         body += "\n\nMR:\n" + "\n".join(mrs)
+    if results and plan.get("needs"):  # шаг отложен до зависимости (MR/тег) — чего ждём
+        body += f"\n\nЖдём: {plan['needs']}"
     return body.strip()
 
 
