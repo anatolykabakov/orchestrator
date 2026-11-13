@@ -214,19 +214,24 @@ def handle_one(ctx, msg):
 
 
 def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
-    """Сбой на сообщении: до inbox.chat_attempts (3) — повтор следующим тиком; дальше — помечаем
-    обработанным и пишем ошибку в тред (иначе ход модели раз в минуту с приоритетом, бесконечно)."""
+    """Сбой на сообщении — сразу в тред (молчать нельзя: «@qwen» ждёт ответа). Первый сбой: ошибка и «попробую
+    ещё раз» (следующий тик повторит); после inbox.chat_attempts (3) — сообщение помечено, итоговая ошибка.
+    Иначе ход модели раз в минуту с приоритетом, бесконечно и молча."""
     if ctx.dry_run:
         return
     key = f"chat.attempts.{msg['post_id']}"
     n = int(ctx.ledger.get_state(key, "0") or 0) + 1
     ctx.ledger.set_state(key, str(n))
-    if n >= int(ctx.settings.get("inbox.chat_attempts", 3)):
+    limit = int(ctx.settings.get("inbox.chat_attempts", 3))
+    why = f"{type(err).__name__}: {str(err)[:300]}"
+    text = ""
+    if n >= limit:
         core.mark(ctx, "chat", msg["post_id"])
-        # отчёты джобы chat в канал не идут (notify.skip_jobs) — пишем в тот же тред
-        ctx.services.mattermost.reply(
-            msg["channel_id"], f"не получилось ({n} попытки): {type(err).__name__}: {str(err)[:300]}",
-            root_id=msg["root_id"])
+        text = f"не получилось ({n} попытки): {why}"
+    elif n == 1:
+        text = f"не получилось: {why} — попробую ещё раз"
+    if text:  # отчёты джобы chat в канал не идут (notify.skip_jobs) — пишем в тот же тред
+        ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
 
 
 @queue.handler(WORK_KIND)

@@ -215,6 +215,7 @@ class TestTicketFromThread(unittest.TestCase):
                 MM.handle_one(self.ctx({"summary": "s", "description": "d"},
                                        settings={"inbox": {"chat_attempts": 2}}), msg)
         self.assertTrue(self.ledger.done("chat", "p2"))
+        self.assertIn("— попробую ещё раз", self.replies[-2][1])  # первый сбой — сразу в тред
         self.assertIn("не получилось (2 попытки)", self.replies[-1][1])
 
     def test_unparsed_retried(self):
