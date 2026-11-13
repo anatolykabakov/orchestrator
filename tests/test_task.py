@@ -52,6 +52,21 @@ class TestTask(unittest.TestCase):
         services = SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=jira)
         return Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry), jira
 
+    def test_bag_block_only_for_bag_tasks(self):
+        """Блок про проезды в плане — только задачам с бэгами; задаче про код — нет (шум для qwen)."""
+        oc = Oc({"analysis": "a", "steps": [], "needs": "n", "jira_comment": "c"})
+        ctx, _ = self._ctx(oc)
+        T.task_one(ctx, {"id": "ADAS-1", "key": "ADAS-1", "summary": "поправить конфиг", "description": "в appware",
+                         "comments": []})
+        self.assertNotIn("bag_find", oc.runs[0]["prompt"])
+        self.assertIn("Сборку и прогон тестов шагом не ставь", oc.runs[0]["prompt"])
+        oc2 = Oc({"analysis": "a", "steps": [], "needs": "n", "jira_comment": "c"})
+        ctx2, _ = self._ctx(oc2)
+        T.task_one(ctx2, {"id": "ADAS-2", "key": "ADAS-2", "summary": "скачок полосы на проезде", "description": "бэг 10_32_27",
+                          "comments": []})
+        self.assertIn("bag_find", oc2.runs[0]["prompt"])
+        self.assertIn("разбор проездов: на какой сборке", oc2.runs[0]["prompt"])
+
     def test_analysis_without_steps_only_comments(self):
         oc = Oc({"analysis": "скачок правой границы", "steps": [], "needs": "входы J3 на 10:30:29",
                  "jira_comment": "Цепочка: LMB → DA; DA-часть — ADAS-51629."})

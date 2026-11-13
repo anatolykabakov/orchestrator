@@ -176,6 +176,11 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     → ({type, deliverable, context, analysis, steps, needs, jira_comment}, sid)."""
     checkouts = ctx.settings.get("checkouts", {}) or {}
     repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/" for p in checkouts)
+    # блок про проезды — только задачам с бэгами (имя бэга или слово «бэг/проезд» в тикете): задаче про код
+    # он лишний шум для локальной модели
+    txt = " ".join([tk.get("summary", ""), tk.get("description", "") or "",
+                    *[(c.get("body") or "") for c in tk.get("comments") or []]])
+    bagged = bool(_BAG.search(txt) or re.search(r"(?i)\bbag|бэг|проезд", txt))
     data, sid = _turn(
         ctx,
         prompts.render(
@@ -189,6 +194,8 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
             comments=_comments(tk),
             ws=workspace(ctx),
             repos=repos or "- (см. каталоги cwd)",
+            bags=prompts.text("task.plan_bags") if bagged else "",
+            bags_facts=prompts.text("task.plan_bags_facts") + "\n" if bagged else "",
         ),
         sid=sid,
         agent=READER,
