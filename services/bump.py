@@ -35,7 +35,8 @@ def split_ref(ref: str) -> tuple[str, str, str]:
 
 
 def _pin_re(name: str):
-    return re.compile(r"""(["'])""" + re.escape(name) + r"""/([^"'@\s/]+)@([^"'\s#]+)(\1)""")
+    # необязательная ревизия рецепта `#<hash>` (sfs: канал публикует под той же версией — ревизию закрепляют)
+    return re.compile(r"""(["'])""" + re.escape(name) + r"""/([^"'@\s/]+)@([^"'\s#]+)(?:#[0-9a-f]+)?(\1)""")
 
 
 def pins(conanfile: str, name: str) -> list[tuple[str, str]]:
@@ -47,6 +48,7 @@ def replace_pin(conanfile: str, name: str, old_ver: str, old_chan: str, new_ver:
     def sub(m):
         if (m.group(2), m.group(3)) != (old_ver, old_chan):
             return m.group(0)
+        # ревизия снимается: у новой версии своя (lock закрепит её при перегенерации)
         return f"{m.group(1)}{name}/{new_ver}@{new_chan}{m.group(4)}"
 
     return _pin_re(name).sub(sub, conanfile)

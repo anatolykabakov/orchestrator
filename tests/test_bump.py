@@ -38,6 +38,13 @@ class TestPure(unittest.TestCase):
         self.assertIn('"navigation/0.14.1-25-gabc@atom/mr-254", force=True', out)
         self.assertIn('self.options["navigation/*"]', out)  # options не трогаем
 
+    def test_pin_with_recipe_revision(self):
+        """sfs в adcu!2830: пин с ревизией рецепта — распознаётся; при бампе ревизия снимается."""
+        t = 'self.requires("sensors_functions_status/0.0.12@atom/mr-19#ec5366a906180041273a6b68fef666fc72bb21b0")'
+        self.assertEqual(pins(t, "sensors_functions_status"), [("0.0.12", "atom/mr-19")])
+        out = replace_pin(t, "sensors_functions_status", "0.0.12", "atom/mr-19", "0.0.13", "atom/stable")
+        self.assertEqual(out, 'self.requires("sensors_functions_status/0.0.13@atom/stable")')
+
     def test_forward(self):
         self.assertTrue(is_forward("0.2.0", "0.2.0-4-g01f9150"))
         self.assertTrue(is_forward("0.14.1-20-geebca02", "0.14.1-25-gabc"))

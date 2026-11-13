@@ -146,6 +146,18 @@ fix_pipeline:
     local_map_builder: adas/software/calibration-and-mapping/local_map_builder
     adas-spec: adas/adas-spec
     appware: adas/software/appware
+    # пакеты переезда adcu на appware 2.7.0 (adcu_soc_sw!2830 — пины на каналы MR модулей)
+    blis: adas/software/feature_implementation/BLIS
+    rcta: adas/software/feature_implementation/rcta
+    sensors_functions_status: adas/software/feature_implementation/sfs
+    sea: adas/software/feature_implementation/sea
+    suggest: adas/software/feature_implementation/suggest
+    turning_assistant: adas/software/feature_implementation/turning-assistant
+    tsr: adas/mw/adcu/sw/tsr
+    tlr: adas/mw/adcu/sw/tlr
+    parking_node: adas/mw/adcu/sw/parking_node
+    dms: adas/mw/adcu/sw/dms
+    dms_aw_perception: adas/software/dms/dms_aw_perception
 
 # Уведомление «что сделал» — одно сообщение на прогон (строка на действие; ❗ — к человеку).
 notify:
