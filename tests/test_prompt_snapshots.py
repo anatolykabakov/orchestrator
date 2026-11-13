@@ -352,7 +352,8 @@ class TestFixPipelinePrompts(Snap):
         tmp, gl, git, eng, ctx = self._setup("=== context ===\nконтекст\nготово")
         mr = gl.get_mr("g/lmb!150")
         wt = git.prepared_checkout(mr["project"], mr["branch"])
-        with mock.patch.object(FP, "build_ok", return_value=True), mock.patch.object(FP, "discard"):
+        with mock.patch.object(FP, "build_ok", return_value=True), mock.patch.object(FP, "discard"), \
+             mock.patch.object(FP, "build_configured", return_value=True):
             ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "конфликт не в lockfile")
         self.check("fix_pipeline_merge", eng.prompts, tmp)
         self.assertEqual((ok, note), (True, "merge master: готово"))

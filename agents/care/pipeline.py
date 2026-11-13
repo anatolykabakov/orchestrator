@@ -26,7 +26,7 @@ from ...core import ForEach, Limit, Produce
 from ...core import registry
 from ...core.errors import SkipItem
 from ...services import build_ok, lock_update, precommit_fix, repo_lock
-from ...services.repo import discard, touched_locks
+from ...services.repo import build_configured, discard, touched_locks
 from ...services.gitlab_live import trace_errors
 from . import bump_deps as BD
 from .. import prompts, work
@@ -514,6 +514,8 @@ def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
             work.commit(ctx, wt, "Update conan lockfile")
             git._git(wt.path, "branch", "-f", preview, "HEAD")
         ctx.log.info(f"{mr['id']}: слияние {target} — {verdict[:200]}")
+        if not build_configured(ctx.settings, mr["project"]):  # не «красная»: проверить нечем
+            return False, f"нет verify для {mr['project']} (config/verify) — не пушу; итог — {preview}"
         if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
             return False, f"сборка/тесты после слияния красные; итог — {preview}"
         res = work.push(ctx, mr, wt, "push merged branch")
