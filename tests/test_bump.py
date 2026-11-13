@@ -195,7 +195,58 @@ class TestStable(unittest.TestCase):
                                                  "job_url": "j"}}
         b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
         self.assertEqual([(x["new_ver"], x["new_chan"], x["why"]) for x in b],
-                         [("0.2.1", "atom/stable", "ldw!29 влит, тег 0.2.1")])  # самый ранний тег с мержем
+                         [("0.2.1", "atom/stable", "ldw!29 влит, тег 0.2.1")])  # 0.2.2 не опубликован — 0.2.1
+
+    def test_latest_published_tag_wins(self):
+        """После тега с мержем вышел новый — берём последний опубликованный (по имени пакета)."""
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.1", "0.2.3", "0.2.2"]}
+        self.gl.tag_pubs = {(("g/ldw", t)): {"status": "success", "refs": [f"ldw/{t}@atom/stable"], "job_url": "j"}
+                            for t in ("0.2.1", "0.2.2", "0.2.3")}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["new_ver"], x["why"]) for x in b], [("0.2.3", "ldw!29 влит, тег 0.2.3")])
+
+    def test_newest_tag_still_publishing_waits(self):
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.1", "0.2.2"]}
+        self.gl.tag_pubs = {("g/ldw", "0.2.1"): {"status": "success", "refs": ["ldw/0.2.1@atom/stable"], "job_url": "j"},
+                            ("g/ldw", "0.2.2"): {"status": "running", "refs": [], "job_url": ""}}
+        self.assertEqual(BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819")), [])  # ждём 0.2.2, не 0.2.1
+
+    def test_unparsed_mr_build_version_still_goes_to_stable(self):
+        """parking_node «0.0.0-c49da6ad@atom/mr-396»: версию сборки MR не разобрать, но тег содержит
+        влитый MR — переход на stable (было: «не вперёд» — пин стоял)."""
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
+                         '        self.requires("ldw/0.0.0-c49da6ad@atom/mr-29")\n'}
+        self.gl.tags = {("g/ldw", "m1"): ["4.1.0"]}
+        self.gl.tag_pubs = {("g/ldw", "4.1.0"): {"status": "success", "refs": ["ldw/4.1.0@atom/stable"],
+                                                 "job_url": "j"}}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["old_ver"], x["new_ver"], x["new_chan"]) for x in b],
+                         [("0.0.0-c49da6ad", "4.1.0", "atom/stable")])
+
+    def test_pin_not_changed_by_this_mr_is_left_alone(self):
+        """Пин тот же, что в target, — его поставил не этот MR: на релиз не переводим."""
+        self.gl.files[("g/soc", "conan/conanfile.py", "master")] = STABLE_CONAN
+        self.gl.tags = {("g/ldw", "m1"): ["0.2.1"]}
+        self.gl.tag_pubs = {("g/ldw", "0.2.1"): {"status": "success", "refs": ["ldw/0.2.1@atom/stable"], "job_url": "j"}}
+        self.assertEqual(BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819")), [])
+
+    def test_temp_build_in_tag_goes_to_latest_release(self):
+        """navigation@atom/temp из !394: коммит сборки вошёл в тег — переводим на самый новый опубликованный."""
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
+                         '        self.requires("ldw/0.14.1-18-g4026b9b33@atom/temp")\n'}
+        self.gl.tags = {("g/ldw", "4026b9b33"): ["0.14.2", "0.14.3"]}
+        self.gl.tag_pubs = {("g/ldw", t): {"status": "success", "refs": [f"ldw/{t}@atom/stable"], "job_url": "j"}
+                            for t in ("0.14.2", "0.14.3")}
+        b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
+        self.assertEqual([(x["old_chan"], x["new_ver"], x["new_chan"]) for x in b],
+                         [("atom/temp", "0.14.3", "atom/stable")])
+
+    def test_build_not_in_any_tag_stays(self):
+        """turning_assistant 3.0.0-5-g4f888ae@atom/dev: в 3.4.0 (другая линия) коммита нет — не трогаем."""
+        self.gl.files = {("g/soc", "conan/conanfile.py", "fix/ADAS-52486"):
+                         '        self.requires("ldw/3.0.0-5-g4f888ae@atom/dev")\n'}
+        self.gl.tag_pubs = {("g/ldw", "3.4.0"): {"status": "success", "refs": ["ldw/3.4.0@atom/stable"], "job_url": "j"}}
+        self.assertEqual(BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819")), [])
 
     def test_tag_pipeline_running_waits_failed_reports(self):
         self.gl.tags = {("g/ldw", "m1"): ["0.2.1"]}

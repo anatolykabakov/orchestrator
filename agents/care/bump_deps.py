@@ -82,7 +82,7 @@ def _source_pubs(ctx, src: str, sha: str, names) -> list[dict]:
     return pubs
 
 
-def _pinned(ctx, mr, path: str, text: str) -> list[dict]:
+def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
     """Пины на сборку MR (`@atom/mr-N`) — по MR-источнику, любой автор. Открыт: его свежая публикация
     (новее пина, тот же канал) → поднять. Влит: стабильный пакет из тега, если вышел; тег ставит и
     пайплайн тега запускает человек — пока пакета нет, одна строка в канал и ждём."""
@@ -122,31 +122,90 @@ def _pinned(ctx, mr, path: str, text: str) -> list[dict]:
                 break
             if st["state"] != "merged" or not st["merge_sha"]:
                 continue
-            tags = sorted(gl.tags_containing(project, st["merge_sha"]),
-                          key=lambda t: version_key(t.lstrip("v")) or ((999,), 0))
-            if not tags:
-                ctx.report(mr, f"{_short(src)} влит, стабильного тега с ним ещё нет — {name} стоит на сборке MR",
-                           once=f"bump-notag:{mr['id']}:{src}")
+            if name not in changed:  # пин не из этого MR — его ведёт тот, кто поставил
                 continue
-            pub = gl.tag_published(project, tags[0], names)
-            if pub["status"] == "failed":
-                ctx.report(mr, f"❗ к тебе: публикация {name} по тегу {tags[0]} упала {pub.get('job_url', '')}",
-                           once=f"bump-tagfail:{mr['id']}:{src}:{tags[0]}")
-                continue
-            if pub["status"] == "none":
-                ctx.report(mr, f"тег {tags[0]} с {_short(src)} есть, но пакет {name} не опубликован — "
-                               f"запусти пайплайн тега", once=f"bump-notpub:{mr['id']}:{src}:{tags[0]}")
-                continue
-            ref = next((r for r in pub["refs"] if split_ref(r)[0] == name), "")
-            if pub["status"] != "success" or not ref:
-                continue  # пайплайн тега идёт — ждём
-            _, new_ver, new_chan = split_ref(ref)
-            if not is_forward(old_ver, new_ver) or ctx.ledger.done("bump", f"{mr['id']}:{ref}"):
-                continue
-            out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": ref,
-                        "new_ver": new_ver, "new_chan": new_chan, "why": f"{_short(src)} влит, тег {tags[0]}",
-                        "path": path, "producer": src, "job_url": pub.get("job_url", "")})
+            b = _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, [st["merge_sha"]], names,
+                            notag=True)
+            if b:
+                out.append(b)
+                break
+    return out
+
+
+
+_BUILD_SHA = re.compile(r"(?:-g|^\d+(?:\.\d+)*-)([0-9a-f]{7,40})$")
+
+
+def _changed(ctx, mr, path: str, text: str) -> set:
+    """Пакеты, чьи пины этот MR поменял в conanfile относительно target."""
+    gl = ctx.services.gitlab
+    target = mr.get("target") or ""
+    base = gl.raw_file(mr["project"], path, target) if target and getattr(gl, "raw_file", None) else ""
+    packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
+    return {n for n in packages if pins(text, n) != pins(base or "", n)}
+
+
+def _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, shas, names, notag=False):
+    """Сборка (коммиты shas) вошла в вышедший тег пакета → бамп на самый новый опубликованный тег.
+    Самый новый ещё публикуется — ждём его; без публикации/упала — строка в канал, берём предыдущий."""
+    gl = ctx.services.gitlab
+    found = set()
+    for sha in shas:
+        found.update(gl.tags_containing(project, sha) if sha else [])
+    tags = sorted(found, key=lambda t: version_key(t.lstrip("v")) or ((-1,), 0), reverse=True)
+    if not tags:
+        if notag:
+            ctx.report(mr, f"{_short(src)} влит, стабильного тега с ним ещё нет — {name} стоит на сборке MR",
+                       once=f"bump-notag:{mr['id']}:{src}")
+        return None
+    tag, pub, ref = "", {}, ""
+    for i, t in enumerate(tags):
+        p = gl.tag_published(project, t, names)
+        r = next((x for x in p.get("refs") or [] if split_ref(x)[0] == name), "")
+        if p["status"] == "success" and r:
+            tag, pub, ref = t, p, r
             break
+        if p["status"] == "running" and i == 0:
+            return None  # пайплайн самого нового тега идёт — ждём его
+        if p["status"] == "failed":
+            ctx.report(mr, f"❗ к тебе: публикация {name} по тегу {t} упала {p.get('job_url', '')}",
+                       once=f"bump-tagfail:{mr['id']}:{src}:{t}")
+        elif p["status"] == "none" and i == 0:
+            ctx.report(mr, f"тег {t} с {_short(src)} есть, но пакет {name} не опубликован — "
+                           f"запусти пайплайн тега", once=f"bump-notpub:{mr['id']}:{src}:{t}")
+    if not ref:
+        return None
+    _, new_ver, new_chan = split_ref(ref)
+    # тег содержит сборку — это вперёд, даже если её версию не разобрать («0.0.0-c49da6ad»)
+    if version_key(old_ver) is not None and not is_forward(old_ver, new_ver):
+        return None
+    if ctx.ledger.done("bump", f"{mr['id']}:{ref}"):
+        return None
+    return {"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": ref, "new_ver": new_ver,
+            "new_chan": new_chan, "why": f"{_short(src)} вошёл в тег {tag}" if "!" not in src
+            else f"{_short(src)} влит, тег {tag}", "path": path, "producer": src, "job_url": pub.get("job_url", "")}
+
+
+def _released_builds(ctx, mr, path: str, text: str, changed: set, taken: set) -> list[dict]:
+    """Пины этого MR на сборки не из канала MR (atom/temp, atom/dev, …): коммит сборки из версии
+    (`…-g<hash>`, `0.0.0-<hash>`) вошёл в вышедший тег пакета → самый новый опубликованный тег."""
+    packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
+    names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
+    out = []
+    for name in sorted(changed - taken):
+        project = packages.get(name)
+        for old_ver, old_chan in pins(text, name):
+            if old_chan == "atom/stable" or re.fullmatch(r"atom/mr-\d+", old_chan):
+                continue  # релиз уже / канал MR ведёт _pinned
+            m = _BUILD_SHA.search(old_ver)
+            if not (project and m):
+                continue
+            b = _to_release(ctx, mr, name, project, old_ver, old_chan, path, f"{name} {old_ver}@{old_chan}",
+                            [m.group(1)], names)
+            if b:
+                out.append(b)
+                taken.add(name)
+                break
     return out
 
 
@@ -285,9 +344,11 @@ def _plan(ctx, mr) -> list[dict]:
     subs = _submodules(ctx, mr, set())
     if not text:
         return subs
-    out = subs + _pinned(ctx, mr, path, text)
+    changed = _changed(ctx, mr, path, text)
+    out = subs + _pinned(ctx, mr, path, text, changed)
     taken = {b["name"] for b in out}
     out += _release(ctx, mr, path, text, taken)
+    out += _released_builds(ctx, mr, path, text, changed, taken)
     pkgs = [p for p in fresh_packages(ctx) if p["producer"]["id"] != mr["id"]]
     ticket = parent_ticket(mr)
     by_ticket = ctx.settings.get("fix_pipeline.bump_by_ticket", True)
