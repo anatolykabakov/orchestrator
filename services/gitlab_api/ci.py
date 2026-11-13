@@ -115,7 +115,7 @@ class CiMixin:
     def commit_mrs(self, project: str, sha: str) -> list[dict]:
         """MR, в которые входил коммит: [{iid, state, merge_sha}] (сборка из temp/dev → её MR)."""
         rows = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/commits/{sha}/merge_requests") or []
-        return [{"iid": m["iid"], "state": m.get("state", ""),
+        return [{"iid": m["iid"], "state": m.get("state", ""), "target": m.get("target_branch", ""),
                  "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""} for m in rows]
 
     def tag_published(self, project: str, tag: str, names) -> dict:

@@ -369,6 +369,23 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
                                 "producer": f"{sm['project']}@{sm_branch}", "job_url": ""})
                     taken.add(sm["path"])
             continue
+        # своей ветки нет (удалили после мержа): MR, в который входил коммит указателя, влит → указатель на
+        # его merge-коммит в target сабмодуля (atom_addon!328 влит → master). Раньше поиска по потомкам:
+        # тот находил MR, нацеленный в удалённую ветку (!334 — чужой для этого MR)
+        merged = [c for c in (gl.commit_mrs(sm["project"], cur) if getattr(gl, "commit_mrs", None) else [])
+                  if c["state"] == "merged" and c["merge_sha"]]
+        if merged:
+            msha = merged[0]["merge_sha"]
+            if msha != cur:
+                ref = f"{sm['path']}@{msha[:12]}"
+                if not _tried(ctx, f"{mr['id']}:{ref}"):
+                    out.append({"kind": "submodule", "name": sm["path"], "old_ver": cur[:8], "old_chan": "",
+                                "new_ver": msha[:8], "new_chan": "", "ref": ref, "sha": msha,
+                                "sub_project": sm["project"], "branch": merged[0].get("target") or "master",
+                                "why": f"{_short(sm['project'] + '!' + str(merged[0]['iid']))} влит",
+                                "path": sm["path"], "producer": f"{sm['project']}!{merged[0]['iid']}", "job_url": ""})
+                    taken.add(sm["path"])
+            continue
         for m in gl.project_mrs(sm["project"]):
             if not m["sha"] or m["sha"] == cur:
                 continue

@@ -70,6 +70,14 @@ class TestSubmodulePlan(unittest.TestCase):
         self.gl.branches = {(SUB, "mig"): "aaaa1111"}
         self.assertEqual(BD.plan(_ctx(self.gl), MR), [])
 
+    def test_merged_mr_goes_to_its_merge_commit_not_stacked_mr(self):
+        """atom_addon!328 влит, ветку удалили: указатель — на merge-коммит в master, а не на !334,
+        нацеленный в удалённую ветку (был потомком по старому поиску)."""
+        self.gl.commit_mr = {(SUB, "aaaa1111"): [{"iid": 328, "state": "merged", "merge_sha": "mmmm9999",
+                                                  "target": "master"}]}
+        b = BD.plan(_ctx(self.gl), MR)
+        self.assertEqual([(x["new_ver"], x["branch"]) for x in b], [("mmmm9999", "master")])
+
     def test_rebased_mr_followed_via_commit_mrs(self):
         """atom_addon!328 переребейзили: старого коммита нет в ветке, потомков нет — идём на новую голову MR,
         в который коммит входил (было: брался чужой !334 или ничего)."""
