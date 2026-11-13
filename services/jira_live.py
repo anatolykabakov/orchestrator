@@ -137,8 +137,13 @@ class JiraLive:
     def create(self, project: str, issue_type: str, summary: str, description: str = "",
                extra: dict | None = None) -> str:
         """Создать задачу; вернуть ключ (ADAS-NNNNN). extra — обязательные поля проекта (Team и т.п.)."""
-        fields = {**({"description": description} if description else {}), **(extra or {})} or None
-        iss = self._c().create_issue(project, issue_type or "Task", summary, fields=fields)
+        c = self._c()
+        extra = dict(extra or {})
+        # Team — через team_id клиента: он сам шлёт поле в нужном Jira виде (строкой); сырой int/str
+        # в fields Jira принимала через раз («operation must be string»)
+        team = extra.pop(getattr(c, "team_field", "customfield_10111"), None)
+        fields = {**({"description": description} if description else {}), **extra} or None
+        iss = c.create_issue(project, issue_type or "Task", summary, fields=fields, team_id=team)
         key = getattr(iss, "key", "") or ""
         self.created.append((project, key, summary))
         return key
