@@ -462,9 +462,20 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
         discard(wt, "HEAD")
         return f"кодер правил lock-файл ({', '.join(locks)}) — откатил"
     precommit_fix(wt, log=log)  # стиль — до сборки, чтобы собиралось то, что уйдёт в пуш; не блокирует
+    if not build_configured(settings, project):
+        log and log.info(f"build-gate не настроен для {project} — НЕ пушу (verify обязателен)")
+        return f"нет verify для {project} (config/verify) — не пушу"
     if not build_ok(settings, project, wt, log, require=True):
-        return "сборка красная/не настроена"
+        return "сборка красная"
     return ""
+
+
+def build_configured(settings, project: str) -> bool:
+    """Есть ли build-gate для репы: config/verify/<slug>.sh или settings.builds.<project>."""
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "verify",
+                          project.replace("/", "__") + ".sh")
+    builds = settings.get("builds") or {}
+    return os.path.isfile(script) or bool(isinstance(builds, dict) and builds.get(project))
 
 
 def dry_patch(wt: str, dest: str) -> None:

@@ -33,4 +33,4 @@ class LandCheckTest(unittest.TestCase):
         with open(os.path.join(self.wt, "a.cpp"), "w") as f:
             f.write("v2\n")
         from orchestrator.core.settings import Settings
-        self.assertIn("сборка", land_check(Settings({}), "g/x", self.wt))
+        self.assertIn("нет verify", land_check(Settings({}), "g/x", self.wt))

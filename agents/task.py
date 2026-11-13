@@ -409,7 +409,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
         return
     if why:
         _discard(wt)
-        mark("сборка красная — не пушу", done)
+        mark(why if why.endswith("не пушу") else f"{why} — не пушу", done)
         return
     title = (
         results[done[0] - 1]["title"] or results[done[0] - 1]["action"][:60]
