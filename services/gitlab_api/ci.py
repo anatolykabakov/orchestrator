@@ -28,6 +28,12 @@ def trace_errors(text: str, limit: int = 25) -> str:
     return "\n".join(body[:limit])
 
 
+
+def _is_publish(name: str, names) -> bool:
+    """Джоба публикации пакета: из fix_pipeline.publish_jobs или любая `publish*` (sfs: publish_only_src,
+    publish_arm8, publish_asan)."""
+    return name in (names or []) or name.startswith("publish")
+
 class CiMixin:
     # --- CI / pipeline (fix_pipeline) ------------------------------------
     def _pipeline_jobs(self, proj: str, pipeline_id) -> list[dict]:
@@ -103,16 +109,28 @@ class CiMixin:
         if not pls:
             return {"status": "none", "refs": [], "job_url": ""}
         jobs = self._pipeline_jobs(project, pls[0]["id"])
-        pub = [j for j in jobs if j.get("name") in names]
+        pub = [j for j in jobs if _is_publish(j.get("name", ""), names)]
         if not pub:
             return {"status": "none", "refs": [], "job_url": ""}
-        j = pub[0]
-        st = j.get("status", "")
-        if st != "success":
-            return {"status": "failed" if st in ("failed", "canceled") else "running", "refs": [],
-                    "job_url": j.get("web_url", "")}
-        trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(project)}/jobs/{j['id']}/trace") or ""
-        return {"status": "success", "refs": [r for r, _ in parse_uploads(trace)], "job_url": j.get("web_url", "")}
+        # несколько джоб публикации (sfs: publish_only_src ок, publish_arm8/asan упали — armv8 соберёт
+        # adcu из исходников): пакет есть, если хоть одна успешная выгрузила ссылки
+        refs, url = [], ""
+        for j in pub:
+            if j.get("status") != "success":
+                continue
+            trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(project)}/jobs/{j['id']}/trace") or ""
+            got = [r for r, _ in parse_uploads(trace)]
+            if got:
+                refs += [r for r in got if r not in refs]
+                url = url or j.get("web_url", "")
+        if refs:
+            return {"status": "success", "refs": refs, "job_url": url}
+        if any(j.get("status") in ("created", "pending", "running", "waiting_for_resource", "preparing")
+               for j in pub):
+            return {"status": "running", "refs": [], "job_url": pub[0].get("web_url", "")}
+        if all(j.get("status") in ("failed", "canceled") for j in pub):
+            return {"status": "failed", "refs": [], "job_url": pub[0].get("web_url", "")}
+        return {"status": "none", "refs": [], "job_url": ""}
 
     def published(self, mr_id: str, names) -> list[dict]:
         """Пакеты, загруженные успешными джобами публикации (names) последнего пайплайна MR:
@@ -126,7 +144,7 @@ class CiMixin:
         jobs = self._pipeline_jobs(proj, pl["id"])
         out = []
         for j in jobs:
-            if j.get("name") not in names or j.get("status") != "success":
+            if not _is_publish(j.get("name", ""), names) or j.get("status") != "success":
                 continue
             trace = self.cli.raw("GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace") or ""
             for ref, rev in parse_uploads(trace):

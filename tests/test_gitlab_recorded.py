@@ -93,3 +93,42 @@ class BotThreadsTest(unittest.TestCase):
         mr = gl._mr_dict("g/p!1")
         self.assertNotIn("dbot", {t["id"] for t in mr["threads"]})
         self.assertEqual(len(mr["threads"]), 7)
+
+
+class _TagCli:
+    """Пайплайн тега sfs 0.0.13 (13.11): публикаций три, успешна только publish_only_src."""
+
+    UPLOAD = ("sensors_functions_status/0.0.13@atom/stable: Uploading recipe "
+              "'sensors_functions_status/0.0.13@atom/stable#328495f9a7875fba39b913f187f5d45cdd2041cf' (31.1KB)\n"
+              "Upload completed in 1s\n")
+
+    def __init__(self, jobs):
+        self.jobs = jobs
+
+    def json(self, method, path, body=None):
+        if "/pipelines?ref=" in path:
+            return [{"id": 1}]
+        return self.jobs
+
+    def raw(self, method, path):
+        return self.UPLOAD if "/jobs/3/" in path else ""
+
+
+class TagPublishedTest(unittest.TestCase):
+    def _gl(self, jobs):
+        gl = GitlabLive.__new__(GitlabLive)
+        gl.cli, gl.targets, gl._me, gl._disc, gl._cache = _TagCli(jobs), [], "me", {}, {}
+        return gl
+
+    def test_any_publish_job_counts_one_success_is_enough(self):
+        """sfs: имена не publish/cpp_publish, arm8/asan упали — пакет всё равно есть (было «не опубликован»)."""
+        gl = self._gl([{"id": 1, "name": "publish_arm8", "status": "failed"},
+                       {"id": 2, "name": "publish_asan", "status": "failed"},
+                       {"id": 3, "name": "publish_only_src", "status": "success"}])
+        got = gl.tag_published("g/sfs", "0.0.13", ["publish", "cpp_publish"])
+        self.assertEqual((got["status"], got["refs"]), ("success", ["sensors_functions_status/0.0.13@atom/stable"]))
+
+    def test_all_publish_failed_is_failed(self):
+        gl = self._gl([{"id": 1, "name": "publish_arm8", "status": "failed"},
+                       {"id": 2, "name": "cpp_publish", "status": "canceled"}])
+        self.assertEqual(gl.tag_published("g/x", "1.0.0", ["cpp_publish"])["status"], "failed")
