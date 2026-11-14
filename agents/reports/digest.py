@@ -560,6 +560,22 @@ def pipeline_line(ctx, key: str) -> str:
     return "     ⚙ " + "; ".join(parts) if parts else ""
 
 
+def job_problems(ctx, hours: int = 24) -> list[str]:
+    """Прогоны partial/error за сутки по джобам: сколько и последняя причина (статус partial — 99125a2)."""
+    import time as _t
+
+    try:
+        rows = ctx.ledger._q("SELECT job, status, detail, started FROM runs WHERE started > ? AND status IN "
+                             "('partial','error') ORDER BY started DESC", (_t.time() - hours * 3600,))
+    except Exception:  # noqa: BLE001
+        return []
+    by: dict = {}
+    for r in rows:
+        by.setdefault(r["job"], []).append(r)
+    return [f"  {job}: {len(rs)} раз(а), последний — {rs[0]['status']}: {(rs[0]['detail'] or '')[:140]}"
+            for job, rs in sorted(by.items())]
+
+
 def pending_commands(ctx) -> list[str]:
     """Вопросы демона, ждущие команды в чате: закрыть, перевести в ревью, принять уроки."""
     out = []
@@ -635,6 +651,9 @@ def compose(ctx, units):
         tidy = []
     if tidy:
         out += ["\n🧹 УБОРКА MR"] + tidy
+    bad = job_problems(ctx)
+    if bad:
+        out += ["\n⚠ ДЖОБЫ ЗА СУТКИ (partial / error)"] + bad
     pend = pending_commands(ctx)
     if pend:
         out += ["\n💬 ЖДУТ ТВОЕЙ КОМАНДЫ (боту в чате)"] + pend

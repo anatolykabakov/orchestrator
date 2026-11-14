@@ -13,9 +13,26 @@ _SYS_KEEP = re.compile(r"approved|marked .*(draft|ready)|merged|closed|reopened"
 
 class MrQueriesMixin:
     # --- контракт FakeGitlab (read) --------------------------------------
+    _SNAP_S = 90  # снимок «мои MR» / «очередь ревью» на тик: fix-pipeline, gitlab-comments, review, digest не опрашивают каждая сама
+
+    def _snap(self, name, projects, fn):
+        import time
+
+        cache = self.__dict__.setdefault("_snapshots", {})
+        key = (name, tuple(projects or ()))
+        hit = cache.get(key)
+        if hit and time.time() - hit[0] < self._SNAP_S:
+            return [dict(m) for m in hit[1]]
+        val = fn()
+        cache[key] = (time.time(), val)
+        return [dict(m) for m in val]
+
     def open_mrs(self, projects=None) -> list[dict]:
         if self.targets:
             return [self._mr_dict(t) for t in self.targets]
+        return self._snap("open", projects, lambda: self._open_mrs(projects))
+
+    def _open_mrs(self, projects=None) -> list[dict]:
         """Мои открытые MR: автор я или я в Assignees (без дублей, порядок — сначала свои)."""
         me = self.me()
         seen, out = set(), []
@@ -78,6 +95,9 @@ class MrQueriesMixin:
         """MR, где я назначен ревьюером (очередь авто-ревью, не мои авторские)."""
         if self.targets:
             return [self._mr_dict(t) for t in self.targets]
+        return self._snap("review", projects, lambda: self._review_queue(projects))
+
+    def _review_queue(self, projects=None) -> list[dict]:
         me = self.me()
         mrs = self.cli.json(
             "GET",

@@ -419,3 +419,18 @@ class TestChatThread(unittest.TestCase):
         self.assertIn("ассистент:", out)
         self.assertNotIn("что тут решили", out)
         self.assertEqual(MM._thread_block(ctx, {"post_id": "r", "root_id": "r"}), "")
+
+
+class TestJobProblems(unittest.TestCase):
+    def test_partial_and_error_listed(self):
+        import tempfile
+        from types import SimpleNamespace
+        from orchestrator.agents.reports import digest as Dg
+        from orchestrator.core.ledger import Ledger
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        for rid, st in (("a", "partial"), ("b", "error"), ("c", "ok")):
+            led.start_run(rid, "fix-pipeline", "fix_pipeline", "interval", False)
+            led.finish_run(rid, st, f"det-{rid}")
+        out = "\n".join(Dg.job_problems(SimpleNamespace(ledger=led)))
+        self.assertIn("fix-pipeline: 2 раз(а)", out)
+        self.assertNotIn("det-c", out)

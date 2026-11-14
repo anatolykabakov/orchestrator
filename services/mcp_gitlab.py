@@ -364,7 +364,7 @@ TOOLS = {
         "Где фикс: тикет ADAS-N или MR → по каждому смерженному MR первый тег пакета с фиксом и есть ли он в "
         "adcu master и в свежих ветках заездов/наката (temp/da_*, test/*). На «доехал ли фикс до машины / в "
         "какой версии / можно ли катать».",
-        lambda a: _facts().where_fix(_gl(), a["ref"]),
+        lambda a: _facts().where_fix(_gl(), a["ref"], _jira()),
     ),
     "config_at": (
         {"ref": _STR},

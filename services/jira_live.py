@@ -85,7 +85,7 @@ class JiraLive:
 
     def search(self, jql: str, limit: int = 20, desc_max: int = 2500) -> list[dict]:
         """Поиск задач по произвольному JQL (для чат-ассистента)."""
-        page = self._c().search(jql, fields=["summary", "status", "assignee", "description"])
+        page = self._c().search(jql, fields=["summary", "status", "assignee", "description", "fixVersions"])
         out = []
         for it in list(page.items)[:limit]:
             f = (getattr(it, "raw", {}) or {}).get("fields", {}) or {}
@@ -96,6 +96,7 @@ class JiraLive:
                     "status": ((f.get("status") or {}).get("name", "")),
                     "assignee": ((f.get("assignee") or {}) or {}).get("displayName", ""),
                     "description": str(f.get("description") or "")[:desc_max],
+                    "fix_versions": [v.get("name", "") for v in f.get("fixVersions") or [] if isinstance(v, dict)],
                 }
             )
         return out

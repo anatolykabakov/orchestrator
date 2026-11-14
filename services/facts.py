@@ -128,7 +128,7 @@ def _contains(gl, project: str, fix_sha: str, pin: str) -> str:
     return ""  # по версии — решает вызывающий (первый тег с фиксом)
 
 
-def where_fix(gl, ref: str) -> str:
+def where_fix(gl, ref: str, jira=None) -> str:
     """Тикет (ADAS-N) или MR → по каждому смерженному MR: первый тег пакета с фиксом и есть ли он в пине
     adcu master и в свежих ветках заездов/наката."""
     ref = (ref or "").strip()
@@ -140,6 +140,12 @@ def where_fix(gl, ref: str) -> str:
         m = gl.get_mr(ref) or {}
         mrs = [m] if m else []
         head = f"{ref}: {m.get('title', 'MR не найден')[:80]}"
+    if jira is not None and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", ref):
+        try:
+            row = (jira.search(f"key = {ref}", limit=1) or [{}])[0]
+            head += f"; FixVersion в Jira: {', '.join(row.get('fix_versions') or []) or 'не задан'}"
+        except Exception:  # noqa: BLE001
+            pass
     if not mrs:
         return head + " — смерженных MR нет, на машину нечего везти"
     targets = [("adcu master", "master")] + _ride_branches(gl)
