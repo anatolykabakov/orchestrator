@@ -179,13 +179,23 @@ def review_one(ctx, item: dict):
     queued = human = 0
     for mr_id, gs in by_mr.items():
         text = "; ".join(f"«{g['quote'][:80]}» — {g['missing'][:160]}" for g in gs)
+        rounds = int(ctx.ledger.get_state(f"task_review.autofix.{key}", "0") or 0)
+        if mr_id and rounds >= int(ctx.settings.get("task_review.max_autofix", 1)):
+            # потолок автоправок на тикет (ревью кода, M4): после своей правки повторное ревью — проверка, а не
+            # новый круг «ревью → правка → пуш → ревью»
+            ctx.report(key, f"❗ к тебе: после автоправки ({rounds}) ревью задачи снова видит пробел — {text}; "
+                            f"больше не правлю, посмотри {mr_id.rsplit('/', 1)[-1]}",
+                       once=f"task_review:{key}:{item['sig']}:cap")
+            human += len(gs)
+            continue
         if mr_id:
             mr = next(m for m in mine if m["id"] == mr_id)
             payload = {"ticket": key, "mr": {k: mr.get(k) for k in ("id", "project", "branch", "target", "title",
                                                                    "web_url", "mine", "sha")},
                        "tasks": [[n, {"task": f"По тикету требуется: «{g['quote']}». В MR задачи этого нет: "
                                               f"{g['missing']}"}] for n, g in enumerate(gs, 1)]}
-            queue.enqueue(ctx, WORK_KIND, f"{key}@{item['sig']}#{mr_id}", payload)
+            if queue.enqueue(ctx, WORK_KIND, f"{key}@{item['sig']}#{mr_id}", payload) and not ctx.dry_run:
+                ctx.ledger.set_state(f"task_review.autofix.{key}", str(rounds + 1))
             ctx.report(key, f"ревью задачи: не хватает — {text}; доделываю в {mr_id.rsplit('/', 1)[-1]}",
                        once=f"task_review:{key}:{item['sig']}:{mr_id}")
             queued += len(gs)

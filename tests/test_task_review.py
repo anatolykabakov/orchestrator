@@ -154,3 +154,18 @@ class TestRetry429(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAutofixCap(unittest.TestCase):
+    def test_second_round_goes_to_human(self):
+        t = TestTaskReview()
+        t.setUp()
+        t.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened")]}
+        gap = {"done": False, "summary": "", "gaps": [{"quote": "актуализировать существующую доку по appware",
+                                                       "missing": "нет docs/", "mr": "a/aw!1"}]}
+        ctx = t._ctx(Eng(gap))
+        self.assertEqual(R.review_one(ctx, R.select(ctx, None)[0])["queued"], 1)
+        t.gl.ticket_mrs["ADAS-7"][0]["sha"] = "bbb"  # своя правка — новый head
+        out = R.review_one(ctx, R.select(ctx, None)[0])
+        self.assertEqual((out["queued"], out["human"]), (0, 1))
+        self.assertIn("после автоправки (1)", ctx.reports[-1])
