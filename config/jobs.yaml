@@ -42,6 +42,13 @@ jobs:
       interval: 15m
     dry_run: false
 
+  # ревью задачи целиком: тикет ↔ все её MR (новый коммит/MR) → пробелы в work сессии задачи / к тебе
+  task-review:
+    pipeline: task_review
+    trigger:
+      interval: 30m
+    dry_run: false
+
   # мои тикеты: все MR задачи смержены → комментарий и «Готово» (задача демона) / вопрос «закрыть?» (руками)
   jira-close:
     pipeline: jira_close

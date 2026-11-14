@@ -7,6 +7,8 @@
   смержены, открытых нет» → вопрос в канал «закрыть?» (раз на набор MR) с подсказкой модели — не видно ли
   по описанию тикета работы без MR; закрытие — командой в чате «@qwen закрой ADAS-N» (agents/inbox/mm.py).
 Прогресс «смержено k из n, ждём …» — в отчёт джобы при каждом изменении набора.
+С ревью задачи (task_review.enabled) закрываем только после её чистого ревью на этом наборе MR; summary ревью —
+«что сделано» в комментарии, подсказка модели к вопросу не нужна (ревью уже сверило с тикетом).
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import re
 
 from ...core import ForEach, Produce, registry
 from .. import prompts
+from . import task_review
 
 _DONE_STATES = ("merged",)
 _OPEN_STATES = ("opened", "locked")
@@ -67,10 +70,17 @@ def close_comment(ctx, key: str, st: dict) -> str:
         plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
     except ValueError:
         plan = {}
-    head = (plan.get("deliverable") or "").strip()
+    rv = _review(ctx, key, st)  # «что сделано» — summary чистого ревью задачи этого набора MR, иначе итог плана
+    head = ((rv or {}).get("summary") or plan.get("deliverable") or "").strip()
     lead = re.compile(rf"^{re.escape(key)}\s*[:—-]\s*")  # ключ в заголовке MR — в тикете лишний
     mrs = "\n".join(f"- {_jira_link(m)} — {lead.sub('', m.get('title', ''))}" for m in st["merged"])
     return prompts.render("jira_close.comment", done=(f"{head}\n\n" if head else ""), mrs=mrs).strip()
+
+
+def _review(ctx, key: str, st: dict) -> dict | None:
+    """Ревью задачи (task_review) именно этого набора смерженных MR; None — не было или набор другой."""
+    rv = task_review.state(ctx, key)
+    return rv if rv and rv.get("sig") == task_review.signature(st["merged"]) else None
 
 
 def close(ctx, key: str, st: dict, *, by: str) -> str:
@@ -129,6 +139,13 @@ def one(ctx, key: str):
                        once=f"jira_close.progress:{key}:{sig}")
         return {"ticket": key, "ready": False, "merged": len(st["merged"]), "open": len(st["open"]),
                 "missing": st["missing"]}
+    if task_review.enabled(ctx):  # закрываем только после чистого ревью задачи на этом наборе MR
+        rv = _review(ctx, key, st)
+        if rv is None:
+            ctx.log.info(f"jira_close {key}: всё смержено — жду ревью задачи на этом наборе MR")
+            return {"ticket": key, "ready": True, "waiting_review": True}
+        if not rv.get("done"):  # пробелы ревью уже ушли в канал / в work
+            return {"ticket": key, "ready": True, "review_gaps": len(rv.get("gaps") or [])}
     if st["daemon"] and ctx.settings.get("jira_close.auto", True):
         got = close(ctx, key, st, by="план задачи: все MR смержены")
         if got:
@@ -137,7 +154,7 @@ def one(ctx, key: str):
     once = f"jira_close.ask:{key}:{sig}"
     if ctx.ledger.done("notify", once):
         return {"ticket": key, "ready": True, "asked": True}
-    hint = _hint(ctx, key, st)
+    hint = "" if task_review.enabled(ctx) else _hint(ctx, key, st)  # ревью задачи уже сверило с тикетом
     ctx.report(key, f"все MR смержены ({', '.join(_md_link(m) for m in st['merged'])}), открытых нет — закрыть? "
                     f"ответь в чате `@qwen закрой {key}`" + (f"\n  ⚠ {hint}" if hint else ""), once=once)
     return {"ticket": key, "ready": True, "asked": True}

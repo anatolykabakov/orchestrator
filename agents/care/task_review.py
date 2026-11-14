@@ -1,0 +1,238 @@
+"""task_review — ревью задачи целиком: закрывает ли суммарная правка её MR то, что требует тикет.
+
+Ревью MR смотрит один дифф и не знает, всё ли сделано по тикету (кросс-репо: доки в другой репе, тест,
+бамп в потребителе). Здесь — тикет ↔ все MR задачи разом (ADAS-54796: в MR был только пример, доки
+туториала и user guide не дошли; ревьюер на эталоне это нашёл, на сделанных задачах — молчал).
+
+- очередь: мои тикеты, по которым есть MR (открытые/смерженные); дедуп — по набору MR и их head-sha:
+  новый коммит или новый MR → новое ревью;
+- ход: свежая сессия orc-reader (не сессия задачи — не глазами автора): описание тикета (без комментариев),
+  план задачи, если есть, файл с диффом всех MR → {done, summary, gaps[{quote, missing, mr}]};
+- фильтр в коде: пробел без дословной цитаты из тикета выбрасывается (защита от придумок модели);
+- пробел с открытым моим MR → задание в очередь work: ход сессии задачи дописывает в тот же MR, итог —
+  в канал; без MR (новая репа, всё уже смержено) → «❗ к тебе». В тикет промежуточное не пишем —
+  только итог при закрытии (agents/care/close.py берёт summary ревью и ждёт чистого ревью).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+
+from ...core import ForEach, Limit, Produce, registry
+from ...core.errors import SkipItem
+from .. import prompts, work
+from ..inbox import queue
+from ..taskctx import READER, engine, open_task_session, save_session, tracedir
+
+WORK_KIND = "task_review.work"
+_LIVE = ("opened", "locked", "merged")
+
+
+def _norm(s: str) -> str:
+    """Для сверки цитаты с тикетом: только буквы/цифры, нижний регистр (разметка Jira, пробелы — мимо)."""
+    return re.sub(r"[\W_]+", "", (s or "").lower())
+
+
+def signature(mrs: list[dict]) -> str:
+    """Набор MR задачи (живые: открытые и смерженные) с их head-sha → ключ ревью."""
+    refs = sorted(f"{m['id']}@{(m.get('sha') or '')[:12]}" for m in mrs if m.get("state") in _LIVE)
+    return hashlib.sha1(" ".join(refs).encode()).hexdigest()[:16] if refs else ""
+
+
+def state(ctx, key: str) -> dict:
+    """Последнее ревью задачи: {sig, done, summary, gaps} ({} — не было)."""
+    try:
+        return json.loads(ctx.ledger.get_state(f"task_review.{key}", "") or "{}")
+    except ValueError:
+        return {}
+
+
+def enabled(ctx) -> bool:
+    return bool(ctx.settings.get("task_review.enabled", True))
+
+
+@registry.agent("task_review.select")
+def select(ctx, _p):
+    """Мои незакрытые тикеты с MR, у которых набор MR / head-sha поменялся с прошлого ревью."""
+    if not enabled(ctx):
+        return []
+    try:
+        tickets = ctx.services.jira.poll() or []
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"task_review: Jira недоступна ({type(e).__name__}) — пропуск")
+        return []
+    gl, out = ctx.services.gitlab, []
+    for t in tickets:
+        key = t.get("id") or t.get("key")
+        if not key or ctx.ledger.done("jira_close", key):
+            continue
+        mrs = [m for m in (gl.mrs_for_ticket(key, state="all") or []) if m.get("state") in _LIVE]
+        sig = signature(mrs)
+        if sig and state(ctx, key).get("sig") != sig:
+            out.append({"key": key, "title": t.get("title", ""), "mrs": mrs, "sig": sig})
+    ctx.log.info(f"task_review: к ревью {len(out)}")
+    return out
+
+
+def _plan(ctx, key: str) -> str:
+    try:
+        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
+    except ValueError:
+        return ""
+    steps = "\n".join(f"- {s.get('repo') or '—'}: {s.get('title') or s.get('do') or s.get('action') or ''}"
+                      for s in plan.get("steps") or [])
+    return f"{plan.get('deliverable', '')}\n{steps}".strip()
+
+
+def _diff_file(ctx, key: str, mrs: list[dict]) -> str:
+    """Дифф всех MR задачи одним файлом в traces (модель читает его read — в промпт не влезает)."""
+    gl, parts = ctx.services.gitlab, []
+    cap = int(ctx.settings.get("task_review.max_diff_chars", 150000))
+    for m in mrs:
+        try:
+            d = gl.diff(m["id"]) or ""
+        except Exception as e:  # noqa: BLE001
+            d = f"(дифф не получен: {type(e).__name__})"
+        parts.append(f"### {m['id']} — {m.get('title', '')}\nсостояние: {m.get('state')}, "
+                     f"ветка {m.get('branch', '')}, head {(m.get('sha') or '')[:9]}\n\n{d}")
+    text = "\n\n".join(parts)
+    if len(text) > cap:
+        text = text[:cap] + "\n\n(дифф обрезан — остальное смотри git на чтение в workspace)"
+    path = os.path.join(tracedir(ctx), f"taskreview-{key}-{ctx.run_id}.diff")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
+    """Пробелы с дословной цитатой из тикета (≥ 12 значащих символов); mr — только из открытых моих."""
+    body, out = _norm(ticket_text), []
+    for g in gaps or []:
+        if not isinstance(g, dict):
+            continue
+        q = _norm(g.get("quote", ""))
+        if len(q) < 12 or q not in body or not str(g.get("missing") or "").strip():
+            continue
+        mr = str(g.get("mr") or "").strip()
+        out.append({"quote": str(g["quote"]).strip(), "missing": str(g["missing"]).strip(),
+                    "mr": mr if mr in open_ids else ""})
+    return out
+
+
+def _mine_open(ctx, mrs: list[dict]) -> list[dict]:
+    gl, out = ctx.services.gitlab, []
+    for m in mrs:
+        if m.get("state") not in ("opened", "locked"):
+            continue
+        full = gl.get_mr(m["id"]) if hasattr(gl, "get_mr") else m
+        if full and full.get("mine"):
+            out.append({**m, **full})
+    return out
+
+
+@registry.agent("task_review.one")
+def review_one(ctx, item: dict):
+    key, mrs = item["key"], item["mrs"]
+    jira = ctx.services.jira
+    tk = jira.issue(key) if hasattr(jira, "issue") else {}
+    ticket_text = f"{tk.get('summary') or item.get('title', '')}\n\n{tk.get('description') or ''}".strip()
+    mine = _mine_open(ctx, mrs)
+    open_ids = {m["id"] for m in mine}
+    prompt = prompts.render(
+        "task_review.review", ticket=key, ticket_text=ticket_text[:20000],
+        plan=prompts.block(prompts.render("task_review.plan", plan=_plan(ctx, key))) if _plan(ctx, key) else "",
+        diff=_diff_file(ctx, key, mrs),
+        mrs="\n".join(f"- {m['id']} ({m.get('state')}) «{m.get('title', '')}»" for m in mrs),
+        open_mrs="\n".join(f"- {m['id']}" for m in mine) or "(нет — всё смержено)")
+    eng = engine(ctx, "task_review")
+    data, _ = work.turn(ctx, eng, prompt, "", READER, "taskreview")
+    if not isinstance(data, dict) or "done" not in data:
+        raise SkipItem(f"{key}: ответ ревьюера не разобран — повторю")
+    raw = data.get("gaps") or []
+    gaps = verify(raw, ticket_text, open_ids)
+    dropped = len(raw) - len(gaps)
+    done = not gaps
+    rec = {"sig": item["sig"], "done": done, "summary": str(data.get("summary") or "").strip()[:1500],
+           "gaps": gaps, "mrs": [m["id"] for m in mrs]}
+    if not ctx.dry_run:
+        ctx.ledger.set_state(f"task_review.{key}", json.dumps(rec, ensure_ascii=False))
+    ctx.ledger.audit("task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}",
+                     run_id=ctx.run_id)
+    ctx.log.info(f"task_review {key}: {'всё по тикету' if done else f'пробелов {len(gaps)}'}"
+                 + (f" (без цитаты из тикета отброшено {dropped})" if dropped else ""))
+    if done:
+        return {"ticket": key, "done": True, "queued": 0, "human": 0}
+    by_mr: dict = {}
+    for g in gaps:
+        by_mr.setdefault(g["mr"], []).append(g)
+    queued = human = 0
+    for mr_id, gs in by_mr.items():
+        text = "; ".join(f"«{g['quote'][:80]}» — {g['missing'][:160]}" for g in gs)
+        if mr_id:
+            mr = next(m for m in mine if m["id"] == mr_id)
+            payload = {"ticket": key, "mr": {k: mr.get(k) for k in ("id", "project", "branch", "target", "title",
+                                                                   "web_url", "mine", "sha")},
+                       "tasks": [[n, {"task": f"По тикету требуется: «{g['quote']}». В MR задачи этого нет: "
+                                              f"{g['missing']}"}] for n, g in enumerate(gs, 1)]}
+            queue.enqueue(ctx, WORK_KIND, f"{key}@{item['sig']}#{mr_id}", payload)
+            ctx.report(key, f"ревью задачи: не хватает — {text}; доделываю в {mr_id.rsplit('/', 1)[-1]}",
+                       once=f"task_review:{key}:{item['sig']}:{mr_id}")
+            queued += len(gs)
+        else:
+            ctx.report(key, f"❗ к тебе: ревью задачи — не хватает (открытого MR под правку нет): {text}",
+                       once=f"task_review:{key}:{item['sig']}:human")
+            human += len(gs)
+    return {"ticket": key, "done": False, "queued": queued, "human": human}
+
+
+@queue.handler(WORK_KIND)
+def run_queued(ctx, p) -> dict:
+    """Пробелы ревью задачи: ход сессии задачи дописывает в её MR → итог в канал (в тикет не пишем)."""
+    from ..inbox import core
+    from ..inbox.jira import _do_work
+
+    key, mr = p["ticket"], p["mr"]
+    works = [(int(n), v) for n, v in p["tasks"]]
+    eng = engine(ctx, "jira_comments")  # движок сессии задачи — тот же, что у её work из Jira
+    skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
+    sid, prefix = open_task_session(ctx, skey, key, None, "taskreview-ctx", eng=eng)
+    done, skipped, sha, pushed, sid, bad = _do_work(ctx, eng, sid, key, works, mr, prefix)
+    if sid and not ctx.dry_run:
+        save_session(ctx, skey, sid, "taskreview", eng)
+    if bad:
+        raise RuntimeError(f"{key}: ход доработки по ревью задачи не разобран — повторю")
+    short = mr["id"].rsplit("/", 1)[-1]
+    link = f"[{short}]({mr.get('web_url', '')})" if mr.get("web_url") else short
+    if done and pushed:
+        what = "; ".join(d["summary"] for d in done.values())[:300]
+        ctx.report(key, f"ревью задачи: дописал в {link} (коммит `{sha}`) — {what}")
+    left = {n: skipped.get(n) or "правка не легла (сборка/проверки)" for n, _ in works if n not in done or not pushed}
+    if left:
+        ctx.report(key, f"❗ к тебе: ревью задачи, {link} — не доделано: "
+                        + "; ".join(f"{dict(works)[n]['task'][:100]} ({why})" for n, why in left.items()),
+                   once=f"task_review.work:{key}:{mr['id']}:{mr.get('sha', '')}")
+    return {"ticket": key, "done": len(done), "left": len(left)}
+
+
+@registry.agent("task_review.report")
+def report(ctx, results):
+    results = [r for r in results if r]
+    ok = sum(1 for r in results if r.get("done"))
+    ctx.log.info(f"task_review готово: тикетов={len(results)} чисто={ok} "
+                 f"в работу={sum(r.get('queued', 0) for r in results)} тебе={sum(r.get('human', 0) for r in results)}")
+    return {"tickets": len(results), "clean": ok, "details": results}
+
+
+task_review = registry.pipeline(
+    "task_review",
+    [
+        Produce(lambda ctx: None),
+        select,
+        Limit(lambda ctx: ctx.settings.get("task_review.max_per_run", 2)),
+        ForEach(review_one, on_error="collect"),
+        report,
+    ],
+)

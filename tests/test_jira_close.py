@@ -32,10 +32,12 @@ class TestJiraClose(unittest.TestCase):
         self.jira = FakeJira([{"id": "ADAS-7", "title": "Линии из LocalMap", "description": "LDW и DA"}])
         self.gl = FakeGitlab([])
         self.ask = Ask()
+        self.review = False
 
     def _ctx(self, **st):
         services = SimpleNamespace(jira=self.jira, gitlab=self.gl, opencode=self.ask)
-        return Context(Settings({"jira_close": st}), services, self.ledger, Logger(quiet=True),
+        return Context(Settings({"jira_close": st, "task_review": {"enabled": self.review}}), services, self.ledger,
+                       Logger(quiet=True),
                        dry_run=False, run_id="r1")
 
     def _plan(self, *repos):

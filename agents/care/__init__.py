@@ -3,8 +3,9 @@
   review    — ревью MR, где я ревьюер (пайплайн mr_review): одно настоящее ревью → фильтр → сопровождение, апрув;
   pipeline  — мои MR до мержабл (пайплайн fix_pipeline): ребейз/слияние, ретраи, clang-format, код-фикс;
   bump_deps — шаг pipeline: свежие пакеты/сабмодули → пины в связанных MR;
+  task_review — ревью задачи целиком: тикет ↔ все её MR, пробелы → work в MR задачи (пайплайн task_review);
   close     — мои тикеты: все MR задачи смержены → комментарий и перевод в «Готово» (пайплайн jira_close).
 Запись в git — через agents/work.py. Импорт пакета регистрирует пайплайны (имена прежние — джобы их знают).
 """
 
-from . import bump_deps, close, pipeline, review  # noqa: F401 — регистрация в реестре
+from . import bump_deps, close, pipeline, review, task_review  # noqa: F401 — регистрация в реестре

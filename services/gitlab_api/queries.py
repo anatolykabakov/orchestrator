@@ -154,6 +154,7 @@ class MrQueriesMixin:
                     "web_url": m.get("web_url", ""),
                     "draft": bool(m.get("draft")),
                     "state": m.get("state", ""),
+                    "sha": m.get("sha") or "",
                 }
             )
         return out
