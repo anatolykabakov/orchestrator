@@ -93,11 +93,22 @@ def _clang_format_bin(ver: str, log=None) -> str:
             return False
         return ver in out
 
+    def _wheel_bin():
+        # бинарь из самого wheel (clang_format/data/bin): ~/.local/bin/clang-format бывает битым симлинком —
+        # в контейнере он смотрел на pipx хоста (/home/gmktec/.local/share/pipx/…), navigation!254 ушёл к человеку
+        try:
+            import importlib
+
+            mod = importlib.import_module("clang_format")
+            importlib.reload(mod)
+            return os.path.join(os.path.dirname(mod.__file__), "data", "bin", "clang-format")
+        except Exception:  # noqa: BLE001
+            return ""
+
     cand = os.path.expanduser("~/.local/bin/clang-format")
-    if _match(cand):
-        return cand
-    if _match(shutil.which("clang-format")):
-        return shutil.which("clang-format")
+    for c in (cand, shutil.which("clang-format") or "", _wheel_bin()):
+        if _match(c):
+            return c
     try:  # идемпотентно: wheel pin == rev CI
         subprocess.run(
             [sys.executable, "-m", "pip", "install", "--user", "--quiet", f"clang-format=={ver}"],
@@ -108,7 +119,10 @@ def _clang_format_bin(ver: str, log=None) -> str:
     except (OSError, subprocess.SubprocessError) as e:
         if log:
             log.warn(f"clang-format=={ver} install: {e}")
-    return cand if _match(cand) else ""
+    for c in (cand, _wheel_bin()):
+        if _match(c):
+            return c
+    return ""
 
 
 def _lint_fix(ctx, mr) -> list[str]:

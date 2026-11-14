@@ -321,6 +321,11 @@ def _compare(np, root, bag, t0, t1, path, label) -> str:
         h, ph, ms, fc, coh = transfer(a0, x)
         out.append(f"  {name}: команда rms в полосе {_rms(_bp(x)):.3f}°, частота {_dom(x, *BAND):.2f} Гц; a0→cmd |H| "
                    f"{h:.1f} °/м, фаза {ph:+.0f}° ({ms:+.0f} мс), когерентность {coh:.2f}")
+    for name, x in (("запись", rec), ("replay", rep)):  # не раздувает ли правка шум выше полосы качания
+        X = np.fft.rfft(_detrend(x))
+        f = np.fft.rfftfreq(len(x), 1 / FS)
+        X[(f < 1.0) | (f > 3.0)] = 0
+        out.append(f"  {name}: команда rms 1–3 Гц {_rms(np.fft.irfft(X, len(x))):.4f}°")
     c = float(np.corrcoef(_bp(rep), _bp(rec))[0, 1])
     out.append(f"  replay ↔ запись в полосе: корреляция {c:+.2f}")
     return "\n".join(out)
