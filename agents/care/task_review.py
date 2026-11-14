@@ -28,7 +28,7 @@ from ...core.errors import SkipItem
 from .. import prompts, work
 from ..inbox import queue
 from ..taskctx import READER, engine, open_task_session, save_session, tracedir
-from .ticket_mrs import all_mrs
+from .ticket_mrs import all_mrs, my_tickets
 
 WORK_KIND = "task_review.work"
 _LIVE = ("opened", "locked", "merged")
@@ -63,7 +63,7 @@ def select(ctx, _p):
     if not enabled(ctx):
         return []
     try:
-        tickets = ctx.services.jira.poll() or []
+        tickets = my_tickets(ctx) or []
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"task_review: Jira недоступна ({type(e).__name__}) — пропуск")
         return []

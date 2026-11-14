@@ -19,7 +19,7 @@ import re
 from ...core import ForEach, Produce, registry
 from .. import prompts
 from . import task_review
-from .ticket_mrs import all_mrs
+from .ticket_mrs import all_mrs, my_tickets
 
 _DONE_STATES = ("merged",)
 _OPEN_STATES = ("opened", "locked")
@@ -117,7 +117,7 @@ def _hint(ctx, key: str, st: dict) -> str:
 def select(ctx, _p):
     """Мои незакрытые тикеты, ещё не закрытые этой джобой."""
     try:
-        tickets = ctx.services.jira.poll() or []
+        tickets = my_tickets(ctx) or []
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"jira_close: Jira недоступна ({type(e).__name__}) — пропуск")
         return []

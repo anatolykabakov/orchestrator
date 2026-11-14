@@ -72,6 +72,23 @@ class TestAnalysisReview(unittest.TestCase):
         self.assertEqual(self.jira.transitions, [("ADAS-9", "In Review")])
         self.assertIn("регресса нет", self.jira.commented[-1][1])
 
+    def test_manual_analysis_ticket_by_text(self):
+        self.ledger._w("DELETE FROM state WHERE key='task.ADAS-9.plan'")
+        ctx = self._ctx(Eng({}))
+        self.assertTrue(A.is_analysis(ctx, "ADAS-9", {"title": "Анализ осцилляций DA", "messages": []}))
+        self.assertTrue(A.is_analysis(ctx, "ADAS-9", {"title": "x", "messages": [{"text": "Что сделать\nh3. Результат\n- Вердикт"}]}))
+        self.assertFalse(A.is_analysis(ctx, "ADAS-9", {"title": "Добавить поле в DaDebug", "messages": [{"text": "Что сделать: поле"}]}))
+        self.ledger.set_state("task_review.ADAS-9", json.dumps({"code_task": True}))
+        self.assertFalse(A.is_analysis(ctx, "ADAS-9", {"title": "Анализ", "messages": []}))  # ревью сказало «код»
+
+    def test_tickets_cached_between_jobs(self):
+        from orchestrator.agents.care.ticket_mrs import my_tickets
+        ctx = self._ctx(Eng({}))
+        with mock.patch.object(self.jira, "poll", wraps=self.jira.poll) as p:
+            my_tickets(ctx)
+            my_tickets(ctx)
+        self.assertEqual(p.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

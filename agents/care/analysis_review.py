@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 from ...core import ForEach, Limit, Produce, registry
 from ...core.errors import SkipItem
@@ -26,6 +27,7 @@ from ...services import identity
 from .. import prompts, work
 from ..taskctx import READER, engine
 from . import task_review
+from .ticket_mrs import my_tickets
 
 
 def _state(ctx, key: str) -> dict:
@@ -35,12 +37,27 @@ def _state(ctx, key: str) -> dict:
         return {}
 
 
-def is_analysis(ctx, key: str) -> bool:
+_ANALYSIS_TITLE = re.compile(r"(?i)^\s*(анализ|разбор|расследование|исследование|проверить по бэгам)\b")
+_ANALYSIS_BODY = re.compile(r"(?im)^\s*(h\d\.\s*)?(результат|вердикт)\b.*$|вердикт по\b")
+
+
+def is_analysis(ctx, key: str, ticket: dict | None = None) -> bool:
+    """Задача на анализ: план демона type=analysis, ревью задачи code_task=false — или, для задачи руками без
+    плана и MR, по тексту тикета: заголовок «Анализ/Разбор/Расследование…» или раздел «Результат»/«Вердикт»
+    в описании (ADAS-54609: «Анализ осцилляций DA…», «Результат — Вердикт по А…»)."""
     try:
         plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
     except ValueError:
         plan = {}
-    return plan.get("type") == "analysis" or task_review.state(ctx, key).get("code_task") is False
+    if plan.get("type") == "analysis" or task_review.state(ctx, key).get("code_task") is False:
+        return True
+    if plan.get("type") or task_review.state(ctx, key).get("code_task") is True:
+        return False  # тип уже определён планом или ревью — текст не перебивает
+    if not ticket:
+        return False
+    title = ticket.get("title") or ticket.get("summary") or ""
+    body = " ".join(m.get("text") or "" for m in ticket.get("messages") or []) or ticket.get("description") or ""
+    return bool(_ANALYSIS_TITLE.search(title) or _ANALYSIS_BODY.search(body))
 
 
 def _mine(ctx, key: str) -> list[dict]:
@@ -53,14 +70,14 @@ def select(ctx, _p):
     if not task_review.enabled(ctx):
         return []
     try:
-        tickets = ctx.services.jira.poll() or []
+        tickets = my_tickets(ctx) or []
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"analysis_review: Jira недоступна ({type(e).__name__}) — пропуск")
         return []
     out = []
     for t in tickets:
         key = t.get("id") or t.get("key")
-        if not key or not is_analysis(ctx, key):
+        if not key or not is_analysis(ctx, key, t):
             continue
         mine = _mine(ctx, key)
         if not mine:

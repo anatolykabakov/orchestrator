@@ -29,6 +29,7 @@ from .. import prompts, work
 from ..taskctx import READER, engine, open_task_session, save_session
 from . import core, queue
 from .core import ANSWER, HUMAN, IGNORE, WORK
+from ..care.ticket_mrs import my_tickets
 
 WORK_KIND = "jira.work"
 _ROBOT = re.compile(r"GitLab Robot|gitlab-integration|mentioned this issue in", re.I)
@@ -66,7 +67,7 @@ def poll(ctx, _params):
         return []
     me = identity.login()
     out = []
-    for t in jira.poll():
+    for t in my_tickets(ctx):
         key = t.get("id") or t.get("key")
         try:
             fresh = pending(ctx, jira.comments_full(key), me)

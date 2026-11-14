@@ -90,6 +90,7 @@ jira_close:
   review_status: "In Review"   # «@qwen в ревью ADAS-N» — задача на анализ с полными выводами
   status: "Готово"           # имя статуса или перехода (из In Review: Done without release → Готово)
   auto: true                 # задачи демона закрывать без вопроса
+  tickets_cache_s: 300       # кэш «мои тикеты» (jira.poll), общий для jira-comments/ревью/закрытия/дайджеста
   mrs_cache_s: 600           # кэш «тикет → MR» (общий с task_review): поиск MR у GitLab с лимитом, иначе 429
   hint: true                 # к вопросу «закрыть?» — подсказка модели: не видно ли по описанию работы без MR
 jira_comments:

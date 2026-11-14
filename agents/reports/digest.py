@@ -21,6 +21,7 @@ from collections import Counter
 from ...core import Produce
 from ...core import registry
 from .. import prompts
+from ..care.ticket_mrs import my_tickets
 from ..taskctx import (
     READER,
     delta_note,
@@ -319,7 +320,7 @@ def build_units(tickets: list[dict], mrs: list[dict]) -> list[dict]:
 # --- агенты ----------------------------------------------------------------
 def _collect(ctx) -> list[dict]:
     gl = ctx.services.gitlab
-    tickets = ctx.services.jira.poll()
+    tickets = my_tickets(ctx)
     me = getattr(gl, "me", lambda: "")()
     mrs = []
     for m in gl.open_mrs():
