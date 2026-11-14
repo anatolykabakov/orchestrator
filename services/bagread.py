@@ -282,10 +282,42 @@ def _bag(root: str, bag: str):
     hit = _BAGS.get(key)
     if hit and hit[0] == stamp:
         return hit[1]
-    b = p.BinaryBag(bag, str(Path(root)) + "/")
+    try:
+        b = p.BinaryBag(bag, str(Path(root)) + "/")
+    except RuntimeError as e:
+        if "not convertible to string" not in str(e):
+            raise
+        b = p.BinaryBag(bag, _shadow(Path(root), bag) + "/")
     _BAGS[key] = (stamp, b)
     return b
 
+
+
+def _shadow(root: Path, bag: str) -> str:
+    """Рекордер с 13.11 (ветка «live capture health») пишет в config.variables списки адресов
+    (ZMQ_ADCU_HOST: [..5554, ..6554, ..]), а player_api 2.1.11 ждёт строку — «Type is not convertible to string».
+    Для чтения кадров переменные рекордера не нужны: теневой каталог — ссылки на сегменты бэга + params.json,
+    где списки заменены первым элементом. Бэг в хранилище не трогаем. → корень для BinaryBag."""
+    import json
+    import shutil
+
+    src = root / bag
+    sroot = root / ".shadow"
+    d = sroot / bag
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    for c in src.iterdir():
+        if c.name != "params.json":
+            (d / c.name).symlink_to(c.resolve())
+    params = json.loads((src / "params.json").read_text())
+    var = (params.get("config") or {}).get("variables") or {}
+    for k, v in list(var.items()):
+        if isinstance(v, list):
+            var[k] = str(v[0]) if v else ""
+        elif not isinstance(v, str):
+            var[k] = json.dumps(v) if isinstance(v, (dict, bool)) or v is None else str(v)
+    (d / "params.json").write_text(json.dumps(params))
+    return str(sroot)
 
 def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | None = None) -> Iterator[tuple[int, dict]]:
     """(epoch-мс, плоские поля) по кадрам топика в окне."""

@@ -12,16 +12,6 @@ P = "/engineering/adcu/debug/ZMQ/"
 DA_ACTIVE = 12  # DA_ACTIVE_CONTROL (DaDebug.da_status)
 
 
-def _fmt(root: str, bag: str) -> str:
-    import json
-    from pathlib import Path
-
-    try:
-        return str(json.loads((Path(root) / bag / "params.json").read_text()).get("format_version", "?"))
-    except (OSError, ValueError):
-        return "?"
-
-
 def smoke(root: str, bag: str, adcu_repo: str = "") -> str:
     from . import bagread
     from .bags import BagStore, build_info
@@ -40,9 +30,8 @@ def smoke(root: str, bag: str, adcu_repo: str = "") -> str:
 
     try:
         bagread._bag(root, bag)
-    except Exception as e:  # noqa: BLE001 — новый формат записи (params format_version 2) старый player_api не открывает
-        out.append(f"кадры не читаются: {type(e).__name__}: {e} (формат params "
-                   f"v{_fmt(root, bag)}) — нужен свежий player_api")
+    except Exception as e:  # noqa: BLE001 — player_api не открыл бэг: паспорт уже есть, причину — строкой
+        out.append(f"кадры не читаются (player_api): {type(e).__name__}: {e}")
         return f"Смоук {bag}:\n" + "\n".join(f"- {x}" for x in out)
     if P + "navigation/DaDebug" in have:
         st, speed, ts = [], [], []
