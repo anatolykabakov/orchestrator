@@ -74,10 +74,77 @@ def select(ctx, _p):
             continue
         mrs = [m for m in all_mrs(ctx, key) if m.get("state") in _LIVE]
         sig = signature(mrs)
-        if sig and state(ctx, key).get("sig") != sig:
-            out.append({"key": key, "title": t.get("title", ""), "mrs": mrs, "sig": sig})
+        prev = state(ctx, key)
+        if sig and prev.get("sig") != sig:
+            item = {"key": key, "title": t.get("title", ""), "mrs": mrs, "sig": sig}
+            if _only_autopush(ctx, key, prev, mrs):
+                item["mode"] = "followup"
+            out.append(item)
     ctx.log.info(f"task_review: к ревью {len(out)}")
     return out
+
+
+def _only_autopush(ctx, key: str, prev: dict, mrs: list[dict]) -> bool:
+    """С прошлого ревью изменился только мой автопуш по его пробелам (тот же набор MR, сдвинутые head — ровно
+    те, что запушила очередь task_review.work) → прицельная проверка прошлых пробелов, а не полное ревью."""
+    heads, gaps = prev.get("heads") or {}, prev.get("gaps") or []
+    if not heads or not gaps or prev.get("done") or set(heads) != {m["id"] for m in mrs}:
+        return False
+    try:
+        pushed = json.loads(ctx.ledger.get_state(f"task_review.autopush.{key}", "") or "{}")
+    except ValueError:
+        return False
+    moved = [m for m in mrs if (m.get("sha") or "") != heads.get(m["id"], "")]
+    return bool(moved) and all(pushed.get(m["id"]) and (m.get("sha") or "").startswith(pushed[m["id"]]) for m in moved)
+
+
+def _delta_file(ctx, key: str, prev: dict, mrs: list[dict]) -> str:
+    """Дифф «прошлый head → новый» по сдвинутым MR (только автоправка) — файл в traces."""
+    gl, parts = ctx.services.gitlab, []
+    for m in mrs:
+        old, new = (prev.get("heads") or {}).get(m["id"], ""), m.get("sha") or ""
+        if not old or old == new:
+            continue
+        proj = m["id"].split("!")[0]
+        try:
+            cmp = gl.cli.json("GET", f"/api/v4/projects/{gl._enc(proj)}/repository/compare?from={old}&to={new}") or {}
+            body = "\n".join(f"--- {d['old_path']}\n+++ {d['new_path']}\n{d['diff']}" for d in cmp.get("diffs") or [])
+        except Exception as e:  # noqa: BLE001
+            body = f"(дифф не получен: {type(e).__name__})"
+        parts.append(f"### {m['id']}: {old[:9]} → {new[:9]}\n\n{body}")
+    path = os.path.join(tracedir(ctx), f"taskreview-fu-{key}-{ctx.run_id}.diff")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n\n".join(parts)[:150000])
+    return path
+
+
+def followup(ctx, item: dict) -> dict:
+    """Прицельная проверка после автоправки (как follow-up ревью MR): по каждому прошлому пробелу — закрыт ли."""
+    key, mrs = item["key"], item["mrs"]
+    prev = state(ctx, key)
+    gaps = prev.get("gaps") or []
+    prompt = prompts.render(
+        "task_review.followup", ticket=key, diff=_delta_file(ctx, key, prev, mrs),
+        gaps="\n".join(f"#{n} «{g['quote']}» — не хватало: {g['missing']}" for n, g in enumerate(gaps, 1)))
+    data, _ = work.turn(ctx, engine(ctx, "task_review"), prompt, "", READER, "taskreview-fu")
+    if not isinstance(data, dict) or "items" not in data:
+        raise SkipItem(f"{key}: ответ проверки не разобран — повторю")
+    closed = {int(i.get("n", 0)) for i in data.get("items") or [] if isinstance(i, dict) and i.get("closed") is True}
+    left = [g for n, g in enumerate(gaps, 1) if n not in closed]
+    rec = {**prev, "sig": item["sig"], "done": not left, "gaps": left,
+           "heads": {m["id"]: m.get("sha") or "" for m in mrs}}
+    if not ctx.dry_run:
+        ctx.ledger.set_state(f"task_review.{key}", json.dumps(rec, ensure_ascii=False))
+    ctx.ledger.audit("task_review.followup", key, "done" if not left else "gaps",
+                     f"закрыто {len(gaps) - len(left)} из {len(gaps)}", run_id=ctx.run_id)
+    if left:
+        text = "; ".join(f"«{g['quote'][:80]}» — {g['missing'][:120]}" for g in left)
+        ctx.report(key, f"❗ к тебе: после автоправки не закрыто — {text}; больше не правлю",
+                   once=f"task_review:{key}:{item['sig']}:fu")
+    else:
+        ctx.report(key, f"ревью задачи: автоправка закрыла все пробелы ({len(gaps)})", once=f"task_review:{key}:{item['sig']}:fu")
+    ctx.log.info(f"task_review {key}: прицельная проверка — закрыто {len(gaps) - len(left)} из {len(gaps)}")
+    return {"ticket": key, "done": not left, "queued": 0, "human": len(left), "followup": True}
 
 
 def _plan(ctx, key: str) -> str:
@@ -138,6 +205,8 @@ def _mine_open(ctx, mrs: list[dict]) -> list[dict]:
 
 @registry.agent("task_review.one")
 def review_one(ctx, item: dict):
+    if item.get("mode") == "followup":
+        return followup(ctx, item)
     key, mrs = item["key"], item["mrs"]
     jira = ctx.services.jira
     tk = jira.issue(key) if hasattr(jira, "issue") else {}
@@ -161,7 +230,8 @@ def review_one(ctx, item: dict):
     dropped = len(raw) - len(gaps)
     done = code_task and not gaps
     rec = {"sig": item["sig"], "done": done, "code_task": code_task,
-           "summary": str(data.get("summary") or "").strip()[:1500], "gaps": gaps, "mrs": [m["id"] for m in mrs]}
+           "summary": str(data.get("summary") or "").strip()[:1500], "gaps": gaps, "mrs": [m["id"] for m in mrs],
+           "heads": {m["id"]: m.get("sha") or "" for m in mrs}}
     if not ctx.dry_run:
         ctx.ledger.set_state(f"task_review.{key}", json.dumps(rec, ensure_ascii=False))
     ctx.ledger.audit("task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}",
@@ -225,6 +295,9 @@ def run_queued(ctx, p) -> dict:
     short = mr["id"].rsplit("/", 1)[-1]
     link = f"[{short}]({mr.get('web_url', '')})" if mr.get("web_url") else short
     if done and pushed:
+        if sha and not ctx.dry_run:  # свой пуш: следующее ревью этого head — прицельная проверка, не полное
+            got = json.loads(ctx.ledger.get_state(f"task_review.autopush.{key}", "") or "{}")
+            ctx.ledger.set_state(f"task_review.autopush.{key}", json.dumps({**got, mr["id"]: sha}))
         what = "; ".join(d["summary"] for d in done.values())[:300]
         ctx.report(key, f"ревью задачи: дописал в {link} (коммит `{sha}`) — {what}")
     left = {n: skipped.get(n) or "правка не легла (сборка/проверки)" for n, _ in works if n not in done or not pushed}

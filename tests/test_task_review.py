@@ -169,3 +169,40 @@ class TestAutofixCap(unittest.TestCase):
         out = R.review_one(ctx, R.select(ctx, None)[0])
         self.assertEqual((out["queued"], out["human"]), (0, 1))
         self.assertIn("после автоправки (1)", ctx.reports[-1])
+
+
+class TestFollowup(unittest.TestCase):
+    def test_only_autopush_goes_to_targeted_check(self):
+        import json as _j
+        t = TestTaskReview()
+        t.setUp()
+        t.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened", sha="aaa")]}
+        t.gl.cli = SimpleNamespace(json=lambda *a, **k: {"diffs": [{"old_path": "docs/x.md", "new_path": "docs/x.md", "diff": "+текст"}]})
+        t.gl._enc = lambda p: p
+        gap = {"done": False, "summary": "", "gaps": [{"quote": "актуализировать существующую доку по appware",
+                                                       "missing": "нет docs/", "mr": "a/aw!1"}]}
+        ctx = t._ctx(Eng(gap))
+        R.review_one(ctx, R.select(ctx, None)[0])  # полное: пробел, автоправка в очередь
+        ctx.ledger.set_state("task_review.autopush.ADAS-7", _j.dumps({"a/aw!1": "bbb"}))  # её пуш
+        t.gl.ticket_mrs["ADAS-7"][0]["sha"] = "bbb000"
+        item = R.select(ctx, None)[0]
+        self.assertEqual(item.get("mode"), "followup")
+        eng = Eng({"items": [{"n": 1, "closed": True, "where": "docs/x.md"}]})
+        ctx.services.opencode = eng
+        out = R.review_one(ctx, item)
+        self.assertTrue(out["done"] and out["followup"])
+        self.assertIn("Новых пробелов не ищи", eng.prompts[0])
+        self.assertTrue(R.state(ctx, "ADAS-7")["done"])
+
+    def test_human_commit_means_full_review(self):
+        import json as _j
+        t = TestTaskReview()
+        t.setUp()
+        t.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened", sha="aaa")]}
+        gap = {"done": False, "summary": "", "gaps": [{"quote": "актуализировать существующую доку по appware",
+                                                       "missing": "нет docs/", "mr": "a/aw!1"}]}
+        ctx = t._ctx(Eng(gap))
+        R.review_one(ctx, R.select(ctx, None)[0])
+        ctx.ledger.set_state("task_review.autopush.ADAS-7", _j.dumps({"a/aw!1": "bbb"}))
+        t.gl.ticket_mrs["ADAS-7"][0]["sha"] = "ccc"  # коммит не от демона
+        self.assertIsNone(R.select(ctx, None)[0].get("mode"))
