@@ -99,7 +99,14 @@ class OpencodeService:
                     f.write(r.stdout or "")
             except OSError:
                 pass
-        return _final_text(r.stdout) or (r.stderr or "")[:400], _session_id(r.stdout)
+        text = _final_text(r.stdout)
+        if not text:
+            # ошибка opencode — НЕ ответ модели: stderr раньше уходил ответом — «ревью» без ревью засчитывалось,
+            # пути и детали окружения публиковались в тред (ревью кода, H4). Пусто → вызывающий видит сбой хода
+            if self.log:
+                self.log.warn(f"opencode run: нет ответа (rc={r.returncode}): {(r.stderr or '')[:300]}")
+            return "", _session_id(r.stdout)
+        return text, _session_id(r.stdout)
 
     def ask(self, prompt: str, *, model=None, timeout: int | None = None) -> str:
         """Чистая трансформация (без рабочего дерева/правок) — triage/decide/judge."""

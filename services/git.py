@@ -141,8 +141,19 @@ class GitService:
         if not self.dirty(wt.path):
             return []
         stage_all(wt.path)
-        self._git(wt.path, "commit", "-q", "-m", message, "--no-verify")
-        return self._git(wt.path, "diff", "--name-only", "HEAD~1..HEAD").stdout.split()
+        # файлы — из индекса ДО коммита; коммит — с проверкой кода возврата и нового HEAD: «nothing to
+        # commit» (изменён только сабмодуль/исключённый путь) иначе выдавал файлы ПРОШЛОГО коммита — и
+        # дальше «Поправил в <старый sha>» в тред (ревью кода, H2)
+        files = self._git(wt.path, "diff", "--cached", "--name-only").stdout.split()
+        if not files:
+            return []
+        before = self.rev_parse(wt.path, "HEAD")
+        r = self._git(wt.path, "commit", "-q", "-m", message, "--no-verify")
+        if r.returncode != 0 or self.rev_parse(wt.path, "HEAD") == before:
+            if self.log:
+                self.log.warn(f"git commit не прошёл: {(r.stderr or r.stdout or '')[:200]}")
+            return []
+        return files
 
     def fetch_ref(self, wt: "Worktree", branch: str) -> str:
         """Зафетчить ветку (по HTTPS+PAT, как ensure_repo) → её sha или ''."""

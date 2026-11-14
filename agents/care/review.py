@@ -394,7 +394,11 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
             out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
         _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
 
-    out["approval"] = _approve(ctx, gl, mr, findings=out["posted"], delta_kind=delta_kind, first=first)
+    # блокирует апрув то, что НАЙДЕНО, а не только опубликовано: при исчерпанном лимите комментариев или
+    # дубле строки posted=0, а critical есть — иначе апрув «замечаний нет» от имени владельца (ревью кода, H3)
+    critical = sum(1 for f in out["findings"] if isinstance(f, dict)
+                   and str(f.get("severity", "critical")).lower() == "critical")
+    out["approval"] = _approve(ctx, gl, mr, findings=max(out["posted"], critical), delta_kind=delta_kind, first=first)
     parts = []
     if out["posted"]:
         parts.append(ctx.links(mr, links["posted"], "замечаний"))

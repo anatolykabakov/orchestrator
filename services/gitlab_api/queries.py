@@ -127,6 +127,10 @@ class MrQueriesMixin:
         """
         if not key:
             return []
+        try:
+            me = self.me()
+        except Exception:  # noqa: BLE001 — без «кто я» чужое не отличить: mine=False у всех
+            me = ""
         mrs = (
             self.cli.json(
                 "GET", f"/api/v4/merge_requests?search={key}&in=title,source_branch&scope=all&state={state}"
@@ -140,7 +144,9 @@ class MrQueriesMixin:
                 proj, iid = parse_ref(m.get("web_url", ""))
             except ValueError:
                 continue
-            if key not in f"{m.get('title', '')} {m.get('source_branch', '')}":
+            # ключ — целиком, по границе: ADAS-123 не совпадает с ADAS-1234 (подмешивался чужой тикет в прогресс
+            # и закрытие; ревью кода, H5)
+            if not re.search(rf"(?<![A-Za-z0-9]){re.escape(key)}(?!\d)", f"{m.get('title', '')} {m.get('source_branch', '')}"):
                 continue
             if repo and proj != repo:
                 continue
@@ -155,6 +161,8 @@ class MrQueriesMixin:
                     "draft": bool(m.get("draft")),
                     "state": m.get("state", ""),
                     "sha": m.get("sha") or "",
+                    "author": (m.get("author") or {}).get("username", ""),
+                    "mine": bool(me) and (m.get("author") or {}).get("username", "") == me,
                 }
             )
         return out

@@ -334,7 +334,10 @@ def _checkout(ctx, key: str, repo: str):
     """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от дефолтной.
     → (wt, branch, mr_ref); wt=None — чекаута нет."""
     gl = ctx.services.gitlab
-    existing = gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else []
+    # только МОЙ открытый MR задачи: MR коллеги с тем же ключом — не наша ветка, правка туда не идёт
+    # (docs/safety.md; ревью кода, H5) — тогда своя ветка orc/<тикет>
+    existing = [m for m in (gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else [])
+                if m.get("mine", True) and m.get("state", "opened") == "opened"]
     if existing:
         branch = existing[0]["branch"]
         return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, existing[0]["id"]

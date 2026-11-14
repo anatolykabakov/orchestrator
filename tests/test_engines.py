@@ -126,3 +126,16 @@ class TestGitRead(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOpencodeFailure(unittest.TestCase):
+    def test_stderr_is_not_an_answer(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from orchestrator.services import opencode as O
+        svc = O.OpencodeService.__new__(O.OpencodeService)
+        svc.log, svc.timeout = None, 10
+        svc._model = lambda m=None: "m"
+        bad = SimpleNamespace(returncode=1, stdout="", stderr="Error: provider 400 /home/x/secret/path")
+        with mock.patch.object(O.subprocess, "run", return_value=bad):
+            self.assertEqual(O.OpencodeService.run(svc, "p", cwd="/tmp"), ("", ""))

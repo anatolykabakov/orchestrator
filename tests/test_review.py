@@ -83,6 +83,17 @@ class TestReview(unittest.TestCase):
         self.assertEqual(out["approval"], "")  # есть замечания — не апрувим
         self.assertIn("ревью: замечаний 2", ctx.reports[0])
 
+    def test_found_critical_blocks_approve_even_if_not_posted(self):
+        gl = FakeGitlab([mr()])
+        eng = Eng(run_out="report", ask_out=json.dumps({"findings": [
+            {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "деление на ноль"}]}))
+        ctx = self._ctx(gl, eng)
+        ctx.ledger.set_state("review.state.g/p!5", json.dumps({"comments": 6}))  # бюджет MR уже выбран
+        out = self._run(ctx, mr())
+        self.assertEqual(out["posted"], 0)  # лимит исчерпан — не опубликовали
+        self.assertEqual(out["approval"], "")  # но critical найден — не апрувим (H3)
+        self.assertEqual(getattr(gl, "approved", []), [])
+
     def test_clean_first_review_approves(self):
         gl = FakeGitlab([mr()])
         ctx = self._ctx(gl, Eng(run_out="ничего", ask_out='{"findings": []}'))
