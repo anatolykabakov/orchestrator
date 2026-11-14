@@ -263,6 +263,9 @@ def _has_changes(path: str) -> bool:
     return bool(r.stdout.strip())
 
 
+_ORC_ROOT = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
 def protected_snapshot(ctx) -> dict:
     """git status ручных чекаутов и самого оркестратора в workspace (не клонов демона .orc/*): кодер orc-dev
     ходит с cwd=workspace и правом edit — правка вне своего клона не откатывается и не видна (ревью кода, S1)."""
@@ -277,7 +280,14 @@ def protected_snapshot(ctx) -> dict:
             continue
         r = subprocess.run(["git", "-C", path, "status", "--porcelain", "--ignore-submodules=all"],
                            capture_output=True, text=True, timeout=60)
-        out[path] = r.stdout
+        if os.path.realpath(path) == _ORC_ROOT:
+            # сам оркестратор правят и люди (разработка идёт параллельно с ходами демона) — ложное срабатывание
+            # сорвало слияние adcu!2841 после 40 мин хода. Сторожим то, что демон потом ИСПОЛНЯЕТ: verify/lock
+            # скрипты и deploy
+            out[path] = "\n".join(ln for ln in r.stdout.splitlines()
+                                  if ln[3:].startswith(("config/verify/", "config/lock/", "deploy/")))
+        else:
+            out[path] = r.stdout
     return out
 
 
