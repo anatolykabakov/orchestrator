@@ -142,3 +142,32 @@ class NotifyChunksTest(unittest.TestCase):
         self.assertTrue(msgs[0].startswith(f"**gitlab-comments** (1/{len(msgs)})"))
         self.assertEqual(sum(m.count("• тред") for m in msgs), 30)  # ни одна строка не потеряна
         self.assertEqual(_chunks("**x**", ["• a"]), ["**x**\n• a"])
+
+
+class TestOnceAfterDelivery(unittest.TestCase):
+    def test_once_marked_only_after_successful_post(self):
+        import tempfile, os
+        from types import SimpleNamespace
+        from orchestrator.core.context import Context, Logger
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+        from orchestrator.runtime import runner as RN
+
+        class MM:
+            def __init__(self, fail):
+                self.fail, self.sent = fail, []
+
+            def post(self, target, msg):
+                if self.fail:
+                    raise OSError("mm down")
+                self.sent.append(msg)
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        for fail, marked in ((True, False), (False, True)):
+            mm = MM(fail)
+            ctx = Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(mattermost=mm), led,
+                          Logger(quiet=True), dry_run=False)
+            ctx.report("ADAS-1", "❗ к тебе: x", once="k1")
+            self.assertFalse(led.done("notify", "k1"))  # до доставки не помечено
+            RN._notify(ctx, "job", "p", False)
+            self.assertEqual(led.done("notify", "k1"), marked)

@@ -65,7 +65,23 @@ def cmd_run(args):
     env = _env(args)
     agent = registry.resolve(args.name)
     runner = Runner(env.ctx_factory, env.ledger)
-    out = runner.run(agent, value=_value_for(args.name, env), dry_run=args.dry or getattr(args, "dry_live", False), job=args.name)
+    dry = args.dry or getattr(args, "dry_live", False)
+    from .runtime.lock import job_lock
+
+    # live-прогон берёт тот же лок пайплайна, что демон: ручной run не идёт параллельно джобе (ревью кода, H7);
+    # dry наружу не пишет — без лока (вхолостую можно гонять рядом с демоном)
+    lock = job_lock(os.path.join(os.path.dirname(env.ledger.path), "locks"), args.name) if not dry else None
+    if lock:
+        try:
+            lock.__enter__()
+        except RuntimeError as e:
+            print(f"не запускаю: {e} — идёт прогон демона")
+            return 2
+    try:
+        out = runner.run(agent, value=_value_for(args.name, env), dry_run=dry, job=args.name)
+    finally:
+        if lock:
+            lock.__exit__(None, None, None)
     print(f"\n== {out.name}: {out.status} (run {out.run_id}) ==")
     val = out.value
     if isinstance(val, dict) and isinstance(val.get("digest"), str):

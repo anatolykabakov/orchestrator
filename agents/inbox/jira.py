@@ -45,7 +45,11 @@ def pending(ctx, comments: list[dict], me: str) -> list[dict]:
     max_age = float(ctx.settings.get("jira_comments.max_age_days", 3)) * 86400
     last_ai = max((i for i, c in enumerate(comments) if role_of(c.get("body", ""))), default=-1)
     out = []
-    for c in comments[last_ai + 1:]:
+    # после последнего ответа ИИ — плюс отложенные (сверх max_works): ответ в том же прогоне сдвигал last_ai,
+    # и отложенные навсегда выпадали (ревью кода, H8)
+    for i, c in enumerate(comments):
+        if i <= last_ai and not core.seen(ctx, "jc_later", c.get("id", "")):
+            continue
         body = c.get("body") or ""
         if role_of(body) or _ROBOT.search(f"{c.get('author', '')} {c.get('login', '')} {body[:200]}"):
             continue
@@ -165,7 +169,8 @@ def handle_one(ctx, item):
     for n, c in enumerate(comments, 1):
         v = by_n.get(n) or {"verdict": HUMAN, "why": "триаж не ответил"}
         verdict = v.get("verdict") if v.get("verdict") in counts else HUMAN
-        if n in later:  # сверх лимита — следующий прогон, без пометки
+        if n in later:  # сверх лимита — следующий прогон: метка «отложен», чтобы его не отсекло ответом ИИ
+            core.mark(ctx, "jc_later", c["id"])
             continue
         reply = str(v.get("reply") or "").strip()
         if verdict == ANSWER and not reply:

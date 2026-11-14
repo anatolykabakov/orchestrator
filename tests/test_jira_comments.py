@@ -76,6 +76,15 @@ class TestJiraComments(unittest.TestCase):
         self.assertEqual([c["id"] for c in items[0]["comments"]], ["4", "5", "6"])
         self.assertTrue(items[0]["comments"][2]["mine"])
 
+    def test_deferred_comment_survives_later_ai_reply(self):
+        ctx = self._ctx(Eng([]))
+        comments = [_c(10, "ivan", "просьба 1"), _c(11, "dan", "просьба 2 — отложена (сверх max_works)"),
+                    _c(12, "me", mark("ответ на просьбу 1", "jira", hidden=False))]
+        ctx.ledger.mark("jc_seen", "10")
+        ctx.ledger.mark("jc_later", "11")
+        with mock.patch.object(JC.identity, "login", return_value="me"):
+            self.assertEqual([c["id"] for c in JC.pending(ctx, comments, "me")], ["11"])
+
     def test_answer_human_ignore(self):
         eng = Eng([{"n": 1, "verdict": "answer", "reply": "порог из ТЗ, ekf_lane_estimator.hpp:84"},
                    {"n": 2, "verdict": "human", "why": "просят поменять порог и срок"},

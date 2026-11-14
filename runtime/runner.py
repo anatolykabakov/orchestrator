@@ -57,13 +57,21 @@ def _notify(ctx, job: str, name: str, dry_run: bool):
     target = st.get("notify.channel")
     mm = getattr(ctx.services, "mattermost", None)
     if not target or not mm or job in (st.get("notify.skip_jobs", []) or []):
+        _mark_once(ctx)  # доставлять некуда по конфигу — не повторять каждый тик
         return
     head = f"**{job if job != '-' else name}**"
     try:
         for msg in _chunks(head, [f"• {ln}" for ln in lines]):
             mm.post(target, msg)
-    except Exception as e:  # noqa: BLE001 — уведомление вторично
+    except Exception as e:  # noqa: BLE001 — уведомление вторично; ❗ не помечены — следующий тик пришлёт снова
         ctx.log.warn(f"notify: не отправилось ({type(e).__name__}: {e})")
+        return
+    _mark_once(ctx)
+
+
+def _mark_once(ctx):
+    for k in getattr(ctx, "once_keys", None) or []:
+        ctx.ledger.mark("notify", k)
 
 
 MM_LIMIT = 9000  # Mattermost режет посты длиннее 10000 символов (claude-plugins!4: 19 тредов со ссылками)

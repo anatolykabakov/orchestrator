@@ -185,7 +185,8 @@ class Scheduler:
         run = lambda: self.runner.run(agent, value=job.params, dry_run=job.dry_run, job=job.name)
         if self.lock_dir:
             try:
-                with job_lock(self.lock_dir, job.name):  # scheduled и `orc run` не пересекаются
+                # по имени ПАЙПЛАЙНА: `orc run fix_pipeline` и джоба fix-pipeline лочат одно (ревью кода, H7)
+                with job_lock(self.lock_dir, job.pipeline):
                     return run()
             except RuntimeError as e:  # лок занят — пропускаем тик джобы
                 self.log.warn(str(e))

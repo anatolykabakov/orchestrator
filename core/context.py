@@ -68,6 +68,7 @@ class Context:
     run_id: str = "-"
     agent: str = "-"
     reports: list = field(default_factory=list)  # строки «что сделал» за прогон (общий список на bind)
+    once_keys: list = field(default_factory=list)  # ключи дедупа строк — метятся ПОСЛЕ доставки (runner._notify)
 
     @staticmethod
     def links(mr, note_ids, label: str = "", after: str = "") -> str:
@@ -86,10 +87,11 @@ class Context:
         (`notify.channel`). once — ключ дедупа (❗ «к человеку» — раз на head/тред, не каждый тик);
         в dry метку не ставим."""
         if once:
-            if self.ledger.done("notify", once):
+            # метка «доставлено» — после отправки (runner._notify): сбой Mattermost не теряет ❗ (ревью кода, M1)
+            if self.ledger.done("notify", once) or once in self.once_keys:
                 return
             if not self.dry_run:
-                self.ledger.mark("notify", once)
+                self.once_keys.append(once)
         if isinstance(mr, dict):
             short = mr_short(mr.get("id") or f"{mr.get('project', '')}!{mr.get('iid', '')}")
             ref = f"[{short}]({mr['web_url']})" if mr.get("web_url") else short
