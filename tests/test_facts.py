@@ -1,0 +1,66 @@
+"""facts: версии, «есть ли фикс в пине», разбор сборки — без сети (заглушка GitLab API)."""
+
+import unittest
+from unittest import mock
+
+from orchestrator.services import facts as F
+
+
+class Cli:
+    def __init__(self, routes):
+        self.routes = routes
+
+    def json(self, method, path, body=None):
+        for k, v in self.routes.items():
+            if k in path:
+                return v
+        return None
+
+    def raw(self, method, path):
+        return self.json(method, path) or ""
+
+
+class G:
+    def __init__(self, routes, ticket_mrs=None, merge_sha="fix1"):
+        self.cli, self._t, self._m = Cli(routes), ticket_mrs or [], merge_sha
+
+    def mrs_for_ticket(self, key, state="opened"):
+        return self._t
+
+    def mr_state(self, proj, iid):
+        return {"merge_sha": self._m}
+
+    def tags_containing(self, proj, sha):
+        return ["v0.15.0", "v0.15.1", "nightly"]
+
+
+LOCK = '"navigation/0.14.1@atom/stable#r%1", "local_map_builder/0.4.13-5-gabc1234@atom/mr-9#r%2"'
+
+
+class TestFacts(unittest.TestCase):
+    def test_ver(self):
+        self.assertLess(F._ver("0.15.0-rc.2"), F._ver("0.15.0"))
+        self.assertLess(F._ver("0.14.1-26-gec907d2f"), F._ver("0.15.0"))
+        self.assertEqual(F._ver("garbage"), ())
+
+    def test_pins(self):
+        g = G({"conan.lock": LOCK})
+        self.assertEqual(F.pins(g, "s"), {"navigation": "0.14.1@atom/stable",
+                                          "local_map_builder": "0.4.13-5-gabc1234@atom/mr-9"})
+
+    def test_where_fix_by_tag_and_by_merge_base(self):
+        routes = {"conan.lock": LOCK, "repository/branches": [], "merge_base": {"id": "fix1"}}
+        g = G(routes, ticket_mrs=[{"id": "adas/software/navigation/navigation!5", "state": "merged", "title": "fix"},
+                                  {"id": "adas/software/calibration-and-mapping/local_map_builder!7", "state": "merged",
+                                   "title": "lmb fix"}])
+        pk = {"navigation": "adas/software/navigation/navigation",
+              "local_map_builder": "adas/software/calibration-and-mapping/local_map_builder"}
+        with mock.patch.object(F, "packages", return_value=pk):
+            out = F.where_fix(g, "ADAS-1")
+        self.assertIn("первый тег с фиксом v0.15.0", out)
+        self.assertIn("navigation 0.14.1@atom/stable — фикс НЕТ", out)  # 0.14.1 < 0.15.0
+        self.assertIn("local_map_builder 0.4.13-5-gabc1234@atom/mr-9 — фикс есть", out)  # merge-base = фикс
+
+
+if __name__ == "__main__":
+    unittest.main()

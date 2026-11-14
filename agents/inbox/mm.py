@@ -115,6 +115,7 @@ def _reply(ctx, msg, text: str) -> int:
 CLOSE_CMD = re.compile(r"^\s*(?:закр(?:ой|ыть|ывай)|close)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
 
 
+FAST_CMD = re.compile(r"^\s*(мои\s+задачи|мои\s+(?:mr|мр|мры|мр-ы)|что\s+ждёт\s+меня|что\s+ждет\s+меня)\s*[?.!]?\s*$", re.I)
 DIGEST_CMD = re.compile(r"^\s*(?:digest|дайджест|статус)\s*[.!]?\s*$", re.I)
 DIGEST_KIND = "chat.digest"
 LESSONS_CMD = re.compile(r"^\s*прими\s+уроки\s+([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
@@ -142,6 +143,12 @@ def answer(ctx, msg, query: str) -> dict:
         wid = queue.enqueue(ctx, DIGEST_KIND, msg["post_id"], dict(msg))
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, "собираю дайджест — пришлю сюда через пару минут"
                                                         if wid else "дайджест уже собирается")}
+    fast = FAST_CMD.match(query)
+    if fast:  # «мои задачи / мои MR / что ждёт меня» — фактами из кода за секунды, без хода модели
+        from ...services import facts
+
+        text = facts.my_mrs(ctx.services.gitlab) if re.search(r"(?i)mr|мр", fast.group(1)) else facts.my_tasks(ctx.ledger)
+        return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
     lessons = LESSONS_CMD.match(query)
     if lessons:  # «прими уроки ADAS-N» — дописать предложения джобы lessons в скиллы
         from ..care.lessons import accept
