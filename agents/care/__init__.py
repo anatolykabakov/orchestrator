@@ -5,8 +5,9 @@
   bump_deps — шаг pipeline: свежие пакеты/сабмодули → пины в связанных MR;
   task_review — ревью задачи целиком: тикет ↔ все её MR, пробелы → work в MR задачи (пайплайн task_review);
   analysis_review — задачи на анализ: вывод по каждому пункту результата, противоречия между выводами;
+  lessons   — уроки закрытых задач в скиллы-рунбуки (предложение → «@qwen прими уроки ADAS-N»);
   close     — мои тикеты: все MR задачи смержены → комментарий и перевод в «Готово» (пайплайн jira_close).
 Запись в git — через agents/work.py. Импорт пакета регистрирует пайплайны (имена прежние — джобы их знают).
 """
 
-from . import analysis_review, bump_deps, close, pipeline, review, task_review  # noqa: F401 — регистрация в реестре
+from . import analysis_review, bump_deps, close, lessons, pipeline, review, task_review  # noqa: F401 — регистрация в реестре

@@ -56,6 +56,13 @@ jobs:
       interval: 30m
     dry_run: false
 
+  # уроки закрытых задач и задач на анализ с полными выводами → предложения в скиллы-рунбуки (раз на тикет)
+  lessons:
+    pipeline: lessons
+    trigger:
+      interval: 1h
+    dry_run: false
+
   # мои тикеты: все MR задачи смержены → комментарий и «Готово» (задача демона) / вопрос «закрыть?» (руками)
   jira-close:
     pipeline: jira_close
