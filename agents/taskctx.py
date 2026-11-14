@@ -143,6 +143,9 @@ def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
     if not sid:
         return
     eng = _eng(ctx, eng)
+    if getattr(ctx, "dry_run", False):  # dry: только транскрипт — sid (часто форк) в ledger не пишем (H6)
+        eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md"))
+        return
     ctx.ledger.set_state(ekey(eng, key), sid)
     eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md"))
 
@@ -264,12 +267,14 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
     """Ход правки в сессии задачи (orc-dev, cwd=workspace) → (final, sid).
     Резюм на qwen бывает уходит в разведку без правок → один повтор с жёстким «правь сейчас»."""
     oc, ws, td = _eng(ctx, eng), workspace(ctx), tracedir(ctx)
+    # dry — ход в форке: правка откатывается, а живая сессия не должна «помнить», что поправила (ревью кода, H6)
     final, new = oc.run(
         prompt,
         cwd=ws,
         resume=sid,
         agent=DEV,
         stream_path=os.path.join(td, f"oc-{tag}-{ctx.run_id}.jsonl"),
+        **({"fork": True} if ctx.dry_run and sid else {}),
     )
     sid = new or sid
     if sid and not _has_changes(repo_path):

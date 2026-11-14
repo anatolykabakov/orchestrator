@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from types import SimpleNamespace
 
 from orchestrator.agents import taskctx
@@ -252,3 +253,38 @@ class TaskSessionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDryForks(unittest.TestCase):
+    def test_dry_coder_turn_forks_and_keeps_ledger(self):
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        from orchestrator.agents import taskctx as T
+        from orchestrator.core.context import Context, Logger
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+
+        class Eng:
+            name = "opencode"
+
+            def __init__(self):
+                self.calls = []
+
+            def run(self, prompt, **kw):
+                self.calls.append(kw)
+                return "ok", "ses_fork"
+
+            def dump_session(self, *a):
+                return ""
+
+        tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(tmp, "traces"))
+        led = Ledger(os.path.join(tmp, "l.sqlite3"))
+        led.set_state("opencode.session.ADAS-1", "ses_live")
+        eng = Eng()
+        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=eng), led, Logger(quiet=True), dry_run=True)
+        with unittest.mock.patch.object(T, "_has_changes", return_value=True):
+            T.coder_turn(ctx, "p", key="opencode.session.ADAS-1", sid="ses_live", repo_path=tmp, tag="t", eng=eng)
+        self.assertTrue(eng.calls[0].get("fork"))
+        self.assertEqual(led.get_state("opencode.session.ADAS-1"), "ses_live")  # живой sid не заменён форком

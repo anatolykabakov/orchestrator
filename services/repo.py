@@ -22,8 +22,28 @@ from contextlib import contextmanager
 _ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # не висеть на запросе кредов (headless)
 
 
-def _run(args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(args, capture_output=True, text=True, env=_ENV)
+def _run(args: list[str], timeout: int = 900) -> subprocess.CompletedProcess:
+    r = _bounded(args, timeout=timeout, env=_ENV)
+    return r if r is not None else subprocess.CompletedProcess(args, 124, "", f"таймаут {timeout} с")
+
+
+def _bounded(cmd, *, timeout: int, shell: bool = False, cwd=None, env=None):
+    """subprocess с потолком времени: зависшая сборка/fetch держала поток джобы и repo_lock навсегда (ревью
+    кода, M7). Своя группа процессов — по таймауту гасим всё дерево (shell=True: иначе живут дети). None — таймаут."""
+    import signal
+
+    p = subprocess.Popen(cmd, shell=shell, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.communicate()
+        return None
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
 def _set_identity(wt: str) -> None:
@@ -44,7 +64,11 @@ def lock_update(project: str, wt: str, log=None) -> bool | None:
         return None
     if log:
         log.info(f"lock-update {project}: перегенерация lockfile…")
-    r = subprocess.run(["bash", script], cwd=wt, capture_output=True, text=True)
+    r = _bounded(["bash", script], timeout=int(os.environ.get("ORC_LOCK_TIMEOUT_S", "3600")), cwd=wt)
+    if r is None:
+        if log:
+            log.info(f"lock-update {project}: таймаут — прерван")
+        return False
     if r.returncode != 0 and log:
         log.info(f"lock-update {project}: упал — {(r.stderr or r.stdout)[-300:].strip()}")
     return r.returncode == 0
@@ -74,7 +98,12 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
         return not require
     if log:
         log.info(f"build-gate {project}: сборка…")
-    r = subprocess.run(cmd, shell=True, cwd=wt, capture_output=True, text=True)
+    limit = int((settings.get("build_timeout_s") if settings else None) or 7200)
+    r = _bounded(cmd, timeout=limit, shell=True, cwd=wt)
+    if r is None:
+        if log:
+            log.info(f"build-gate {project}: таймаут {limit} с — сборка прервана, считаю красной")
+        return False
     if r.returncode != 0 and log:
         dest = _save_build_log(project, r)
         log.info(f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}"

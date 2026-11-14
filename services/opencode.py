@@ -127,6 +127,7 @@ class OpencodeService:
         model=None,
         timeout: int | None = None,
         stream_path: str = "",
+        fork: bool = False,
     ):
         """Агентный прогон (ReAct с инструментами/MCP) → (JSON из финального текста, session_id).
         Для заземлённого триажа: модель САМА ходит инструментами, потом отдаёт JSON последним сообщением.
@@ -139,6 +140,7 @@ class OpencodeService:
             model=model,
             timeout=timeout,
             stream_path=stream_path,
+            fork=fork,
         )
         return _extract_json(final), sid
 
@@ -223,7 +225,7 @@ class FakeOpencode:
         return {}
 
     def run_json(
-        self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path=""
+        self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path="", fork=False
     ):
         return {}, ""
 

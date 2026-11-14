@@ -33,8 +33,9 @@ from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tra
 
 def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str):
     """Ход модели в сессии → (dict | None, sid). None — ответ не JSON-объект (ход сорвался)."""
+    kw = {"fork": True} if ctx.dry_run and sid else {}  # dry — ход в форке: живая сессия не помнит откатанное (H6)
     data, new = eng.run_json(prompt, cwd=workspace(ctx), resume=sid, agent=agent,
-                             stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"))
+                             stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"), **kw)
     return (data if isinstance(data, dict) else None), (new or sid)
 
 

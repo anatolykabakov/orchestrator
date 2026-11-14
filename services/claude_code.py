@@ -105,9 +105,9 @@ class ClaudeCodeService:
             self.log.warn(f"claude rc={r.returncode}: {(r.stderr or '')[-300:]}")
         return final, sid
 
-    def run_json(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path=""):
+    def run_json(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path="", fork=False):
         final, sid = self.run(prompt, cwd=cwd, agent=agent, resume=resume, model=model,
-                              timeout=timeout, stream_path=stream_path)
+                              timeout=timeout, stream_path=stream_path, fork=fork)
         return _extract_json(final), sid
 
     def ask(self, prompt: str, *, model=None, timeout: int | None = None) -> str:
