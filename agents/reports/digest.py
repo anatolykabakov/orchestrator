@@ -514,6 +514,55 @@ def _mr_lines(r: dict, with_note: bool) -> list[str]:
     return out
 
 
+def _state(ctx, key: str) -> dict:
+    import json
+
+    try:
+        return json.loads(ctx.ledger.get_state(key, "") or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def pipeline_line(ctx, key: str) -> str:
+    """Где задача в конвейере (из ledger, без запросов): MR k из n по плану, ревью задачи, выводы анализа."""
+    parts = []
+    plan = _state(ctx, f"task.{key}.plan")
+    cached = _state(ctx, f"ticket_mrs.{key}").get("mrs") or []
+    expected = sorted({st["repo"] for st in plan.get("steps") or [] if st.get("repo")}) if plan.get("type") != "analysis" else []
+    if expected:
+        merged = {m.get("project") for m in cached if m.get("state") == "merged"}
+        parts.append(f"MR смержено {sum(1 for r in expected if r in merged)} из {len(expected)}")
+    rv = _state(ctx, f"task_review.{key}")
+    if rv.get("code_task") is False:
+        parts.append("задача на анализ")
+    elif rv:
+        parts.append("ревью задачи: чисто" if rv.get("done") else f"ревью задачи: пробелов {len(rv.get('gaps') or [])}")
+    ar = _state(ctx, f"analysis_review.{key}")
+    if ar:
+        parts.append("выводы полные" if ar.get("complete") else f"нет вывода по {len(ar.get('missing') or [])} п.")
+        if ar.get("contradictions"):
+            parts.append(f"❗ противоречий в выводах {len(ar['contradictions'])}")
+    return "     ⚙ " + "; ".join(parts) if parts else ""
+
+
+def pending_commands(ctx) -> list[str]:
+    """Вопросы демона, ждущие команды в чате: закрыть, перевести в ревью, принять уроки."""
+    out = []
+    asked = {k.split(":")[1] for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'jira_close.ask:%'")}
+    for key in sorted(asked):
+        if not ctx.ledger.done("jira_close", key):
+            out.append(f"  @qwen закрой {key} — все MR смержены")
+    for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'analysis_review:%:ok'"):
+        key = k.split(":")[1]
+        if not ctx.ledger._q("SELECT 1 FROM audit WHERE action='jira.to_review' AND target=?", (key,)):
+            out.append(f"  @qwen в ревью {key} — выводы по всем пунктам есть")
+    d = os.path.join(os.path.dirname(ctx.ledger.path) or ".", "lessons")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if f.endswith(".json"):
+            out.append(f"  @qwen прими уроки {f[:-5]} — предложения в рунбуки")
+    return out
+
+
 @registry.agent("digest.render")
 def render(ctx, units):
     counts = Counter(u["bucket"] for u in units)
@@ -539,6 +588,9 @@ def render(ctx, units):
                     head += f"   {_MARK.get(u['bucket'], '')} без MR"
                 out.append(head)
                 out += _note_lines(u.get("note", ""))  # статус задачи (сессия) / тикет без MR
+                pl = pipeline_line(ctx, u["key"])
+                if pl:
+                    out.append(pl)
                 for r in u["mrs"]:
                     out += _mr_lines(r, with_note=not u.get("from_session"))
             else:
@@ -546,6 +598,9 @@ def render(ctx, units):
                 out += _mr_lines(r, with_note=not u.get("from_session"))
                 if u.get("from_session"):
                     out += _note_lines(u["note"])
+    pend = pending_commands(ctx)
+    if pend:
+        out += ["\n💬 ЖДУТ ТВОЕЙ КОМАНДЫ"] + pend
     text = "\n".join(out)
     ctx.log.info(out[0])  # в лог — только шапка; полный текст печатает CLI
     # опциональная доставка в Mattermost (под acting-гейтом)

@@ -353,3 +353,31 @@ class TestIdle(unittest.TestCase):
         fresh = {**old, "mr": {"updated_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime())}}
         self.assertNotIn("без движения", _mr_lines(fresh, False)[0])
 
+
+
+class TestPipelineState(unittest.TestCase):
+    def test_pipeline_line_and_pending(self):
+        import json
+        import tempfile
+        from types import SimpleNamespace
+        from orchestrator.agents.reports import digest as Dg
+        from orchestrator.core.ledger import Ledger
+        tmp = tempfile.mkdtemp()
+        led = Ledger(os.path.join(tmp, "ledger.sqlite3"))
+        led.set_state("task.ADAS-1.plan", json.dumps({"type": "feature", "steps": [{"repo": "a/x"}, {"repo": "a/y"}]}))
+        led.set_state("ticket_mrs.ADAS-1", json.dumps({"at": 0, "mrs": [{"project": "a/x", "state": "merged"}]}))
+        led.set_state("task_review.ADAS-1", json.dumps({"done": False, "gaps": [{}], "code_task": True}))
+        led.set_state("analysis_review.ADAS-2", json.dumps({"complete": False, "missing": [{}, {}],
+                                                            "contradictions": [{}]}))
+        led.mark("notify", "jira_close.ask:ADAS-3:sig")
+        led.mark("notify", "analysis_review:ADAS-2:sig:ok")
+        os.makedirs(os.path.join(tmp, "lessons"))
+        open(os.path.join(tmp, "lessons", "ADAS-4.json"), "w").write("[]")
+        ctx = SimpleNamespace(ledger=led)
+        self.assertEqual(Dg.pipeline_line(ctx, "ADAS-1").strip(), "⚙ MR смержено 1 из 2; ревью задачи: пробелов 1")
+        self.assertIn("противоречий в выводах 1", Dg.pipeline_line(ctx, "ADAS-2"))
+        self.assertEqual(Dg.pipeline_line(ctx, "ADAS-9"), "")
+        pend = "\n".join(Dg.pending_commands(ctx))
+        self.assertIn("@qwen закрой ADAS-3", pend)
+        self.assertIn("@qwen в ревью ADAS-2", pend)
+        self.assertIn("@qwen прими уроки ADAS-4", pend)
