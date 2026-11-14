@@ -126,6 +126,14 @@ def _smoke(a):
     return smoke(ROOT, a["bag"], os.environ.get("ORC_ADCU_REPO", os.path.expanduser("~/atom/adcu_soc_sw")))
 
 
+def _ab(a):
+    from orchestrator.services.bag_ab import ab
+    from orchestrator.services.gitlab_live import GitlabLive
+
+    return ab(GitlabLive(), ROOT, a["bag_a"], a["bag_b"], a.get("target") or "",
+              float(a.get("v_min") or 45), float(a.get("v_max") or 65))
+
+
 def _replay(a):
     from orchestrator.services import steer_metrics as SM
 
@@ -190,6 +198,11 @@ TOOLS = {
                   "Первый разбор заезда одной таблицей: сборка (паспорт), сколько DA рулил и сколько раз выходил из "
                   "активного, скорость, дыры записи, телеметрия (LinuxStats/PerfStats/NodeHealth), ноды не в норме. "
                   "Только наблюдения с цифрами. На «что по заезду / скинь саммари по бэгам» — сначала это.", _smoke),
+    "bag_ab": ({"bag_a": _S, "bag_b": _S, "target": _S, "v_min": _S, "v_max": _S}, ["bag_a", "bag_b"],
+               "A/B двух заездов одним вызовом: разница сборок (пакеты, ноды, конфиги — по git_info на момент записи), "
+               "окна активного DA на прямой при сопоставимой скорости и метрика качания бок о бок. target — пакет, "
+               "чей регресс проверяем: если сборки отличаются ещё чем-то — предупреждение. На «есть регресс или нет "
+               "между A и B» — это, затем bag_replay для подтверждения.", _ab),
     "bag_replay": ({"stand": _S, "bag": _S, "t0": _S, "t1": _S, "params": _S, "env": _S}, [],
                    "Replay окна бэга через реальные ноды navigation на x86 (разомкнуто: движение машины из "
                    "записи) и сравнение команды с записью. Без stand — список собранных стендов с версией "

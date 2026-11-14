@@ -47,18 +47,18 @@ def hm(x: float) -> str:
 
 
 def _rows(root, bag, topic, fields, t0=None, t1=None):
+    """Кадры топика одним проходом (bagread.frames): постраничный read() открывал бэг заново на каждую
+    страницу — на целом бэге «Too many open files». Поля — по маске fields (через запятую, * — шаблон)."""
+    import fnmatch
+
     from . import bagread
 
-    off = 0
-    while True:
-        s = bagread.read(root, bag, P + topic, t0, t1, fields.split(","), 1, 20000, off)
-        lines = [ln for ln in s.splitlines() if re.match(r"^\d\d:\d\d:\d\d\.\d+", ln)]
-        for ln in lines:
-            ts, *kv = ln.split()
-            yield sod(ts), dict(x.split("=", 1) for x in kv if "=" in x)
-        if "ещё есть" not in s or not lines:
-            break
-        off += len(lines)
+    pats = [f.strip() for f in fields.split(",") if f.strip()]
+    for ms, flat in bagread.frames(root, bag, topic, t0, t1):
+        ts = ms / 1000.0
+        d = __import__("datetime").datetime.fromtimestamp(ts, __import__("datetime").timezone.utc)
+        sec = d.hour * 3600 + d.minute * 60 + d.second + d.microsecond / 1e6
+        yield sec, {k: str(v) for k, v in flat.items() if any(fnmatch.fnmatchcase(k, p) for p in pats)}
 
 
 def series(root, bag, t0=None, t1=None) -> dict:

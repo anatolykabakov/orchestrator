@@ -247,13 +247,44 @@ def compile_where(expr: str):
 
 
 # --- чтение окна ------------------------------------------------------------------------------
+_BAGS: dict = {}
+
+
+def _raise_nofile() -> None:
+    """BinaryBag держит открытыми файлы сегментов; на разборе целого бэга (метрики, A/B) мягкий лимит 1024
+    кончался — «Too many open files». Поднимаем до жёсткого."""
+    try:
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft < hard:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    except (ImportError, ValueError, OSError):
+        pass
+
+
 def _bag(root: str, bag: str):
+    """Один BinaryBag на (бэг, поток): новый на каждый frames() копил открытые файлы. Перекачали meta
+    (mtime params.json сменился) — открываем заново."""
+    import threading
+
     import player_api_py as p
 
     p.disable_logging()
-    if not (Path(root) / bag / "params.json").is_file():
+    params = Path(root) / bag / "params.json"
+    if not params.is_file():
         raise BagError(f"{bag} не скачан: сначала bag_fetch")
-    return p.BinaryBag(bag, str(Path(root)) + "/")
+    _raise_nofile()
+    key = (str(root), bag, threading.get_ident())
+    # докачали топик или сегменты (bag_fetch) — меняется mtime каталога бэга или каталога топика: открываем заново
+    d = Path(root) / bag
+    stamp = (d.stat().st_mtime, max((c.stat().st_mtime for c in d.iterdir() if c.is_dir()), default=0.0))
+    hit = _BAGS.get(key)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    b = p.BinaryBag(bag, str(Path(root)) + "/")
+    _BAGS[key] = (stamp, b)
+    return b
 
 
 def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | None = None) -> Iterator[tuple[int, dict]]:
