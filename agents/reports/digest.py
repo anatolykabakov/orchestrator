@@ -560,6 +560,49 @@ def pipeline_line(ctx, key: str) -> str:
     return "     ⚙ " + "; ".join(parts) if parts else ""
 
 
+def model_health(ctx, hours: int = 24) -> list[str]:
+    """Здоровье локальной модели: ходы без итога, битый JSON, длительность ходов, сделано само против «к тебе».
+    Поползли — первый сигнал, что юзкейсу не хватает модели (оценка 14.11)."""
+    import json as _json
+    import time as _t
+
+    from ...services.opencode import _turns_log
+
+    since = _t.time() - hours * 3600
+    turns = []
+    try:
+        with open(_turns_log(), encoding="utf-8") as f:
+            for ln in f:
+                try:
+                    r = _json.loads(ln)
+                except ValueError:
+                    continue
+                if r.get("at", 0) >= since:
+                    turns.append(r)
+    except OSError:
+        pass
+    out = []
+    if turns:
+        durs = sorted(r.get("dur", 0) for r in turns)
+        no_text = sum(1 for r in turns if not r.get("ok"))
+        js = [r for r in turns if "json_ok" in r]
+        bad_js = sum(1 for r in js if not r["json_ok"])
+        p90 = durs[min(len(durs) - 1, int(len(durs) * 0.9))]
+        out.append(f"  ходов {len(turns)}: без итога {no_text} ({no_text * 100 // len(turns)}%), "
+                   f"JSON не разобран {bad_js} из {len(js)}; ход в среднем {sum(durs) / len(durs) / 60:.1f} мин, "
+                   f"p90 {p90 / 60:.1f} мин, самый долгий {durs[-1] / 60:.0f} мин")
+    try:
+        rows = ctx.ledger._q("SELECT action, status FROM audit WHERE at > ?", (since,))
+    except Exception:  # noqa: BLE001
+        rows = []
+    done = sum(1 for r in rows if r["action"] in ("fix_comments.fix", "gitlab_comments.fix", "fix_pipeline.code_fix",
+                                                  "fix_pipeline.lint_fix", "work.done") and r["status"] == "ok")
+    human = sum(1 for r in rows if r["action"].endswith(".human") or r["status"] == "human")
+    if done or human:
+        out.append(f"  сделано само {done}, отдано тебе {human}")
+    return out
+
+
 def job_problems(ctx, hours: int = 24) -> list[str]:
     """Прогоны partial/error за сутки по джобам: сколько и последняя причина (статус partial — 99125a2)."""
     import time as _t
@@ -686,6 +729,9 @@ def compose(ctx, units):
         hyg = []
     if hyg:
         out += ["\n🗂 JIRA НЕ ПО ФАКТУ"] + hyg
+    mh = model_health(ctx)
+    if mh:
+        out += ["\n🤖 МОДЕЛЬ ЗА СУТКИ"] + mh
     bad = job_problems(ctx)
     if bad:
         out += ["\n⚠ ДЖОБЫ ЗА СУТКИ (partial / error)"] + bad

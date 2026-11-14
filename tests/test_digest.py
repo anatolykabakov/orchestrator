@@ -434,3 +434,29 @@ class TestJobProblems(unittest.TestCase):
         out = "\n".join(Dg.job_problems(SimpleNamespace(ledger=led)))
         self.assertIn("fix-pipeline: 2 раз(а)", out)
         self.assertNotIn("det-c", out)
+
+
+class TestModelHealth(unittest.TestCase):
+    def test_counts(self):
+        import json
+        import tempfile
+        import time
+        from types import SimpleNamespace
+        from unittest import mock
+        from orchestrator.agents.reports import digest as Dg
+        from orchestrator.core.ledger import Ledger
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, "model_turns.jsonl")
+        now = time.time()
+        with open(log, "w") as f:
+            for r in ({"at": now, "dur": 60, "ok": True, "json_ok": True}, {"at": now, "dur": 2820, "ok": False},
+                      {"at": now, "dur": 120, "ok": True, "json_ok": False}, {"at": now - 3 * 86400, "dur": 1, "ok": False}):
+                f.write(json.dumps(r) + "\n")
+        led = Ledger(os.path.join(d, "l.sqlite3"))
+        led.audit("fix_comments.fix", "x", "ok")
+        led.audit("fix_comments.human", "x", "ok")
+        with mock.patch("orchestrator.services.opencode._turns_log", return_value=log):
+            out = "\n".join(Dg.model_health(SimpleNamespace(ledger=led)))
+        self.assertIn("ходов 3: без итога 1 (33%), JSON не разобран 1 из 2", out)
+        self.assertIn("самый долгий 47 мин", out)
+        self.assertIn("сделано само 1, отдано тебе 1", out)

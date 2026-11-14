@@ -74,6 +74,9 @@ class OpencodeService:
         if resume.startswith("ses_"):  # резюмим только по настоящему id opencode
             cmd += ["-s", resume] + (["--fork"] if fork else [])
         cmd.append(prompt)
+        import time as _time
+
+        t0 = _time.time()
         try:
             with model_turn():  # слот модели на процесс (core/slots): только на время хода
                 r = subprocess.run(
@@ -101,6 +104,9 @@ class OpencodeService:
                 pass
         _LAST.texts = _all_texts(r.stdout)
         text = _final_text(r.stdout)
+        _LAST.turn = {"dur": round(_time.time() - t0, 1), "agent": agent or "", "ok": bool(text), "rc": r.returncode}
+        if not getattr(_LAST, "in_json", False):
+            record_turn(**_LAST.turn)
         if not text:
             # ошибка opencode — НЕ ответ модели: stderr раньше уходил ответом — «ревью» без ревью засчитывалось,
             # пути и детали окружения публиковались в тред (ревью кода, H4). Пусто → вызывающий видит сбой хода
@@ -133,16 +139,20 @@ class OpencodeService:
         """Агентный прогон (ReAct с инструментами/MCP) → (JSON из финального текста, session_id).
         Для заземлённого триажа: модель САМА ходит инструментами, потом отдаёт JSON последним сообщением.
         """
-        final, sid = self.run(
-            prompt,
-            cwd=cwd,
-            agent=agent,
-            resume=resume,
-            model=model,
-            timeout=timeout,
-            stream_path=stream_path,
-            fork=fork,
-        )
+        _LAST.in_json, _LAST.turn = True, {}
+        try:
+            final, sid = self.run(
+                prompt,
+                cwd=cwd,
+                agent=agent,
+                resume=resume,
+                model=model,
+                timeout=timeout,
+                stream_path=stream_path,
+                fork=fork,
+            )
+        finally:
+            _LAST.in_json = False
         data = _extract_json(final)
         if not (isinstance(data, dict) and data):
             # итоговый JSON бывает НЕ в последнем тексте: модель выдала итог, потом «продолжаю сбор» и упала на
@@ -152,6 +162,8 @@ class OpencodeService:
                 if isinstance(cand, dict) and cand:
                     data = cand
                     break
+        if getattr(_LAST, "turn", None):
+            record_turn(**_LAST.turn, json_ok=bool(isinstance(data, dict) and data))
         return data, sid
 
     # --- наблюдаемость: чтение сессии opencode ---------------------------
@@ -269,6 +281,24 @@ def _session_id(stdout: str) -> str:
 
 
 _LAST = __import__("threading").local()  # тексты последнего хода потока (run → run_json)
+
+
+def _turns_log() -> str:
+    pkg = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(os.environ.get("ORC_STATE") or os.path.join(pkg, "var"), "model_turns.jsonl")
+
+
+def record_turn(**kw) -> None:
+    """Строка о ходе модели (длительность, есть ли итог, разобран ли JSON) — здоровье модели в дайджесте."""
+    import time as _time
+
+    if os.environ.get("ORC_TURN_LOG", "1") == "0":  # тесты не пишут в боевую статистику
+        return
+    try:
+        with open(_turns_log(), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": _time.time(), **kw}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def _all_texts(stdout: str) -> list[str]:
