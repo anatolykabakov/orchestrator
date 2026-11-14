@@ -116,6 +116,8 @@ CLOSE_CMD = re.compile(r"^\s*(?:закр(?:ой|ыть|ывай)|close)\s+(?:з�
 
 
 FAST_CMD = re.compile(r"^\s*(мои\s+задачи|мои\s+(?:mr|мр|мры|мр-ы)|что\s+ждёт\s+меня|что\s+ждет\s+меня)\s*[?.!]?\s*$", re.I)
+DESCRIBE_CMD = re.compile(r"^\s*опиши\s+(?:mr\s+|мр\s+)?(\S+![0-9]+|https?://\S+/merge_requests/\d+)\s*[.!]?\s*$", re.I)
+DESCRIBE_KIND = "chat.describe"
 DIGEST_CMD = re.compile(r"^\s*(?:digest|дайджест|статус)\s*[.!]?\s*$", re.I)
 DIGEST_KIND = "chat.digest"
 LESSONS_CMD = re.compile(r"^\s*прими\s+уроки\s+([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
@@ -174,6 +176,11 @@ def answer(ctx, msg, query: str) -> dict:
 
         text = facts.my_mrs(ctx.services.gitlab) if re.search(r"(?i)mr|мр", fast.group(1)) else facts.my_tasks(ctx.ledger)
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
+    desc = DESCRIBE_CMD.match(query)
+    if desc:  # «опиши <MR>» — черновик описания моего MR (ход модели — в очереди work)
+        wid = queue.enqueue(ctx, DESCRIBE_KIND, msg["post_id"], {**msg, "mr": desc.group(1)})
+        return {"post": msg["post_id"], "chars": _reply(ctx, msg, "пишу описание по диффу и тикету — отвечу сюда"
+                                                        if wid else "описание уже пишется")}
     lessons = LESSONS_CMD.match(query)
     if lessons:  # «прими уроки ADAS-N» — дописать предложения джобы lessons в скиллы
         from ..care.lessons import accept
@@ -310,6 +317,15 @@ def _take_task(ctx, msg, todo: str) -> dict:
 def _mr_link(ref: str) -> str:
     proj, _, iid = ref.partition("!")
     return f"[{ref.rsplit('/', 1)[-1]}]({identity.gitlab_url()}/{proj}/-/merge_requests/{iid})" if iid else ref
+
+
+@queue.handler(DESCRIBE_KIND)
+def run_describe(ctx, msg) -> dict:
+    from ..care.precheck import describe
+
+    text = describe(ctx, msg["mr"])
+    _reply(ctx, msg, text)
+    return {"post": msg["post_id"]}
 
 
 @queue.handler(DIGEST_KIND)

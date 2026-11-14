@@ -63,6 +63,13 @@ jobs:
       interval: 1h
     dry_run: false
 
+  # предпроверка моих MR по памяти ревьюеров (lock, пин mr-N, удалённые ключи/топики, гайдлайны AW, описание)
+  precheck:
+    pipeline: precheck
+    trigger:
+      interval: 30m
+    dry_run: false
+
   # бэги заездов, названные в MM за сутки (не боты): паспорт сборки и смоук — мне в канал, в тред не пишет
   rides:
     pipeline: rides
