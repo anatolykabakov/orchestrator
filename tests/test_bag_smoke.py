@@ -28,9 +28,22 @@ class TestSmoke(unittest.TestCase):
     def test_counts(self):
         with mock.patch("orchestrator.services.bags.BagStore", Store), \
              mock.patch("orchestrator.services.bags.build_info", return_value="СБОРКА: adcu_soc_sw abc"), \
-             mock.patch("orchestrator.services.bagread.frames", frames):
+             mock.patch("orchestrator.services.bagread.frames", frames), \
+             mock.patch("orchestrator.services.bagread._bag", return_value=object()):
             out = S.smoke("/r", "BAG_X")
         self.assertIn("активен (status 12) 62%", out)
         self.assertIn("включений 2, выходов из активного 2", out)
         self.assertIn("дыр >60 мс 1", out)
         self.assertIn("телеметрия: нет", out)
+
+    def test_unreadable_bag(self):
+        def bad(*a):
+            raise RuntimeError("Type is not convertible to string")
+
+        with mock.patch("orchestrator.services.bags.BagStore", Store), \
+             mock.patch("orchestrator.services.bags.build_info", return_value="СБОРКА: adcu_soc_sw abc"), \
+             mock.patch("orchestrator.services.bagread._bag", bad):
+            out = S.smoke("/r", "BAG_X")
+        self.assertIn("СБОРКА", out)
+        self.assertIn("кадры не читаются", out)
+        self.assertNotIn("DA:", out)

@@ -16,6 +16,9 @@ JIRA_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated
 _SUITE_SRC = pathlib.Path.home() / "atom" / "atom_services_suite" / "src"
 
 
+_VIA = ("в работе", "in progress")
+
+
 class JiraLive:
     def __init__(self, jql: str = JIRA_JQL, limit: int = 40):
         self.jql = jql
@@ -79,7 +82,16 @@ class JiraLive:
         куда перевели. Перехода нет из текущего статуса — исключение со списком доступных (не глотаем)."""
         from .disclosure import mark
 
-        t = self._c().transition_issue_to(key, to_status, comment=mark(comment, role, hidden=False) if comment else None)
+        c = self._c()
+        want = to_status.strip().lower()
+        avail = c.get_transitions(key)
+        if not any(want in (x.name.strip().lower(), x.to_status.strip().lower()) for x in avail):
+            # в «Готово» не пускает из «Сделать»/бэклога — workflow требует пройти «В работе»: один промежуточный шаг
+            hop = next((x for x in avail if x.to_status.strip().lower() in _VIA), None)
+            if hop is not None:
+                c.transition_issue(key, hop.id)
+                self.transitions.append((key, hop.to_status))
+        t = c.transition_issue_to(key, to_status, comment=mark(comment, role, hidden=False) if comment else None)
         self.transitions.append((key, to_status))
         return getattr(t, "to_status", "") or to_status
 
