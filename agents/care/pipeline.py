@@ -496,6 +496,8 @@ def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
                 base=base[:12],
                 tsha=tsha[:12],
                 files="\n".join(lines),
+                commits=_target_commits(git, wt, base, tsha),
+                mr_files=_mr_files(git, wt, base, rd),
                 repo_dir=rd,
             )
             final, sid = coder_turn(ctx, msg, key=key, sid=sid, repo_path=wt.path, tag="merge", eng=eng)
@@ -545,20 +547,36 @@ def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
             discard(wt.path, wt.remote_sha)
 
 
+def _target_commits(git, wt, base: str, tsha: str, limit: int = 30) -> str:
+    """Коммиты target с развилки одной строкой — по названиям видно, где target поменял контракт."""
+    out = git._git(wt.path, "log", "--oneline", "--no-merges", "-n", str(limit), f"{base}..{tsha}").stdout.strip()
+    return out or "(нет)"
+
+
+def _mr_files(git, wt, base: str, rd: str, limit: int = 100) -> str:
+    """Весь след MR (файлы, которые MR меняет относительно развилки), не только конфликтные: параллельный
+    путь MR (navigation!254: nodes/assistant_aw_node.cpp) без конфликта иначе не попадает в поле зрения."""
+    names = [n for n in git._git(wt.path, "diff", "--name-only", base, "HEAD").stdout.split() if n]
+    lines = [f"- {rd}/{n}" for n in names[:limit]]
+    if len(names) > limit:
+        lines.append(f"- … и ещё {len(names) - limit}")
+    return "\n".join(lines) or "(нет)"
+
+
 def _merge_repair(ctx, mr, wt, target, base, tsha, key, sid, prefix, eng) -> tuple[bool, str, str]:
     """Verify после слияния красный → один ход кодера: ошибки сборки + коммиты target с развилки, правка
     мест MR под новый контракт target; коммит, verify ещё раз. → (зелёная, что сделано/почему нет, sid)."""
     git = ctx.services.git
     raw = last_build_log(mr["project"])
     errors = trace_errors(raw) if raw else "(лога сборки нет)"
-    commits = git._git(wt.path, "log", "--oneline", "--no-merges", "-n", "30", f"{base}..{tsha}").stdout.strip()
+    commits = _target_commits(git, wt, base, tsha)
     msg = prompts.render(
         "fix_pipeline.merge_fix",
         tools=prompts.tools_note(resumed(eng, sid)),
         mr=mr["id"],
         target=target,
         errors=errors[:6000],
-        commits=commits or "(нет)",
+        commits=commits,
         base=base[:12],
         tsha=tsha[:12],
         repo_dir=repo_dir(ctx, wt.path),

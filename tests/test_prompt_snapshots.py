@@ -359,6 +359,8 @@ class TestFixPipelinePrompts(Snap):
         self.assertEqual((ok, note), (True, "merge master: готово"))
         self.assertEqual(git.ops, [
             ("git", "merge-base", "HEAD", "tsha1234567890"), ("merge_start", "tsha1234567890"),
+            ("git", "log", "--oneline", "--no-merges", "-n", "30", "base1234567890ab..tsha1234567890"),
+            ("git", "diff", "--name-only", "base1234567890ab", "HEAD"),
             ("merge_finish", "Merge branch 'master' into fix/ADAS-1", ("src/old.cpp",)),
             ("git", "branch", "-f", "orc/merge-150", "HEAD"), ("push", "fix/ADAS-1"), ("merge_abort",)])
 
