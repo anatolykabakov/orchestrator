@@ -42,16 +42,10 @@ jobs:
       interval: 15m
     dry_run: false
 
-  # ревью задачи целиком: тикет ↔ все её MR (новый коммит/MR) → пробелы в work сессии задачи / к тебе
+  # ревью задачи целиком: код — тикет ↔ все её MR (новый коммит/MR) → пробелы в work / к тебе;
+  # анализ — выводы в моих комментариях против «Результата» (новый комментарий)
   task-review:
     pipeline: task_review
-    trigger:
-      interval: 30m
-    dry_run: false
-
-  # задачи на анализ: вывод по каждому пункту результата есть? противоречат ли выводы друг другу (новые мои комментарии)
-  analysis-review:
-    pipeline: analysis_review
     trigger:
       interval: 30m
     dry_run: false

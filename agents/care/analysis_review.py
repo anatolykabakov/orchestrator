@@ -1,4 +1,4 @@
-"""analysis_review — задачи на анализ: есть ли в тикете вывод по каждому пункту «Результат» и не противоречат
+"""Ревью задачи, режим «анализ» (вызывается из agents/care/task_review.py, своей джобы нет) — задачи на анализ: есть ли в тикете вывод по каждому пункту «Результат» и не противоречат
 ли выводы друг другу.
 
 Для задачи на анализ «MR смержены» — не «готово» (ADAS-54609: смержен вспомогательный MR логирования, а
@@ -21,13 +21,11 @@ import hashlib
 import json
 import re
 
-from ...core import ForEach, Limit, Produce, registry
 from ...core.errors import SkipItem
 from ...services import identity
 from .. import prompts, work
 from ..taskctx import READER, engine
 from . import task_review
-from .ticket_mrs import my_tickets
 
 
 def _state(ctx, key: str) -> dict:
@@ -76,28 +74,22 @@ def _mine(ctx, key: str) -> list[dict]:
     return [c for c in ctx.services.jira.comments_full(key) or [] if not me or c.get("login") == me]
 
 
-@registry.agent("analysis_review.select")
-def select(ctx, _p):
-    if not task_review.enabled(ctx):
-        return []
-    try:
-        tickets = my_tickets(ctx) or []
-    except Exception as e:  # noqa: BLE001
-        ctx.log.info(f"analysis_review: Jira недоступна ({type(e).__name__}) — пропуск")
-        return []
-    out = []
-    for t in tickets:
-        key = t.get("id") or t.get("key")
-        if not key or not is_analysis(ctx, key, t) or awaiting_owner(ctx, key):
-            continue
-        mine = _mine(ctx, key)
-        if not mine:
-            continue
-        sig = hashlib.sha1(" ".join(str(c.get("id")) for c in mine).encode()).hexdigest()[:16]
-        if _state(ctx, key).get("sig") != sig:
-            out.append({"key": key, "title": t.get("title", ""), "comments": mine, "sig": sig})
-    ctx.log.info(f"analysis_review: к проверке {len(out)}")
-    return out
+def candidate(ctx, t: dict) -> dict | None:
+    """Тикет на анализ → элемент ревью задачи в режиме «анализ», если появились новые мои комментарии.
+    Отбор тикетов (закрытые, ждущие владельца, тип задачи) — в task_review.select."""
+    key = t.get("id") or t.get("key")
+    mine = _mine(ctx, key)
+    if not mine:
+        return None
+    sig = hashlib.sha1(" ".join(str(c.get("id")) for c in mine).encode()).hexdigest()[:16]
+    if _state(ctx, key).get("sig") == sig:
+        return None
+    return {"key": key, "title": t.get("title", ""), "comments": mine, "sig": sig, "mode": "analysis"}
+
+
+def select(ctx, _p=None):
+    """Совместимость (тесты): только тикеты режима «анализ» из общего отбора ревью задачи."""
+    return [it for it in task_review.select(ctx, None) if it.get("mode") == "analysis"]
 
 
 def verify(data: dict, ticket_text: str, n_comments: int) -> tuple[list[dict], list[dict]]:
@@ -122,7 +114,6 @@ def verify(data: dict, ticket_text: str, n_comments: int) -> tuple[list[dict], l
     return missing, contra
 
 
-@registry.agent("analysis_review.one")
 def review_one(ctx, item: dict):
     key, comments = item["key"], item["comments"]
     jira = ctx.services.jira
@@ -169,22 +160,3 @@ def review_by_command(ctx, key: str) -> str:
         return f"{key}: не перевелась — {type(e).__name__}: {str(e)[:300]}"
     ctx.ledger.audit("jira.to_review", key, "ok", "команда в чате", run_id=ctx.run_id)
     return f"{key}: переведена в {got or target}"
-
-
-@registry.agent("analysis_review.report")
-def report(ctx, results):
-    results = [r for r in results if r]
-    ctx.log.info(f"analysis_review готово: тикетов={len(results)} полных={sum(1 for r in results if r['complete'])}")
-    return {"tickets": len(results), "details": results}
-
-
-analysis_review = registry.pipeline(
-    "analysis_review",
-    [
-        Produce(lambda ctx: None),
-        select,
-        Limit(lambda ctx: ctx.settings.get("task_review.max_per_run", 2)),
-        ForEach(review_one, on_error="collect"),
-        report,
-    ],
-)

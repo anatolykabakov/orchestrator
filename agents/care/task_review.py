@@ -1,4 +1,7 @@
-"""task_review — ревью задачи целиком: закрывает ли суммарная правка её MR то, что требует тикет.
+"""task_review — ревью задачи целиком, одна джоба на два режима (тип задачи — один раз, общий отбор и пропуски):
+- «код»: закрывает ли суммарная правка её MR то, что требует тикет (ниже);
+- «анализ»: есть ли в моих комментариях вывод по каждому пункту «Результата», нет ли противоречий —
+  agents/care/analysis_review.py. Ждёт уточнений владельца (план без шагов, с needs) — не проверяем.
 
 Ревью MR смотрит один дифф и не знает, всё ли сделано по тикету (кросс-репо: доки в другой репе, тест,
 бамп в потребителе). Здесь — тикет ↔ все MR задачи разом (ADAS-54796: в MR был только пример, доки
@@ -67,10 +70,18 @@ def select(ctx, _p):
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"task_review: Jira недоступна ({type(e).__name__}) — пропуск")
         return []
+    from . import analysis_review as AR
+
     out = []
     for t in tickets:
         key = t.get("id") or t.get("key")
-        if not key or ctx.ledger.done("jira_close", key):
+        # одно правило пропуска на оба режима: закрыт джобой или ждёт уточнений владельца (ADAS-52487)
+        if not key or ctx.ledger.done("jira_close", key) or AR.awaiting_owner(ctx, key):
+            continue
+        if AR.is_analysis(ctx, key, t):  # режим «анализ»: выводы в комментариях против «Результата»
+            item = AR.candidate(ctx, t)
+            if item:
+                out.append(item)
             continue
         mrs = [m for m in all_mrs(ctx, key) if m.get("state") in _LIVE]
         sig = signature(mrs)
@@ -207,6 +218,10 @@ def _mine_open(ctx, mrs: list[dict]) -> list[dict]:
 def review_one(ctx, item: dict):
     if item.get("mode") == "followup":
         return followup(ctx, item)
+    if item.get("mode") == "analysis":
+        from .analysis_review import review_one as analysis_one
+
+        return analysis_one(ctx, item)
     key, mrs = item["key"], item["mrs"]
     jira = ctx.services.jira
     tk = jira.issue(key) if hasattr(jira, "issue") else {}
