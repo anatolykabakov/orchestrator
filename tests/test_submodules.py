@@ -148,3 +148,31 @@ class TestGitlinkMerge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSuccessor(unittest.TestCase):
+    def test_rebuilt_branch_head_contains_target(self):
+        from orchestrator.core.settings import Settings
+        from orchestrator.services.git import GitService
+
+        class Cli:
+            def json(self, method, path, body=None):
+                if "/repository/commits/ours" in path:
+                    return {"title": "[ADAS-54089]: da pool at SCHED_RR 98"}
+                if "/repository/branches" in path:
+                    return [{"name": "ADAS-54089/da-thread-pool", "commit": {"id": "head"}}]
+                return None
+
+        class G:
+            cli = Cli()
+
+            def _enc(self, p):
+                return p
+
+            def is_ancestor(self, proj, a, b):
+                return (a, b) == ("theirs", "head")
+
+        svc = GitService(Settings({}), G())
+        self.assertEqual(svc._successor("addon", "ours", "theirs"), "head")
+        G.is_ancestor = lambda self, p, a, b: False  # голова не содержит target — к человеку
+        self.assertEqual(svc._successor("addon", "ours", "theirs"), "")

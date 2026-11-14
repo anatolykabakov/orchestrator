@@ -261,13 +261,41 @@ class GitService:
         elif gl.is_ancestor(proj, theirs, ours):
             pick = ours
         else:
-            return ""
+            pick = self._successor(proj, ours, theirs)
+            if not pick:
+                return ""
         self._git(wt.path, "update-index", "--cacheinfo", f"160000,{pick},{path}")
         self._checkout_submodule(wt, path, proj, pick)
         if self.log:
             self.log.info(f"{path}: конфликт ссылки сабмодуля снят — {pick[:8]} "
                           f"({'из target' if pick == theirs else 'из MR'}, содержит обе стороны)")
         return pick
+
+    def _successor(self, proj: str, ours: str, theirs: str) -> str:
+        """Стороны разошлись, потому что ветку правки сабмодуля перестроили после слияния target (adcu!2841:
+        f82ba264 из atom_addon!334 осиротел после мержа !328 в master аддона). Наследник — голова ветки с тем же
+        тикетом, что в коммите стороны MR, если она содержит сторону target. → sha или ''."""
+        import re
+        from urllib.parse import quote
+
+        gl = self.gitlab
+        try:
+            enc = gl._enc(proj)
+            title = (gl.cli.json("GET", f"/api/v4/projects/{enc}/repository/commits/{ours}") or {}).get("title", "")
+            key = re.search(r"[A-Z][A-Z0-9]+-\d+", title or "")
+            if not key:
+                return ""
+            heads = gl.cli.json("GET", f"/api/v4/projects/{enc}/repository/branches?search={quote(key.group(0))}"
+                                       f"&per_page=20") or []
+        except Exception:  # noqa: BLE001 — нет API — решает человек
+            return ""
+        cands = [b["commit"]["id"] for b in heads if b.get("commit") and gl.is_ancestor(proj, theirs, b["commit"]["id"])]
+        if len(cands) != 1:  # нет или неоднозначно — к человеку
+            return ""
+        if self.log:
+            self.log.info(f"сабмодуль {proj}: {ours[:8]} не на ветках (ветку перестроили) — беру голову ветки "
+                          f"{key.group(0)} {cands[0][:8]}: в ней правка MR поверх {theirs[:8]} из target")
+        return cands[0]
 
     def _checkout_submodule(self, wt: "Worktree", path: str, project: str, sha: str, branch: str = "") -> bool:
         sub = os.path.join(wt.path, path)
