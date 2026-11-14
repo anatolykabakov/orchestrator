@@ -82,3 +82,10 @@ class TestValidate(unittest.TestCase):
             out = validate(load_settings("user:\n  login: me\n"))
         self.assertEqual(len(out), 1)  # флаг окружения — не секция; ORC_REVIEWW__… — опечатка секции
         self.assertIn("revieww", out[0])
+
+
+class TestInlineComments(unittest.TestCase):
+    def test_comment_after_quoted_value_is_stripped(self):
+        from orchestrator.core.settings import parse_yaml
+        got = parse_yaml('a:\n  status: "Готово"   # имя статуса\n  url: "http://x/#frag"  # c\n  h: "#tag"\n  n: 5 # x\n')
+        self.assertEqual(got, {"a": {"status": "Готово", "url": "http://x/#frag", "h": "#tag", "n": 5}})

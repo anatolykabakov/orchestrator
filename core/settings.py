@@ -36,10 +36,20 @@ def _scalar(token: str) -> Any:
     return t
 
 
-def _in_quotes_hash(line: str) -> bool:
-    # грубая защита: не резать '#' внутри кавычек
-    q = line.find('"')
-    return q != -1 and "#" in line and line.find("#") > q
+def _strip_comment(line: str) -> str:
+    """Срезать комментарий: первый '#' вне кавычек ('"…"' / "'…'"). '#' внутри кавычек — часть значения.
+    Раньше при любой кавычке в строке комментарий не резался вовсе: `status: "Готово"  # …` давал статус
+    с хвостом комментария (jira_close: no transition matching '"Готово"  # имя статуса…')."""
+    quote = ""
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
 
 
 def parse_yaml(text: str) -> dict:
@@ -48,8 +58,8 @@ def parse_yaml(text: str) -> dict:
     stack: list[tuple[int, Any]] = [(-2, root)]
 
     for raw in text.splitlines():
-        if "#" in raw and not _in_quotes_hash(raw):
-            raw = raw.split("#", 1)[0]
+        if "#" in raw:
+            raw = _strip_comment(raw)
         if not raw.strip():
             continue
         indent = len(raw) - len(raw.lstrip(" "))

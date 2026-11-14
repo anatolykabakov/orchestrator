@@ -8,6 +8,8 @@
   новый коммит или новый MR → новое ревью;
 - ход: свежая сессия orc-reader (не сессия задачи — не глазами автора): описание тикета (без комментариев),
   план задачи, если есть, файл с диффом всех MR → {done, summary, gaps[{quote, missing, mr}]};
+- задача на анализ (code_task false: результат — вывод/вердикт, MR вспомогательные) — по MR не закрывается,
+  jira_close её не трогает (ADAS-54609: MR логирования DaDebug смержен, а анализ — нет);
 - фильтр в коде: пробел без дословной цитаты из тикета выбрасывается (защита от придумок модели);
 - пробел с открытым моим MR → задание в очередь work: ход сессии задачи дописывает в тот же MR, итог —
   в канал; без MR (новая репа, всё уже смержено) → «❗ к тебе». В тикет промежуточное не пишем —
@@ -152,16 +154,21 @@ def review_one(ctx, item: dict):
     data, _ = work.turn(ctx, eng, prompt, "", READER, "taskreview")
     if not isinstance(data, dict) or "done" not in data:
         raise SkipItem(f"{key}: ответ ревьюера не разобран — повторю")
-    raw = data.get("gaps") or []
+    # задача на анализ (результат — вывод, а не правка): MR в ней вспомогательные и задачу не закрывают
+    code_task = data.get("code_task") is not False
+    raw = (data.get("gaps") or []) if code_task else []
     gaps = verify(raw, ticket_text, open_ids)
     dropped = len(raw) - len(gaps)
-    done = not gaps
-    rec = {"sig": item["sig"], "done": done, "summary": str(data.get("summary") or "").strip()[:1500],
-           "gaps": gaps, "mrs": [m["id"] for m in mrs]}
+    done = code_task and not gaps
+    rec = {"sig": item["sig"], "done": done, "code_task": code_task,
+           "summary": str(data.get("summary") or "").strip()[:1500], "gaps": gaps, "mrs": [m["id"] for m in mrs]}
     if not ctx.dry_run:
         ctx.ledger.set_state(f"task_review.{key}", json.dumps(rec, ensure_ascii=False))
     ctx.ledger.audit("task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}",
                      run_id=ctx.run_id)
+    if not code_task:
+        ctx.log.info(f"task_review {key}: задача на анализ — MR вспомогательные, закрытие по MR не предлагаю")
+        return {"ticket": key, "done": False, "analysis": True, "queued": 0, "human": 0}
     ctx.log.info(f"task_review {key}: {'всё по тикету' if done else f'пробелов {len(gaps)}'}"
                  + (f" (без цитаты из тикета отброшено {dropped})" if dropped else ""))
     if done:

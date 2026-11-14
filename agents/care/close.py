@@ -145,6 +145,9 @@ def one(ctx, key: str):
         if rv is None:
             ctx.log.info(f"jira_close {key}: всё смержено — жду ревью задачи на этом наборе MR")
             return {"ticket": key, "ready": True, "waiting_review": True}
+        if rv.get("code_task") is False:  # анализ: MR вспомогательные — по ним задачу не закрываем
+            ctx.log.info(f"jira_close {key}: задача на анализ — по смерженным MR не закрываю")
+            return {"ticket": key, "ready": True, "analysis": True}
         if not rv.get("done"):  # пробелы ревью уже ушли в канал / в work
             return {"ticket": key, "ready": True, "review_gaps": len(rv.get("gaps") or [])}
     if st["daemon"] and ctx.settings.get("jira_close.auto", True):

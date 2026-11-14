@@ -97,6 +97,19 @@ class TestTaskReview(unittest.TestCase):
         self.assertEqual(C.one(ctx, "ADAS-7")["review_gaps"], 1)
         self.assertEqual(self.jira.transitions, [])
 
+    def test_analysis_ticket_not_closed_by_merged_mrs(self):
+        self.gl.ticket_mrs = {"ADAS-7": [_mr(1, "merged")]}
+        ctx = self._ctx(Eng({"code_task": False, "done": True, "summary": "MR — логирование для анализа",
+                             "gaps": [{"quote": "пошаговый туториал: как объявлять параметры", "missing": "x"}]}))
+        out = R.review_one(ctx, R.select(ctx, None)[0])
+        self.assertTrue(out["analysis"])
+        self.assertEqual(self.ledger.work_items(), [])
+        self.assertFalse(R.state(ctx, "ADAS-7")["done"])
+        res = C.one(ctx, "ADAS-7")
+        self.assertTrue(res["analysis"])
+        self.assertEqual(self.jira.transitions, [])
+        self.assertFalse(any("закрыть?" in r for r in ctx.reports))
+
     def test_ticket_mrs_cached_between_jobs(self):
         from orchestrator.agents.care.ticket_mrs import all_mrs
         calls = []
