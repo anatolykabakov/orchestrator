@@ -341,3 +341,21 @@ class TestEmptyPlanAndThread(unittest.TestCase):
         self.assertIn("переводим tsr/tlr на контейнер", out)
         self.assertNotIn("взял", out)
         self.assertNotIn("против", out)
+
+
+class TestFinishNow(unittest.TestCase):
+    def test_interrupted_turn_gets_finish_now(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from orchestrator.agents import task as T
+        calls = []
+
+        def turn(ctx, eng, prompt, sid, agent, tag):
+            calls.append((prompt, sid, tag))
+            return (None, "ses_1") if len(calls) == 1 else ({"steps": [], "needs": "x"}, "ses_1")
+
+        with mock.patch.object(T.work, "turn", turn), mock.patch.object(T.prompts, "text", return_value="ИТОГ"):
+            data, sid = T._turn(SimpleNamespace(log=SimpleNamespace(info=lambda *a: None)), "план", sid="", agent="r",
+                                tag="plan", eng=None)
+        self.assertEqual(data, {"steps": [], "needs": "x"})
+        self.assertEqual(calls[1], ("ИТОГ", "ses_1", "plan-finish"))

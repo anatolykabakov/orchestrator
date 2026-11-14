@@ -109,8 +109,14 @@ def _comments(tk: dict, limit: int = 15) -> str:
 
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
     """Ход в сессии задачи (agents/work.turn); неразобранный ответ — {}."""
-    data, sid = work.turn(ctx, eng, prompt, sid, agent, tag)
-    return data or {}, sid
+    data, new = work.turn(ctx, eng, prompt, sid, agent, tag)
+    if not data and new:
+        # ход оборвался без итогового JSON (ADAS-52487: 47 мин, 115 вызовов, затем модель выдала битые
+        # аргументы инструмента → 400 provider.invalid-request, ход прерван) — собранное уже в сессии:
+        # один короткий ход «выдай итог сейчас», без новых поисков, вместо потери всей работы
+        ctx.log.info(f"{tag}: ход без итога — прошу итог по собранному в той же сессии")
+        data, new = work.turn(ctx, eng, prompts.text("task.finish_now"), new, agent, f"{tag}-finish")
+    return data or {}, new or sid
 
 
 def _runbook_index(ctx) -> str:
