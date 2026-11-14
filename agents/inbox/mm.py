@@ -42,9 +42,21 @@ def poll(ctx, _params):
         limit=ctx.settings.get("chat.poll_limit", 20),
         channel_max_age_s=int(ctx.settings.get("chat.channel_max_age_h", 24)) * 3600,
     )
+    # посты самого демона (уведомления «**джоба**», дайджест, ответы с подписью ИИ) идут под моим аккаунтом и
+    # бывают с «@qwen» в подсказке команды — это не мои запросы: без фильтра чат отвечал бы сам себе
+    msgs = [m for m in msgs if not _from_daemon(m.get("text") or "")]
     fresh = [m for m in msgs if not core.seen(ctx, "chat", m["post_id"])]
     ctx.log.info(f"chat: {len(msgs)} с «{trigger}», {len(fresh)} новых")
     return fresh
+
+
+_DAEMON_POST = re.compile(r"^\s*(\*\*[\w .-]+\*\*|СТАТУС ·)")
+
+
+def _from_daemon(text: str) -> bool:
+    from ...services.disclosure import is_ai
+
+    return bool(_DAEMON_POST.match(text)) or is_ai(text)
 
 
 def _query(ctx, msg) -> str:
@@ -99,6 +111,8 @@ def _reply(ctx, msg, text: str) -> int:
 CLOSE_CMD = re.compile(r"^\s*(?:закр(?:ой|ыть|ывай)|close)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
 
 
+DIGEST_CMD = re.compile(r"^\s*(?:digest|дайджест|статус)\s*[.!]?\s*$", re.I)
+DIGEST_KIND = "chat.digest"
 LESSONS_CMD = re.compile(r"^\s*прими\s+уроки\s+([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
 REVIEW_CMD = re.compile(r"^\s*(?:в\s+ревью|переведи\s+в\s+ревью|to\s+review)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$",
                         re.I)
@@ -120,6 +134,10 @@ def background_task(text: str) -> str:
 def answer(ctx, msg, query: str) -> dict:
     """Ход chat.mm. Модель сама решает: ответ сразу — в тред; «В ФОН: …» — в очередь work + «взял»;
     «ЗАДАЧА: …» — тикет из треда."""
+    if DIGEST_CMD.match(query):  # «digest» — сам юзкейс дайджеста (ходы сессий задач — долго): в очередь work
+        wid = queue.enqueue(ctx, DIGEST_KIND, msg["post_id"], dict(msg))
+        return {"post": msg["post_id"], "chars": _reply(ctx, msg, "собираю дайджест — пришлю сюда через пару минут"
+                                                        if wid else "дайджест уже собирается")}
     lessons = LESSONS_CMD.match(query)
     if lessons:  # «прими уроки ADAS-N» — дописать предложения джобы lessons в скиллы
         from ..care.lessons import accept
@@ -255,6 +273,16 @@ def _take_task(ctx, msg, todo: str) -> dict:
 def _mr_link(ref: str) -> str:
     proj, _, iid = ref.partition("!")
     return f"[{ref.rsplit('/', 1)[-1]}]({identity.gitlab_url()}/{proj}/-/merge_requests/{iid})" if iid else ref
+
+
+@queue.handler(DIGEST_KIND)
+def run_digest(ctx, msg) -> dict:
+    """«@qwen digest»: тот же дайджест, что утром (сбор, статусы задач, текст), — ответом в тред, не в канал."""
+    from ..reports.digest import _collect, compose, narrate
+
+    text, _ = compose(ctx, narrate(ctx, _collect(ctx)))
+    _reply(ctx, msg, text)
+    return {"post": msg["post_id"], "chars": len(text)}
 
 
 @queue.handler(TASK_KIND)

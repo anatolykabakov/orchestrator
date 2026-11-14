@@ -54,7 +54,7 @@ def _t(ts) -> str:
 
 
 def status(ticket: str = "", led=None) -> str:
-    from ..agents.reports.digest import pending_commands, pipeline_line
+    from ..agents.reports.digest import mlink, pending_commands, pipeline_line, tlink
 
     led = led or _RO(ledger_path())
     ctx = SimpleNamespace(ledger=led)
@@ -69,7 +69,7 @@ def status(ticket: str = "", led=None) -> str:
         for t in tickets:
             key = t.get("id") or t.get("key")
             pl = pipeline_line(ctx, key).strip().lstrip("⚙ ").strip()
-            out.append(f"- {key} [{t.get('status', '')}] {t.get('title', '')[:70]}" + (f" — {pl}" if pl else ""))
+            out.append(f"- {tlink(key)} [{t.get('status', '')}] {t.get('title', '')[:70]}" + (f" — {pl}" if pl else ""))
         pend = pending_commands(ctx)
         out += ["", "Ждут твоей команды:"] + (pend or ["  нет"])
         import time
@@ -82,7 +82,7 @@ def status(ticket: str = "", led=None) -> str:
         return "\n".join(out)
 
     key = ticket.strip().upper()
-    out = [f"{key}:"]
+    out = [f"{tlink(key)}:"]
     plan = _j(led, f"task.{key}.plan")
     if plan:
         out.append(f"план демона: тип {plan.get('type')}; {(plan.get('deliverable') or '')[:200]}")
@@ -92,7 +92,7 @@ def status(ticket: str = "", led=None) -> str:
             out.append(f"  ждём: {plan['needs'][:200]}")
     mrs = _j(led, f"ticket_mrs.{key}")
     if mrs.get("mrs"):
-        out.append(f"MR (кэш {_t(mrs.get('at'))}): " + ", ".join(f"{m.get('id')} {m.get('state')}" for m in mrs["mrs"]))
+        out.append(f"MR (кэш {_t(mrs.get('at'))}): " + ", ".join(f"{mlink(m)} {m.get('state')}" for m in mrs["mrs"]))
     pl = pipeline_line(ctx, key).strip()
     if pl:
         out.append(pl)

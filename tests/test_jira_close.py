@@ -81,7 +81,7 @@ class TestJiraClose(unittest.TestCase):
         out = C.one(ctx, "ADAS-7")
         self.assertTrue(out["asked"])
         self.assertEqual(self.jira.transitions, [])
-        self.assertIn("@qwen закрой ADAS-7", ctx.reports[-1])
+        self.assertIn("`закрой ADAS-7`", ctx.reports[-1])
         self.assertIn("не видно MR по DA", ctx.reports[-1])
         self.assertIn("LDW и DA", self.ask.prompts[0])
         C.one(ctx, "ADAS-7")

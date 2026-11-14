@@ -160,7 +160,7 @@ def one(ctx, key: str):
         return {"ticket": key, "ready": True, "asked": True}
     hint = "" if task_review.enabled(ctx) else _hint(ctx, key, st)  # ревью задачи уже сверило с тикетом
     ctx.report(key, f"все MR смержены ({', '.join(_md_link(m) for m in st['merged'])}), открытых нет — закрыть? "
-                    f"ответь в чате `@qwen закрой {key}`" + (f"\n  ⚠ {hint}" if hint else ""), once=once)
+                    f"команда боту: `закрой {key}`" + (f"\n  ⚠ {hint}" if hint else ""), once=once)
     return {"ticket": key, "ready": True, "asked": True}
 
 

@@ -28,13 +28,13 @@ class TestOrcState(unittest.TestCase):
 
     def test_ticket_status(self):
         out = S.status("adas-1", S._RO(self.path))
-        for s in ("план демона: тип feature", "a/x!5 opened", "MR смержено 0 из 1", "пробел: «добавить тест»",
+        for s in ("план демона: тип feature", "x!5 opened", "MR смержено 0 из 1", "пробел: «добавить тест»",
                   "work #1 task_review.work: queued", "task_review gaps"):
             self.assertIn(s, out)
 
     def test_overview_and_queue(self):
         out = S.status("", S._RO(self.path))
-        self.assertIn("- ADAS-1", out)
+        self.assertIn("- [ADAS-1](", out)
         self.assertNotIn("закрой ADAS-2", out)  # вопрос «закрыть?» по задаче-анализу снят
         self.assertIn("task-review: error HTTP 429", out)
         q = S.queue(S._RO(self.path))

@@ -93,7 +93,7 @@ def lessons_one(ctx, key: str):
     if items:
         ctx.report(key, f"уроки в рунбуки ({len(items)}): "
                         + "; ".join(f"[{i['skill']}] {i['text'][:120]}" for i in items)
-                        + f". Принять: `@qwen прими уроки {key}`")
+                        + f". Принять — команда боту: `прими уроки {key}`")
     ctx.log.info(f"lessons {key}: предложений {len(items)}")
     return {"ticket": key, "items": len(items)}
 

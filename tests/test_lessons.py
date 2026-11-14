@@ -60,7 +60,7 @@ class TestLessons(unittest.TestCase):
         with mock.patch.object(L.identity, "login", return_value="me"):
             out = L.lessons_one(ctx, "ADAS-9")
         self.assertEqual(out["items"], 1)
-        self.assertIn("@qwen прими уроки ADAS-9", ctx.reports[-1])
+        self.assertIn("`прими уроки ADAS-9`", ctx.reports[-1])
         self.assertNotIn("ADAS-9", L.select(ctx, None))
         self.assertEqual(MM.LESSONS_CMD.match("прими уроки adas-9").group(1), "adas-9")
         self.assertIn("дописал в bag-analysis (1)", L.accept(ctx, "ADAS-9"))

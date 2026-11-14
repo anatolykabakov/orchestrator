@@ -378,6 +378,26 @@ class TestPipelineState(unittest.TestCase):
         self.assertIn("противоречий в выводах 1", Dg.pipeline_line(ctx, "ADAS-2"))
         self.assertEqual(Dg.pipeline_line(ctx, "ADAS-9"), "")
         pend = "\n".join(Dg.pending_commands(ctx))
-        self.assertIn("@qwen закрой ADAS-3", pend)
-        self.assertIn("@qwen в ревью ADAS-2", pend)
-        self.assertIn("@qwen прими уроки ADAS-4", pend)
+        self.assertIn("`закрой ADAS-3`", pend)
+        self.assertIn("`в ревью ADAS-2`", pend)
+        self.assertIn("`прими уроки ADAS-4`", pend)
+
+
+class TestLinksAndChat(unittest.TestCase):
+    def test_links(self):
+        from orchestrator.agents.reports import digest as Dg
+        self.assertRegex(Dg.tlink("ADAS-1"), r"^\[ADAS-1\]\(https?://.+/browse/ADAS-1\)$")
+        self.assertEqual(Dg.mlink({"id": "a/b/nav!5", "web_url": "https://gl/a/b/nav/-/merge_requests/5"}),
+                         "[nav!5](https://gl/a/b/nav/-/merge_requests/5)")
+        self.assertEqual(Dg.mlink({"id": "a/b/nav!5"}), "nav!5")
+
+    def test_chat_skips_daemon_posts_and_digest_cmd(self):
+        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.services.disclosure import mark
+        self.assertTrue(MM._from_daemon("**jira-close**\n• ADAS-1 — закрыть? команда боту: `закрой ADAS-1` @qwen"))
+        self.assertTrue(MM._from_daemon("СТАТУС · 12 задач/MR"))
+        self.assertTrue(MM._from_daemon(mark("Дайджест … @qwen закрой ADAS-52486", "chat", hidden=False)))
+        self.assertFalse(MM._from_daemon("@qwen digest"))
+        self.assertTrue(MM.DIGEST_CMD.match("digest"))
+        self.assertTrue(MM.DIGEST_CMD.match("Дайджест"))
+        self.assertIsNone(MM.DIGEST_CMD.match("сделай дайджест по ADAS-1"))

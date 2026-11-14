@@ -506,7 +506,7 @@ def _idle_days(r: dict, now: float | None = None) -> int:
 def _mr_lines(r: dict, with_note: bool) -> list[str]:
     idle = _idle_days(r)
     tail = f"   ⏸ {idle} дн. без движения" if idle >= STALE_DAYS else ""
-    out = [f"  {_MARK.get(r['bucket'], '')} {r['id'].split('/')[-1]}  {r.get('title', '')[:50]}{tail}"]
+    out = [f"  {_MARK.get(r['bucket'], '')} {mlink(r)}  {r.get('title', '')[:50]}{tail}"]
     tl = threads_line(r)
     if tl:
         out.append(f"       треды: {tl}")
@@ -522,6 +522,20 @@ def _state(ctx, key: str) -> dict:
         return json.loads(ctx.ledger.get_state(key, "") or "{}")
     except (ValueError, TypeError):
         return {}
+
+
+def tlink(key: str) -> str:
+    """Ключ тикета → ссылка Markdown на Jira (дайджест читают в MM — ключ должен кликаться)."""
+    from ...services import identity
+
+    return f"[{key}]({identity.jira_url().rstrip('/')}/browse/{key})" if key else key
+
+
+def mlink(r: dict) -> str:
+    """MR → «[!iid](url)» (короткое имя репы!iid как текст ссылки)."""
+    ref = r.get("id", "").split("/")[-1]
+    url = r.get("web_url") or (r.get("mr") or {}).get("web_url") or ""
+    return f"[{ref}]({url})" if url else ref
 
 
 def pipeline_line(ctx, key: str) -> str:
@@ -554,20 +568,31 @@ def pending_commands(ctx) -> list[str]:
         if _state(ctx, f"task_review.{key}").get("code_task") is False:
             continue  # вопрос задан до того, как ревью признало задачу анализом (ADAS-54609) — снят
         if not ctx.ledger.done("jira_close", key):
-            out.append(f"  @qwen закрой {key} — все MR смержены")
+            out.append(f"  `закрой {key}` — {tlink(key)}: все MR смержены")
     for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'analysis_review:%:ok'"):
         key = k.split(":")[1]
         if not ctx.ledger._q("SELECT 1 FROM audit WHERE action='jira.to_review' AND target=?", (key,)):
-            out.append(f"  @qwen в ревью {key} — выводы по всем пунктам есть")
+            out.append(f"  `в ревью {key}` — {tlink(key)}: выводы по всем пунктам есть")
     d = os.path.join(os.path.dirname(ctx.ledger.path) or ".", "lessons")
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if f.endswith(".json"):
-            out.append(f"  @qwen прими уроки {f[:-5]} — предложения в рунбуки")
+            out.append(f"  `прими уроки {f[:-5]}` — {tlink(f[:-5])}: предложения в рунбуки")
     return out
 
 
 @registry.agent("digest.render")
 def render(ctx, units):
+    text, counts = compose(ctx, units)
+    # опциональная доставка в Mattermost (под acting-гейтом)
+    target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
+    mm = getattr(ctx.services, "mattermost", None)
+    if target and mm and ctx.acting("post digest", target):
+        mm.post(target, text)
+    return {"digest": text, "counts": dict(counts)}
+
+
+def compose(ctx, units):
+    """Текст дайджеста по юнитам → (text, counts). Без доставки — её делает render или команда в чате."""
     counts = Counter(u["bucket"] for u in units)
     you = sum(counts.get(b, 0) for b in ("waiting_author", "stuck", "ready", "no_mr"))
     others = counts.get("waiting_rereview", 0) + counts.get("waiting_review", 0)
@@ -586,7 +611,7 @@ def render(ctx, units):
         out.append(f"\n{title}")
         for u in sec_units:
             if u["kind"] == "ticket":
-                head = f"{u['key']}  {u['title'][:58]}"
+                head = f"{tlink(u['key'])}  {u['title'][:58]}"
                 if not u["mrs"]:
                     head += f"   {_MARK.get(u['bucket'], '')} без MR"
                 out.append(head)
@@ -603,15 +628,10 @@ def render(ctx, units):
                     out += _note_lines(u["note"])
     pend = pending_commands(ctx)
     if pend:
-        out += ["\n💬 ЖДУТ ТВОЕЙ КОМАНДЫ"] + pend
+        out += ["\n💬 ЖДУТ ТВОЕЙ КОМАНДЫ (боту в чате)"] + pend
     text = "\n".join(out)
     ctx.log.info(out[0])  # в лог — только шапка; полный текст печатает CLI
-    # опциональная доставка в Mattermost (под acting-гейтом)
-    target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
-    mm = getattr(ctx.services, "mattermost", None)
-    if target and mm and ctx.acting("post digest", target):
-        mm.post(target, text)
-    return {"digest": text, "counts": dict(counts)}
+    return text, counts
 
 
 digest = registry.pipeline("digest", [Produce(_collect), narrate, render])

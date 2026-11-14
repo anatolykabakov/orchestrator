@@ -136,10 +136,10 @@ def review_one(ctx, item: dict):
                         f"{c['what'][:300]} — поправь прошлый вывод в тикете", once=f"{once}:c{c['earlier']}-{c['later']}")
     if missing:
         what = "; ".join(f"«{m['quote'][:80]}» — {m['missing'][:120]}" for m in missing)
-        ctx.report(key, f"анализ: вывода ещё нет — {what}. Доделать: `@qwen продолжи {key}: <что>`", once=f"{once}:m")
+        ctx.report(key, f"анализ: вывода ещё нет — {what}. Доделать — команда боту: `продолжи {key}: <что>`", once=f"{once}:m")
     elif complete and not contra:
         ctx.report(key, f"анализ: выводы по всем пунктам результата есть — перевести в In Review? "
-                        f"ответь в чате `@qwen в ревью {key}`", once=f"{once}:ok")
+                        f"команда боту: `в ревью {key}`", once=f"{once}:ok")
     ctx.log.info(f"analysis_review {key}: {'выводы полные' if complete else f'нет вывода {len(missing)}'}, "
                  f"противоречий {len(contra)}")
     return {"ticket": key, "complete": complete, "missing": len(missing), "contradictions": len(contra)}

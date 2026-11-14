@@ -58,7 +58,7 @@ class TestAnalysisReview(unittest.TestCase):
             out = A.review_one(ctx, items[0])
             self.assertEqual((out["missing"], out["contradictions"]), (1, 1))
             self.assertTrue(any("опровергается комментарием #2" in r for r in ctx.reports))
-            self.assertTrue(any("@qwen продолжи ADAS-9" in r for r in ctx.reports))
+            self.assertTrue(any("`продолжи ADAS-9" in r for r in ctx.reports))
             self.assertEqual(A.select(ctx, None), [])  # те же комментарии — повторно не проверяем
 
     def test_complete_asks_to_review_and_command_transitions(self):
@@ -66,7 +66,7 @@ class TestAnalysisReview(unittest.TestCase):
         with mock.patch.object(A.identity, "login", return_value="me"):
             ctx = self._ctx(eng)
             A.review_one(ctx, A.select(ctx, None)[0])
-        self.assertTrue(any("@qwen в ревью ADAS-9" in r for r in ctx.reports))
+        self.assertTrue(any("`в ревью ADAS-9`" in r for r in ctx.reports))
         self.assertEqual(MM.REVIEW_CMD.match("в ревью adas-9").group(1), "adas-9")
         self.assertIn("переведена в In Review", A.review_by_command(ctx, "ADAS-9"))
         self.assertEqual(self.jira.transitions, [("ADAS-9", "In Review")])
