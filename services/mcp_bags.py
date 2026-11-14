@@ -120,6 +120,12 @@ def _steer(a):
     return SM.window_metrics(ROOT, a["bag"], a["t0"], a["t1"])
 
 
+def _smoke(a):
+    from orchestrator.services.bag_smoke import smoke
+
+    return smoke(ROOT, a["bag"], os.environ.get("ORC_ADCU_REPO", os.path.expanduser("~/atom/adcu_soc_sw")))
+
+
 def _replay(a):
     from orchestrator.services import steer_metrics as SM
 
@@ -180,6 +186,10 @@ TOOLS = {
                           "команда→рыскание (|H|, фаза: + = выход опережает; по взаимному спектру, НЕ по "
                           "корреляции — та путает знак со сдвигом на полпериода); возраст кадра камеры. "
                           "Знаки: a0 — центр полосы относительно машины, + влево; команда + влево.", _steer),
+    "bag_smoke": ({"bag": _S}, ["bag"],
+                  "Первый разбор заезда одной таблицей: сборка (паспорт), сколько DA рулил и сколько раз выходил из "
+                  "активного, скорость, дыры записи, телеметрия (LinuxStats/PerfStats/NodeHealth), ноды не в норме. "
+                  "Только наблюдения с цифрами. На «что по заезду / скинь саммари по бэгам» — сначала это.", _smoke),
     "bag_replay": ({"stand": _S, "bag": _S, "t0": _S, "t1": _S, "params": _S, "env": _S}, [],
                    "Replay окна бэга через реальные ноды navigation на x86 (разомкнуто: движение машины из "
                    "записи) и сравнение команды с записью. Без stand — список собранных стендов с версией "
