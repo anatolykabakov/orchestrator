@@ -107,6 +107,27 @@ def _stats(a):
                          float(a["nominal_ms"]) if a.get("nominal_ms") else None)
 
 
+def _da_windows(a):
+    from orchestrator.services import steer_metrics as SM
+
+    return SM.find_windows(ROOT, a["bag"], float(a.get("v_min") or 45), float(a.get("v_max") or 65),
+                           float(a.get("kappa_max") or 1e-3), float(a.get("min_s") or 15))
+
+
+def _steer(a):
+    from orchestrator.services import steer_metrics as SM
+
+    return SM.window_metrics(ROOT, a["bag"], a["t0"], a["t1"])
+
+
+def _replay(a):
+    from orchestrator.services import steer_metrics as SM
+
+    if not a.get("stand"):
+        return "стенды: " + ", ".join(f"{k} (navigation {v})" for k, v in SM.stands().items())
+    return SM.replay(ROOT, a["stand"], a["bag"], a["t0"], a["t1"], a.get("params") or "", a.get("env") or "")
+
+
 _S = {"type": "string"}
 TOOLS = {
     "bag_find": ({"name": _S, "since": _S, "until": _S, "vehicle": _S, "limit": _S}, [],
@@ -149,6 +170,22 @@ TOOLS = {
                   "сообщениями по этому полю времени ADCU (не времени записи бэга): p1/p5/p50/p95/p99/max, "
                   "гистограмма относительно номинала (nominal_ms, иначе медиана), пропуски и пачки в минуту — "
                   "сравнивать такт нод между сборками.", _stats),
+    "bag_da_windows": ({"bag": _S, "v_min": _S, "v_max": _S, "kappa_max": _S, "min_s": _S}, ["bag"],
+                       "Окна, где DA рулит (da_status 12 + lat_active) на прямой/пологой при v_min–v_max км/ч "
+                       "(деф. 45–65), не короче min_s (деф. 15 с) — сопоставимые участки для сравнения заездов.",
+                       _da_windows),
+    "bag_steer_metrics": ({"bag": _S, "t0": _S, "t1": _S}, ["bag", "t0", "t1"],
+                          "Качание руля DA в окне одной метрикой: rms в полосе 0.35–0.7 Гц и частота команды, "
+                          "факт. руля, рыскания и a0; передаточные a0→команда, команда→факт. руль, "
+                          "команда→рыскание (|H|, фаза: + = выход опережает; по взаимному спектру, НЕ по "
+                          "корреляции — та путает знак со сдвигом на полпериода); возраст кадра камеры. "
+                          "Знаки: a0 — центр полосы относительно машины, + влево; команда + влево.", _steer),
+    "bag_replay": ({"stand": _S, "bag": _S, "t0": _S, "t1": _S, "params": _S, "env": _S}, [],
+                   "Replay окна бэга через реальные ноды navigation на x86 (разомкнуто: движение машины из "
+                   "записи) и сравнение команды с записью. Без stand — список собранных стендов с версией "
+                   "navigation. params — параметры нод на прогон: «Control.yaw_rate_damp_s=0.1»; env — для "
+                   "инструментированных стендов: «ADAS54813_PP_LATENCY_COMP=0». Прогон — минуты; новый стенд "
+                   "под другую версию navigation сам не собирает.", _replay),
 }
 
 
