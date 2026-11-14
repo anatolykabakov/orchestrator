@@ -90,6 +90,12 @@ class MattermostLive:
         posts = self._c().search_posts(team, terms, per_page=limit)
         return sorted((self._post_dict(p) for p in posts), key=lambda x: x["at"])
 
+    def permalink(self, post_id: str) -> str:
+        """Ссылка на пост (как permalink в MM: <url>/<команда>/pl/<id>)."""
+        base = str((self._cfg().get("mattermost") or {}).get("url") or "https://time.e-kama.com").rstrip("/")
+        team = str((self._cfg().get("mattermost") or {}).get("team_name") or "atom")
+        return f"{base}/{team}/pl/{post_id}"
+
     def thread(self, post_id: str) -> list[dict]:
         """Весь тред по любому его посту (permalink /pl/<id>), хронологически."""
         c = self._c()

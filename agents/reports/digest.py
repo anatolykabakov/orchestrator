@@ -651,6 +651,16 @@ def compose(ctx, units):
         tidy = []
     if tidy:
         out += ["\n🧹 УБОРКА MR"] + tidy
+    try:  # меня упомянули, ответа нет (план, D4)
+        from ...services.mm_facts import unanswered_mentions
+
+        mm = getattr(ctx.services, "mattermost", None)
+        ment = unanswered_mentions(mm) if mm is not None and hasattr(mm, "search") else []
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"digest: упоминания не собрались ({type(e).__name__})")
+        ment = []
+    if ment:
+        out += ["\n📣 УПОМЯНУЛИ, ОТВЕТА НЕТ (сутки)"] + ment
     bad = job_problems(ctx)
     if bad:
         out += ["\n⚠ ДЖОБЫ ЗА СУТКИ (partial / error)"] + bad
