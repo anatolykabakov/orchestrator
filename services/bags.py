@@ -434,6 +434,7 @@ def _utc(ts: str, zone_h: float = 0.0) -> dt.datetime | None:
     return None
 
 
+_CFG_RE = re.compile(r"(?i)(^|/)(config|configs|etc)/.*(da_|navigation|tinyware|control|node_run).*\.(json|cfg|ya?ml)$")
 PASSPORT_PKGS = ("navigation", "appware", "adas-spec", "local_map_builder", "parking_node", "ldw")
 
 
@@ -512,7 +513,16 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
             pick = (t, commit)
         elif before:
             weak = (t, commit)
-    if pick:
+    gi = (av.get("root") or {}).get("commit", "")
+    if gi:
+        # params.json.adas_version — копия /atom/etc/git_info.json (apmhelper.sh кладёт её в пакет при сборке),
+        # снятая рекордером на момент записи: источник правды о прошивке. meta/versions_adas — снимки на момент
+        # выгрузки, бывают от следующей установки (BAG_2026_11_13_10_09_24: 12:09 после бэга 10:09)
+        other = pick[1] if pick and pick[1] != gi else (weak[1] if not pick and weak and weak[1] != gi else "")
+        pick = (_utc(src), gi)
+        lines.append(f"СБОРКА: adcu_soc_sw {gi} (git_info.json на момент записи — params.json, снимок {src})"
+                     + (f"; meta/versions_adas до бэга называет {other[:10]} — верь git_info" if other else ""))
+    elif pick:
         lines.append(f"СБОРКА: adcu_soc_sw {pick[1]} (versions_adas {hm(pick[0])} — до начала бэга, после старта bev)")
     elif weak:
         pick = weak
@@ -545,6 +555,21 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
             pins = lock_pins(g("show", f"{pick[1]}:conan/conan.lock") or g("show", f"{pick[1]}:conan/conanfile.py"))
             if pins:
                 lines.append("пакеты (conan.lock коммита): " + ", ".join(f"{k} {v}" for k, v in pins.items()))
+            # конфиги прошивки на этом коммите: blob — чтобы два паспорта сравнивались «тот же файл / другой»
+            cfg = [ln.split(None, 3) for ln in g("ls-tree", "-r", pick[1]).splitlines()]
+            cfg = [(c[3], c[2][:8]) for c in cfg if len(c) == 4 and _CFG_RE.search(c[3])][:15]
+            if cfg:
+                lines.append("конфиги DA/навигации в adcu: " + ", ".join(f"{path} @{blob}" for path, blob in cfg))
+            subs = av.get("submodules") if gi else None
+            addon = next((x.get("commit", "") for x in subs or [] if isinstance(x, dict)
+                          and x.get("path") == "depend/atom_addon"), "")
+            if addon and Path(repo, "depend/atom_addon").exists():
+                ga = lambda *a: g("-C", "depend/atom_addon", *a)  # noqa: E731
+                etc = [ln.split(None, 3) for ln in ga("ls-tree", "-r", addon, "addon/atom/etc").splitlines()]
+                etc = [(c[3].removeprefix("addon/atom/etc/"), c[2][:8]) for c in etc
+                       if len(c) == 4 and re.search(r"\.(json|cfg|ya?ml)$", c[3])]
+                lines.append(f"atom_addon {addon[:10]}: " + (", ".join(f"{n} @{b}" for n, b in etc)
+                                                            or "коммита нет в локальном сабмодуле (git fetch)"))
         else:
             lines.append(f"коммит {pick[1][:10]} в локальной репе не найден (git_read подтянет)")
     return "\n".join(lines)
