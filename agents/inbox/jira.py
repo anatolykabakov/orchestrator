@@ -86,6 +86,18 @@ def _render(comments) -> str:
         for n, c in enumerate(comments, 1))
 
 
+def _new_bag_passports(ctx, comments) -> str:
+    """Бэги из новых комментариев (заезд-эксперимент, новые данные к анализу) → паспорта сборки фактом в триаж:
+    версии из git_info на момент записи, а не из подписи в комментарии (ADAS-54813)."""
+    from ..task import _BAG, _bag_passports, _prefetch_bags
+
+    text = " ".join(c.get("body") or "" for c in comments)
+    if not _BAG.search(text):
+        return ""
+    got = _bag_passports(ctx, _prefetch_bags(ctx, {"key": "", "summary": "", "description": text, "comments": []}))
+    return prompts.block(prompts.render("jira_comments.passports", passports=got)) if got else ""
+
+
 def _ticket_mrs(ctx, key: str) -> list[dict]:
     """Мои открытые MR задачи (по ключу в заголовке/ветке) — куда можно класть правки."""
     gl = ctx.services.gitlab
@@ -128,7 +140,8 @@ def handle_one(ctx, item):
     mrs = _ticket_mrs(ctx, key)
     mrs_txt = "\n".join(f"- {m['id']} «{m.get('title', '')}» (ветка {m.get('branch', '')})" for m in mrs) or "(нет)"
     prompt = prompts.render("jira_comments.triage", context=prefix, ticket=key, title=item.get("title", ""),
-                            url=_url(key), comments=_render(comments), mrs=mrs_txt)
+                            url=_url(key), comments=_render(comments), mrs=mrs_txt,
+                            passports=_new_bag_passports(ctx, comments))
     data, sid = work.turn(ctx, eng, prompt, sid, READER, "jiracomments")
     if data is None or "items" not in data:
         raise SkipItem(f"{key}: ответ модели не разобран — повторю")  # не помечаем: следующий прогон
