@@ -92,3 +92,12 @@ class TestAnalysisReview(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAwaitingOwner(unittest.TestCase):
+    def test_task_waiting_for_owner_is_skipped(self):
+        t = TestAnalysisReview()
+        t.setUp()
+        t.ledger.set_state("task.ADAS-9.plan", json.dumps({"type": "analysis", "steps": [], "needs": "подтвердить (а)–(в)"}))
+        with mock.patch.object(A.identity, "login", return_value="me"):
+            self.assertEqual(A.select(t._ctx(Eng({})), None), [])

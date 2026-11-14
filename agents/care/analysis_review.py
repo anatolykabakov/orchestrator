@@ -60,6 +60,17 @@ def is_analysis(ctx, key: str, ticket: dict | None = None) -> bool:
     return bool(_ANALYSIS_TITLE.search(title) or _ANALYSIS_BODY.search(body))
 
 
+def awaiting_owner(ctx, key: str) -> bool:
+    """План задачи без шагов, но с «нужно от владельца» — задача ждёт уточнений, а не выводов: проверять
+    «есть ли вывод по пунктам результата» рано (ADAS-52487 — шум «вывода ещё нет» до ответа владельца).
+    Ответ владельца в тикете → jira-comments продолжит задачу → новый план без needs."""
+    try:
+        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
+    except ValueError:
+        return False
+    return bool(plan.get("needs")) and not plan.get("steps")
+
+
 def _mine(ctx, key: str) -> list[dict]:
     me = identity.login()
     return [c for c in ctx.services.jira.comments_full(key) or [] if not me or c.get("login") == me]
@@ -77,7 +88,7 @@ def select(ctx, _p):
     out = []
     for t in tickets:
         key = t.get("id") or t.get("key")
-        if not key or not is_analysis(ctx, key, t):
+        if not key or not is_analysis(ctx, key, t) or awaiting_owner(ctx, key):
             continue
         mine = _mine(ctx, key)
         if not mine:
