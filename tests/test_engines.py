@@ -139,3 +139,19 @@ class TestOpencodeFailure(unittest.TestCase):
         bad = SimpleNamespace(returncode=1, stdout="", stderr="Error: provider 400 /home/x/secret/path")
         with mock.patch.object(O.subprocess, "run", return_value=bad):
             self.assertEqual(O.OpencodeService.run(svc, "p", cwd="/tmp"), ("", ""))
+
+
+class TestJsonNotLast(unittest.TestCase):
+    def test_earlier_json_is_recovered(self):
+        import json as _j
+        from types import SimpleNamespace
+        from unittest import mock
+        from orchestrator.services import opencode as O
+        lines = [_j.dumps({"type": "text", "part": {"text": 'Итог:\n```json\n{"type": "analysis", "steps": []}\n```'}}),
+                 _j.dumps({"type": "text", "part": {"text": "Продолжаю сбор фактов."}})]
+        svc = O.OpencodeService.__new__(O.OpencodeService)
+        svc.log, svc.timeout = None, 10
+        svc._model = lambda m=None: "m"
+        with mock.patch.object(O.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="\n".join(lines), stderr="400")):
+            data, _ = O.OpencodeService.run_json(svc, "p", cwd="/tmp")
+        self.assertEqual(data, {"type": "analysis", "steps": []})

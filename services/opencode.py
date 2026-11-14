@@ -99,6 +99,7 @@ class OpencodeService:
                     f.write(r.stdout or "")
             except OSError:
                 pass
+        _LAST.texts = _all_texts(r.stdout)
         text = _final_text(r.stdout)
         if not text:
             # ошибка opencode — НЕ ответ модели: stderr раньше уходил ответом — «ревью» без ревью засчитывалось,
@@ -142,7 +143,16 @@ class OpencodeService:
             stream_path=stream_path,
             fork=fork,
         )
-        return _extract_json(final), sid
+        data = _extract_json(final)
+        if not (isinstance(data, dict) and data):
+            # итоговый JSON бывает НЕ в последнем тексте: модель выдала итог, потом «продолжаю сбор» и упала на
+            # битом вызове инструмента (ADAS-52487 — готовый план с вердиктом терялся). Берём последний разборный.
+            for t in reversed(getattr(_LAST, "texts", []) or []):
+                cand = _extract_json(t)
+                if isinstance(cand, dict) and cand:
+                    data = cand
+                    break
+        return data, sid
 
     # --- наблюдаемость: чтение сессии opencode ---------------------------
     def export_session(self, session_id: str, cwd: str) -> dict:
@@ -256,6 +266,27 @@ def _session_id(stdout: str) -> str:
             if sid:
                 return sid
     return ""
+
+
+_LAST = __import__("threading").local()  # тексты последнего хода потока (run → run_json)
+
+
+def _all_texts(stdout: str) -> list[str]:
+    """Все текстовые части хода по порядку."""
+    out = []
+    for line in (stdout or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "text":
+            t = (ev.get("part") or {}).get("text", "")
+            if t:
+                out.append(t)
+    return out
 
 
 def _final_text(stdout: str) -> str:
