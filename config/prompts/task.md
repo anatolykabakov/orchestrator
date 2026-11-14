@@ -46,7 +46,7 @@ Shell — только чтение и простые команды: без п�
 "jira_comment": "только если steps пустой"}}
 
 <!-- prompt: plan_bags -->
- Проезды — bag_find/bag_topics/bag_fetch/bag_stats/bag_read/bag_grep (MCP orcbags); скилл разбора проезда —
+ Проезды — bag_smoke (первый взгляд на заезд одним вызовом), bag_find/bag_topics/bag_fetch/bag_stats/bag_read/bag_grep (MCP orcbags); скилл разбора проезда —
 bag-analysis.
 
 <!-- prompt: plan_passports -->
