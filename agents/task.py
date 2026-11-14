@@ -575,7 +575,7 @@ def task_one(ctx, ticket):
         "type": plan["type"],
         "verdict": plan.get("verdict", ""),
         "steps": len(plan["steps"]),
-        "opened": sum(1 for r in results if r.get("mr")),
+        "opened": len({str(r["mr"]) for r in results if r.get("mr")}),  # несколько шагов → один MR
         "needs": plan["needs"],
         "deliverable": plan.get("deliverable", ""),
         "commented": commented,

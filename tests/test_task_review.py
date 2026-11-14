@@ -206,3 +206,23 @@ class TestFollowup(unittest.TestCase):
         ctx.ledger.set_state("task_review.autopush.ADAS-7", _j.dumps({"a/aw!1": "bbb"}))
         t.gl.ticket_mrs["ADAS-7"][0]["sha"] = "ccc"  # коммит не от демона
         self.assertIsNone(R.select(ctx, None)[0].get("mode"))
+
+
+class TestTaskReplyLines(unittest.TestCase):
+    """Итог задачи в тред: строка на MR, шаги — своими действиями (ADAS-52978: 4 одинаковые строки)."""
+
+    def test_grouped_by_mr(self):
+        from orchestrator.agents.inbox.mm import _task_lines
+
+        t = "[ADAS-52978]: Python user guide"
+        det = [
+            {"repo": "adas/software/appware", "title": t, "action": "страница docs/python_guide.md", "mr": "adas/software/appware!369",
+             "summary": "добавлена страница гайда"},
+            {"repo": "adas/software/appware", "title": t, "action": "пункт в mkdocs.yml nav", "mr": "adas/software/appware!369"},
+            {"repo": "adas/software/appware", "title": t, "action": "создать MR", "status": "пропущен: MR заводит оркестратор"},
+        ]
+        lines = _task_lines(det)
+        self.assertEqual(sum("appware!369" in ln for ln in lines), 1)
+        self.assertIn("    • добавлена страница гайда", lines)
+        self.assertIn("    • пункт в mkdocs.yml nav", lines)
+        self.assertTrue(lines[-1].startswith("- adas/software/appware: создать MR — пропущен"))

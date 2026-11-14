@@ -357,6 +357,28 @@ def _request_with_thread(ctx, msg) -> str:
     return query + ("\n\nУточнения владельца в треде (после просьбы):\n" + "\n".join(f"- {x}" for x in extra) if extra else "")
 
 
+
+def _short_step(r: dict, n: int = 110) -> str:
+    """Что за шаг — его действие (title у шагов одной репы — общий заголовок MR, по нему шаги не различить)."""
+    one = " ".join(str(r.get("summary") or r.get("action") or r.get("title") or "").split())
+    return one[:n] + ("…" if len(one) > n else "")
+
+
+def _task_lines(details: list[dict]) -> list[str]:
+    """Итог задачи в тред: строка на MR (репа, ссылка, что сделано по шагам), затем шаги без MR — каждый своим
+    действием и статусом. Раньше строка на шаг с заголовком MR: 4 шага в одном MR — 4 одинаковые строки (ADAS-52978)."""
+    by_mr: dict[str, list[dict]] = {}
+    rest = []
+    for r in details:
+        (by_mr.setdefault(str(r["mr"]), []) if r.get("mr") else rest).append(r)
+    lines = []
+    for mr, rs in by_mr.items():
+        lines.append(f"- {rs[0].get('repo', '')}: {_mr_link(rs[0]['mr'])} — {rs[0].get('title') or ''}".rstrip(" —"))
+        lines += [f"    • {_short_step(r)}" for r in rs]
+    for r in rest:
+        lines.append(f"- {r.get('repo') or '—'}: {_short_step(r, 80)} — {r.get('status', '')}")
+    return lines
+
 @queue.handler(TASK_KIND)
 def run_task(ctx, msg) -> dict:
     """Задание task.run: пайплайн task по тикету (те же код и промпты, что `orc run task --ticket`), итог — в тред:
@@ -365,10 +387,7 @@ def run_task(ctx, msg) -> dict:
 
     key = msg["ticket"]
     out = task_one(ctx, {"id": key, "request": _request_with_thread(ctx, msg)}) or {}
-    lines = []
-    for r in out.get("details") or []:
-        what = r.get("title") or (r.get("action") or "")[:60]
-        lines.append(f"- {r.get('repo', '')}: {what} — " + (_mr_link(r["mr"]) if r.get("mr") else r.get("status", "")))
+    lines = _task_lines(out.get("details") or [])
     if lines:
         text = f"{key}: " + (f"MR — {out.get('opened', 0)}" if out.get("opened") else "MR не открыты") + "\n" + "\n".join(lines)
         if out.get("needs"):  # шаг отложен до зависимости (MR/тег)
