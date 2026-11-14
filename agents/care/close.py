@@ -19,6 +19,7 @@ import re
 from ...core import ForEach, Produce, registry
 from .. import prompts
 from . import task_review
+from .ticket_mrs import all_mrs
 
 _DONE_STATES = ("merged",)
 _OPEN_STATES = ("opened", "locked")
@@ -36,10 +37,10 @@ def expected_repos(ctx, key: str) -> list[str]:
     return sorted({s["repo"] for s in plan.get("steps") or [] if s.get("repo")})
 
 
-def progress(ctx, key: str) -> dict:
+def progress(ctx, key: str, cached: bool = True) -> dict:
     """Состояние задачи по MR: merged/open/closed (списки MR), expected (репы плана), missing (репы плана
     без смерженного MR), ready — можно закрывать, daemon — задача демона (известен ожидаемый набор)."""
-    mrs = ctx.services.gitlab.mrs_for_ticket(key, state="all") or []
+    mrs = all_mrs(ctx, key) if cached else (ctx.services.gitlab.mrs_for_ticket(key, state="all") or [])
     merged = [m for m in mrs if m.get("state") in _DONE_STATES]
     opened = [m for m in mrs if m.get("state") in _OPEN_STATES]
     closed = [m for m in mrs if m not in merged and m not in opened]
@@ -161,8 +162,8 @@ def one(ctx, key: str):
 
 
 def close_by_command(ctx, key: str) -> str:
-    """«@qwen закрой ADAS-N» из чата → ответ в тред. Открытый MR по ключу — не закрываем."""
-    st = progress(ctx, key)
+    """«@qwen закрой ADAS-N» из чата → ответ в тред. Открытый MR по ключу — не закрываем (свежий поиск, без кэша)."""
+    st = progress(ctx, key, cached=False)
     if st["open"]:
         return f"{key}: не закрываю — открыты {', '.join(_md_link(m) for m in st['open'])}"
     if not st["merged"]:

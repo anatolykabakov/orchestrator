@@ -89,6 +89,7 @@ task_review:
 jira_close:
   status: "Готово"           # имя статуса или перехода (из In Review: Done without release → Готово)
   auto: true                 # задачи демона закрывать без вопроса
+  mrs_cache_s: 600           # кэш «тикет → MR» (общий с task_review): поиск MR у GitLab с лимитом, иначе 429
   hint: true                 # к вопросу «закрыть?» — подсказка модели: не видно ли по описанию работы без MR
 jira_comments:
   max_age_days: 3

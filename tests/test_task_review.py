@@ -40,10 +40,12 @@ class TestTaskReview(unittest.TestCase):
         self.gl = FakeGitlab([])
         self.gl.diff = lambda mr_id: "+++ src/tutorials/18/main.cpp"
         self.gl.get_mr = lambda mr_id: {"id": mr_id, "mine": True}
+        self.cache_s = 0
 
     def _ctx(self, eng, **review):
         services = SimpleNamespace(jira=self.jira, gitlab=self.gl, opencode=eng)
-        return Context(Settings({"workspace": self.tmp, "task_review": {"enabled": True, **review}}), services,
+        return Context(Settings({"workspace": self.tmp, "task_review": {"enabled": True, **review},
+                                "jira_close": {"mrs_cache_s": self.cache_s}}), services,
                        self.ledger, Logger(quiet=True), dry_run=False, run_id="r1")
 
     def test_verify_drops_gaps_without_ticket_quote(self):
@@ -94,6 +96,47 @@ class TestTaskReview(unittest.TestCase):
         self.ledger.set_state("task.ADAS-7.plan", json.dumps({"type": "feature", "steps": [{"repo": "a/aw"}]}))
         self.assertEqual(C.one(ctx, "ADAS-7")["review_gaps"], 1)
         self.assertEqual(self.jira.transitions, [])
+
+    def test_ticket_mrs_cached_between_jobs(self):
+        from orchestrator.agents.care.ticket_mrs import all_mrs
+        calls = []
+        self.gl.mrs_for_ticket = lambda key, repo=None, state="opened": calls.append(key) or [_mr(1, "opened")]
+        self.cache_s = 600
+        ctx = self._ctx(Eng({}))
+        R.select(ctx, None)
+        C.progress(ctx, "ADAS-7")  # jira-close в том же окне — из кэша
+        self.assertEqual(calls, ["ADAS-7"])
+        C.progress(ctx, "ADAS-7", cached=False)  # команда «закрой» — всегда свежий поиск
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(all_mrs(ctx, "ADAS-7")[0]["id"], "a/aw!1")
+
+
+class TestRetry429(unittest.TestCase):
+    def test_retry_then_ok(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        from orchestrator.services.gitlab_api import base
+
+        n = {"k": 0}
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake(req, timeout=30):
+            n["k"] += 1
+            if n["k"] < 3:
+                raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "0"}, None)
+            return Resp(b'{"ok": 1}')
+
+        with mock.patch.object(base.urllib.request, "urlopen", fake), mock.patch.object(base.time, "sleep") as sl:
+            self.assertEqual(base._Pat("https://gl", "t").json("GET", "/x"), {"ok": 1})
+        self.assertEqual(n["k"], 3)
+        self.assertEqual([c.args[0] for c in sl.call_args_list], [2.0, 5.0])
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from ...core.errors import SkipItem
 from .. import prompts, work
 from ..inbox import queue
 from ..taskctx import READER, engine, open_task_session, save_session, tracedir
+from .ticket_mrs import all_mrs
 
 WORK_KIND = "task_review.work"
 _LIVE = ("opened", "locked", "merged")
@@ -64,12 +65,12 @@ def select(ctx, _p):
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"task_review: Jira недоступна ({type(e).__name__}) — пропуск")
         return []
-    gl, out = ctx.services.gitlab, []
+    out = []
     for t in tickets:
         key = t.get("id") or t.get("key")
         if not key or ctx.ledger.done("jira_close", key):
             continue
-        mrs = [m for m in (gl.mrs_for_ticket(key, state="all") or []) if m.get("state") in _LIVE]
+        mrs = [m for m in all_mrs(ctx, key) if m.get("state") in _LIVE]
         sig = signature(mrs)
         if sig and state(ctx, key).get("sig") != sig:
             out.append({"key": key, "title": t.get("title", ""), "mrs": mrs, "sig": sig})

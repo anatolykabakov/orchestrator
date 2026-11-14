@@ -9,6 +9,7 @@ import time
 import os
 import pathlib
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from .. import identity
@@ -50,6 +51,9 @@ def _pat() -> str | None:
     return None
 
 
+_RETRY_429 = (2.0, 5.0, 15.0)  # с: паузы перед повторами на 429
+
+
 class _Pat:
     def __init__(self, base: str, pat: str):
         self.base, self.pat = base.rstrip("/"), pat
@@ -61,8 +65,20 @@ class _Pat:
             h["Content-Type"] = "application/json"
             data = json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=h)
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.read()
+        for attempt in range(len(_RETRY_429) + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.read()
+            except urllib.error.HTTPError as e:
+                # 429 — лимит запросов GitLab (поиск MR по ключу у jira-close/task-review): запрос не выполнен,
+                # повтор безопасен для любого метода; ждём Retry-After или по нарастающей
+                if e.code != 429 or attempt == len(_RETRY_429):
+                    raise
+                try:
+                    wait = float(e.headers.get("Retry-After") or 0)
+                except (TypeError, ValueError):
+                    wait = 0.0
+                time.sleep(min(max(wait, _RETRY_429[attempt]), 60.0))
 
     def json(self, method, path, body=None):
         raw = self._open(method, path, body)
