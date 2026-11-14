@@ -93,7 +93,34 @@ def run(ctx, _v):
         st = {"ok": True}
     if not ctx.dry_run:
         ctx.ledger.set_state("netcheck.state", json.dumps(st))
-    return {"ok": p["ok"], "problems": p["problems"]}
+    auth = _auth_check(ctx) if p["ok"] else {}
+    return {"ok": p["ok"], "problems": p["problems"], "auth": auth}
+
+
+def _auth_check(ctx) -> dict:
+    """Токены Jira / GitLab / Mattermost живы: протухший токен раньше всплывал в чате ответом «по данным
+    прошлого запроса» (план, этап 1, A5). Сообщает только смену состояния, как сеть."""
+    res = {}
+    for name, fn in (("Jira", lambda: ctx.services.jira.search("assignee = currentUser()", limit=1)),
+                     ("GitLab", lambda: ctx.services.gitlab.cli.json("GET", "/api/v4/user")),
+                     ("Mattermost", lambda: ctx.services.mattermost.me())):
+        try:
+            svc, meth = {"Jira": ("jira", "search"), "GitLab": ("gitlab", "cli"), "Mattermost": ("mattermost", "me")}[name]
+            if not hasattr(getattr(ctx.services, svc, None), meth):  # сервиса нет (офлайн/тест) — не проверяем
+                continue
+            fn()
+            res[name] = ""
+        except Exception as e:  # noqa: BLE001
+            res[name] = f"{type(e).__name__}: {str(e)[:120]}"
+    prev = json.loads(ctx.ledger.get_state("netcheck.auth", "") or "{}")
+    for name, err in res.items():
+        if err and not prev.get(name):
+            _post(ctx, f"❗ {name}: авторизация не проходит — {err}. Чат по {name} отвечать не сможет; обнови токен/сессию")
+        elif not err and prev.get(name):
+            _post(ctx, f"{name}: авторизация снова работает")
+    if not ctx.dry_run:
+        ctx.ledger.set_state("netcheck.auth", json.dumps(res))
+    return res
 
 
 netcheck = registry.pipeline("netcheck", [Produce(lambda ctx: None), run])

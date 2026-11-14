@@ -89,3 +89,31 @@ class TestNetcheck(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuthCheck(unittest.TestCase):
+    def test_auth_change_reported_once(self):
+        from orchestrator.agents.infra import netcheck as N
+
+        class Jira:
+            def __init__(self):
+                self.ok = False
+
+            def search(self, *a, **k):
+                if not self.ok:
+                    raise PermissionError("401")
+                return []
+
+        mm, jira = MM(up=True), Jira()
+        mm.me = lambda: {"id": "me"}
+        tmp = tempfile.mkdtemp(prefix="au_")
+        ctx = Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(mattermost=mm, jira=jira),
+                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False)
+        with mock.patch.object(N, "probe", return_value={"ok": True, "problems": []}):
+            N.run(ctx, None)
+            N.run(ctx, None)
+            jira.ok = True
+            N.run(ctx, None)
+        self.assertEqual(len(mm.sent), 2)
+        self.assertIn("Jira: авторизация не проходит", mm.sent[0])
+        self.assertIn("Jira: авторизация снова работает", mm.sent[1])
