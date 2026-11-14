@@ -76,7 +76,10 @@ class TestTask(unittest.TestCase):
         self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader"])  # кодер не звался
         self.assertIn("LMB подменяет правую линию", oc.runs[0]["prompt"])  # комментарии в промпте
         self.assertIn("Анастасия", oc.runs[0]["prompt"])
-        self.assertEqual(jira.commented, [("ADAS-1", "Цепочка: LMB → DA; DA-часть — ADAS-51629.")])
+        body = jira.commented[0][1]
+        self.assertTrue(body.startswith("*В нынешнем виде задачу не начать — нужно уточнить.*"))
+        self.assertIn("Цепочка: LMB → DA; DA-часть — ADAS-51629.", body)
+        self.assertIn("*Нужно от владельца:* входы J3 на 10:30:29", body)
         self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_new")
 
     def test_dry_posts_nothing_and_keeps_ledger(self):

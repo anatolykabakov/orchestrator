@@ -380,9 +380,13 @@ def run_task(ctx, msg) -> dict:
         if out.get("deliverable") or out.get("verdict"):
             parts.append(f"Вывод: {(out.get('verdict') or out.get('deliverable'))[:1200]}")
         if out.get("needs"):
-            parts.append(f"Нужно от тебя: {out['needs'][:1500]}")
-            parts.append(f"Ответь в этом треде и напиши `@qwen продолжи {key}` — продолжу в той же сессии с твоими уточнениями.")
-        parts.append("Комментарий в тикет: " + ("оставил" if out.get("commented") else "не писал"))
+            parts.append(f"Нужно уточнить: {out['needs'][:1500]}")
+        url = f"{identity.jira_url().rstrip('/')}/browse/{key}"
+        if out.get("commented"):
+            parts.append(f"Вывод и вопросы — в [комментарии тикета]({url}). Доуточни там комментарием — подхвачу и "
+                         f"продолжу; или здесь: `@qwen продолжи {key}: …`")
+        else:
+            parts.append(f"Комментарий в тикет не ушёл. Доуточни здесь: `@qwen продолжи {key}: …`")
         text = "\n\n".join(parts)
     _reply(ctx, msg, text)
     return {"post": msg["post_id"], "ticket": key, "opened": out.get("opened", 0)}

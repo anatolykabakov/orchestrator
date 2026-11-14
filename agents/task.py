@@ -481,6 +481,14 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
 def jira_comment(plan: dict, results: list[dict]) -> str:
     """Ответ в тикет: текст модели + ссылки на MR, реально открытые/обновлённые в этом прогоне."""
     body = plan["jira_comment"]
+    if not plan.get("steps") and plan.get("needs"):
+        # начать нельзя: явно «нужно уточнить» + вывод + что нужно — владелец доуточнит комментарием в тикете,
+        # jira-comments подхватит и продолжит (ADAS-52487)
+        head = "*В нынешнем виде задачу не начать — нужно уточнить.*"
+        verdict = (plan.get("verdict") or plan.get("deliverable") or "").strip()
+        body = "\n\n".join(x for x in (head, verdict if verdict and verdict not in body else "", body,
+                                       f"*Нужно от владельца:* {plan['needs']}" if plan["needs"] not in body else "",
+                                       "Доуточни комментарием здесь — продолжу с ним.") if x)
     mrs = [f"- {r['mr']} — {r['title'] or r['action'][:60]}" for r in results if r.get("mr")]
     if mrs:
         body += "\n\nMR:\n" + "\n".join(mrs)
