@@ -310,3 +310,39 @@ def ci_jobs(gl, mr: str) -> str:
         out += [f"  {j['name']}: {j['status']}" + (f", {int(j['duration'])} с" if j.get("duration") else "")
                 + (f" — {j['web_url']}" if j["status"] in ("failed", "manual", "running") else "") for j in js]
     return "\n".join(out)
+
+
+def cleanup(gl, draft_days: int = 14, idle_days: int = 21) -> list[str]:
+    """Уборка моих MR (план, D2): черновики без движения, открытые без движения, дубли по заголовку."""
+    import datetime as dt
+
+    me = gl.me()
+    rows = gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=100") or []
+    now = dt.datetime.now(dt.timezone.utc)
+
+    def idle(m):
+        try:
+            return (now - dt.datetime.fromisoformat(m["updated_at"].replace("Z", "+00:00"))).days
+        except (KeyError, ValueError):
+            return 0
+
+    def link(m):
+        ref = m.get("references", {}).get("full", "").split("/")[-1] or f"!{m['iid']}"
+        return f"[{ref}]({m['web_url']})"
+
+    out = []
+    for m in rows:
+        d = idle(m)
+        if m.get("draft") and d >= draft_days:
+            out.append(f"  {link(m)} черновик, {d} дн. без движения — закрыть или довести")
+        elif not m.get("draft") and d >= idle_days:
+            out.append(f"  {link(m)} {d} дн. без движения — напомнить ревьюерам или закрыть")
+    seen: dict = {}
+    for m in rows:
+        key = re.sub(r"^(draft:\s*)?([a-z]+-\d+:?\s*)?", "", m.get("title", "").lower()).strip()[:40]
+        if key:
+            seen.setdefault((m.get("project_id"), key), []).append(m)
+    for ms in seen.values():
+        if len(ms) > 1:
+            out.append("  дубли: " + ", ".join(link(m) for m in ms) + " — оставить один")
+    return out

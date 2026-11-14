@@ -64,3 +64,18 @@ class TestFacts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCleanup(unittest.TestCase):
+    def test_idle_drafts_and_dupes(self):
+        rows = [{"iid": 1, "title": "Draft: ADAS-1: old thing", "draft": True, "updated_at": "2026-01-01T00:00:00Z",
+                 "web_url": "u1", "project_id": 7},
+                {"iid": 2, "title": "ADAS-2: same title here", "draft": False, "updated_at": "2099-01-01T00:00:00Z",
+                 "web_url": "u2", "project_id": 7},
+                {"iid": 3, "title": "ADAS-3: same title here", "draft": False, "updated_at": "2099-01-01T00:00:00Z",
+                 "web_url": "u3", "project_id": 7}]
+        g = G({"merge_requests?author_username": rows})
+        g.me = lambda: "me"
+        out = "\n".join(F.cleanup(g))
+        self.assertIn("[!1](u1) черновик", out)
+        self.assertIn("дубли: [!2](u2), [!3](u3)", out)

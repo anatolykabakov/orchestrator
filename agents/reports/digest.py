@@ -626,6 +626,15 @@ def compose(ctx, units):
                 out += _mr_lines(r, with_note=not u.get("from_session"))
                 if u.get("from_session"):
                     out += _note_lines(u["note"])
+    try:  # уборка моих MR: брошенные черновики, без движения, дубли (план, D2)
+        from ...services.facts import cleanup
+
+        tidy = cleanup(ctx.services.gitlab) if hasattr(ctx.services.gitlab, "cli") else []
+    except Exception as e:  # noqa: BLE001 — дайджест без уборки, но не без дайджеста
+        ctx.log.info(f"digest: уборка MR не собралась ({type(e).__name__})")
+        tidy = []
+    if tidy:
+        out += ["\n🧹 УБОРКА MR"] + tidy
     pend = pending_commands(ctx)
     if pend:
         out += ["\n💬 ЖДУТ ТВОЕЙ КОМАНДЫ (боту в чате)"] + pend
