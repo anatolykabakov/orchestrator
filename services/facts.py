@@ -352,3 +352,65 @@ def cleanup(gl, draft_days: int = 14, idle_days: int = 21) -> list[str]:
         if len(ms) > 1:
             out.append("  дубли: " + ", ".join(link(m) for m in ms) + " — оставить один")
     return out
+
+
+# --- инкремент наката -----------------------------------------------------------------------------------
+def _ver_ref(gl, project: str, ver: str) -> str:
+    """Версия пакета → git-ref в его репо: «-g<hash>» → hash; иначе тег v<ver> или <ver>."""
+    v = ver.split("@")[0]
+    m = re.search(r"-g([0-9a-f]{7,40})$", v)
+    if m:
+        return m.group(1)
+    for t in (f"v{v}", v):
+        try:
+            if gl.cli.json("GET", f"/api/v4/projects/{_enc(project)}/repository/tags/{quote(t, safe='')}"):
+                return t
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
+
+def increment(gl, ref_from: str, ref_to: str, only: str = "") -> str:
+    """Что едет в сборке ref_to по сравнению с ref_from (план, B4): пакеты с другой версией и смерженные MR
+    в репо каждого пакета между версиями — факты для changelog «1–2 предложения»."""
+    a, ha = resolve(gl, ref_from)
+    b, hb = resolve(gl, ref_to)
+    if not a or not b:
+        return f"не определил сборку: {ha if not a else hb}"
+    pa, pb = pins(gl, a), pins(gl, b)
+    want = {x.strip() for x in only.replace(",", " ").split() if x.strip()}
+    pk = packages()
+    out = [f"Было: {ha}", f"Стало: {hb}"]
+    changed = [n for n in sorted(set(pa) | set(pb)) if pa.get(n) != pb.get(n) and (not want or n in want)]
+    if not changed:
+        return "\n".join(out + ["пакеты не менялись" + (f" ({', '.join(sorted(want))})" if want else "")])
+    for n in changed:
+        out.append(f"{n}: {pa.get(n, '—')} → {pb.get(n, '—')}")
+        proj = pk.get(n)
+        if not proj or n not in pa or n not in pb:
+            continue
+        fr, to = _ver_ref(gl, proj, pa[n]), _ver_ref(gl, proj, pb[n])
+        if not fr or not to:
+            out.append("  (версии не нашёл в репо — MR не перечислить)")
+            continue
+        try:
+            cmp = gl.cli.json("GET", f"/api/v4/projects/{_enc(proj)}/repository/compare?from={quote(fr, safe='')}"
+                                     f"&to={quote(to, safe='')}") or {}
+        except Exception as e:  # noqa: BLE001
+            out.append(f"  (сравнение не вышло: {type(e).__name__})")
+            continue
+        mrs = []
+        for c in cmp.get("commits") or []:
+            m = re.search(r"See merge request \S*?!(\d+)", c.get("message") or "")
+            if m:
+                title = re.sub(r"^Merge branch .*$", "", (c.get("message") or "").split("\n\n")[1] if "\n\n" in (c.get("message") or "") else "")
+                mrs.append((int(m.group(1)), (title or c.get("title", "")).strip()[:90]))
+        if mrs:
+            base = gl.cli.json("GET", f"/api/v4/projects/{_enc(proj)}") or {}
+            url = base.get("web_url", "")
+            out += [f"  [!{i}]({url}/-/merge_requests/{i}) {t}" for i, t in sorted(set(mrs))]
+        else:  # сборка из ветки (temp/*): коммиты прямо в ветке — их заголовки
+            cs = cmp.get("commits") or []
+            out.append(f"  коммитов {len(cs)} без merge-коммитов MR" + ("" if cs else " (откат или та же версия?)"))
+            out += [f"  - {c.get('short_id', '')} {(c.get('title') or '')[:90]}" for c in cs[-8:]]
+    return "\n".join(out)

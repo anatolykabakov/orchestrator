@@ -79,3 +79,19 @@ class TestCleanup(unittest.TestCase):
         out = "\n".join(F.cleanup(g))
         self.assertIn("[!1](u1) черновик", out)
         self.assertIn("дубли: [!2](u2), [!3](u3)", out)
+
+
+class TestIncrement(unittest.TestCase):
+    def test_mrs_between_versions(self):
+        routes = {"repository/commits/old": {"id": "a", "short_id": "a", "title": "t"},
+                  "repository/commits/new": {"id": "b", "short_id": "b", "title": "t"},
+                  "conan.lock/raw?ref=a": '"navigation/0.14.0@atom/stable#r%1"',
+                  "conan.lock/raw?ref=b": '"navigation/0.15.0@atom/stable#r%1"',
+                  "repository/tags/v0.14.0": {"name": "v0.14.0"}, "repository/tags/v0.15.0": {"name": "v0.15.0"},
+                  "repository/compare": {"commits": [{"message": "Merge branch 'x' into 'dev'\n\nADAS-1: fix lanes\n\nSee merge request adas/nav!413", "title": "Merge"}]},
+                  "/api/v4/projects/adas%2Fsoftware%2Fnavigation%2Fnavigation": {"web_url": "https://gl/nav"}}
+        g = G(routes)
+        with mock.patch.object(F, "packages", return_value={"navigation": "adas/software/navigation/navigation"}):
+            out = F.increment(g, "old", "new")
+        self.assertIn("navigation: 0.14.0@atom/stable → 0.15.0@atom/stable", out)
+        self.assertIn("[!413](https://gl/nav/-/merge_requests/413) ADAS-1: fix lanes", out)

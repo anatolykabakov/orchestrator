@@ -380,6 +380,15 @@ TOOLS = {
         "что поменялось между заездами».",
         lambda a: _facts().config_diff(_gl(), a["a"], a["b"]),
     ),
+    "increment": (
+        {"from_ref": _STR, "to_ref": _STR, "packages": _STR},
+        ["from_ref", "to_ref"],
+        "Что едет в сборке to_ref по сравнению с from_ref (ветки наката test/…, temp/da_*, master, бэги, пайплайны): "
+        "пакеты с другой версией и смерженные MR в репо пакета между версиями. packages — только эти (через "
+        "запятую, например local_map_builder,navigation). Для инкремента в «Сборку на накат» и changelog: факты "
+        "отсюда, текст 1–2 предложения — твой.",
+        lambda a: _facts().increment(_gl(), a["from_ref"], a["to_ref"], a.get("packages") or ""),
+    ),
     "ci_jobs": (
         {"mr": _STR},
         ["mr"],
