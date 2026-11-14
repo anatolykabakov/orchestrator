@@ -329,6 +329,23 @@ TOOLS = {
         "Поиск задач Jira по JQL.",
         _jira_search,
     ),
+    "orc_status": (
+        {"ticket": _STR},
+        [],
+        "Что оркестратор знает и делает по задачам — из его ledger, фактами. С ticket (ADAS-N): план демона и "
+        "шаги, MR и сколько смержено, ревью задачи (пробелы), выводы анализа (чего нет, противоречия), очередь "
+        "work и последние действия демона по тикету. Без ticket: мои тикеты одной строкой каждый, вопросы, "
+        "ждущие команды владельца (закрой / в ревью / прими уроки), последние сбои джоб. Отвечая на «что по "
+        "задаче / что ждёт меня / что сделал демон», бери это, а не память.",
+        lambda a: __import__("orchestrator.services.orc_state", fromlist=["status"]).status(a.get("ticket") or ""),
+    ),
+    "orc_queue": (
+        {},
+        [],
+        "Чем занят демон: задания work (идут и в очереди), джобы, которые идут сейчас, и последний прогон "
+        "каждой джобы со статусом.",
+        lambda a: __import__("orchestrator.services.orc_state", fromlist=["queue"]).queue(),
+    ),
     "create_mr": (
         {"project": _STR, "source": _STR, "target": _STR, "title": _STR, "description": _STR},
         ["project", "source", "target"],

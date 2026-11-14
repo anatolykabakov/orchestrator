@@ -1,0 +1,140 @@
+"""Состояние оркестратора для модели — инструменты orc_status / orc_queue (MCP orcgitlab), только чтение ledger.
+
+Полная картина живёт не в долгой сессии, а в ledger: планы задач, MR, ревью, выводы анализа, вопросы
+владельцу, очередь work, прогоны джоб. Чат (и сессии задач) читают её по запросу — «что по ADAS-N?»,
+«что ждёт меня?», «чем занят демон?» — фактами, а не по памяти.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import sqlite3
+from types import SimpleNamespace
+
+_PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def ledger_path() -> str:
+    return os.path.join(os.environ.get("ORC_STATE") or os.path.join(_PKG, "var"), "ledger.sqlite3")
+
+
+class _RO:
+    """Минимум Ledger поверх sqlite только на чтение (демон пишет в тот же файл)."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self._db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+
+    def _q(self, sql, args=()):
+        return self._db.execute(sql, args).fetchall()
+
+    def get_state(self, key, default=None):
+        r = self._q("SELECT val FROM state WHERE key=?", (key,))
+        return r[0]["val"] if r else default
+
+    def done(self, kind, key):
+        return bool(self._q("SELECT 1 FROM done WHERE kind=? AND key=?", (kind, key)))
+
+
+def _j(led, key) -> dict:
+    try:
+        return json.loads(led.get_state(key, "") or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def _t(ts) -> str:
+    try:
+        return dt.datetime.fromtimestamp(float(ts)).strftime("%d.%m %H:%M")
+    except (TypeError, ValueError):
+        return "?"
+
+
+def status(ticket: str = "", led=None) -> str:
+    from ..agents.reports.digest import pending_commands, pipeline_line
+
+    led = led or _RO(ledger_path())
+    ctx = SimpleNamespace(ledger=led)
+    if not ticket:
+        tickets = _j(led, "my_tickets").get("tickets") or []
+        if not tickets:  # кэша ещё нет (после старта) — тикеты, о которых демон что-то знает
+            keys = sorted({r["key"].split(".")[1] for r in led._q(
+                "SELECT key FROM state WHERE key LIKE 'task.%.plan' OR key LIKE 'task_review.%' "
+                "OR key LIKE 'analysis_review.%' OR key LIKE 'ticket_mrs.%'")})
+            tickets = [{"id": k, "status": "?", "title": ""} for k in keys]
+        out = [f"Мои тикеты ({len(tickets)}, кэш {_t(_j(led, 'my_tickets').get('at'))}):"]
+        for t in tickets:
+            key = t.get("id") or t.get("key")
+            pl = pipeline_line(ctx, key).strip().lstrip("⚙ ").strip()
+            out.append(f"- {key} [{t.get('status', '')}] {t.get('title', '')[:70]}" + (f" — {pl}" if pl else ""))
+        pend = pending_commands(ctx)
+        out += ["", "Ждут твоей команды:"] + (pend or ["  нет"])
+        import time
+
+        bad = [r for r in led._q("SELECT job, status, detail, started FROM runs WHERE status NOT IN ('ok','running') "
+                                 "AND started > ? ORDER BY started DESC LIMIT 5", (time.time() - 86400,))]
+        if bad:
+            out += ["", "Последние сбои джоб:"] + [f"  {_t(r['started'])} {r['job']}: {r['status']} {(r['detail'] or '')[:120]}"
+                                                   for r in bad]
+        return "\n".join(out)
+
+    key = ticket.strip().upper()
+    out = [f"{key}:"]
+    plan = _j(led, f"task.{key}.plan")
+    if plan:
+        out.append(f"план демона: тип {plan.get('type')}; {(plan.get('deliverable') or '')[:200]}")
+        out += [f"  {i}. {s.get('repo') or '—'}: {(s.get('title') or s.get('action') or '')[:100]}"
+                for i, s in enumerate(plan.get("steps") or [], 1)]
+        if plan.get("needs"):
+            out.append(f"  ждём: {plan['needs'][:200]}")
+    mrs = _j(led, f"ticket_mrs.{key}")
+    if mrs.get("mrs"):
+        out.append(f"MR (кэш {_t(mrs.get('at'))}): " + ", ".join(f"{m.get('id')} {m.get('state')}" for m in mrs["mrs"]))
+    pl = pipeline_line(ctx, key).strip()
+    if pl:
+        out.append(pl)
+    rv = _j(led, f"task_review.{key}")
+    if rv:
+        out.append(f"ревью задачи: {'задача на анализ' if rv.get('code_task') is False else 'чисто' if rv.get('done') else 'пробелы'}"
+                   + (f" — {rv.get('summary', '')[:300]}" if rv.get("summary") else ""))
+        out += [f"  пробел: «{g['quote'][:80]}» — {g['missing'][:150]}" for g in rv.get("gaps") or []]
+    ar = _j(led, f"analysis_review.{key}")
+    if ar:
+        out.append(f"выводы анализа: {'полные' if ar.get('complete') else 'неполные'}"
+                   + (f" — {ar.get('summary', '')[:300]}" if ar.get("summary") else ""))
+        out += [f"  нет вывода: «{m['quote'][:80]}» — {m['missing'][:150]}" for m in ar.get("missing") or []]
+        out += [f"  противоречие: #{c['earlier']} ← #{c['later']}: {c['what'][:150]}" for c in ar.get("contradictions") or []]
+    if led.done("jira_close", key):
+        out.append("закрыта джобой jira-close")
+    if led.get_state(f"opencode.session.{key}"):
+        out.append(f"сессия задачи: {led.get_state(f'opencode.session.{key}')}")
+    work = led._q("SELECT id, kind, status, attempts, updated FROM work WHERE key LIKE ? ORDER BY id DESC LIMIT 5",
+                  (f"%{key}%",))
+    out += [f"work #{w['id']} {w['kind']}: {w['status']} (попыток {w['attempts']}, {_t(w['updated'])})" for w in work]
+    aud = led._q("SELECT at, action, status, detail FROM audit WHERE target LIKE ? ORDER BY at DESC LIMIT 8", (f"%{key}%",))
+    if aud:
+        out.append("последние действия демона:")
+        out += [f"  {_t(a['at'])} {a['action']} {a['status']} {(a['detail'] or '')[:100]}" for a in aud]
+    return "\n".join(out) if len(out) > 1 else f"{key}: в ledger ничего нет (демон по задаче не работал)"
+
+
+def queue(led=None) -> str:
+    led = led or _RO(ledger_path())
+    out = []
+    for st in ("running", "queued"):
+        rows = led._q("SELECT id, kind, key, attempts, updated FROM work WHERE status=? ORDER BY id", (st,))
+        out.append(f"work {st}: {len(rows)}")
+        out += [f"  #{r['id']} {r['kind']} {r['key'][:80]} (попыток {r['attempts']}, {_t(r['updated'])})" for r in rows]
+    runs = led._q("SELECT job, status, started, finished FROM runs WHERE status='running' ORDER BY started")
+    out.append(f"джобы сейчас: " + (", ".join(f"{r['job']} с {_t(r['started'])}" for r in runs) or "нет"))
+    import time
+
+    last = led._q("SELECT job, status, MAX(started) AS started, detail FROM runs WHERE started > ? GROUP BY job "
+                  "ORDER BY job", (time.time() - 3 * 86400,))
+    out.append("последний прогон по джобам:")
+    out += [f"  {r['job']}: {r['status']} {_t(r['started'])}" + (f" — {(r['detail'] or '')[:100]}" if r['status'] not in ('ok', 'running') else "")
+            for r in last]
+    return "\n".join(out)

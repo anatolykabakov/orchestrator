@@ -551,6 +551,8 @@ def pending_commands(ctx) -> list[str]:
     out = []
     asked = {k.split(":")[1] for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'jira_close.ask:%'")}
     for key in sorted(asked):
+        if _state(ctx, f"task_review.{key}").get("code_task") is False:
+            continue  # вопрос задан до того, как ревью признало задачу анализом (ADAS-54609) — снят
         if not ctx.ledger.done("jira_close", key):
             out.append(f"  @qwen закрой {key} — все MR смержены")
     for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'analysis_review:%:ok'"):
