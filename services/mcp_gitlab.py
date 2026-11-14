@@ -169,9 +169,24 @@ def _refresh_remote(path: str) -> None:
             return
     except OSError:
         pass
-    from orchestrator.services.repo import git_net
+    import subprocess
 
-    git_net(["git", "-C", path, "fetch", "-q", "--tags", "--force", "origin"])  # теги — для describe/бампа пинов
+    from orchestrator.services.repo import RepoBusy, git_net, repo_lock
+
+    # без --force: в ручном чекауте владельца локальные теги не перезаписываем (ревью кода, S3); в клоне демона
+    # (.orc/*) — под тем же flock, что джобы: fetch не лезет посреди чужого checkout/rebase, занято — читаем что есть
+    cmd = ["git", "-C", path, "fetch", "-q", "--tags", "origin"]
+    if os.sep + ".orc" + os.sep in path + os.sep:
+        url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
+        m = __import__("re").search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url)
+        locks = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "var", "locks")
+        try:
+            with repo_lock(locks, m.group(1) if m else os.path.basename(path), wait=False):
+                git_net(cmd)
+        except RepoBusy:
+            return
+    else:
+        git_net(cmd)  # теги — для describe/бампа пинов
     try:
         with open(stamp, "w"):
             pass

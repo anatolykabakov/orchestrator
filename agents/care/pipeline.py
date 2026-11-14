@@ -126,6 +126,16 @@ def _clang_format_bin(ver: str, log=None) -> str:
 
 
 def _lint_fix(ctx, mr) -> list[str]:
+    """Под repo_lock, как остальные шаги (ревью кода, M8): worktree add и fetch в базовом клоне .orc/<репа>
+    вне лока гонялись с checkout/clean соседних джоб за index.lock и ref-lock."""
+    from ..taskctx import lockdir
+    from ...services.repo import repo_lock
+
+    with repo_lock(lockdir(ctx), mr["project"]):
+        return _lint_fix_locked(ctx, mr)
+
+
+def _lint_fix_locked(ctx, mr) -> list[str]:
     """Детерминированный clang-format по изменённым C++ файлам MR (БЕЗ LLM), в одноразовом worktree.
     Версия clang-format пинится из .pre-commit-config.yaml (= CI) и гоняется НАПРЯМУЮ — venv-машинерия
     pre-commit на хосте хрупкая (манифест/venv), а голый clang-format из PATH mismatch'ит версию CI.
