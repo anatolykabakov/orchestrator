@@ -82,6 +82,19 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
     return r.returncode == 0
 
 
+_LAST_LOG: dict[str, str] = {}
+
+
+def last_build_log(project: str) -> str:
+    """Текст последнего красного лога сборки репы в этом процессе ('' — не было)."""
+    path = _LAST_LOG.get(project, "")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def _save_build_log(project: str, r) -> str:
     """Полный вывод красной сборки → var/traces/build-<репо>-<время>.log (verify-скрипт свой лог удаляет)."""
     import time
@@ -92,6 +105,7 @@ def _save_build_log(project: str, r) -> str:
         dest = os.path.join(tdir, f"build-{project.rsplit('/', 1)[-1]}-{time.strftime('%Y%m%d-%H%M%S')}.log")
         with open(dest, "w", encoding="utf-8") as f:
             f.write((r.stdout or "") + ("\n--- stderr ---\n" + r.stderr if r.stderr else ""))
+        _LAST_LOG[project] = dest
         return dest
     except OSError:
         return ""

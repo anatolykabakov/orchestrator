@@ -26,7 +26,7 @@ from ...core import ForEach, Limit, Produce
 from ...core import registry
 from ...core.errors import SkipItem
 from ...services import build_ok, lock_update, precommit_fix, repo_lock
-from ...services.repo import build_configured, discard, touched_locks
+from ...services.repo import build_configured, discard, last_build_log, touched_locks
 from ...services.gitlab_live import trace_errors
 from . import bump_deps as BD
 from .. import prompts, work
@@ -499,6 +499,7 @@ def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
                 repo_dir=rd,
             )
             final, sid = coder_turn(ctx, msg, key=key, sid=sid, repo_path=wt.path, tag="merge", eng=eng)
+            prefix = ""  # контекст сессии уже восстановлен этим ходом
             prompts.mark_sent(ctx, sid, sent)
             if sid:
                 ctx.ledger.audit("fix_pipeline.merge", mr["id"], "session", sid, run_id=ctx.run_id)
@@ -523,7 +524,14 @@ def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
         if not build_configured(ctx.settings, mr["project"]):  # не «красная»: проверить нечем
             return False, f"нет verify для {mr['project']} (config/verify) — не пушу; итог — {preview}"
         if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
-            return False, f"сборка/тесты после слияния красные; итог — {preview}"
+            # смысловой конфликт: текст слился, но target поменял контракт, а код MR о нём не знает
+            # (navigation!254: dev перевёл DaDebug на POD, AW-нода MR слала сырую структуру) — один ход
+            # кодера с ошибками сборки и коммитами target, затем verify ещё раз
+            fixed, why, sid = _merge_repair(ctx, mr, wt, target, base, tsha, key, sid, prefix, eng)
+            git._git(wt.path, "branch", "-f", preview, "HEAD")
+            if not fixed:
+                return False, f"сборка/тесты после слияния красные ({why}); итог — {preview}"
+            verdict = f"{verdict[:120]}; после слияния починил: {why}"
         res = work.push(ctx, mr, wt, "push merged branch")
         if res is None:
             return True, f"merge {target} (dry): {verdict[:200]}; итог — {preview}"
@@ -535,6 +543,40 @@ def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
         git.merge_abort(wt)
         if not pushed:  # чекаут — как в origin; итог (если был) — в preview-ветке
             discard(wt.path, wt.remote_sha)
+
+
+def _merge_repair(ctx, mr, wt, target, base, tsha, key, sid, prefix, eng) -> tuple[bool, str, str]:
+    """Verify после слияния красный → один ход кодера: ошибки сборки + коммиты target с развилки, правка
+    мест MR под новый контракт target; коммит, verify ещё раз. → (зелёная, что сделано/почему нет, sid)."""
+    git = ctx.services.git
+    raw = last_build_log(mr["project"])
+    errors = trace_errors(raw) if raw else "(лога сборки нет)"
+    commits = git._git(wt.path, "log", "--oneline", "--no-merges", "-n", "30", f"{base}..{tsha}").stdout.strip()
+    msg = prompts.render(
+        "fix_pipeline.merge_fix",
+        tools=prompts.tools_note(resumed(eng, sid)),
+        mr=mr["id"],
+        target=target,
+        errors=errors[:6000],
+        commits=commits or "(нет)",
+        base=base[:12],
+        tsha=tsha[:12],
+        repo_dir=repo_dir(ctx, wt.path),
+    )
+    final, sid = coder_turn(ctx, (prefix or "") + msg, key=key, sid=sid, repo_path=wt.path, tag="merge-fix",
+                            eng=eng)
+    cause = next((ln.split(":", 1)[1].strip() for ln in reversed((final or "").splitlines())
+                  if ln.strip().lower().startswith("cause:")), "")
+    if touched_locks(wt.path):
+        return False, "кодер правил lock-файл", sid
+    files = work.commit(ctx, wt, f"fix: после слияния {target} — {cause or 'контракт из ' + target}")
+    if not files:
+        return False, "кодер не дал правок", sid
+    precommit_fix(wt.path, files, ctx.log, amend=True)
+    if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
+        return False, "правка кодера не помогла", sid
+    ctx.log.info(f"{mr['id']}: после слияния {target} — починил ({len(files)} файл(ов)): {cause[:160]}")
+    return True, cause or f"{len(files)} файл(ов)", sid
 
 
 def _code_fix(ctx, mr, actions):

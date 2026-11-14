@@ -384,6 +384,41 @@ class TestFixPipelinePrompts(Snap):
         self.assertIn("уже пробовали", note)
 
 
+    def test_merge_red_build_gets_one_repair_turn(self):
+        """navigation!254: текст слился, verify красный (смысловой конфликт) — один ход кодера с ошибками
+        сборки и коммитами target, коммит правки, verify снова зелёный → пуш слияния вместе с правкой."""
+        from orchestrator.agents.care import pipeline as FP
+
+        tmp, gl, git, eng, ctx = self._setup("cause: AW-нода слала сырой DaDebug, dev перевёл топик на POD")
+        mr = gl.get_mr("g/lmb!150")
+        wt = git.prepared_checkout(mr["project"], mr["branch"])
+        with mock.patch.object(FP, "build_ok", side_effect=[False, True]), mock.patch.object(FP, "discard"), \
+             mock.patch.object(FP, "build_configured", return_value=True), \
+             mock.patch.object(FP, "precommit_fix"), \
+             mock.patch.object(FP, "last_build_log", return_value="t.cpp:469: Failure\nnothing was published on /x/DaDebug"):
+            ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")
+        self.check("fix_pipeline_merge_fix", [p for p in eng.prompts if "Слияние master в" in p], tmp)
+        self.assertTrue(ok, note)
+        self.assertIn("после слияния починил: AW-нода слала сырой DaDebug", note)
+        self.assertIn(("commit", "fix: после слияния master — AW-нода слала сырой DaDebug, dev перевёл топик на POD"),
+                      git.ops)
+        self.assertEqual(git.ops[-2], ("push", "fix/ADAS-1"))
+
+    def test_merge_repair_that_does_not_help_is_not_pushed(self):
+        from orchestrator.agents.care import pipeline as FP
+
+        tmp, gl, git, eng, ctx = self._setup("cause: что-то")
+        mr = gl.get_mr("g/lmb!150")
+        wt = git.prepared_checkout(mr["project"], mr["branch"])
+        with mock.patch.object(FP, "build_ok", return_value=False), mock.patch.object(FP, "discard"), \
+             mock.patch.object(FP, "build_configured", return_value=True), \
+             mock.patch.object(FP, "precommit_fix"), mock.patch.object(FP, "last_build_log", return_value="err"):
+            ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")
+        self.assertFalse(ok)
+        self.assertIn("правка кодера не помогла", note)
+        self.assertNotIn(("push", "fix/ADAS-1"), git.ops)
+
+
 class TestDigestPrompts(Snap):
     """digest: статус-ход в форке сессии задачи (с дельтой второго MR) и батч остальных."""
 
