@@ -96,7 +96,7 @@ class Scheduler:
             # перепланировать СТРОГО после текущего момента (не зациклиться на слоте)
             j._next = j.trigger.next_after(now + 1e-6)
         # after-цепочки: job'ы, слушающие финиш отработавших
-        finished = {o.name for o in outcomes if o.status == "ok"}
+        finished = {o.name for o in outcomes if o.status in ("ok", "partial")}
         for j in self.jobs:
             if self._stop:
                 break
@@ -161,7 +161,7 @@ class Scheduler:
                 j._next = j.trigger.next_after(now + 1e-6)
             # иначе лимит фоновых занят — джоба остаётся due и стартует, когда место освободится
         # after-цепочки: по успешному финишу слушаемой джобы
-        finished = {o.name for o in outcomes if o.status == "ok"}
+        finished = {o.name for o in outcomes if o.status in ("ok", "partial")}
         for j in self.jobs:
             if self._stop:
                 break

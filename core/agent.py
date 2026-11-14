@@ -103,7 +103,7 @@ class ForEach(Agent):
             except Exception as e:  # noqa: BLE001 — collect: элемент пах, проход живёт
                 if self.on_error == "raise":
                     raise
-                ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
+                _item_error(ctx, e)
                 continue
         return out
 
@@ -123,12 +123,28 @@ class ForEach(Agent):
                 except Exception as e:  # noqa: BLE001
                     if self.on_error == "raise":
                         raise
-                    ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
+                    _item_error(ctx, e)
                     results[i] = _MISSING
         return [r for r in results if r is not _MISSING]
 
 
 _MISSING = object()
+
+
+def _item_error(ctx, e: Exception) -> None:
+    """Упавший элемент ForEach: строка в лог + трейсбек в audit (раньше — 160 символов в лог, и только);
+    счётчик ctx.item_errors — runner ставит прогону partial (ревью кода, O1/O2)."""
+    import traceback
+
+    ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
+    tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+    try:
+        ctx.ledger.audit("foreach.error", getattr(ctx, "agent", "-"), "error", tb[-3000:], run_id=getattr(ctx, "run_id", None))
+    except Exception:  # noqa: BLE001 — диагностика не роняет проход
+        pass
+    errs = getattr(ctx, "item_errors", None)
+    if isinstance(errs, list):
+        errs.append(f"{type(e).__name__}: {str(e)[:200]}")
 
 
 class Branch(Agent):

@@ -68,7 +68,8 @@ class Context:
     run_id: str = "-"
     agent: str = "-"
     reports: list = field(default_factory=list)  # строки «что сделал» за прогон (общий список на bind)
-    once_keys: list = field(default_factory=list)  # ключи дедупа строк — метятся ПОСЛЕ доставки (runner._notify)
+    once_keys: list = field(default_factory=list)
+    item_errors: list = field(default_factory=list)  # упавшие элементы ForEach за прогон → статус partial  # ключи дедупа строк — метятся ПОСЛЕ доставки (runner._notify)
 
     @staticmethod
     def links(mr, note_ids, label: str = "", after: str = "") -> str:

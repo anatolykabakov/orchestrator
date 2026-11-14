@@ -21,6 +21,22 @@ class TestRunner(unittest.TestCase):
             self.led,
         )
 
+    def test_failed_items_make_run_partial_with_traceback(self):
+        from orchestrator.core.agent import ForEach
+
+        def one(c, v):
+            if v == 2:
+                raise ValueError("boom on 2")
+            return v
+
+        a = ForEach(FunctionAgent(one, name="one"), on_error="collect")
+        out = self.runner.run(a, value=[1, 2, 3], dry_run=True)
+        self.assertEqual(out.status, "partial")
+        self.assertEqual(out.value, [1, 3])
+        rows = self.led._q("SELECT detail FROM audit WHERE action='foreach.error'")
+        self.assertIn("ValueError: boom on 2", rows[0]["detail"])
+        self.assertIn("Traceback", rows[0]["detail"])
+
     def test_ok(self):
         a = FunctionAgent(lambda c, v: "done", name="a")
         out = self.runner.run(a, dry_run=True)

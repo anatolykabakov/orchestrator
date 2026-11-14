@@ -120,13 +120,19 @@ class Runner:
                 self.ledger.finish_run(run_id, "error", str(e))
                 return RunOutcome(run_id, name, "error", detail=str(e))
             except Exception as e:  # bare — «баг должен быть громким»
-                self.ledger.audit(name, job, "error", f"{type(e).__name__}: {e}", run_id)
+                import traceback
+
+                self.ledger.audit(name, job, "error", traceback.format_exc()[-3000:], run_id)
                 self.ledger.finish_run(run_id, "error", str(e))
                 return RunOutcome(run_id, name, "error", detail=f"{type(e).__name__}: {e}")
 
             # mark-after-effect: метим ТОЛЬКО если реально действовали (не dry)
             if mark and not dry_run:
                 self.ledger.mark(*mark)
+            errs = getattr(ctx, "item_errors", None) or []
+            if errs:  # часть элементов упала — не «ok» (раньше fix-pipeline падал на каждом MR, а прогон был ok)
+                self.ledger.finish_run(run_id, "partial", f"упало элементов: {len(errs)}; {errs[0]}"[:500])
+                return RunOutcome(run_id, name, "partial", value=out, detail=errs[0])
             self.ledger.finish_run(run_id, "ok")
             return RunOutcome(run_id, name, "ok", value=out)
         finally:
