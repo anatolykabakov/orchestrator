@@ -87,6 +87,7 @@ task_review:
   max_per_run: 2
   max_diff_chars: 150000
 jira_close:
+  review_status: "In Review"   # «@qwen в ревью ADAS-N» — задача на анализ с полными выводами
   status: "Готово"           # имя статуса или перехода (из In Review: Done without release → Готово)
   auto: true                 # задачи демона закрывать без вопроса
   mrs_cache_s: 600           # кэш «тикет → MR» (общий с task_review): поиск MR у GitLab с лимитом, иначе 429
