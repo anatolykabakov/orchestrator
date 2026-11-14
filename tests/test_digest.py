@@ -401,3 +401,21 @@ class TestLinksAndChat(unittest.TestCase):
         self.assertTrue(MM.DIGEST_CMD.match("digest"))
         self.assertTrue(MM.DIGEST_CMD.match("Дайджест"))
         self.assertIsNone(MM.DIGEST_CMD.match("сделай дайджест по ADAS-1"))
+
+
+class TestChatThread(unittest.TestCase):
+    def test_thread_block(self):
+        from types import SimpleNamespace
+        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.core.settings import Settings
+        from orchestrator.services.disclosure import mark
+        posts = [{"post_id": "r", "author": "ivan", "text": "катаем 2.7.0 завтра?"},
+                 {"post_id": "a", "author": "me", "text": mark("ответ бота", "chat", hidden=False)},
+                 {"post_id": "q", "author": "me", "text": "@qwen что тут решили"}]
+        ctx = SimpleNamespace(settings=Settings({}), services=SimpleNamespace(mattermost=SimpleNamespace(thread=lambda r: posts)),
+                              log=SimpleNamespace(info=lambda *a: None))
+        out = MM._thread_block(ctx, {"post_id": "q", "root_id": "r"})
+        self.assertIn("ivan: катаем 2.7.0 завтра?", out)
+        self.assertIn("ассистент:", out)
+        self.assertNotIn("что тут решили", out)
+        self.assertEqual(MM._thread_block(ctx, {"post_id": "r", "root_id": "r"}), "")

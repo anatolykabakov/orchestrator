@@ -136,6 +136,31 @@ def background_task(text: str) -> str:
     return marker(text, BG_MARK)
 
 
+def _thread_block(ctx, msg) -> str:
+    """Тред, где позвали (сообщения до вызова): «что тут решили / по мотивам треда» — раньше модель видела
+    только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена."""
+    root = msg.get("root_id") or msg["post_id"]
+    if root == msg["post_id"]:
+        return ""  # вызов — корень треда: контекста нет
+    mm = getattr(ctx.services, "mattermost", None)
+    try:
+        posts = mm.thread(root) if hasattr(mm, "thread") else []
+    except Exception as e:  # noqa: BLE001 — без треда ответ всё равно возможен
+        ctx.log.info(f"chat: тред {root} не прочитан ({type(e).__name__})")
+        return ""
+    from ...services.disclosure import is_ai
+
+    cap = int(ctx.settings.get("chat.thread_chars", 8000))
+    lines = []
+    for p in [p for p in posts if p["post_id"] != msg["post_id"]][-int(ctx.settings.get("chat.thread_posts", 30)):]:
+        who = "ассистент" if is_ai(p["text"]) else p.get("author", "?")
+        lines.append(f"{who}: {' '.join(p['text'].split())[:800]}")
+    text = "\n".join(lines)
+    if len(text) > cap:
+        text = "…" + text[-cap:]
+    return prompts.block(prompts.render("chat.thread", posts=text)) if text else ""
+
+
 def answer(ctx, msg, query: str) -> dict:
     """Ход chat.mm. Модель сама решает: ответ сразу — в тред; «В ФОН: …» — в очередь work + «взял»;
     «ЗАДАЧА: …» — тикет из треда."""
@@ -168,6 +193,7 @@ def answer(ctx, msg, query: str) -> dict:
     prompt = prompts.render(
         "chat.mm",
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
+        thread=_thread_block(ctx, msg),
         query=query,
     )
     text = _turn(ctx, msg, prompt)
