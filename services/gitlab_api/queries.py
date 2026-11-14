@@ -119,8 +119,9 @@ class MrQueriesMixin:
                 )
         return sorted(out, key=lambda x: x["at"])
 
-    def mrs_for_ticket(self, key: str, repo: str | None = None) -> list[dict]:
-        """След задачи: открытые MR с ключом (ADAS-NNNNN) в заголовке/ветке, опц. в одном репо.
+    def mrs_for_ticket(self, key: str, repo: str | None = None, state: str = "opened") -> list[dict]:
+        """След задачи: MR с ключом (ADAS-NNNNN) в заголовке/ветке, опц. в одном репо; state — opened|all
+        (all — прогресс задачи: смержено/открыто/закрыто, jira_close).
 
         Инвариант «1 задача × 1 репо = 1 MR»: воркер пишет в существующий MR, не плодит.
         """
@@ -128,7 +129,8 @@ class MrQueriesMixin:
             return []
         mrs = (
             self.cli.json(
-                "GET", f"/api/v4/merge_requests?search={key}&scope=all&state=opened&per_page=30"
+                "GET", f"/api/v4/merge_requests?search={key}&in=title,source_branch&scope=all&state={state}"
+                       "&per_page=50"
             )
             or []
         )
@@ -151,6 +153,7 @@ class MrQueriesMixin:
                     "title": m.get("title", ""),
                     "web_url": m.get("web_url", ""),
                     "draft": bool(m.get("draft")),
+                    "state": m.get("state", ""),
                 }
             )
         return out

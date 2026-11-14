@@ -96,6 +96,9 @@ def _reply(ctx, msg, text: str) -> int:
     return len(text)
 
 
+CLOSE_CMD = re.compile(r"^\s*(?:закр(?:ой|ыть|ывай)|close)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
+
+
 def marker(text: str, mark: str) -> str:
     """Ответ модели — «<маркер> <текст>» одной строкой → текст; иначе ''. Маркер в середине ответа или в
     многострочном ответе — обычный ответ."""
@@ -112,6 +115,11 @@ def background_task(text: str) -> str:
 def answer(ctx, msg, query: str) -> dict:
     """Ход chat.mm. Модель сама решает: ответ сразу — в тред; «В ФОН: …» — в очередь work + «взял»;
     «ЗАДАЧА: …» — тикет из треда."""
+    close = CLOSE_CMD.match(query)
+    if close:  # «закрой ADAS-N» — ответ на вопрос jira_close «закрыть?»: решает код, не модель
+        from ..care.close import close_by_command
+
+        return {"post": msg["post_id"], "chars": _reply(ctx, msg, close_by_command(ctx, close.group(1).upper()))}
     ticket = resolve_ticket(ctx, query)  # распознан тикет → подсказать контекст задачи
     prompt = prompts.render(
         "chat.mm",

@@ -46,8 +46,9 @@ class FakeGitlab:
         m = self.get_mr(mr_id)
         return [t for t in (m or {}).get("threads", []) if not t.get("resolved")]
 
-    def mrs_for_ticket(self, key: str, repo: str | None = None) -> list[dict]:
-        return []
+    def mrs_for_ticket(self, key: str, repo: str | None = None, state: str = "opened") -> list[dict]:
+        out = [m for m in getattr(self, "ticket_mrs", {}).get(key, []) if not repo or m.get("project") == repo]
+        return out if state == "all" else [m for m in out if m.get("state", "opened") == "opened"]
 
     # --- запись (гейтится ctx.acting в агентах) --------------------------
     def post_comment(self, mr_id: str, line: int, note: str, path: str = "", role: str = "review"):
@@ -213,8 +214,11 @@ class FakeJira:
     def comments(self, key: str) -> list[str]:
         return [b for k, b in self.commented if k == key]
 
-    def transition(self, key: str, to_status: str):
+    def transition(self, key: str, to_status: str, comment: str = "", role: str = "task") -> str:
         self.transitions.append((key, to_status))
+        if comment:
+            self.commented.append((key, comment))
+        return to_status
 
     def create(self, project: str, issue_type: str, summary: str, description: str = "",
                extra: dict | None = None) -> str:

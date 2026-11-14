@@ -74,12 +74,14 @@ class JiraLive:
             )
         return out
 
-    def transition(self, key: str, to_status: str):
+    def transition(self, key: str, to_status: str, comment: str = "", role: str = "task") -> str:
+        """Перевести тикет (имя перехода или статуса) и, если дан, — комментарий тем же запросом. → статус,
+        куда перевели. Перехода нет из текущего статуса — исключение со списком доступных (не глотаем)."""
+        from .disclosure import mark
+
+        t = self._c().transition_issue_to(key, to_status, comment=mark(comment, role, hidden=False) if comment else None)
         self.transitions.append((key, to_status))
-        try:
-            self._c().transition_issue_to(key, to_status)
-        except Exception:  # noqa: BLE001 — переход недоступен из текущего статуса
-            pass
+        return getattr(t, "to_status", "") or to_status
 
     def search(self, jql: str, limit: int = 20, desc_max: int = 2500) -> list[dict]:
         """Поиск задач по произвольному JQL (для чат-ассистента)."""

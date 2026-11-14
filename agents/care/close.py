@@ -1,0 +1,173 @@
+"""close — мои тикеты Jira: все MR задачи смержены → комментарий «что сделано, MR смержены, закрываю» и перевод.
+
+Прогресс задачи — в коде, не у модели (кросс-репо: заехать должны несколько MR):
+- задача демона (план в ledger `task.<тикет>.plan`) — ожидаемый набор = репы шагов правки; готово, когда
+  в каждой ожидаемой репе есть смерженный MR и по ключу нет открытых → закрываем сами (jira_close.auto);
+- задача руками (плана нет) — набор неизвестен: MR, который ещё не открыт, коду не виден. «Все найденные
+  смержены, открытых нет» → вопрос в канал «закрыть?» (раз на набор MR) с подсказкой модели — не видно ли
+  по описанию тикета работы без MR; закрытие — командой в чате «@qwen закрой ADAS-N» (agents/inbox/mm.py).
+Прогресс «смержено k из n, ждём …» — в отчёт джобы при каждом изменении набора.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from ...core import ForEach, Produce, registry
+from .. import prompts
+
+_DONE_STATES = ("merged",)
+_OPEN_STATES = ("opened", "locked")
+TICKET_RE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
+
+
+def expected_repos(ctx, key: str) -> list[str]:
+    """Репы шагов правки из плана задачи демона ([] — плана нет или задача-анализ)."""
+    try:
+        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
+    except ValueError:
+        return []
+    if plan.get("type") == "analysis":
+        return []
+    return sorted({s["repo"] for s in plan.get("steps") or [] if s.get("repo")})
+
+
+def progress(ctx, key: str) -> dict:
+    """Состояние задачи по MR: merged/open/closed (списки MR), expected (репы плана), missing (репы плана
+    без смерженного MR), ready — можно закрывать, daemon — задача демона (известен ожидаемый набор)."""
+    mrs = ctx.services.gitlab.mrs_for_ticket(key, state="all") or []
+    merged = [m for m in mrs if m.get("state") in _DONE_STATES]
+    opened = [m for m in mrs if m.get("state") in _OPEN_STATES]
+    closed = [m for m in mrs if m not in merged and m not in opened]
+    expected = expected_repos(ctx, key)
+    have = {m.get("project") for m in merged}
+    missing = [r for r in expected if r not in have]
+    return {"key": key, "merged": merged, "open": opened, "closed": closed, "expected": expected,
+            "missing": missing, "daemon": bool(expected), "ready": bool(merged) and not opened and not missing}
+
+
+def _ref(m: dict) -> str:
+    return m.get("id") or f"{m.get('project', '')}!{m.get('iid', '')}"
+
+
+def _jira_link(m: dict) -> str:
+    ref = _ref(m).rsplit("/", 1)[-1]
+    return f"[{ref}|{m['web_url']}]" if m.get("web_url") else ref
+
+
+def _md_link(m: dict) -> str:
+    ref = _ref(m).rsplit("/", 1)[-1]
+    return f"[{ref}]({m['web_url']})" if m.get("web_url") else ref
+
+
+def close_comment(ctx, key: str, st: dict) -> str:
+    """«Что сделано» — по заголовкам MR (и итогу плана задачи демона), MR смержены, закрываю."""
+    try:
+        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
+    except ValueError:
+        plan = {}
+    head = (plan.get("deliverable") or "").strip()
+    lead = re.compile(rf"^{re.escape(key)}\s*[:—-]\s*")  # ключ в заголовке MR — в тикете лишний
+    mrs = "\n".join(f"- {_jira_link(m)} — {lead.sub('', m.get('title', ''))}" for m in st["merged"])
+    return prompts.render("jira_close.comment", done=(f"{head}\n\n" if head else ""), mrs=mrs).strip()
+
+
+def close(ctx, key: str, st: dict, *, by: str) -> str:
+    """Перевод + комментарий одним запросом. → статус, куда перевели ('' — dry). by — кто решил (лог/аудит)."""
+    target = ctx.settings.get("jira_close.status", "Готово")
+    if not ctx.acting(f"close jira ({by})", key):
+        ctx.log.info(f"[dry] {key} → {target}:\n{close_comment(ctx, key, st)}")
+        return ""
+    got = ctx.services.jira.transition(key, target, comment=close_comment(ctx, key, st))
+    ctx.ledger.mark("jira_close", key)
+    ctx.ledger.audit("jira.close", key, "ok", f"{by}: {', '.join(_ref(m) for m in st['merged'])}"[:200],
+                     run_id=ctx.run_id)
+    return got or target
+
+
+def _hint(ctx, key: str, st: dict) -> str:
+    """Подсказка модели к вопросу «закрыть?»: не видно ли по описанию тикета работы без MR. Не решение."""
+    if not ctx.settings.get("jira_close.hint", True):
+        return ""
+    try:
+        tk = ctx.services.jira.issue(key) if hasattr(ctx.services.jira, "issue") else {}
+        prompt = prompts.render("jira_close.hint", ticket=key, summary=tk.get("summary", ""),
+                                description=str(tk.get("description") or "")[:6000],
+                                mrs="\n".join(f"- {_ref(m)} — {m.get('title', '')}" for m in st["merged"]))
+        text = (ctx.services.opencode.ask(prompt, timeout=300) or "").strip()
+    except Exception as e:  # noqa: BLE001 — без подсказки вопрос всё равно уходит
+        ctx.log.info(f"jira_close {key}: подсказка не вышла ({type(e).__name__})")
+        return ""
+    return "" if text.upper().startswith("OK") else text.splitlines()[0][:300]
+
+
+@registry.agent("jira_close.select")
+def select(ctx, _p):
+    """Мои незакрытые тикеты, ещё не закрытые этой джобой."""
+    try:
+        tickets = ctx.services.jira.poll() or []
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"jira_close: Jira недоступна ({type(e).__name__}) — пропуск")
+        return []
+    return [t.get("id") or t.get("key") for t in tickets
+            if (t.get("id") or t.get("key")) and not ctx.ledger.done("jira_close", t.get("id") or t.get("key"))]
+
+
+@registry.agent("jira_close.one")
+def one(ctx, key: str):
+    st = progress(ctx, key)
+    if not st["merged"]:
+        return None  # ни одного смерженного MR — задача ещё не в работе по коду (или без кода)
+    sig = ",".join(sorted(_ref(m) for m in st["merged"])) + "|" + ",".join(sorted(_ref(m) for m in st["open"]))
+    if not st["ready"]:
+        if st["daemon"]:
+            done = len(st["expected"]) - len(st["missing"])
+            wait = [_md_link(m) for m in st["open"]] + [f"{r.rsplit('/', 1)[-1]} (MR нет)" for r in st["missing"]
+                                                         if not any(m.get("project") == r for m in st["open"])]
+            ctx.report(key, f"смержено {done} из {len(st['expected'])}, ждём: {', '.join(wait)}",
+                       once=f"jira_close.progress:{key}:{sig}")
+        return {"ticket": key, "ready": False, "merged": len(st["merged"]), "open": len(st["open"]),
+                "missing": st["missing"]}
+    if st["daemon"] and ctx.settings.get("jira_close.auto", True):
+        got = close(ctx, key, st, by="план задачи: все MR смержены")
+        if got:
+            ctx.report(key, f"закрыта ({got}): смержены {', '.join(_md_link(m) for m in st['merged'])}")
+        return {"ticket": key, "ready": True, "closed": bool(got)}
+    once = f"jira_close.ask:{key}:{sig}"
+    if ctx.ledger.done("notify", once):
+        return {"ticket": key, "ready": True, "asked": True}
+    hint = _hint(ctx, key, st)
+    ctx.report(key, f"все MR смержены ({', '.join(_md_link(m) for m in st['merged'])}), открытых нет — закрыть? "
+                    f"ответь в чате `@qwen закрой {key}`" + (f"\n  ⚠ {hint}" if hint else ""), once=once)
+    return {"ticket": key, "ready": True, "asked": True}
+
+
+def close_by_command(ctx, key: str) -> str:
+    """«@qwen закрой ADAS-N» из чата → ответ в тред. Открытый MR по ключу — не закрываем."""
+    st = progress(ctx, key)
+    if st["open"]:
+        return f"{key}: не закрываю — открыты {', '.join(_md_link(m) for m in st['open'])}"
+    if not st["merged"]:
+        return f"{key}: не закрываю — смерженных MR по ключу нет"
+    try:
+        got = close(ctx, key, st, by="команда в чате")
+    except Exception as e:  # noqa: BLE001 — переход недоступен из текущего статуса и т.п.
+        return f"{key}: не закрылась — {type(e).__name__}: {str(e)[:300]}"
+    return (f"{key}: закрыта ({got}), в тикете комментарий со списком MR" if got
+            else f"{key}: dry — не закрываю")
+
+
+@registry.agent("jira_close.report")
+def report(ctx, results):
+    results = [r for r in results if r]
+    closed = sum(1 for r in results if r.get("closed"))
+    ctx.log.info(f"jira_close: тикетов с MR={len(results)} закрыто={closed} "
+                 f"спрошено={sum(1 for r in results if r.get('asked'))}")
+    return {"tickets": len(results), "closed": closed, "details": results}
+
+
+jira_close = registry.pipeline(
+    "jira_close",
+    [Produce(lambda ctx: None), select, ForEach(one, on_error="collect"), report],
+)
