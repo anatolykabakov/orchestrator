@@ -414,3 +414,68 @@ def increment(gl, ref_from: str, ref_to: str, only: str = "") -> str:
             out.append(f"  коммитов {len(cs)} без merge-коммитов MR" + ("" if cs else " (откат или та же версия?)"))
             out += [f"  - {c.get('short_id', '')} {(c.get('title') or '')[:90]}" for c in cs[-8:]]
     return "\n".join(out)
+
+
+# --- этап 3: каскад тегов, ожидание ревью, гигиена Jira ------------------------------------------------------
+def untagged_merges(gl, days: int = 7) -> list[str]:
+    """Мои MR в репо пакетов, смерженные за days, без тега с merge-коммитом: потребители ждут тег (C1,
+    ADAS-54775: «ждём тег релиза adas-spec» — день на звено)."""
+    import datetime as dt
+
+    me = gl.me()
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=merged&scope=all"
+                              f"&updated_after={since}&per_page=100") or []
+    pk = {v: k for k, v in packages().items()}
+    out = []
+    for m in rows:
+        ref = m.get("references", {}).get("full", "")
+        proj = ref.split("!")[0]
+        sha = m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""
+        if proj not in pk or not sha or proj == ADCU:
+            continue
+        tags = [t for t in gl.tags_containing(proj, sha) if _ver(t)]
+        if not tags:
+            out.append(f"  [{ref.split('/')[-1]}]({m['web_url']}) {m['title'][:60]} — смержен "
+                       f"{(m.get('merged_at') or '')[:10]}, тега с ним нет: пакет {pk[proj]} не выпущен, потребители ждут")
+    return out
+
+
+def review_waiting(gl, days: int = 2) -> list[str]:
+    """Мои MR, которые ждут только апрува дольше days (D1): кому напомнить."""
+    import datetime as dt
+
+    me = gl.me()
+    rows = gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=100") or []
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for m in rows:
+        if m.get("detailed_merge_status") != "not_approved" or m.get("draft"):
+            continue
+        try:
+            idle = (now - dt.datetime.fromisoformat(m["updated_at"].replace("Z", "+00:00"))).days
+        except (KeyError, ValueError):
+            continue
+        if idle >= days:
+            who = ", ".join(r.get("username", "") for r in m.get("reviewers") or []) or "ревьюеры не назначены"
+            ref = m.get("references", {}).get("full", "").split("/")[-1]
+            out.append(f"  [{ref}]({m['web_url']}) ждёт апрува {idle} дн. — {who}")
+    return out
+
+
+def jira_hygiene(tickets: list[dict], ticket_mrs: dict) -> list[str]:
+    """Статус Jira не по факту и тикеты без описания (D3). tickets — my_tickets, ticket_mrs — {ключ: [MR]}."""
+    out = []
+    for t in tickets:
+        key, st = t.get("id") or t.get("key"), t.get("status", "")
+        mrs = ticket_mrs.get(key) or []
+        merged = [m for m in mrs if m.get("state") == "merged"]
+        opened = [m for m in mrs if m.get("state") == "opened"]
+        if merged and not opened and st in ("Backlog", "Сделать", "To Do", "Open", "Открыт"):
+            out.append(f"  {key} в «{st}», а MR смержены ({len(merged)}) — перевести статус")
+        elif opened and st in ("Backlog", "Сделать", "To Do"):
+            out.append(f"  {key} в «{st}», а MR открыт — «В работе»?")
+        body = " ".join(m.get("text") or "" for m in t.get("messages") or [])
+        if not body.strip():
+            out.append(f"  {key} без описания — «{(t.get('title') or '')[:50]}»")
+    return out

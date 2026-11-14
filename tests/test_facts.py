@@ -95,3 +95,26 @@ class TestIncrement(unittest.TestCase):
             out = F.increment(g, "old", "new")
         self.assertIn("navigation: 0.14.0@atom/stable → 0.15.0@atom/stable", out)
         self.assertIn("[!413](https://gl/nav/-/merge_requests/413) ADAS-1: fix lanes", out)
+
+
+class TestStage3(unittest.TestCase):
+    def test_jira_hygiene(self):
+        tickets = [{"id": "ADAS-1", "status": "Backlog", "title": "a", "messages": [{"text": "есть"}]},
+                   {"id": "ADAS-2", "status": "Сделать", "title": "b", "messages": [{"text": ""}]},
+                   {"id": "ADAS-3", "status": "В работе", "title": "c", "messages": [{"text": "x"}]}]
+        tm = {"ADAS-1": [{"state": "merged"}], "ADAS-2": [{"state": "opened"}], "ADAS-3": [{"state": "merged"}]}
+        out = "\n".join(F.jira_hygiene(tickets, tm))
+        self.assertIn("ADAS-1 в «Backlog», а MR смержены", out)
+        self.assertIn("ADAS-2 в «Сделать», а MR открыт", out)
+        self.assertIn("ADAS-2 без описания", out)
+        self.assertNotIn("ADAS-3", out)
+
+    def test_untagged_merge(self):
+        rows = [{"references": {"full": "adas/software/navigation/navigation!5"}, "merge_commit_sha": "m1",
+                 "title": "fix", "web_url": "u", "merged_at": "2026-11-13T10:00:00Z"}]
+        g = G({"state=merged": rows})
+        g.me = lambda: "me"
+        g.tags_containing = lambda p, s: []
+        with mock.patch.object(F, "packages", return_value={"navigation": "adas/software/navigation/navigation"}):
+            out = "\n".join(F.untagged_merges(g))
+        self.assertIn("тега с ним нет: пакет navigation не выпущен", out)

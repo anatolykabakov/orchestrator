@@ -661,6 +661,31 @@ def compose(ctx, units):
         ment = []
     if ment:
         out += ["\n📣 УПОМЯНУЛИ, ОТВЕТА НЕТ (сутки)"] + ment
+    for title, fn in (("📦 ВЫПУСТИТЬ ТЕГ (смержено, тега нет)", lambda gl: __import__("orchestrator.services.facts",
+                                                                                     fromlist=["x"]).untagged_merges(gl)),
+                      ("⏳ ЖДУТ ТОЛЬКО АПРУВА", lambda gl: __import__("orchestrator.services.facts",
+                                                                     fromlist=["x"]).review_waiting(gl))):
+        try:
+            lines = fn(ctx.services.gitlab) if hasattr(ctx.services.gitlab, "cli") else []
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"digest: {title} не собрался ({type(e).__name__})")
+            lines = []
+        if lines:
+            out += ["\n" + title] + lines
+    try:  # гигиена Jira по кэшам (без запросов): статус не по факту, без описания
+        import json as _json
+
+        from ...services.facts import jira_hygiene
+
+        tickets = (_json.loads(ctx.ledger.get_state("my_tickets", "") or "{}").get("tickets") or [])
+        tm = {t.get("id") or t.get("key"): (_state(ctx, f"ticket_mrs.{t.get('id') or t.get('key')}").get("mrs") or [])
+              for t in tickets}
+        hyg = jira_hygiene(tickets, tm)
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"digest: гигиена Jira не собралась ({type(e).__name__})")
+        hyg = []
+    if hyg:
+        out += ["\n🗂 JIRA НЕ ПО ФАКТУ"] + hyg
     bad = job_problems(ctx)
     if bad:
         out += ["\n⚠ ДЖОБЫ ЗА СУТКИ (partial / error)"] + bad
