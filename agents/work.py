@@ -155,8 +155,17 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
             wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
             if wt is None:
                 return {}, {n: "нет чекаута ветки MR" for n in ns}, "", False, sid, False
+        from .taskctx import protected_check, protected_snapshot
+
+        guard = protected_snapshot(ctx) if wt is not None else None
         data, sid = turn(ctx, eng, prompt_for(repo_dir(ctx, wt.path) if wt is not None else None), sid,
                          DEV if wt is not None else READER, tag)
+        if guard is not None:
+            try:
+                protected_check(ctx, guard, f"{tag} {mr['id']}", allow=wt.path)
+            except Exception:
+                discard(wt.path, "HEAD")  # свою правку тоже не несём — сначала человек
+                raise
         if data is None:
             if wt is not None and ctx.services.git.dirty(wt.path):
                 discard(wt.path, "HEAD")

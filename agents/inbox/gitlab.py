@@ -481,7 +481,7 @@ def _chat(ctx, item, stack):
         resume, prefix = open_task_session(ctx, skey, ticket, mr, "glchat-ctx")
         wt, agent = workspace(ctx), READER
     else:
-        resume, prefix, agent = ctx.ledger.get_state(skey, "") or "", "", None
+        resume, prefix, agent = ctx.ledger.get_state(skey, "") or "", "", "orc-chat"  # не дефолтный агент с полным bash (S2)
         # чекаут демона общий с fix-*/ревью (джобы параллельны): ensure_repo переключает ветку —
         # не посреди чужой сборки. Занят — не ждём (сборка до часа), ответим следующим тиком
         try:

@@ -25,6 +25,8 @@ from ...core.errors import SkipItem
 from ...services import identity
 from .. import prompts
 from ..taskctx import READER, resolve_ticket, session_key
+
+CHAT_AGENT = "orc-chat"  # deploy/opencode-agents.json: чтение + MCP, bash по белому списку
 from . import core, queue
 
 WORK_KIND = "mm.chat"
@@ -87,9 +89,11 @@ def _turn(ctx, msg, prompt: str) -> str:
     skey, _ = core.session_for(core.Request("mm", text=_query(ctx, msg), reply_to=msg.get("root_id", "")),
                                thread_key(msg))
     resume = ctx.ledger.get_state(skey, "") or ""
+    # orc-chat: bash по белому списку, без правок и push — не дефолтный агент с полным bash (ревью кода, S2)
     final, sid = ctx.services.opencode.run(
         prompt,
         cwd=root,
+        agent=CHAT_AGENT,
         resume=resume,
         stream_path=os.path.join(tracedir, f"oc-chat-{ctx.run_id}.jsonl"),
     )

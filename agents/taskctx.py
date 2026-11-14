@@ -263,10 +263,43 @@ def _has_changes(path: str) -> bool:
     return bool(r.stdout.strip())
 
 
+def protected_snapshot(ctx) -> dict:
+    """git status ручных чекаутов и самого оркестратора в workspace (не клонов демона .orc/*): кодер orc-dev
+    ходит с cwd=workspace и правом edit — правка вне своего клона не откатывается и не видна (ревью кода, S1)."""
+    ws, out = workspace(ctx), {}
+    try:
+        names = sorted(os.listdir(ws))
+    except OSError:
+        return out
+    for d in names:
+        path = os.path.join(ws, d)
+        if d.startswith(".") or not os.path.isdir(os.path.join(path, ".git")):
+            continue
+        r = subprocess.run(["git", "-C", path, "status", "--porcelain", "--ignore-submodules=all"],
+                           capture_output=True, text=True, timeout=60)
+        out[path] = r.stdout
+    return out
+
+
+def protected_check(ctx, before: dict, what: str, allow: str = "") -> None:
+    """Сравнить со снимком до хода кодера: тронул чужое — ❗ и SkipItem (не пушим, не отвечаем «поправил»)."""
+    from ..core.errors import SkipItem
+
+    after = protected_snapshot(ctx)
+    own = os.path.realpath(allow) if allow else ""
+    changed = [p for p in before if after.get(p) != before[p] and os.path.realpath(p) != own]
+    if changed:
+        names = ", ".join(os.path.basename(p) for p in changed)
+        ctx.report(what, f"❗ к тебе: кодер изменил файлы вне своего клона ({names}) — не пушу; проверь "
+                         f"git status (если правил ты сам в это время — игнорируй)", once=f"s1:{what}:{names}")
+        raise SkipItem(f"{what}: кодер тронул {names} — вне своего клона")
+
+
 def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str, eng=None):
     """Ход правки в сессии задачи (orc-dev, cwd=workspace) → (final, sid).
     Резюм на qwen бывает уходит в разведку без правок → один повтор с жёстким «правь сейчас»."""
     oc, ws, td = _eng(ctx, eng), workspace(ctx), tracedir(ctx)
+    guard = protected_snapshot(ctx)
     # dry — ход в форке: правка откатывается, а живая сессия не должна «помнить», что поправила (ревью кода, H6)
     final, new = oc.run(
         prompt,
@@ -288,4 +321,5 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
         )
         final, sid = again or final, new or sid
     save_session(ctx, key, sid, tag, oc)
+    protected_check(ctx, guard, f"{tag} {key}", allow=repo_path)
     return final, sid

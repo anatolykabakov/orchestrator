@@ -288,3 +288,30 @@ class TestDryForks(unittest.TestCase):
             T.coder_turn(ctx, "p", key="opencode.session.ADAS-1", sid="ses_live", repo_path=tmp, tag="t", eng=eng)
         self.assertTrue(eng.calls[0].get("fork"))
         self.assertEqual(led.get_state("opencode.session.ADAS-1"), "ses_live")  # живой sid не заменён форком
+
+
+class TestProtectedGuard(unittest.TestCase):
+    def test_edit_outside_own_clone_is_caught(self):
+        import os
+        import subprocess
+        import tempfile
+        from types import SimpleNamespace
+        from orchestrator.agents import taskctx as T
+        from orchestrator.core.context import Context, Logger
+        from orchestrator.core.errors import SkipItem
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+
+        ws = tempfile.mkdtemp()
+        for name in ("manual", "own"):
+            d = os.path.join(ws, name)
+            os.makedirs(d)
+            subprocess.run(["git", "init", "-q", d], check=True)
+        ctx = Context(Settings({"workspace": ws}), SimpleNamespace(), Ledger(":memory:"), Logger(quiet=True), dry_run=False)
+        before = T.protected_snapshot(ctx)
+        open(os.path.join(ws, "own", "ok.txt"), "w").write("x")
+        T.protected_check(ctx, before, "t", allow=os.path.join(ws, "own"))  # свой клон — можно
+        open(os.path.join(ws, "manual", "bad.txt"), "w").write("x")
+        with self.assertRaises(SkipItem):
+            T.protected_check(ctx, before, "t", allow=os.path.join(ws, "own"))
+        self.assertIn("вне своего клона", ctx.reports[-1])
