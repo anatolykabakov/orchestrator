@@ -164,6 +164,27 @@ def _prefetch_bags(ctx, tk: dict) -> list[str]:
     return done
 
 
+def _bag_passports(ctx, bags: list[str]) -> str:
+    """Паспорта бэгов задачи (сборка по meta с доказательствами + пины пакетов из conan.lock коммита) — фактом
+    в план: подпись версии в тикете бывает неверной (ADAS-54813: «2.6.5» оказался 2.7.0-rc.2, у бэга AW мета —
+    от следующей прошивки). Кэш — в каталоге бэга (services/bags.passport)."""
+    if not bags:
+        return ""
+    try:
+        from ..services.bagread import env_root
+        from ..services.bags import BagStore, passport
+    except Exception:  # noqa: BLE001
+        return ""
+    store, repo, out = BagStore(env_root()), os.path.expanduser(
+        (ctx.settings.get("checkouts", {}) or {}).get("adas/mw/adcu/adcu_soc_sw", "~/atom/adcu_soc_sw")), []
+    for b in bags[: int(ctx.settings.get("task.max_passports", 8))]:
+        try:
+            out.append(passport(store, b, repo))
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"паспорт {b}: {type(e).__name__}: {str(e)[:120]}")
+    return "\n\n".join(out)
+
+
 def _ctx_text(context) -> str:
     """context плана (dict фактов или текст) → строки «- факт: значение»."""
     if isinstance(context, dict):
@@ -194,7 +215,8 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
             comments=_comments(tk),
             ws=workspace(ctx),
             repos=repos or "- (см. каталоги cwd)",
-            bags=prompts.text("task.plan_bags") if bagged else "",
+            bags=(prompts.text("task.plan_bags") if bagged else "") + (
+                prompts.render("task.plan_passports", passports=tk["bag_passports"]) if tk.get("bag_passports") else ""),
             bags_facts=prompts.text("task.plan_bags_facts") + "\n" if bagged else "",
         ),
         sid=sid,
@@ -467,7 +489,7 @@ def task_one(ctx, ticket):
                                                               "body": request}]}
     skey = session_key(ticket=key)
     eng = engine(ctx, "task")
-    _prefetch_bags(ctx, tk)
+    tk = {**tk, "bag_passports": _bag_passports(ctx, _prefetch_bags(ctx, tk))}
     plan, sid = plan_turn(ctx, tk, task_session(ctx, skey, eng), eng)
     ctx.log.info(
         f"task {key}: {plan['type']}, шагов {len(plan['steps'])}"

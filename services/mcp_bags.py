@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортировать orchestrator вне cwd
 
 from orchestrator.services import bagread  # noqa: E402
-from orchestrator.services.bags import BagStore, build_info, fmt_ms  # noqa: E402
+from orchestrator.services.bags import BagStore, fmt_ms, passport  # noqa: E402
 from orchestrator.services.mcp_gitlab import serve  # noqa: E402
 
 ROOT = bagread.env_root()
@@ -84,7 +84,7 @@ def _fetch(a):
 
 
 def _build(a):
-    return build_info(_store(), a["bag"], os.environ.get("ORC_ADCU_REPO", os.path.expanduser("~/atom/adcu_soc_sw")))
+    return passport(_store(), a["bag"], os.environ.get("ORC_ADCU_REPO", os.path.expanduser("~/atom/adcu_soc_sw")))
 
 
 def _nodehealth(a):
@@ -122,8 +122,9 @@ TOOLS = {
     "bag_build": ({"bag": _S}, ["bag"],
                   "Сборка ПО бэга одним вызовом, с доказательствами: время записи, старт сеанса ПО (bev), "
                   "все meta/versions_adas с пометкой, какой до начала бэга и в текущем сеансе (meta пишется "
-                  "при выгрузке и бывает от следующей установки), ключевые топики, включённые ноды, дата и "
-                  "ветки коммита. Начинай разбор сборок с него.", _build),
+                  "при выгрузке и бывает от следующей установки), ключевые топики, включённые ноды и режим DA, дата, ветки и тег коммита, версии ключевых пакетов "
+                  "(navigation, appware, adas-spec, LMB…) из conan.lock коммита. Начинай разбор сборок с него: "
+                  "подпись версии в тикете («2.6.5») сверяй с ним — она бывает неверной.", _build),
     "bag_nodehealth": ({"bag": _S, "node": _S, "t0": _S, "t1": _S}, ["bag"],
                        "NodeHealth за окно без масок. Без node — какие ноды не в норме и почему. node — подстрока "
                        "имени (Control, ACCPlanner, navigation_node): по каждому таймеру, подписке и публикации — "

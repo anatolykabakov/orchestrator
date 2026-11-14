@@ -264,3 +264,29 @@ class TestRawStruct(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPassport(unittest.TestCase):
+    def test_lock_pins(self):
+        from orchestrator.services.bags import lock_pins
+        lock = ('"navigation/0.14.1-26-gec907d2f@atom/mr-254#ec907d2f%1794517302.5",'
+                ' "appware/2.7.0@atom/stable#8e10%1794498688.9", "adas-spec/1.26.3@atom/stable#1f51%1"')
+        self.assertEqual(lock_pins(lock), {"navigation": "0.14.1-26-gec907d2f@atom/mr-254",
+                                           "appware": "2.7.0@atom/stable", "adas-spec": "1.26.3@atom/stable"})
+
+    def test_passport_cached_only_when_pins_known(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from orchestrator.services import bags as B
+        root = Path(tempfile.mkdtemp())
+        (root / "BAG_X").mkdir()
+        store = mock.Mock(root=root)
+        with mock.patch.object(B, "build_info", return_value="СБОРКА: не определить") as bi:
+            B.passport(store, "BAG_X")
+            B.passport(store, "BAG_X")
+        self.assertEqual(bi.call_count, 2)  # без пинов не кэшируем
+        with mock.patch.object(B, "build_info", return_value="пакеты (conan.lock коммита): navigation 1") as bi:
+            B.passport(store, "BAG_X")
+            self.assertEqual(B.passport(store, "BAG_X"), "пакеты (conan.lock коммита): navigation 1")
+        self.assertEqual(bi.call_count, 1)

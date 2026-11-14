@@ -434,6 +434,34 @@ def _utc(ts: str, zone_h: float = 0.0) -> dt.datetime | None:
     return None
 
 
+PASSPORT_PKGS = ("navigation", "appware", "adas-spec", "local_map_builder", "parking_node", "ldw")
+
+
+def lock_pins(text: str, pkgs=PASSPORT_PKGS) -> dict:
+    """conan.lock / conanfile → {пакет: версия@канал} для ключевых пакетов (ревизия и время — отброшены)."""
+    out = {}
+    for name in pkgs:
+        m = re.search(rf'"{re.escape(name)}/([^"#%]+)', text or "")
+        if m:
+            out[name] = m.group(1)
+    return out
+
+
+def passport(store: "BagStore", bag: str, repo: str = "") -> str:
+    """Паспорт бэга = build_info с пинами пакетов; кэш в каталоге бэга (meta бэга не меняется). Не кэшируем,
+    если сборку не определить или коммита нет в локальной репе — следующий раз репа может догнать."""
+    cache = store.root / bag / "passport.txt"
+    if cache.exists():
+        return cache.read_text()
+    text = build_info(store, bag, repo)
+    if "пакеты (conan.lock коммита)" in text:
+        try:
+            cache.write_text(text)
+        except OSError:
+            pass
+    return text
+
+
 def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
     """Сборка ПО, на которой записан бэг, — с доказательствами. meta/versions_adas пишется при выгрузке
     и бывает от следующей установки; верная — записанная до начала бэга и после старта сеанса ПО
@@ -500,6 +528,9 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
     if rnc:
         on = sorted(k for k, v in rnc.items() if v is True)
         lines.append("ноды включены (node_run_config): " + ", ".join(on))
+        da = {k: rnc[k] for k in sorted(rnc) if k == "da" or k.startswith("da_")}
+        if da:  # смысл флагов зависит от сборки: da_legacy в 2.6.x — legacy-нода adcu, в 2.7 — мост navigation
+            lines.append("режим DA (node_run_config): " + ", ".join(f"{k}={str(v).lower()}" for k, v in da.items()))
     if pick and repo and Path(repo, ".git").exists():
         import subprocess
 
@@ -508,6 +539,12 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
         if info:
             br = [b.strip() for b in g("branch", "-r", "--contains", pick[1]).splitlines()][:4]
             lines.append(f"коммит {pick[1][:10]}: {info[:90]}; ветки: {', '.join(br) or 'ни в одной (MR/ребейз)'}")
+            tag = g("describe", "--tags", pick[1])
+            if tag:
+                lines.append(f"ближайший тег: {tag}")
+            pins = lock_pins(g("show", f"{pick[1]}:conan/conan.lock") or g("show", f"{pick[1]}:conan/conanfile.py"))
+            if pins:
+                lines.append("пакеты (conan.lock коммита): " + ", ".join(f"{k} {v}" for k, v in pins.items()))
         else:
             lines.append(f"коммит {pick[1][:10]} в локальной репе не найден (git_read подтянет)")
     return "\n".join(lines)
