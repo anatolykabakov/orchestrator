@@ -188,6 +188,35 @@ def _diff_file(ctx, key: str, mrs: list[dict]) -> str:
     return path
 
 
+def _agreed(ctx, mrs: list[dict]) -> str:
+    """Договорённости ревью MR: описание MR и реплики людей в обсуждениях (не ИИ, не системные). Объём меняют
+    там (ADAS-53560: reqs!18 после 51 замечания ушёл в SCD/data-flows/DA.md без чисел — ревьюер задачи
+    сверял с исходным тикетом и находил «пробелы», о которых уже договорились)."""
+    from ...services.disclosure import is_ai
+
+    gl, parts = ctx.services.gitlab, []
+    cap = int(ctx.settings.get("task_review.agreed_chars", 8000))
+    for m in mrs:
+        try:
+            full = gl.get_mr(m["id"]) or {}
+            proj, iid = m["id"].split("!")
+            notes = []
+            for d in gl._discussions(proj, int(iid)) if hasattr(gl, "_discussions") else []:
+                for n in d.get("notes") or []:
+                    body = (n.get("body") or "").strip()
+                    if n.get("system") or not body or is_ai(body):
+                        continue
+                    notes.append(f"  {(n.get('author') or {}).get('username', '?')}: {' '.join(body.split())[:400]}")
+        except Exception:  # noqa: BLE001 — без договорённостей ревью всё равно возможно
+            continue
+        desc = " ".join((full.get("description") or "").split())[:1500]
+        parts.append(f"### {m['id']}\nописание: {desc or '(пусто)'}" + ("\nобсуждения:\n" + "\n".join(notes[-25:]) if notes else ""))
+    text = "\n\n".join(parts)
+    if not text:
+        return ""
+    return "Договорённости ревью MR (описания и реплики людей):\n" + (text[:cap] + ("…" if len(text) > cap else ""))
+
+
 def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
     """Пробелы с дословной цитатой из тикета (≥ 12 значащих символов); mr — только из открытых моих."""
     body, out = _norm(ticket_text), []
@@ -233,6 +262,7 @@ def review_one(ctx, item: dict):
         plan=prompts.block(prompts.render("task_review.plan", plan=_plan(ctx, key))) if _plan(ctx, key) else "",
         diff=_diff_file(ctx, key, mrs),
         mrs="\n".join(f"- {m['id']} ({m.get('state')}) «{m.get('title', '')}»" for m in mrs),
+        agreed=_agreed(ctx, mrs),
         open_mrs="\n".join(f"- {m['id']}" for m in mine) or "(нет — всё смержено)")
     eng = engine(ctx, "task_review")
     data, _ = work.turn(ctx, eng, prompt, "", READER, "taskreview")
