@@ -311,3 +311,33 @@ class TestTaskPipeline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEmptyPlanAndThread(unittest.TestCase):
+    def test_empty_plan_is_error_not_no_steps(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from orchestrator.agents import task as T
+        ctx = SimpleNamespace(settings=SimpleNamespace(get=lambda k, d=None: d), log=SimpleNamespace(info=lambda *a: None))
+        with mock.patch.object(T, "_turn", return_value=({}, "ses")), \
+             mock.patch.object(T, "_runbook_index", return_value=""), \
+             mock.patch.object(T, "workspace", return_value="/tmp"), \
+             mock.patch.object(T.prompts, "render", return_value="p"), \
+             mock.patch.object(T.prompts, "tools_note", return_value=""):
+            with self.assertRaises(RuntimeError):
+                T.plan_turn(ctx, {"key": "ADAS-1", "summary": "", "description": "", "comments": []}, "ses", None)
+
+    def test_owner_clarification_in_thread_reaches_task(self):
+        from types import SimpleNamespace
+        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.core.settings import Settings
+        posts = [{"post_id": "q", "author": "me", "at": 1, "text": "@qwen сделай ADAS-1"},
+                 {"post_id": "a", "author": "me", "at": 2, "text": "взял … 🤖 Ответ подготовлен: ИИ-ассистент (чат) · AI-generated"},
+                 {"post_id": "u", "author": "me", "at": 3, "text": "переводим tsr/tlr на контейнер"},
+                 {"post_id": "x", "author": "ivan", "at": 4, "text": "а я против"}]
+        mm = SimpleNamespace(thread=lambda r: posts, me=lambda: SimpleNamespace(username="me"))
+        ctx = SimpleNamespace(settings=Settings({}), services=SimpleNamespace(mattermost=mm))
+        out = MM._request_with_thread(ctx, {"post_id": "q", "root_id": "q", "text": "@qwen сделай ADAS-1"})
+        self.assertIn("переводим tsr/tlr на контейнер", out)
+        self.assertNotIn("взял", out)
+        self.assertNotIn("против", out)

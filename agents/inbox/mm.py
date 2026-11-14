@@ -338,6 +338,25 @@ def run_digest(ctx, msg) -> dict:
     return {"post": msg["post_id"], "chars": len(text)}
 
 
+def _request_with_thread(ctx, msg) -> str:
+    """Просьба + мои уточнения в том же треде ПОСЛЕ неё (до старта/повтора хода): «тут предлагаю переводить
+    tsr/tlr на контейнер…» без @qwen раньше не доходило до задачи (ADAS-52487)."""
+    query = _query(ctx, msg)
+    mm = getattr(ctx.services, "mattermost", None)
+    root = msg.get("root_id") or msg["post_id"]
+    try:
+        posts = mm.thread(root) if hasattr(mm, "thread") else []
+    except Exception:  # noqa: BLE001
+        return query
+    from ...services.disclosure import is_ai
+
+    me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""
+    t0 = next((p["at"] for p in posts if p["post_id"] == msg["post_id"]), 0)
+    extra = [p["text"].strip() for p in posts if p["at"] > t0 and (not me or p.get("author") == me)
+             and not is_ai(p["text"]) and "@qwen" not in p["text"]]
+    return query + ("\n\nУточнения владельца в треде (после просьбы):\n" + "\n".join(f"- {x}" for x in extra) if extra else "")
+
+
 @queue.handler(TASK_KIND)
 def run_task(ctx, msg) -> dict:
     """Задание task.run: пайплайн task по тикету (те же код и промпты, что `orc run task --ticket`), итог — в тред:
@@ -345,7 +364,7 @@ def run_task(ctx, msg) -> dict:
     from ..task import task_one
 
     key = msg["ticket"]
-    out = task_one(ctx, {"id": key, "request": _query(ctx, msg)}) or {}
+    out = task_one(ctx, {"id": key, "request": _request_with_thread(ctx, msg)}) or {}
     lines = []
     for r in out.get("details") or []:
         what = r.get("title") or (r.get("action") or "")[:60]
@@ -354,8 +373,11 @@ def run_task(ctx, msg) -> dict:
         text = f"{key}: " + (f"MR — {out.get('opened', 0)}" if out.get("opened") else "MR не открыты") + "\n" + "\n".join(lines)
         if out.get("needs"):  # шаг отложен до зависимости (MR/тег)
             text += f"\nждём: {out['needs']}"
-    else:
+    elif out.get("commented"):
         text = f"{key}: шагов с правками нет — " + (out.get("needs") or out.get("verdict") or "итог в комментарии тикета")
+    else:
+        text = f"{key}: шагов с правками нет, комментария в тикет нет — " + (out.get("needs") or out.get("verdict")
+                                                                          or "план без вывода; уточни задачу и повтори")
     _reply(ctx, msg, text)
     return {"post": msg["post_id"], "ticket": key, "opened": out.get("opened", 0)}
 

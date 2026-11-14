@@ -224,6 +224,11 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         tag="plan",
         eng=eng,
     )
+    if not isinstance(data, dict) or not (data.get("steps") or data.get("jira_comment") or data.get("needs")
+                                           or data.get("deliverable")):
+        # пустой ответ хода (таймаут, сбой, неразобранный JSON) — не «шагов нет»: раньше в тред уходило «итог в
+        # комментарии тикета», а комментария не было (ADAS-52487). Ошибка → очередь work повторит / ❗ к тебе
+        raise RuntimeError(f"{tk['key']}: план не получился — ответ модели пуст или не разобран")
     steps = []
     for i, s in enumerate(data.get("steps") or [], 1):
         if not isinstance(s, dict):
@@ -530,6 +535,7 @@ def task_one(ctx, ticket):
                 {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")},
                 ensure_ascii=False)[:8000])
     comment = jira_comment(plan, results)
+    commented = False
     if comment:
         if ctx.dry_run:
             dest = os.path.join(tracedir(ctx), f"oc-taskjira-{ctx.run_id}.md")
@@ -538,6 +544,7 @@ def task_one(ctx, ticket):
             ctx.log.info(f"[dry] комментарий в {key} → {dest}:\n{comment}")
         if ctx.acting("comment jira", key):
             ctx.services.jira.add_comment(key, comment)
+            commented = True
             done_mrs = [r["mr"] for r in results if r.get("mr")]
             ctx.report(key, (f"вердикт: {plan['verdict'][:200]}; " if plan.get("verdict") else "")
                        + "комментарий в задаче" + (f"; MR: {', '.join(done_mrs)}" if done_mrs else ""))
@@ -556,6 +563,7 @@ def task_one(ctx, ticket):
         "steps": len(plan["steps"]),
         "opened": sum(1 for r in results if r.get("mr")),
         "needs": plan["needs"],
+        "commented": commented,
         "details": results,
     }
 
