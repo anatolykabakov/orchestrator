@@ -373,11 +373,17 @@ def run_task(ctx, msg) -> dict:
         text = f"{key}: " + (f"MR — {out.get('opened', 0)}" if out.get("opened") else "MR не открыты") + "\n" + "\n".join(lines)
         if out.get("needs"):  # шаг отложен до зависимости (MR/тег)
             text += f"\nждём: {out['needs']}"
-    elif out.get("commented"):
-        text = f"{key}: шагов с правками нет — " + (out.get("needs") or out.get("verdict") or "итог в комментарии тикета")
     else:
-        text = f"{key}: шагов с правками нет, комментария в тикет нет — " + (out.get("needs") or out.get("verdict")
-                                                                          or "план без вывода; уточни задачу и повтори")
+        # итог — сюда же, в тред, где просили: вывод и вопросы, чтобы доуточнить здесь и продолжить
+        # (раньше — «итог в комментарии тикета», а вопросы сессии до треда не доходили; ADAS-52487)
+        parts = [f"{key}: шагов с правками нет."]
+        if out.get("deliverable") or out.get("verdict"):
+            parts.append(f"Вывод: {(out.get('verdict') or out.get('deliverable'))[:1200]}")
+        if out.get("needs"):
+            parts.append(f"Нужно от тебя: {out['needs'][:1500]}")
+            parts.append(f"Ответь в этом треде и напиши `@qwen продолжи {key}` — продолжу в той же сессии с твоими уточнениями.")
+        parts.append("Комментарий в тикет: " + ("оставил" if out.get("commented") else "не писал"))
+        text = "\n\n".join(parts)
     _reply(ctx, msg, text)
     return {"post": msg["post_id"], "ticket": key, "opened": out.get("opened", 0)}
 

@@ -569,6 +569,7 @@ def task_one(ctx, ticket):
         "steps": len(plan["steps"]),
         "opened": sum(1 for r in results if r.get("mr")),
         "needs": plan["needs"],
+        "deliverable": plan.get("deliverable", ""),
         "commented": commented,
         "details": results,
     }
