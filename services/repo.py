@@ -232,26 +232,6 @@ def git_authurl(gitlab, project: str) -> str | None:
     return None
 
 
-def rebase_onto(wt: str, target: str, log=None, remote: str | None = None) -> bool:
-    """Ребейз ветки на свежий <target> — проверяем код «как вольётся».
-
-    remote — HTTPS+PAT URL (см. git_authurl); None → origin (офлайн/совместимость).
-    Конфликт → abort (НЕ авторазрул). True = ребейз чист или не нужен.
-    """
-    if not wt or not target:
-        return True
-    src = remote or "origin"
-    _run(["git", "-C", wt, "fetch", src, target])
-    ref = "FETCH_HEAD" if remote else f"origin/{target}"
-    r = _run(["git", "-C", wt, "rebase", ref])
-    if r.returncode != 0:
-        _run(["git", "-C", wt, "rebase", "--abort"])
-        if log:
-            log.info(f"rebase на {target} конфликтует — abort, ветку не трогаю")
-        return False
-    return True
-
-
 def push_branch(wt: str, branch: str, log=None, remote: str | None = None) -> bool:
     """Реальный git push ветки MR из рабочего дерева. True только при успехе.
 

@@ -221,6 +221,15 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(self.ledger.get_state("fc.pending.g/lmb!150"), "")
         self.assertTrue(self.ledger.done("fc_handled", "g/lmb!150#t1"))
 
+    def test_pending_skipped_when_thread_moved(self):
+        """После обрыва ревьюер дописал в тред — досылки нет, тред идёт в обычный триаж (аудит ponytail)."""
+        self.ledger.set_state("fc.pending.g/lmb!150", json.dumps(
+            {"sha": "deadbeef1234", "items": {"t1": "Поправил в deadbeef1234: x."}, "last": {"t1": "old-note"}}))
+        oc = DevOpencode(triage={"items": [{"n": 1, "verdict": "human"}, {"n": 2, "verdict": "human"}]})
+        out, gl = self._run(oc, FakeGit("/x", dirty=False))
+        self.assertNotIn("t1", {r["thread"] for r in gl.replies})
+        self.assertIn("старая линия уезжает", oc.runs[0]["prompt"])  # тред — в триаже
+
     def test_push_records_pending_until_replied(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
         self._run(DevOpencode(), git)

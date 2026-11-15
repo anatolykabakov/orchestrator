@@ -276,9 +276,11 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
     if not pend.get("items") or ctx.dry_run:
         return threads
     gl, rest = ctx.services.gitlab, []
+    seen_at = pend.get("last") or {}  # last_note_id треда на момент push
     for t in threads:
         text = pend["items"].get(t["id"])
-        if not text:
+        if not text or (t["id"] in seen_at and str(t.get("last_note_id", "")) != seen_at[t["id"]]):
+            # после обрыва ревьюер дописал в тред — это новая просьба: в обычный триаж, не «Поправил» вслепую
             rest.append(t)
             continue
         ctx.effect("reply thread", _origin(mr, t["id"]), lambda t=t, text=text: _reply(gl, mr, t["id"], text),
@@ -344,6 +346,8 @@ def _gitlab_comments_one(ctx, mr):
         if pushed and not ctx.dry_run:  # правка в ветке — ответы по ней переживут обрыв хода (_flush_pending)
             ctx.ledger.set_state(_pending_key(mr), json.dumps({"sha": sha, "items": {
                 threads[n - 1]["id"]: f"Поправил в {sha}: {addressed[n].rstrip('.')}."
+                for n in addressed if 0 < n <= len(threads)}, "last": {
+                threads[n - 1]["id"]: str(threads[n - 1].get("last_note_id", ""))
                 for n in addressed if 0 < n <= len(threads)}}, ensure_ascii=False))
         if sid:
             if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
@@ -557,6 +561,7 @@ def _chat(ctx, item, stack):
             resume=resume,
             agent=agent,
             stream_path=os.path.join(tracedir(ctx), f"oc-glchat-{ctx.run_id}.jsonl"),
+            **({"fork": True} if ctx.dry_run and resume else {}),  # dry — ход в форке: живая сессия не меняется
         )
     except Exception as e:  # noqa: BLE001 — команда не потеряна: glc не помечен, тик повторит
         ctx.ledger.audit(
@@ -567,14 +572,22 @@ def _chat(ctx, item, stack):
             run_id=ctx.run_id,
         )
         raise
-    answer = (final or "").strip() or "(не удалось сформировать ответ)"
+    answer = (final or "").strip()
+    if not answer:  # модель не ответила: повтор следующим тиком, после 3 попыток — честно об этом в тред
+        akey = f"glc.attempts.{req.dedup_key}"
+        n = int(ctx.ledger.get_state(akey, "0") or 0) + 1
+        if not ctx.dry_run:
+            ctx.ledger.set_state(akey, str(n))
+        if n < int(ctx.settings.get("inbox.chat_attempts", 3)):
+            raise RuntimeError(f"модель не ответила (попытка {n}) — повторю")
+        answer = f"не получилось ответить: модель не ответила {n} раза подряд — переспроси позже"
     if "<tool_call" in answer or "<|" in answer:  # утечка chat-шаблона qwen — это не ответ
         ctx.log.warn(f"{mr['id']}: шаблонный артефакт вместо ответа")
         answer = "(модель сбойнула формат ответа — переспроси, я на месте)"
     answer = answer[: ctx.settings.get("gitlab_chat.max_reply_chars", 8000)]
     if sid and task_chat:
-        save_session(ctx, skey, sid, "glchat")
-    elif sid:
+        save_session(ctx, skey, sid, "glchat")  # save_session сам не пишет в dry
+    elif sid and not ctx.dry_run:
         ctx.ledger.set_state(skey, sid)
     out = (
         answer + "\n\n" + getattr(gl, "AGENT_MARK", "")

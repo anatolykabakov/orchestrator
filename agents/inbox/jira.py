@@ -205,8 +205,9 @@ def _handle_one(ctx, item):
 def _answer(ctx, key, c, reply) -> None:
     """Ответ комментарием в тикет: упоминание автора (кроме моих), подпись ИИ."""
     text = (f"[~{c['login']}] " if c.get("login") and not c["mine"] else "") + reply
+    # раз на комментарий: повтор задачи очереди (сбой на втором ответе) не дублирует уже отправленный (аудит ponytail, M2)
     ctx.effect("jira reply", f"{key} #{c['id']}", lambda: ctx.services.jira.add_comment(key, text, role="jira"),
-               audit="jira.reply", audit_target=key, detail=text[:120])
+               audit="jira.reply", audit_target=key, detail=text[:120], mark=("jira_reply", f"{key}#{c['id']}"))
 
 
 def _human(ctx, key, c, v) -> None:

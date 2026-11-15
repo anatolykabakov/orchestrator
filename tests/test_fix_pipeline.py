@@ -28,6 +28,21 @@ class TestFixPipeline(unittest.TestCase):
         ctx.lockdir = tmp
         return ctx, gl
 
+    def test_infra_retry_capped_per_head(self):
+        """Аудит ponytail (M4): «инфра»-перезапуск — не больше max_job_retries на head, дальше к человеку."""
+        ctx, _ = self._ctx(MR)
+        ctx.dry_run = False
+        calls = []
+        gl = SimpleNamespace(retry_pipeline=lambda mid: calls.append(mid))
+        ci = {"status": "failed", "kind": "infra", "failed": ["cpp_publish"]}
+        mr = {**MR, "sha": "abc"}
+        FP._do_ci(ctx, gl, mr, ci)
+        FP._do_ci(ctx, gl, mr, ci)
+        with self.assertRaises(SkipItem) as e:
+            FP._do_ci(ctx, gl, mr, ci)
+        self.assertIn("перезапусков", str(e.exception))
+        self.assertEqual(len(calls), 2)
+
     def test_empty_mr_is_skipped_not_rebased(self):
         ctx, gl = self._ctx({**MR, "empty": True})
         with self.assertRaises(SkipItem) as e:

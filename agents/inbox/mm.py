@@ -96,10 +96,13 @@ def _turn(ctx, msg, prompt: str) -> str:
         agent=CHAT_AGENT,
         resume=resume,
         stream_path=os.path.join(tracedir, f"oc-chat-{ctx.run_id}.jsonl"),
+        **({"fork": True} if ctx.dry_run and resume else {}),  # dry — ход в форке: живая сессия не меняется
     )
-    if sid:
+    if sid and not ctx.dry_run:
         ctx.ledger.set_state(skey, sid)
-    text = (final or "").strip() or "(не удалось сформировать ответ)"
+    text = (final or "").strip()
+    if not text:  # модель не ответила (таймаут/сбой) — не заглушка в тред, а повтор (_give_up_after / очередь)
+        raise RuntimeError("модель не ответила")
     if "<tool_call" in text or "<|" in text:  # утечка шаблона — это не ответ
         text = "(модель сбойнула формат ответа — переспроси)"
     return text

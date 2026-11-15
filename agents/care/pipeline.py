@@ -210,8 +210,16 @@ def _do_ci(ctx, gl, mr, ci):
     if lock_failed:
         return _lock_update(ctx, gl, mr, lock_failed)
     if ci.get("kind") == "infra":
-        ctx.effect("retry pipeline", mr["id"], lambda: gl.retry_pipeline(mr["id"]),
-                   audit="fix_pipeline.retry", detail="infra flake")
+        # потолок на head, как у _do_retry: «инфра» — эвристика по имени джобы, и стабильно падающая
+        # cpp_publish/docs перезапускалась каждые 20 мин (аудит ponytail, M4: navigation!403 — 3 раза за 1,5 ч)
+        rkey = f"fp_retry_pipeline.{mr['id']}@{mr.get('sha', '')[:12]}"
+        tries = int(ctx.ledger.get_state(rkey, "0") or 0)
+        if tries >= int(ctx.settings.get("fix_pipeline.max_job_retries", 2)):
+            _human(ctx, mr, f"CI падает и после {tries} перезапусков ({', '.join(ci.get('failed') or [])[:120]}) — "
+                            "похоже, не инфра")
+        if ctx.effect("retry pipeline", mr["id"], lambda: gl.retry_pipeline(mr["id"]) or True,
+                      audit="fix_pipeline.retry", detail="infra flake"):
+            ctx.ledger.set_state(rkey, str(tries + 1))
         if ctx.dry_run:
             ctx.ledger.audit("fix_pipeline.retry", mr["id"], "dry", "infra flake", run_id=ctx.run_id)
         ctx.report(mr, f"перезапустил пайплайн (инфра: {', '.join(ci.get('failed') or [])[:120]})")

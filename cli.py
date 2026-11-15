@@ -46,11 +46,6 @@ def _env(args):
     )
 
 
-def _value_for(pipeline: str, env):
-    """Вход пайплайна: источник — первый шаг самого пайплайна (select), вход не нужен."""
-    return None
-
-
 def cmd_list(args):
     _env(args)  # триггерит registry.load_all
     print("pipelines:", ", ".join(registry.list_pipelines()))
@@ -78,7 +73,7 @@ def cmd_run(args):
             print(f"не запускаю: {e} — идёт прогон демона")
             return 2
     try:
-        out = runner.run(agent, value=_value_for(args.name, env), dry_run=dry, job=args.name)
+        out = runner.run(agent, value=None, dry_run=dry, job=args.name)
     finally:
         if lock:
             lock.__exit__(None, None, None)

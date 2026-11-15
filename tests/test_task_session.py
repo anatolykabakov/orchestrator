@@ -38,14 +38,14 @@ class RecOpencode:
     def ask(self, prompt, *, model=None, timeout=None):
         return '{"findings": []}'
 
-    def run(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path=""):
-        self.calls.append({"prompt": prompt, "cwd": cwd, "agent": agent, "resume": resume})
+    def run(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path="", fork=False):
+        self.calls.append({"prompt": prompt, "cwd": cwd, "agent": agent, "resume": resume, "fork": fork})
         if self.on_run:
             self.on_run()
         return "=== context ===\nсделано: X; решение: float", self._sid(resume)
 
-    def run_json(self, prompt, *, cwd, agent=None, resume="", **_):
-        self.calls.append({"prompt": prompt, "cwd": cwd, "agent": agent, "resume": resume})
+    def run_json(self, prompt, *, cwd, agent=None, resume="", **kw):
+        self.calls.append({"prompt": prompt, "cwd": cwd, "agent": agent, "resume": resume, "fork": kw.get("fork", False)})
         return self.json_data, self._sid(resume)
 
     def session_exists(self, sid, cwd):
@@ -205,6 +205,7 @@ class TaskSessionTest(unittest.TestCase):
             (call["resume"], call["agent"], call["cwd"]),
             ("ses_task", taskctx.READER, os.path.realpath(self.ws)),
         )
+        self.assertTrue(call["fork"])  # dry с резюмом — чат в форке сессии задачи
 
     def test_gitlab_chat_in_foreign_mr_keeps_thread_session(self):
         self.ledger.set_state("opencode.session.ADAS-1", "ses_task")
@@ -212,7 +213,8 @@ class TaskSessionTest(unittest.TestCase):
         handle_one(self.ctx(oc, dry=True), self._chat_item({**MR, "mine": False}))
         self.assertEqual(oc.calls[0]["resume"], "")
         self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_task")
-        self.assertTrue(self.ledger.get_state("opencode.session.glthread-g-lmb-151-d1"))
+        # dry: сессия треда в ledger не пишется (аудит ponytail, остаток H6) — живой прогон её заведёт
+        self.assertIsNone(self.ledger.get_state("opencode.session.glthread-g-lmb-151-d1"))
 
     # --- кодер и общий workspace -------------------------------------------
     def test_coder_turn_nudges_once_when_no_edits(self):
