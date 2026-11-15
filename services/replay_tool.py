@@ -105,11 +105,17 @@ def _src_sha() -> str:
 
 
 def _alive(pidfile: Path) -> bool:
+    """Сборка ещё идёт. Зомби (завершилась, но PID 1 контейнера её не прибрал) — не идёт."""
     try:
-        os.kill(int(pidfile.read_text()), 0)
-        return True
+        pid = int(pidfile.read_text())
+        os.kill(pid, 0)
     except (OSError, ValueError):
         return False
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"
 
 
 def stands() -> str:
