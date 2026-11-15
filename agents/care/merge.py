@@ -86,7 +86,15 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
 
 
 def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
-    """Сама попытка слияния (см. _merge_resolve)."""
+    """Сама попытка слияния (см. _merge_resolve): восстановление контекста → разрешение → ремонт — под локом
+    сессии задачи (архитектура c)."""
+    from ...core.slots import session_chain
+
+    with session_chain(session_key(mr)):
+        return _merge_attempt_locked(ctx, mr, wt, target, tsha)
+
+
+def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
     git = ctx.services.git
     eng = engine(ctx, "fix_pipeline")
     key = session_key(mr)

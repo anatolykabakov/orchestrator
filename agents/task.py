@@ -499,7 +499,16 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
 
 @registry.agent("task.run")
 def task_one(ctx, ticket):
-    """Тикет → анализ и план → правка по шагам → MR → ответ в тикет (под acting-гейтом)."""
+    """Тикет → анализ и план → правка по шагам → MR → ответ в тикет (под acting-гейтом). Цепочка ходов —
+    под локом сессии задачи (архитектура c)."""
+    from ..core.slots import session_chain
+
+    key = (ticket.get("key") or ticket.get("id")) if isinstance(ticket, dict) else str(ticket)
+    with session_chain(session_key(ticket=key)):
+        return _task_one(ctx, ticket)
+
+
+def _task_one(ctx, ticket):
     if isinstance(ticket, dict):
         key = ticket.get("key") or ticket.get("id")
         tk = ticket if "comments" in ticket else _ticket(ctx, key)

@@ -289,6 +289,14 @@ def fix_pipeline_one(ctx, mr):
 
 
 def _code_fix(ctx, mr, actions):
+    """Починка CI ходом кодера в сессии задачи — под локом сессии (архитектура c)."""
+    from ...core.slots import session_chain
+
+    with session_chain(session_key(mr)):
+        return _code_fix_locked(ctx, mr, actions)
+
+
+def _code_fix_locked(ctx, mr, actions):
     gl, git = ctx.services.gitlab, ctx.services.git
     wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
     if not wt:

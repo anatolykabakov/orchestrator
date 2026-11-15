@@ -266,7 +266,6 @@ def _short(text: str, n: int = 160) -> str:
     return one[:n] + ("…" if len(one) > n else "")
 
 
-@registry.agent("gitlab_comments.one_mr")
 def _pending_key(mr) -> str:
     return f"fc.pending.{mr['id']}"
 
@@ -296,7 +295,17 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
     return rest
 
 
+@registry.agent("gitlab_comments.one_mr")
 def gitlab_comments_one(ctx, mr):
+    """Треды MR, ждущие меня → триаж → правка → описание → ответы. Вся цепочка — под локом сессии задачи:
+    между её ходами в ту же сессию не вклинится ход другой джобы (архитектура c)."""
+    from ...core.slots import session_chain
+
+    with session_chain(session_key(mr)):
+        return _gitlab_comments_one(ctx, mr)
+
+
+def _gitlab_comments_one(ctx, mr):
     gl, git = ctx.services.gitlab, ctx.services.git
     threads = _flush_pending(ctx, mr, _actionable(ctx, mr))
     if not threads:

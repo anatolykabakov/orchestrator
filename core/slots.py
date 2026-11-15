@@ -101,3 +101,34 @@ def model_turn():
 
 def configure(n) -> None:
     MODEL.configure(n)
+
+
+# --- лок цепочки ходов одной сессии -----------------------------------------------------------------
+# Слот модели берётся на ОДИН ход, а юзкейс — цепочка ходов в одной сессии задачи (триаж → правка →
+# описание; план → реализация; слияние → ремонт). Без лока между ходами цепочки в ту же сессию вклинивался
+# ход другой джобы (ревью задачи, чат в MR) — и следующий ход цепочки видел чужой контекст. Лок — по ключу
+# сессии (opencode.session.<тикет|mr>), на процесс; в своём потоке реентерабелен. Поток, уже держащий
+# цепочку ДРУГОЙ сессии, не ждёт (вложенная цепочка) — так нет взаимной блокировки A→B / B→A.
+_chains: dict[str, threading.RLock] = {}
+_chains_mu = threading.Lock()
+
+
+@contextmanager
+def session_chain(key: str):
+    if not key:
+        yield
+        return
+    held = getattr(_tls, "chains", None)
+    if held is None:
+        held = _tls.chains = []
+    if held and key not in held:  # уже в цепочке другой сессии — не блокируем (см. выше)
+        yield
+        return
+    with _chains_mu:
+        lock = _chains.setdefault(key, threading.RLock())
+    with lock:
+        held.append(key)
+        try:
+            yield
+        finally:
+            held.pop()
