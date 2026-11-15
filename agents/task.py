@@ -473,8 +473,15 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         mark("dry: сборка красная" if why else "dry: сборка зелёная", done)
         return
     if why:
+        # правка не теряется: патч — в трассы до отката (ADAS-52713: navigation красная, дифф пропал)
+        dest = os.path.join(tracedir(ctx), f"oc-taskred-{key}-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
+        try:
+            dry_patch(wt, dest)
+        except Exception:  # noqa: BLE001 — патч вспомогательный, откат важнее
+            dest = ""
         _discard(wt)
-        mark(why if why.endswith("не пушу") else f"{why} — не пушу", done)
+        why = why if "не пушу" in why else f"{why} — не пушу"
+        mark(why + (f"; патч правки: {dest}" if dest else ""), done)
         return
     title = (
         results[done[0] - 1]["title"] or results[done[0] - 1]["action"][:60]
@@ -572,6 +579,32 @@ def mr_body(key: str, results: list[dict], mine: list[int], done: list[int], bas
     return "\n".join(lines)
 
 
+def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
+    """Черновик ответа модель пишет до сборки и push. Если часть шагов в MR не попала — короткий ход в той же
+    сессии: переписать ответ по фактам приземления (ADAS-52713: «DA читает host_lane.valid», а navigation
+    красная и не запушена). Нечего переписывать или ход не удался — черновик как есть (раздел «Не сделано»
+    код всё равно добавит)."""
+    draft = str(plan.get("jira_comment") or "").strip()
+    labels = step_labels(plan.get("steps") or results)
+    landed, missed = [], []
+    for n, r in enumerate(results, 1):
+        if not r.get("repo"):
+            continue
+        lab = labels.get(r.get("n", n), n)
+        if r.get("mr"):
+            landed.append(f"- {r['repo']} — {r['mr']} — {lab}: {str(r.get('summary') or r.get('action') or '')[:200]}")
+        elif not str(r.get("status", "")).startswith("dry:"):
+            missed.append(f"- {r['repo']} — {lab}: {r.get('status') or 'не сделан'}")
+    if not draft or not missed or not sid or ctx.dry_run:
+        return draft
+    data, _ = _turn(ctx, prompts.render("task.recap", draft=draft, landed="\n".join(landed) or "(ничего)",
+                                       missed="\n".join(missed)), sid=sid, agent=DEV, tag="recap", eng=eng)
+    text = str(data.get("jira_comment") or "").strip()
+    if text:
+        ctx.log.info(f"task {key}: ответ в тикет переписан по фактам приземления ({len(missed)} не попало)")
+    return text or draft
+
+
 def jira_comment(plan: dict, results: list[dict]) -> str:
     """Ответ в тикет: текст модели + ссылки на MR, реально открытые/обновлённые в этом прогоне."""
     body = plan["jira_comment"]
@@ -663,6 +696,7 @@ def _task_one(ctx, ticket):
             ctx.ledger.set_state(f"task.{key}.plan", json.dumps(
                 {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")},
                 ensure_ascii=False)[:8000])
+    plan["jira_comment"] = recap(ctx, key, plan, results, sid, eng)
     comment = jira_comment(plan, results)
     commented = False
     if comment:

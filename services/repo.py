@@ -114,6 +114,21 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
 _LAST_LOG: dict[str, str] = {}
 
 
+def red_reason(text: str, limit: int = 3) -> str:
+    """Что именно красное: упавшие тесты CTest («The following tests FAILED»), иначе первая ошибка
+    компиляции. Хвост лога (200 символов) для этого не годится — 15.11 от «da_node_aw_test» в логе
+    демона осталось «…ycle_test», и причину приписали другому тесту."""
+    failed = re.findall(r"^\s*\d+ - (\S+) \((?:Failed|Timeout|SEGFAULT|Subprocess aborted|Not Run)", text, re.M)
+    if failed:
+        names = list(dict.fromkeys(failed))
+        return "упали тесты: " + ", ".join(names[:limit]) + (f" (+{len(names) - limit})" if len(names) > limit else "")
+    err = re.search(r"^(\S+?:\d+(?::\d+)?: (?:fatal )?error: .{0,160})", text, re.M)
+    if err:
+        return "ошибка компиляции: " + err.group(1)
+    m = re.search(r"^(?:CMake Error|ERROR:).{0,160}", text, re.M)
+    return m.group(0) if m else ""
+
+
 def last_build_log(project: str) -> str:
     """Текст последнего красного лога сборки репы в этом процессе ('' — не было)."""
     path = _LAST_LOG.get(project, "")
@@ -335,6 +350,25 @@ def _git_net(auth: list[str], gitlab, args: list[str], log=None, what: str = "")
     return git_net(["git", *auth, *args], gitlab.host(), log, what)
 
 
+def abort_unfinished(wt: str, log=None) -> list[str]:
+    """Незаконченный merge / rebase / cherry-pick в чекауте (демон убит посреди слияния — docker kill
+    15.11, replay!64 остался с конфликтами) → abort. `checkout -- .` такое дерево не чистит: индекс с
+    конфликтами и MERGE_HEAD переживают его, и следующий ход видит чужое полуслияние."""
+    gd = _run(["git", "-C", wt, "rev-parse", "--git-dir"]).stdout.strip()
+    if not gd:
+        return []
+    gd = gd if os.path.isabs(gd) else os.path.join(wt, gd)
+    done = []
+    for marker, cmd in (("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"),
+                        ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")):
+        if os.path.exists(os.path.join(gd, marker)) and cmd not in done:
+            _run(["git", "-C", wt, cmd, "--abort"])
+            done.append(cmd)
+    if done and log:
+        log.warn(f"{wt}: незаконченный {', '.join(done)} — abort")
+    return done
+
+
 def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | None:
     """Рабочее дерево репы на ветке MR в состоянии origin — в своём клоне демона (daemon_path).
     Клона нет — локальный клон ручного чекаута (объекты жёсткими ссылками) или, если ручного нет,
@@ -377,6 +411,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
             log.info(f"{project}: свой чекаут демона {dest}")
     # чистое дерево (ДО кодера): сносим правки рабочего дерева и build, фетчим и переключаемся на ветку
     # MR в состоянии origin (локальное затирается, клон — только демона).
+    abort_unfinished(dest, log)
     _run(["git", "-C", dest, "checkout", "--", "."])
     _run(["git", "-C", dest, "clean", "-ffdq"])
     _run(["rm", "-rf", os.path.join(dest, "build")])
@@ -493,7 +528,9 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
         log and log.info(f"build-gate не настроен для {project} — НЕ пушу (verify обязателен)")
         return f"нет verify для {project} (config/verify) — не пушу"
     if not build_ok(settings, project, wt, log, require=True):
-        return "сборка красная"
+        why = red_reason(last_build_log(project))
+        path = _LAST_LOG.get(project, "")
+        return "сборка красная" + (f" — {why}" if why else "") + (f" (лог: {path})" if path else "")
     return ""
 
 

@@ -185,7 +185,10 @@ class TestTask(unittest.TestCase):
              mock.patch.object(T, "repo_dir", side_effect=lambda c, wt: wt.strip("/")), \
              mock.patch.object(gl, "default_branch", return_value="master", create=True):
             out = T.task_one(ctx, {"id": "ADAS-1"})
-        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-dev"])  # один ход правки
+        # один ход правки + пересказ по фактам (g/soc пропущен — черновик переписывается без него)
+        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-dev", "orc-dev"])
+        self.assertIn("Правки приземлены", oc.runs[2]["prompt"])
+        self.assertIn("g/soc", oc.runs[2]["prompt"])
         self.assertIn("#3 (2.1) [soc/, ветка orc/ADAS-1] a3", oc.runs[1]["prompt"])
         self.assertEqual(push.call_count, 1)  # g/soc — всё пропущено, не пушим
         self.assertEqual(gl.create_mr.call_count, 1)  # два шага в g/lmb — один MR

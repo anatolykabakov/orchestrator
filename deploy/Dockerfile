@@ -56,6 +56,10 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y libva-dr
     && apt-get clean && rm -rf /var/lib/apt/lists/* \
     && pip3 install --extra-index-url https://nexus.adas.e-kama.com/repository/adas-pypi/simple/ \
        player-api-py adas-spec
+# GLES2 для сборки из исходников: adas_dev_calibrations (calibration_utils — find_package(OpenGL GLES2))
+# и replay surround video (GL-контекст ноды) — без libgles-dev конфигурация падает (15.11, replay!64).
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgles-dev \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 # Setup workspace and install zsh
 RUN sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v1.2.1/zsh-in-docker.sh)" -- \
     -p git -p ssh-agent -p 'history-substring-search' \
