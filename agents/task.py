@@ -804,6 +804,9 @@ def _task_one(ctx, ticket):
         ctx.report(key, line, once=f"task:{key}:{'|'.join(done_mrs)}:{'|'.join(failed)}")
     if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
         ctx.ledger.mark("task_seen", _seen_key(tk))
+        from .care.task_wait import remember
+
+        remember(ctx, key, plan.get("needs") or "")  # needs с MR → продолжить, когда их вольют (task_wait)
     if plan.get("verdict"):
         ctx.log.info(f"task {key}: вердикт — {plan['verdict']}")
     return {

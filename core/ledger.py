@@ -189,6 +189,12 @@ class Ledger:
             (key, val, self._clock()),
         )
 
+    def states(self, prefix: str) -> dict[str, str]:
+        """Все ключи state с префиксом → {key: val} (очереди ожиданий: task.<KEY>.wait)."""
+        rows = self._q("SELECT key, val FROM state WHERE key LIKE ? ESCAPE '\\'",
+                       (prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",))
+        return {r["key"]: r["val"] for r in rows}
+
     def get_state(self, key: str, default=None):
         rows = self._q("SELECT val FROM state WHERE key=?", (key,))
         return rows[0]["val"] if rows else default

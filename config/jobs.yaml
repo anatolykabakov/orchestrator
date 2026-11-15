@@ -44,6 +44,13 @@ jobs:
 
   # ревью задачи целиком: код — тикет ↔ все её MR (новый коммит/MR) → пробелы в work / к тебе;
   # анализ — выводы в моих комментариях против «Результата» (новый комментарий)
+  # задачи, отложенные до мержа MR (needs: «ждём мержа group/proj!N») — влиты → продолжение задачи в очередь work
+  task-wait:
+    pipeline: task_wait
+    trigger:
+      interval: 30m
+    dry_run: false
+
   task-review:
     pipeline: task_review
     trigger:
