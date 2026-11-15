@@ -189,7 +189,12 @@ class GitService:
             bad = [f for f in conflicted if not _merge_lockfile(wt.path, f, lockfiles)]
             if bad:
                 _run([*git, "rebase", "--abort"])
-                return False, "конфликт не в lockfile: " + ", ".join(bad)
+                code = [f for f in bad if not _is_lockfile(f, lockfiles)]
+                locks = [f for f in bad if _is_lockfile(f, lockfiles)]
+                # тест на реальном git (15.11): lockfile с правками соседних строк звался «конфликт не в lockfile»
+                return False, "; ".join(x for x in (
+                    "конфликт не в lockfile: " + ", ".join(code) if code else "",
+                    "lockfile не сливается построчно (перегенерировать): " + ", ".join(locks) if locks else "") if x)
             _run([*git, "add", *conflicted])
             r = _run([*git, "-c", "core.editor=true", "rebase", "--continue"])
         _run([*git, "rebase", "--abort"])

@@ -44,7 +44,9 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
         discard(wt.path, wt.remote_sha)
         return False, "после rebase в ветке не осталось коммитов — не пушу"
     if not ok:
-        if note.startswith("конфликт не в lockfile") and ctx.settings.get(
+        # и код, и несливающийся построчно lockfile — в merge: там lockfile берётся стороной MR и
+        # перегенерируется lock-update, код разрешает модель
+        if note.startswith(("конфликт не в lockfile", "lockfile не сливается")) and ctx.settings.get(
             "fix_pipeline.resolve_conflicts", True
         ):
             return _merge_resolve(ctx, mr, wt, target, tsha, note)

@@ -79,6 +79,20 @@ class TestFixPipeline(unittest.TestCase):
         self.assertIn("чекаута", note)
         self.assertEqual(gl.rebased, [])
 
+    def test_unmergeable_lockfile_goes_to_merge_path(self):
+        """Lockfile, не слившийся построчно при rebase, — в merge (lock берётся стороной MR и
+        перегенерируется), как и конфликт в коде; раньше оба шли под «конфликт не в lockfile»."""
+        from orchestrator.agents.care import merge as MG
+        ctx, gl = self._ctx({**MR, "merge_status": "need_rebase", "has_conflicts": True})
+        ctx.dry_run = False
+        wt = SimpleNamespace(path="/x", remote_sha="r")
+        ctx.services.git = SimpleNamespace(
+            prepared_checkout=lambda *a: wt, fetch_ref=lambda *a: "tsha",
+            rebase_onto=lambda *a: (False, "lockfile не сливается построчно (перегенерировать): conan.lock"))
+        with unittest.mock.patch.object(MG, "_merge_resolve", return_value=(True, "merge ok")) as mr_:
+            self.assertEqual(FP._rebase(ctx, gl.get_mr("g/p!1")), (True, "merge ok"))
+        self.assertEqual(mr_.call_count, 1)
+
     def test_live_rebase_waits_and_reads_merge_error(self):
         from orchestrator.services.gitlab_live import GitlabLive
         states = iter([{"sha": "a"}, {"rebase_in_progress": True, "sha": "a"},

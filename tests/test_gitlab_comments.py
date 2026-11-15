@@ -194,6 +194,19 @@ class TestFlow(unittest.TestCase):
         self.assertFalse(self.ledger.done("fc_seen", "g/lmb!150#t2#"))
         self.assertFalse(self.ledger.done("fc_handled", "g/lmb!150#t3"))
 
+    def _snapshot(self):
+        q = self.ledger._q
+        return ([tuple(r) for r in q("SELECT kind, key FROM done ORDER BY kind, key")],
+                [tuple(r) for r in q("SELECT key, val FROM state ORDER BY key")],
+                [tuple(r) for r in q("SELECT kind, key, status FROM work ORDER BY id")])
+
+    def test_dry_leaves_ledger_state_untouched(self):
+        """dry — только runs/audit: done, state (сессии, вердикты, pending) и work те же побайтно (ревью кода H6)."""
+        before = self._snapshot()
+        out, gl = self._run(DevOpencode(), FakeGit(os.path.join(self.tmp, "lmb")), dry=True)
+        self.assertEqual(self._snapshot(), before)
+        self.assertEqual(gl.replies, [])
+
     def test_pushed_but_cut_before_replies(self):
         """13.11, !248: push прошёл, ход оборвался до ответов — следующий прогон отвечает «Поправил в …»
         по сохранённому, не гоняя кодера (правка уже в ветке → «файлы не изменены» → человеку)."""

@@ -101,8 +101,10 @@ def _need_full(ctx, sid: str, kind: str) -> bool:
 
 
 def mark_sent(ctx, sid: str, kinds) -> None:
-    """После хода (sid — итоговый): ход засчитан, kinds ушли в сессию целиком."""
-    if not sid:
+    """После хода (sid — итоговый): ход засчитан, kinds ушли в сессию целиком. dry — не метим: ход шёл в
+    форке, живая сессия правил не видела (тест «dry не трогает ledger», 15.11: иначе боевой ход счёл бы правила
+    уже отправленными и послал бы ссылку «как выше» в сессию, где их нет)."""
+    if not sid or getattr(ctx, "dry_run", False):
         return
     st = _sent(ctx, sid)
     st["n"] += 1
