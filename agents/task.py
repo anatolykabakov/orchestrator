@@ -30,7 +30,7 @@ from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services.repo import discard, dry_patch, land_check
-from ..services import ensure_repo, fresh_worktree, repo_lock
+from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # корень оркестратора (config/…)
@@ -461,14 +461,9 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
     )
     # ключ — один раз: модель часто сама начинает заголовок с «ADAS-N: »
     title = re.sub(rf"^\s*(?:{re.escape(key)}\s*[:\-—]\s*)+", "", title).strip() or title
-    body = "\n\n".join(
-        f"- {results[n - 1]['title'] or results[n - 1]['action'][:60]}: {results[n - 1]['action']}"
-        f"\n  Тест: {results[n - 1]['test']}"
-        for n in done
-    )
     how, mr_ref = work.push_branch_mr(
         ctx, repo, wt, branch, f"{key}: {title}", ref=f"{repo} ({key})", mr_ref=mr_ref, mr_title=f"{key}: {title}",
-        mr_body=f"{body}\n\n{plan['analysis'][:3000]}\n\nЗадача: {key}", seen=session_key(ticket=key))
+        mr_body=mr_body(key, results, mine, done), seen=session_key(ticket=key))
     if how == "dry":
         mark("не запушено", done)
         return
@@ -479,6 +474,23 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
         mark("правка не попала в коммит (только сабмодуль или исключённые пути) — не запушено", done)
         return
     mark("запушено", done, mr=mr_ref)
+
+
+def mr_body(key: str, results: list[dict], mine: list[int], done: list[int]) -> str:
+    """Описание MR задачи для ревьюера: что сделано (итоги кодера), что пропущено и почему, как проверено.
+    Раньше — тексты шагов плана с «Тест:» и 3000 символов анализа (adas/replay!67, 15.11: «нейрослоп»)."""
+    def _one(text: str) -> str:
+        return " ".join(str(text or "").split())
+
+    lines = ["**Что сделано**"] + [f"- {_one(results[n - 1].get('summary') or results[n - 1]['action'])}" for n in done]
+    skipped = [n for n in mine if str(results[n - 1].get("status", "")).startswith("пропущен")]
+    if skipped:
+        lines += ["", "**Не сделано по задаче**"] + [
+            f"- {_one(results[n - 1]['title'] or results[n - 1]['action'])[:120]} — "
+            f"{_one(results[n - 1]['status']).removeprefix('пропущен:').strip()}" for n in skipped]
+    lines += ["", "**Как проверено**", "- сборка: verify-скрипт репы (config/verify) — зелёный перед push",
+              "", f"Задача: {identity.jira_url().rstrip('/')}/browse/{key}"]
+    return "\n".join(lines)
 
 
 def jira_comment(plan: dict, results: list[dict]) -> str:

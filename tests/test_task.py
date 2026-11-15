@@ -368,3 +368,18 @@ class TestFinishNow(unittest.TestCase):
                                 tag="plan", eng=None)
         self.assertEqual(data, {"steps": [], "needs": "x"})
         self.assertEqual(calls[1], ("ИТОГ", "ses_1", "plan-finish"))
+
+
+class TestMrBody(unittest.TestCase):
+    """Описание MR задачи — итоги, а не план (adas/replay!67: «нейрослоп» из шагов плана и анализа)."""
+
+    def test_summary_skipped_checked_no_plan_dump(self):
+        res = [{"title": "t1", "action": "src/a.cpp:143: вставить …", "test": "сборка", "summary": "добавлены маршруты LocalMap"},
+               {"title": "шаг 6", "action": "#if 0 …", "test": "", "status": "пропущен: master уже на appware 2.7"}]
+        body = T.mr_body("ADAS-1", res, [1, 2], [1])
+        self.assertIn("- добавлены маршруты LocalMap", body)
+        self.assertIn("шаг 6 — master уже на appware 2.7", body)
+        self.assertIn("**Как проверено**", body)
+        self.assertNotIn("Тест:", body)
+        self.assertNotIn("src/a.cpp:143", body)
+        self.assertTrue(body.rstrip().endswith("/browse/ADAS-1"))
