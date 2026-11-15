@@ -99,6 +99,12 @@ def cmd_tick(args):
 
 
 def cmd_daemon(args):
+    import faulthandler
+    import signal
+
+    # стеки всех потоков по `kill -USR1 <pid демона>` → stderr (docker logs): разбор зависаний
+    # (15.11: взаимная блокировка локов сессии и репо по replay!64 — без стеков не найти, где)
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     env = _env(args)
     jobs = load_jobs(parse_yaml(_read(os.path.join(_HERE, "config", "jobs.yaml"))))
     if getattr(args, "dry", False):  # деплой-проба: форсим dry по всем джобам
