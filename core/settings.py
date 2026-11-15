@@ -10,6 +10,8 @@ settings.yaml и jobs.yaml; списки-из-мап не поддерживаю
 
 from __future__ import annotations
 
+import re
+
 import os
 from typing import Any
 
@@ -189,12 +191,52 @@ KNOWN_SECTIONS = frozenset({
 })
 
 
+_KNOWN_KEYS: tuple | None = None
+
+
+def known_keys() -> tuple[set, set]:
+    """(известные «секция.ключ», секции со свободными ключами) — O5. Известные: ключи поставляемого
+    config/settings.yaml + литералы «секция.ключ» в коде + `limit(ctx, "секция", "ключ")`. Свободные — секции,
+    которые код берёт целиком словарём (`settings.get("checkouts", {})`): ключи там — имена реп/юзкейсов."""
+    global _KNOWN_KEYS
+    if _KNOWN_KEYS is not None:
+        return _KNOWN_KEYS
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    keys, free = set(), set()
+    try:
+        shipped = parse_yaml(open(os.path.join(root, "config", "settings.yaml"), encoding="utf-8").read())
+        keys |= {f"{sec}.{k}" for sec, v in shipped.items() if isinstance(v, dict) for k in v}
+    except OSError:
+        pass
+    secs = "|".join(sorted(KNOWN_SECTIONS, key=len, reverse=True))
+    lit = re.compile(rf"""["']({secs})\.(\w+)""")
+    lim = re.compile(rf"""limit\(\s*\w+\s*,\s*["']({secs})["']\s*,\s*["'](\w+)["']""")
+    whole = re.compile(rf"""settings\.get\(\s*["']({secs})["']""")
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in ("tests", "var", ".git", "__pycache__")]
+        for f in files:
+            if f.endswith(".py"):
+                text = open(os.path.join(d, f), encoding="utf-8", errors="ignore").read()
+                keys |= {f"{a}.{b}" for a, b in lit.findall(text)} | {f"{a}.{b}" for a, b in lim.findall(text)}
+                free |= set(whole.findall(text))
+    _KNOWN_KEYS = (keys, free)
+    return _KNOWN_KEYS
+
+
 def validate(settings: "Settings") -> list[str]:
-    """Проблемы конфига → строки для лога (пусто — всё в порядке): неизвестные секции, нет user.login."""
+    """Проблемы конфига → строки для лога (пусто — всё в порядке): неизвестные секции и ключи секций (O5:
+    опечатка во вложенном ключе молча давала умолчание), нет user.login."""
     data = getattr(settings, "_data", {}) or {}
     # секция — словарь; скаляр верхнего уровня — флаг окружения ORC_<ИМЯ> (ORC_NO_PROXYCHAINS…), не опечатка
     out = [f"settings: неизвестная секция `{k}` — опечатка? (известные: config/settings.yaml)"
            for k in sorted(data) if k not in KNOWN_SECTIONS and isinstance(data[k], dict)]
+    keys, free = known_keys()
+    for sec in sorted(data):
+        if sec in KNOWN_SECTIONS and sec not in free and isinstance(data[sec], dict):
+            out += [f"settings: неизвестный ключ `{sec}.{k}` — опечатка? (известные: config/settings.yaml)"
+                    for k in sorted(data[sec]) if f"{sec}.{k}" not in keys]
     if not settings.get("user.login"):
         out.append("settings: не задан user.login — логин в GitLab/Jira/Mattermost (config/settings.yaml)")
     return out

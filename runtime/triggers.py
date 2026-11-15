@@ -63,6 +63,16 @@ class DailyTrigger(Trigger):
             ts = (target + datetime.timedelta(days=1)).timestamp()
         return ts
 
+    def last_slot(self, now: float) -> float:
+        """Последний наступивший слот (сегодня, если HH:MM уже прошло, иначе вчера) — для догона (O3)."""
+        import datetime
+
+        dt = datetime.datetime.fromtimestamp(now)
+        target = dt.replace(hour=self.hour, minute=self.minute, second=0, microsecond=0)
+        if target.timestamp() > now:
+            target -= datetime.timedelta(days=1)
+        return target.timestamp()
+
 
 class AfterTrigger(Trigger):
     """Цепочка: запускается по событию job.finished:<name> (не по времени)."""

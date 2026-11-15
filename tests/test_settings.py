@@ -62,6 +62,13 @@ if __name__ == "__main__":
 
 
 class TestValidate(unittest.TestCase):
+    def test_nested_key_typo(self):
+        """O5: опечатка во вложенном ключе — в списке проблем; свободные секции (checkouts) — нет."""
+        from orchestrator.core.settings import Settings, validate
+        out = validate(Settings({"user": {"login": "x"}, "jira_close": {"stauts": "Готово", "status": "Готово"},
+                                 "inbox": {"work_attempts": 2}, "checkouts": {"adas/x/y": "~/y"}}))
+        self.assertEqual(out, ["settings: неизвестный ключ `jira_close.stauts` — опечатка? (известные: config/settings.yaml)"])
+
     def test_unknown_section_and_missing_login(self):
         from orchestrator.core.settings import Settings, validate
         probs = validate(Settings({"reveiw": {}, "user": {}}))

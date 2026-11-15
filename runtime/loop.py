@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 from ..core import registry, slots
 from .lock import job_lock
-from .triggers import AfterTrigger, build_trigger
+from .triggers import AfterTrigger, DailyTrigger, build_trigger
 
 
 @dataclass
@@ -74,10 +74,31 @@ class Scheduler:
         self._running: dict[str, threading.Thread] = {}  # имя джобы → её живой поток
         self._finished: list = []  # RunOutcome завершившихся потоков (забирает launch)
 
+    CATCH_UP_S = 6 * 3600  # пропущенный daily догоняем, если слот был не раньше 6 ч назад
+
     def _plan(self, now: float):
+        first = not getattr(self, "_planned", False)
+        self._planned = True
         for j in self.jobs:
             if j._next is None:
                 j._next = j.trigger.next_after(now)
+                if first and self._missed(j, now):
+                    j._next = now
+                    self.log.info(f"loop: {j.name} — слот пропущен (демон был остановлен), догоняю")
+
+    def _missed(self, j, now: float) -> bool:
+        """O3: daily-слот прошёл, пока демон стоял, — прогона джобы после слота в ledger нет."""
+        if not isinstance(j.trigger, DailyTrigger):
+            return False
+        led = getattr(self.runner, "ledger", None)
+        if led is None:
+            return False
+        slot = j.trigger.last_slot(now)
+        if now - slot > self.CATCH_UP_S:
+            return False
+        rows = led._q("SELECT MAX(started) AS t FROM runs WHERE job=?", (j.name,))
+        last = rows[0]["t"] if rows else None
+        return last is None or float(last) < slot
 
     def due(self, now: float) -> list[Job]:
         self._plan(now)

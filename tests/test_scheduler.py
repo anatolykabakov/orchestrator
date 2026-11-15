@@ -104,3 +104,35 @@ class TestStopBetweenJobs(unittest.TestCase):
         sched = L.Scheduler(jobs, Runner(), log=type("Lg", (), {"info": lambda *a: None, "warn": lambda *a: None})())
         sched.tick(0.0)
         self.assertEqual(ran, ["a"])
+
+
+class TestDailyCatchUp(unittest.TestCase):
+    """O3: daily-слот прошёл, пока демон стоял, — после старта джоба догоняется (не позже 6 ч от слота)."""
+
+    def _sched(self, last_started):
+        import datetime
+        from orchestrator.runtime import loop as L
+
+        class Led:
+            def _q(self, sql, args):
+                return [{"t": last_started}]
+
+        runner = type("R", (), {"ledger": Led()})()
+        jobs = [L.Job(name="digest", pipeline="digest", trigger_spec={"daily": "09:00"})]
+        log = type("Lg", (), {"info": lambda *a: None, "warn": lambda *a: None})()
+        day = datetime.date(2026, 11, 5)
+        at = lambda h: datetime.datetime.combine(day, datetime.time(h, 0)).timestamp()  # noqa: E731
+        return L.Scheduler(jobs, runner, log=log), at
+
+    def test_missed_slot_runs_now(self):
+        sched, at = self._sched(last_started=None)
+        self.assertEqual([j.name for j in sched.due(at(11))], ["digest"])
+
+    def test_already_ran_today(self):
+        sched, at = self._sched(last_started=None)
+        sched, at = self._sched(last_started=at(9) + 60)
+        self.assertEqual(sched.due(at(11)), [])
+
+    def test_too_late_to_catch_up(self):
+        sched, at = self._sched(last_started=None)
+        self.assertEqual(sched.due(at(16)), [])  # 7 ч после слота — ждём завтрашнего
