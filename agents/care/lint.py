@@ -3,73 +3,11 @@
 from __future__ import annotations
 
 import os
-import re
-import shutil
 import subprocess
-import sys
 
 from ...core.errors import SkipItem
+from ...services.clang_format import CXX as _CXX, binary as _clang_format_bin, pinned_version as _pinned_cf_version  # noqa: F401
 from .. import work
-
-
-_CXX = (".cpp", ".hpp", ".h", ".cc", ".cxx", ".hh")
-
-
-def _pinned_cf_version(wt_path: str) -> str:
-    """Версия clang-format, которую пинит CI — из .pre-commit-config.yaml (mirrors-clang-format)."""
-    cfg = os.path.join(wt_path, ".pre-commit-config.yaml")
-    if not os.path.exists(cfg):
-        return ""
-    with open(cfg, encoding="utf-8") as f:
-        m = re.search(r"mirrors-clang-format.*?rev:\s*v?([0-9][0-9.]*)", f.read(), re.S)
-    return m.group(1) if m else ""
-
-
-def _clang_format_bin(ver: str, log=None) -> str:
-    """Бинарь clang-format ТОЧНО версии ver (= CI). Ставим wheel в user-site, если надо.
-    Возвращает путь или '' — вызывающий трактует '' как fail-closed (к человеку)."""
-
-    def _match(path):
-        if not path:
-            return False
-        try:
-            out = subprocess.run(
-                [path, "--version"], capture_output=True, text=True, timeout=30
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return ver in out
-
-    def _wheel_bin():
-        # бинарь из самого wheel (clang_format/data/bin): ~/.local/bin/clang-format бывает битым симлинком —
-        # в контейнере он смотрел на pipx хоста (/home/gmktec/.local/share/pipx/…), navigation!254 ушёл к человеку
-        try:
-            import importlib
-
-            mod = importlib.import_module("clang_format")
-            importlib.reload(mod)
-            return os.path.join(os.path.dirname(mod.__file__), "data", "bin", "clang-format")
-        except Exception:  # noqa: BLE001
-            return ""
-
-    cand = os.path.expanduser("~/.local/bin/clang-format")
-    for c in (cand, shutil.which("clang-format") or "", _wheel_bin()):
-        if _match(c):
-            return c
-    try:  # идемпотентно: wheel pin == rev CI
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--user", "--quiet", f"clang-format=={ver}"],
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-    except (OSError, subprocess.SubprocessError) as e:
-        if log:
-            log.warn(f"clang-format=={ver} install: {e}")
-    for c in (cand, _wheel_bin()):
-        if _match(c):
-            return c
-    return ""
 
 
 def _lint_fix(ctx, mr) -> list[str]:

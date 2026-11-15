@@ -177,7 +177,8 @@ def precommit_fix(wt: str, files: list[str] | None = None, log=None, amend: bool
         else:
             if log:
                 bad = [ln for ln in (r.stdout or "").splitlines() if "Failed" in ln]
-                log.info(f"precommit: остался красным (не блокирует) — {'; '.join(bad)[:300]}")
+                tail = " | ".join(x.strip() for x in ((r.stderr or "") + (r.stdout or "")).strip().splitlines()[-3:])
+                log.info(f"precommit: остался красным (не блокирует) — {'; '.join(bad) or tail}"[:400])
     except (OSError, subprocess.SubprocessError) as e:
         if log:
             log.info(f"precommit: не отработал (не блокирует) — {type(e).__name__}: {e}"[:300])
@@ -485,6 +486,9 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
         discard(wt, "HEAD")
         return f"кодер правил lock-файл ({', '.join(locks)}) — откатил"
     precommit_fix(wt, log=log)  # стиль — до сборки, чтобы собиралось то, что уйдёт в пуш; не блокирует
+    from .clang_format import format_changed
+
+    format_changed(wt, log)  # clang-format версии CI — даже если pre-commit не поднялся (adas/replay!67)
     if not build_configured(settings, project):
         log and log.info(f"build-gate не настроен для {project} — НЕ пушу (verify обязателен)")
         return f"нет verify для {project} (config/verify) — не пушу"
