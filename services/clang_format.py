@@ -73,21 +73,40 @@ def binary(ver: str, log=None) -> str:
 
 
 
+def formatter(wt: str, log=None) -> tuple[str, str]:
+    """Бинарь clang-format, которым форматирует CI этой репы → (путь, откуда). Пин mirrors-clang-format —
+    wheel ровно этой версии; локальный хук `entry: clang-format` (adas/replay) — CI берёт системный clang-format
+    своего образа (unified-dev-image: 20.1.8, как у демона — сверено 15.11), значит и мы — системный.
+    Ни того ни другого — ('', причина)."""
+    ver = pinned_version(wt)
+    if ver:
+        cf = binary(ver, log)
+        return (cf, f"пин {ver}") if cf else ("", f"не удалось получить clang-format=={ver}")
+    cfg = os.path.join(wt, ".pre-commit-config.yaml")
+    try:
+        text = open(cfg, encoding="utf-8").read()
+    except OSError:
+        return "", "нет .pre-commit-config.yaml"
+    if re.search(r"^\s*entry:\s*clang-format\b", text, re.M):
+        cf = shutil.which("clang-format") or ""
+        return (cf, "системный (локальный хук CI)") if cf else ("", "нет системного clang-format")
+    return "", "clang-format в pre-commit репы не настроен"
+
+
 def format_changed(wt: str, log=None) -> list[str]:
     """clang-format -i пиненной версии по изменённым (незакоммиченным) C++ файлам чекаута. → отформатированные
     файлы. Нет пина — ничего не делаем (у репы нет clang-format в CI); нет бинаря — пишем в лог."""
-    ver = pinned_version(wt)
-    if not ver:
+    if not os.path.isfile(os.path.join(wt, ".pre-commit-config.yaml")):
         return []
     out = subprocess.run(["git", "-C", wt, "status", "--porcelain"], capture_output=True, text=True).stdout
     files = [ln[3:].split(" -> ")[-1] for ln in out.splitlines()]
     files = [f for f in files if f.endswith(CXX) and os.path.isfile(os.path.join(wt, f))]
     if not files:
         return []
-    cf = binary(ver, log)
+    cf, how = formatter(wt, log)
     if not cf:
-        if log:
-            log.warn(f"clang-format=={ver} не получен — правка уйдёт без форматирования (CI lint покраснеет)")
+        if how != "clang-format в pre-commit репы не настроен" and log:
+            log.warn(f"clang-format: {how} — правка уйдёт без форматирования (CI lint покраснеет)")
         return []
     before = {f: open(os.path.join(wt, f), "rb").read() for f in files}
     r = subprocess.run([cf, "-i", *files], cwd=wt, capture_output=True, text=True, timeout=600)
@@ -97,5 +116,5 @@ def format_changed(wt: str, log=None) -> list[str]:
         return []
     changed = [f for f in files if open(os.path.join(wt, f), "rb").read() != before[f]]
     if changed and log:
-        log.info(f"clang-format {ver}: {', '.join(changed)}")
+        log.info(f"clang-format ({how}): {', '.join(changed)}")
     return changed

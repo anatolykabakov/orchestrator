@@ -35,6 +35,19 @@ class TestFormatChanged(unittest.TestCase):
         self.assertEqual(CF.format_changed(d), ["a.cpp"])
         self.assertIn("int f(int x)", open(os.path.join(d, "a.cpp")).read())
 
+    def test_local_hook_uses_system_clang_format(self):
+        """adas/replay: локальный хук `entry: clang-format` — CI берёт системный, и мы тоже (порядок include)."""
+        import shutil
+        if not shutil.which("clang-format"):
+            self.skipTest("нет системного clang-format")
+        d = self._repo("")
+        open(os.path.join(d, ".pre-commit-config.yaml"), "w").write(
+            "repos:\n  - repo: local\n    hooks:\n      - id: clang-format\n        name: clang-format\n"
+            "        entry: clang-format\n        args: [-i]\n        language: python\n        types: [c++]\n")
+        open(os.path.join(d, "a.cpp"), "w").write("#include <b.h>\n#include <a.h>\nint main(){return 0;}\n")
+        self.assertEqual(CF.format_changed(d), ["a.cpp"])
+        self.assertTrue(open(os.path.join(d, "a.cpp")).read().startswith("#include <a.h>\n#include <b.h>"))
+
     def test_no_pin_no_touch(self):
         d = self._repo("")
         self.assertEqual(CF.format_changed(d), [])

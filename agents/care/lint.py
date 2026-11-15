@@ -6,7 +6,7 @@ import os
 import subprocess
 
 from ...core.errors import SkipItem
-from ...services.clang_format import CXX as _CXX, binary as _clang_format_bin, pinned_version as _pinned_cf_version  # noqa: F401
+from ...services.clang_format import CXX as _CXX, formatter  # noqa: F401
 from .. import work
 
 
@@ -43,16 +43,10 @@ def _lint_fix_locked(ctx, mr) -> list[str]:
     if not wt:
         raise SkipItem(f"{mr['id']}: нет worktree для lint-фикса")
     with git.temporary(wt):
-        ver = _pinned_cf_version(wt.path)
-        if not ver:
-            raise SkipItem(
-                f"{mr['id']}: нет пина clang-format в .pre-commit-config.yaml (версия ≠CI), к человеку"
-            )
-        cf = _clang_format_bin(ver, ctx.log)
+        cf, how = formatter(wt.path, ctx.log)  # пин → wheel той версии; локальный хук → системный, как в CI
         if not cf:
-            raise SkipItem(
-                f"{mr['id']}: не удалось получить clang-format=={ver} (версия ≠CI), к человеку"
-            )
+            raise SkipItem(f"{mr['id']}: clang-format как в CI не получить ({how}), к человеку")
+        ver = how
         present = [
             f for f in changed if os.path.isfile(os.path.join(wt.path, f))
         ]  # changed_files видит и удалённые
@@ -66,7 +60,7 @@ def _lint_fix_locked(ctx, mr) -> list[str]:
         files = work.commit(ctx, wt, "style: apply clang-format")
         if not files:
             raise SkipItem(
-                f"{mr['id']}: clang-format v{ver} ничего не изменил (линт не воспроизвёлся)"
+                f"{mr['id']}: clang-format ({ver}) ничего не изменил (линт не воспроизвёлся)"
             )
         res = work.push(ctx, mr, wt, "push lint fix", ref=f"{mr['id']} ({branch})")
         pushed = res is not None
