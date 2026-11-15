@@ -224,6 +224,7 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
             bags=(prompts.text("task.plan_bags") if bagged else "") + (
                 prompts.render("task.plan_passports", passports=tk["bag_passports"]) if tk.get("bag_passports") else ""),
             bags_facts=prompts.text("task.plan_bags_facts") + "\n" if bagged else "",
+            open_mrs=open_mrs_block(ctx, tk["key"]),
         ),
         sid=sid,
         agent=READER,
@@ -477,6 +478,29 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
         mark("правка не попала в коммит (только сабмодуль или исключённые пути) — не запушено", done)
         return
     mark("запушено", done, mr=mr_ref)
+
+
+def open_mrs_block(ctx, key: str, files_max: int = 8) -> str:
+    """Мои открытые MR (кроме MR этой задачи): ключ, заголовок, ветка, изменённые файлы — чтобы план не делал
+    заново то, что уже лежит в невлитом MR (ADAS-54818 создавал scripts/build_with.sh, а он в replay!68)."""
+    gl = getattr(getattr(ctx, "services", None), "gitlab", None)
+    try:
+        mrs = gl.open_mrs() if hasattr(gl, "open_mrs") else []
+    except Exception as e:  # noqa: BLE001 — без списка план всё равно строится
+        ctx.log.info(f"task {key}: открытые MR не прочитаны ({type(e).__name__})")
+        return "(не удалось прочитать)"
+    lines = []
+    for m in mrs or []:
+        if not m.get("mine", True) or key in f"{m.get('title', '')} {m.get('branch', '')}":
+            continue
+        try:
+            files = gl.changed_files(m["id"]) if hasattr(gl, "changed_files") else []
+        except Exception:  # noqa: BLE001
+            files = []
+        more = f" (+{len(files) - files_max})" if len(files) > files_max else ""
+        lines.append(f"- {m['id']} «{str(m.get('title', ''))[:100]}» (ветка {m.get('branch', '?')} → "
+                     f"{m.get('target', '?')}): {', '.join(files[:files_max]) or '—'}{more}")
+    return "\n".join(lines) or "(нет)"
 
 
 def step_labels(steps: list[dict]) -> dict[int, str]:

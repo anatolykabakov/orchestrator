@@ -383,3 +383,24 @@ class TestMrBody(unittest.TestCase):
         self.assertNotIn("Тест:", body)
         self.assertNotIn("src/a.cpp:143", body)
         self.assertTrue(body.rstrip().endswith("/browse/ADAS-1"))
+
+
+class TestOpenMrsBlock(unittest.TestCase):
+    """План видит мои невлитые MR (кроме MR самой задачи): ADAS-54818 пересоздавал build_with.sh из replay!68."""
+
+    def test_lists_other_mrs_with_files(self):
+        from types import SimpleNamespace
+        from orchestrator.core.context import Logger
+
+        mrs = [{"id": "g/replay!68", "title": "ADAS-54816: build_with", "branch": "orc/ADAS-54816", "target": "master",
+                "mine": True},
+               {"id": "g/replay!70", "title": "ADAS-54818: tap", "branch": "orc/ADAS-54818", "target": "master",
+                "mine": True},
+               {"id": "g/x!1", "title": "чужой", "branch": "b", "target": "master", "mine": False}]
+        gl = SimpleNamespace(open_mrs=lambda: mrs,
+                             changed_files=lambda mid: ["scripts/build_with.sh", "scripts/pin_requires.py"])
+        ctx = SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True))
+        out = T.open_mrs_block(ctx, "ADAS-54818")
+        self.assertIn("g/replay!68 «ADAS-54816: build_with» (ветка orc/ADAS-54816 → master): scripts/build_with.sh", out)
+        self.assertNotIn("!70", out)  # MR самой задачи — у чекаута
+        self.assertNotIn("чужой", out)
