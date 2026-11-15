@@ -390,6 +390,42 @@ class TestForeignRecent(unittest.TestCase):
         self.assertTrue(out[0].startswith("aaaaaaaa:Человек"))
 
 
+class TestRedBuildFixTurn(unittest.TestCase):
+    def _run(self, checks):
+        results = [{"repo": "x/nav", "title": "t", "action": "a", "n": 1}]
+        ctx = SimpleNamespace(dry_run=False, settings=Settings({}), log=Logger("t"), run_id="r",
+                              ledger=Ledger(":memory:"))
+        fixed = []
+        with mock.patch.object(T, "land_check", side_effect=checks), \
+             mock.patch.object(T, "_git", return_value=" M a.cpp"), mock.patch.object(T, "_discard"), \
+             mock.patch.object(T, "dry_patch"), mock.patch.object(T, "tracedir", return_value="/tmp"), \
+             mock.patch.object(T, "mr_body", return_value=""), \
+             mock.patch.object(W, "push_branch_mr", return_value=("pushed", "x/nav!5")) as push:
+            T._land(ctx, "ADAS-1", {}, "x/nav", "/wt", "b", "", results, {1: "s"}, {},
+                    fix=lambda repo, wt, why: fixed.append(why))
+        return results[0], fixed, push
+
+    def test_fixed_after_one_turn_is_pushed(self):
+        r, fixed, push = self._run(["сборка красная — упали тесты: da_node_aw_test", ""])
+        self.assertEqual(len(fixed), 1)
+        push.assert_called_once()
+        self.assertEqual(r["status"], "запушено")
+
+    def test_still_red_goes_to_human_with_patch(self):
+        r, fixed, push = self._run(["сборка красная — упали тесты: a", "сборка красная — упали тесты: a"])
+        push.assert_not_called()
+        self.assertIn("после хода починки", r["status"])
+        self.assertIn("патч правки", r["status"])
+
+    def test_excerpt_keeps_failed_gtest_block(self):
+        log = "noise\n[ RUN      ] A.ok\n[       OK ] A.ok\n[ RUN      ] B.bad\nx.cpp:3: Failure\nExpected: 1\n" \
+              "[  FAILED  ] B.bad (1 ms)\nThe following tests FAILED:\n\t 41 - da_node_aw_test (Failed)\n"
+        ex = T.red_excerpt(log)
+        self.assertIn("[ RUN      ] B.bad", ex)
+        self.assertNotIn("A.ok", ex)
+        self.assertIn("da_node_aw_test (Failed)", ex)
+
+
 if __name__ == "__main__":
     unittest.main()
 

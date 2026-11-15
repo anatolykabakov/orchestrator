@@ -29,7 +29,7 @@ import subprocess
 from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
-from ..services.repo import discard, dry_patch, land_check
+from ..services.repo import discard, dry_patch, land_check, last_build_log
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work
 
@@ -440,14 +440,45 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
         if str(data.get("jira_comment", "") or "").strip():
             plan["jira_comment"] = str(data["jira_comment"]).strip()
+        def fix_red(repo, wt, why):
+            """Красная сборка → один ход «почини» в той же сессии: упавшие тесты и вывод из лога."""
+            nonlocal sid
+            excerpt = red_excerpt(last_build_log(repo))
+            _, sid = _turn(ctx, prompts.render("task.fix_red", repo=repo_dir(ctx, wt), why=why, log=excerpt),
+                           sid=sid, agent=DEV, tag="fixred", eng=eng)
+
         for repo in repos:
             wt, branch, mr_ref = co[repo]
             if wt:
-                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, bases[repo])
+                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, bases[repo],
+                      fix=fix_red)
     return results, sid
 
 
-def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, base=None):
+def red_excerpt(log: str, limit: int = 120) -> str:
+    """Из лога красной сборки — то, что нужно кодеру: блоки упавших gtest ([ RUN ] … [  FAILED  ]), строки
+    error:/Failure/Expected, итог CTest. Не весь лог (тысячи строк конфигурации conan)."""
+    lines = log.splitlines()
+    keep, block = [], False
+    for ln in lines:
+        if "[ RUN      ]" in ln:
+            block, cur = True, [ln]
+            continue
+        if block:
+            cur.append(ln)
+            if "[       OK ]" in ln:
+                block = False
+            elif "[  FAILED  ]" in ln:
+                keep += cur[-40:]
+                block = False
+            continue
+        if re.search(r"error:|Failure|Expected|tests FAILED|\(Failed\)|\(Timeout\)|CMake Error", ln):
+            keep.append(ln)
+    out = list(dict.fromkeys(keep))
+    return "\n".join(out[-limit:]) or "\n".join(lines[-40:])
+
+
+def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, base=None, fix=None):
     """Правка одной репы → стиль → сборка → коммит+push+MR (live) | патч (dry). Пишет статусы в results."""
     mine = [n for n, r in enumerate(results, 1) if r["repo"] == repo]
     done = [n for n in mine if n in addressed]
@@ -479,6 +510,12 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         ctx.log.info(f"[dry] {repo}: правка → {dest}; сборка {'КРАСНАЯ' if why else 'зелёная'}")
         mark("dry: сборка красная" if why else "dry: сборка зелёная", done)
         return
+    if why.startswith("сборка красная") and fix is not None:
+        # один ход починки: ADAS-52713 — упали тесты, которые кодер сам же дописал; это чинится, а не к человеку
+        ctx.log.info(f"task {key} / {repo}: {why} — ход починки")
+        fix(repo, wt, why)
+        again = land_check(ctx.settings, repo, wt, ctx.log)
+        why = again if not again else f"{again} (после хода починки)"
     if why:
         # правка не теряется: патч — в трассы до отката (ADAS-52713: navigation красная, дифф пропал)
         dest = os.path.join(tracedir(ctx), f"oc-taskred-{key}-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")

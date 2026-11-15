@@ -99,7 +99,10 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
     if log:
         log.info(f"build-gate {project}: сборка…")
     limit = int((settings.get("build_timeout_s") if settings else None) or 7200)
-    r = _bounded(cmd, timeout=limit, shell=True, cwd=wt)
+    from .heavy import slot
+
+    with slot(f"verify {project}", log):  # одна тяжёлая работа на машину (services/heavy.py)
+        r = _bounded(cmd, timeout=limit, shell=True, cwd=wt)
     if r is None:
         if log:
             log.info(f"build-gate {project}: таймаут {limit} с — сборка прервана, считаю красной")

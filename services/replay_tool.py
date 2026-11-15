@@ -233,6 +233,9 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
         args += ["--from-lock", str(path)]
     for r in refs[len(locks):]:
         args += ["--set", r]
+    from .heavy import wrap
+
+    args = wrap(args)  # сборка стенда — тоже тяжёлая работа: ждёт слот (services/heavy.py)
     with open(log, "w") as f:
         p = subprocess.Popen(args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                              start_new_session=True, cwd=str(d))
@@ -380,8 +383,12 @@ def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return f"стенд {stand_id} занят другим прогоном — повтори позже"
+    from .heavy import slot
+
     t_wall = time.time()
     artifacts = []
+    hs = slot(f"replay {stand_id} {bag} {t0}")  # прогон под слотом: рядом сборка — брак DA (часы DANode)
+    hs.__enter__()
     try:
         for attempt in range(3):
             with open(out / "replay.log", "w") as log:
@@ -401,6 +408,7 @@ def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s:
                 break
             artifacts.append(attempt + 1)
     finally:
+        hs.__exit__(None, None, None)
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
     text = (out / "replay.log").read_text(errors="replace")
