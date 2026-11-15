@@ -104,6 +104,48 @@ def merge_commit(ctx, wt, message: str, remove=()) -> bool:
     return ctx.services.git.merge_finish(wt, message, remove=remove)
 
 
+FOREIGN_WINDOW_S = 2 * 3600
+
+
+def remember_push(ctx, sha: str):
+    """Коммит, который запушил демон: по ним автоправка отличает свою ветку от той, где сейчас работает
+    человек или другая сессия (foreign_recent)."""
+    led = getattr(ctx, "ledger", None)
+    if sha and not getattr(ctx, "dry_run", False) and hasattr(led, "set_state"):
+        led.set_state(f"pushed.{sha[:40]}", "1")
+
+
+def foreign_recent(ctx, mr: dict, window_s: int = FOREIGN_WINDOW_S) -> list[str]:
+    """Недавние (window_s) коммиты MR, которых демон не пушил → [sha:автор:заголовок]. Не пусто — в ветке
+    сейчас работает человек или другая сессия: автоправку не делать, отдать «к тебе». 15.11: доработка по
+    ревью задачи вернула в replay!70 то, что параллельно чинили руками (/acc под флагом, #if 0)."""
+    import datetime as dt
+    import urllib.parse as up
+
+    gl = ctx.services.gitlab
+    cli = getattr(gl, "cli", None)
+    proj, _, iid = str(mr.get("id", "")).rpartition("!")
+    if cli is None or not proj or not iid:
+        return []
+    try:
+        rows = cli.json("GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page=20") or []
+    except Exception:  # noqa: BLE001 — не знаем — не мешаем
+        return []
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for c in rows:
+        try:
+            at = dt.datetime.fromisoformat(str(c.get("committed_date", "")).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if (now - at).total_seconds() > window_s:
+            continue
+        if ctx.ledger.get_state(f"pushed.{str(c.get('id', ''))[:40]}", ""):
+            continue
+        out.append(f"{str(c.get('id', ''))[:8]}:{c.get('author_name', '?')}:{str(c.get('title', ''))[:60]}")
+    return out
+
+
 def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "") -> bool | None:
     """acting-гейт → push с lease в ветку MR. → True запушено, False push отклонён, None — acting не пустил
     (dry). seen — ключ сессии задачи: после пуша сессия знает новый head (свой пуш — не «коммиты не от тебя»)."""
@@ -116,8 +158,11 @@ def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "
         return None
     if not ok:
         return False
-    if seen:
-        mark_seen(ctx, seen, mr["id"], git.rev_parse(wt.path, "HEAD"))
+    if hasattr(git, "rev_parse"):
+        head = git.rev_parse(wt.path, "HEAD")
+        remember_push(ctx, head)
+        if seen:
+            mark_seen(ctx, seen, mr["id"], head)
     return True
 
 
@@ -144,6 +189,7 @@ def push_branch_mr(ctx, repo: str, wt: str, branch: str, message: str, *, ref: s
         return "dry", mr_ref
     if not ok:
         return "failed", mr_ref
+    remember_push(ctx, _git(wt, "rev-parse", "HEAD").strip())
     if not mr_ref:
         # target — ветка базового MR (цепочка задач); иначе дефолтная
         mr_ref = gl.create_mr(repo, branch, target or gl.default_branch(repo), mr_title, mr_body) or ""

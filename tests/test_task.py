@@ -354,6 +354,42 @@ class TestTaskReviewUnlanded(unittest.TestCase):
         self.assertEqual(gaps[0]["mr"], "")
 
 
+class TestOverlaps(unittest.TestCase):
+    def test_plan_files_changed_by_my_open_mr(self):
+        gl = SimpleNamespace(
+            open_mrs=lambda: [{"id": "x/lmb!150", "title": "ADAS-52774: horizon", "branch": "fix/ADAS-52774", "mine": True},
+                              {"id": "x/lmb!7", "title": "ADAS-1: this task", "branch": "orc/ADAS-1", "mine": True},
+                              {"id": "x/nav!3", "title": "other", "branch": "b", "mine": True}],
+            changed_files=lambda mid: {"x/lmb!150": ["cpp/node/src/convert.cpp", "docs/a.md"],
+                                       "x/lmb!7": ["cpp/node/src/convert.cpp"],
+                                       "x/nav!3": ["cpp/node/src/convert.cpp"]}[mid])
+        ctx = SimpleNamespace(services=SimpleNamespace(gitlab=gl))
+        steps = [{"repo": "x/lmb", "action": "cpp/node/src/convert.cpp LocalMapToPod(): заполнять host_lane",
+                  "items": ["cpp/node/src/node.cpp Process()"]}]
+        out = T.overlaps(ctx, "ADAS-1", steps)
+        self.assertEqual(len(out), 1)
+        self.assertIn("x/lmb!150", out[0])
+        self.assertIn("cpp/node/src/convert.cpp", out[0])
+        self.assertEqual(T.overlaps(ctx, "ADAS-1", steps, {"x/lmb": {"id": "x/lmb!150"}}), [])  # база цепочки
+
+
+class TestForeignRecent(unittest.TestCase):
+    def test_only_recent_commits_not_pushed_by_daemon(self):
+        import datetime as dt
+        now = dt.datetime.now(dt.timezone.utc)
+        iso = lambda h: (now - dt.timedelta(hours=h)).isoformat().replace("+00:00", "Z")  # noqa: E731
+        rows = [{"id": "a" * 40, "committed_date": iso(0.2), "author_name": "Человек", "title": "fix"},
+                {"id": "b" * 40, "committed_date": iso(0.5), "author_name": "orchestrator", "title": "own"},
+                {"id": "c" * 40, "committed_date": iso(5), "author_name": "Старый", "title": "old"}]
+        led = Ledger(":memory:")
+        ctx = SimpleNamespace(ledger=led, dry_run=False,
+                              services=SimpleNamespace(gitlab=SimpleNamespace(cli=SimpleNamespace(json=lambda *a, **k: rows))))
+        W.remember_push(ctx, "b" * 40)
+        out = W.foreign_recent(ctx, {"id": "g/replay!70"})
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith("aaaaaaaa:Человек"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

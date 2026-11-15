@@ -420,6 +420,13 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             )
         if not lines:
             return results, sid
+        clash = overlaps(ctx, key, steps, bases)
+        if clash:
+            lines += ["", "ПЕРЕСЕЧЕНИЕ С МОИМИ ОТКРЫТЫМИ MR (эти файлы уже меняет другой невлитый MR — не делай его работу "
+                      "заново и не перетирай: нужное там уже есть — используй/дополни по нему; спорное — в skipped с "
+                      "причиной «пересекается с !N»):", *clash]
+            ctx.report(key, "пересечение плана с моими открытыми MR: " + "; ".join(c.lstrip("- ") for c in clash),
+                       once=f"task-overlap:{key}:{'|'.join(clash)}")
         data, sid = _turn(
             ctx,
             prompts.render(
@@ -504,6 +511,41 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         mark("правка не попала в коммит (только сабмодуль или исключённые пути) — не запушено", done)
         return
     mark("запушено", done, mr=mr_ref)
+
+
+_PATH = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]+\.[A-Za-z]{1,5})\b")
+
+
+def overlaps(ctx, key: str, steps: list[dict], bases: dict | None = None) -> list[str]:
+    """Файлы из шагов плана, которые уже меняет мой открытый MR той же репы (кроме MR этой задачи и базы, поверх
+    которой задача и так строится) — кодом, не надеясь на модель: ADAS-52713 и LMB !150 оба переписывали
+    ToPodHostLane в cpp/node/src/convert.cpp, хотя !150 был в блоке «ОТКРЫТЫЕ MR» промпта плана."""
+    gl = getattr(getattr(ctx, "services", None), "gitlab", None)
+    try:
+        mrs = gl.open_mrs() if gl is not None and hasattr(gl, "open_mrs") else []
+    except Exception:  # noqa: BLE001 — без списка правка идёт как раньше
+        return []
+    out = []
+    for repo in sorted({s.get("repo") for s in steps if s.get("repo")}):
+        text = " ".join(f"{s.get('action', '')} {' '.join(map(str, s.get('items') or []))}" for s in steps
+                        if s.get("repo") == repo)
+        want = {m.group(1).lstrip("./") for m in _PATH.finditer(text)}
+        if not want:
+            continue
+        base = ((bases or {}).get(repo) or {}).get("id", "")
+        for m in mrs or []:
+            mid = str(m.get("id", ""))
+            if not mid.startswith(f"{repo}!") or mid == base or not m.get("mine", True) \
+                    or key in f"{m.get('title', '')} {m.get('branch', '')}":
+                continue
+            try:
+                files = set(gl.changed_files(mid)) if hasattr(gl, "changed_files") else set()
+            except Exception:  # noqa: BLE001
+                files = set()
+            both = sorted(f for f in files if f in want or any(f.endswith("/" + w) for w in want))
+            if both:
+                out.append(f"- {mid} «{str(m.get('title', ''))[:80]}»: {', '.join(both[:6])}")
+    return out
 
 
 def open_mrs_block(ctx, key: str, files_max: int = 8) -> str:
@@ -708,13 +750,21 @@ def _task_one(ctx, ticket):
         if ctx.effect("comment jira", key, lambda: ctx.services.jira.add_comment(key, comment) or True,
                       audit="jira.comment", detail=lambda _r: f"итог задачи: {comment[:120]}"):
             commented = True
-            done_mrs = [r["mr"] for r in results if r.get("mr")]
-            ctx.report(key, (f"вердикт: {plan['verdict'][:200]}; " if plan.get("verdict") else "")
-                       + "комментарий в задаче" + (f"; MR: {', '.join(done_mrs)}" if done_mrs else ""))
+    # одна строка в канал на задачу: MR — по разу (подпункты одной репы — один MR), несделанное — по репе один
+    # раз, в той же строке (15.11: «!182, !182, !182…» и отдельное «❗ к тебе» на каждый подпункт — спам)
+    done_mrs = list(dict.fromkeys(str(r["mr"]) for r in results if r.get("mr")))
+    failed: dict[str, str] = {}
     for r in results:
         st = str(r.get("status", ""))
-        if any(w in st for w in ("красн", "не удался", "не запушено", "нет чекаута")) and not ctx.dry_run:
-            ctx.report(key, f"❗ к тебе: {r.get('repo', '')} — {st}", once=f"task:{key}:{r.get('repo', '')}:{st}")
+        if r.get("repo") and any(w in st for w in ("красн", "не удался", "не запушено", "нет чекаута")):
+            failed.setdefault(r["repo"].rsplit("/", 1)[-1], st)
+    if not ctx.dry_run and (commented or failed):
+        line = (f"вердикт: {plan['verdict'][:200]}; " if plan.get("verdict") else "") \
+            + ("комментарий в задаче" if commented else "в задачу не писал") \
+            + (f"; MR: {', '.join(done_mrs)}" if done_mrs else "")
+        if failed:
+            line = "❗ к тебе: " + line + "; не сделано: " + "; ".join(f"{repo} — {st}" for repo, st in failed.items())
+        ctx.report(key, line, once=f"task:{key}:{'|'.join(done_mrs)}:{'|'.join(failed)}")
     if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
         ctx.ledger.mark("task_seen", _seen_key(tk))
     if plan.get("verdict"):

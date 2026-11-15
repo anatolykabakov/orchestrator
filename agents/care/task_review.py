@@ -217,6 +217,21 @@ def _agreed(ctx, mrs: list[dict]) -> str:
     return "Договорённости ревью MR (описания и реплики людей):\n" + (text[:cap] + ("…" if len(text) > cap else ""))
 
 
+TASK_FOOTER = "ИИ-ассистент задачи"
+
+
+def claims(ctx, key: str) -> str:
+    """Последний ответ задачи в тикет (подпись ассистента задачи) — что мы заявили сделанным. ADAS-52713:
+    ответ утверждал DA-часть, которой нет ни в одном MR; ревью сверяло только тикет с диффом."""
+    jira = ctx.services.jira
+    try:
+        comments = jira.comments_full(key) if hasattr(jira, "comments_full") else []
+    except Exception:  # noqa: BLE001 — без ответа ревью идёт как раньше
+        return ""
+    mine = [str(c.get("body") or "") for c in comments or [] if TASK_FOOTER in str(c.get("body") or "")]
+    return mine[-1].split("\n🤖")[0].strip()[:6000] if mine else ""
+
+
 def unlanded(ctx, key: str, mrs: list[dict]) -> list[dict]:
     """Репы из плана задачи, в которых у неё нет ни одного MR: правка там не запушена (красная сборка,
     пропуск) — пробел по факту, без модели. ADAS-52713: navigation собрался красным и не запушен, а ревьюер
@@ -276,12 +291,14 @@ def review_one(ctx, item: dict):
     ticket_text = f"{tk.get('summary') or item.get('title', '')}\n\n{tk.get('description') or ''}".strip()
     mine = _mine_open(ctx, mrs)
     open_ids = {m["id"] for m in mine}
+    said = claims(ctx, key)
     prompt = prompts.render(
         "task_review.review", ticket=key, ticket_text=ticket_text[:20000],
         plan=prompts.block(prompts.render("task_review.plan", plan=_plan(ctx, key))) if _plan(ctx, key) else "",
         diff=_diff_file(ctx, key, mrs),
         mrs="\n".join(f"- {m['id']} ({m.get('state')}) «{m.get('title', '')}»" for m in mrs),
         agreed=_agreed(ctx, mrs),
+        claims=prompts.render("task_review.claims", claims=said) if said else "",
         open_mrs="\n".join(f"- {m['id']}" for m in mine) or "(нет — всё смержено)")
     eng = engine(ctx, "task_review")
     data, _ = work.turn(ctx, eng, prompt, "", READER, "taskreview")
@@ -290,7 +307,7 @@ def review_one(ctx, item: dict):
     # задача на анализ (результат — вывод, а не правка): MR в ней вспомогательные и задачу не закрывают
     code_task = data.get("code_task") is not False
     raw = (data.get("gaps") or []) if code_task else []
-    gaps = verify(raw, ticket_text, open_ids)
+    gaps = verify(raw, f"{ticket_text}\n\n{said}", open_ids)  # цитата — из тикета или из нашего ответа
     dropped = len(raw) - len(gaps)
     if code_task:
         gaps += unlanded(ctx, key, mrs)
@@ -359,6 +376,13 @@ def _run_queued(ctx, p) -> dict:
 
     key, mr = p["ticket"], p["mr"]
     works = [(int(n), v) for n, v in p["tasks"]]
+    busy = work.foreign_recent(ctx, mr)
+    if busy:  # в ветке сейчас работает не демон — не вмешиваемся
+        short = mr["id"].rsplit("/", 1)[-1]
+        ctx.report(key, f"❗ к тебе: ревью задачи, {short} — в ветке недавние чужие коммиты ({', '.join(busy[:3])}); "
+                        "автоправку не делаю: " + "; ".join(v["task"][:100] for _, v in works),
+                   once=f"task_review.work:{key}:{mr['id']}:busy:{busy[0]}")
+        return {"ticket": key, "done": 0, "left": len(works), "busy": True}
     eng = engine(ctx, "jira_comments")  # движок сессии задачи — тот же, что у её work из Jira
     skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
     sid, prefix = open_task_session(ctx, skey, key, None, "taskreview-ctx", eng=eng)
