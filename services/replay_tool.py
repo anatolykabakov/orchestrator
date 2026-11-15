@@ -4,7 +4,7 @@
 localization), остальное — записанные топики. Одинаковые входы, разная версия модуля → разные данные
 в его выходных топиках; их пишет CSV replay (колонки sim/…, ADAS-54817).
 
-- стенд = replay (SRC, ветка инструмента) + пины модулей (`build_with.sh --set`); кэш по хешу пинов;
+- стенд = replay (SRC — клон adas/replay на master) + пины модулей (`build_with.sh --set`); кэш по хешу пинов;
 - прогон = окно бэга [t0−lead, t1+tail] на стенде; CSV и лог — в каталоге прогона;
 - A/B = запись (стенд A, всё из бэга) · A (стенд A, live) · B (стенд B, live) по колонкам в окне t0..t1;
   гейт: A должен повторять запись — иначе вывод по B не делается.
@@ -173,7 +173,7 @@ def stands() -> str:
 def stand(pins: list[str], root=None, bag: str = "") -> str:
     """Стенд под пины: готов — его id; нет — запускает сборку в фоне (минуты–десятки минут)."""
     if not (SRC / "scripts/build_with.sh").exists():
-        return f"нет исходников replay в {SRC} (ветка инструмента)"
+        return f"нет исходников replay в {SRC} (клон adas/replay, master)"
     store = _store(root) if root else None
     locks = [_lock_of(p.strip()) for p in pins if p.strip().startswith("lock@")]
     refs = sorted(_resolve(p, store, bag) for p in pins if p.strip() and not p.strip().startswith("lock@"))
