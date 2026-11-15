@@ -622,14 +622,22 @@ def job_problems(ctx, hours: int = 24) -> list[str]:
 def pending_commands(ctx) -> list[str]:
     """Вопросы демона, ждущие команды в чате: закрыть, перевести в ревью, принять уроки."""
     out = []
+    # мои незакрытые тикеты (кэш jira-close, my_tickets): закрыл руками — вопрос снят (15.11: ADAS-53560, 52766
+    # висели в «ждут команды» после ручного закрытия). Кэша нет — не фильтруем.
+    cached = _state(ctx, "my_tickets").get("tickets")
+    open_ = {t.get("id") or t.get("key") for t in cached} if cached else None
     asked = {k.split(":")[1] for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'jira_close.ask:%'")}
     for key in sorted(asked):
+        if open_ is not None and key not in open_:
+            continue
         if _state(ctx, f"task_review.{key}").get("code_task") is False:
             continue  # вопрос задан до того, как ревью признало задачу анализом (ADAS-54609) — снят
         if not ctx.ledger.done("jira_close", key):
             out.append(f"  `закрой {key}` — {tlink(key)}: все MR смержены")
     for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'analysis_review:%:ok'"):
         key = k.split(":")[1]
+        if open_ is not None and key not in open_:
+            continue
         if not ctx.ledger._q("SELECT 1 FROM audit WHERE action='jira.to_review' AND target=?", (key,)):
             out.append(f"  `в ревью {key}` — {tlink(key)}: выводы по всем пунктам есть")
     d = os.path.join(os.path.dirname(ctx.ledger.path) or ".", "lessons")

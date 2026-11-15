@@ -381,6 +381,12 @@ class TestPipelineState(unittest.TestCase):
         self.assertIn("`закрой ADAS-3`", pend)
         self.assertIn("`в ревью ADAS-2`", pend)
         self.assertIn("`прими уроки ADAS-4`", pend)
+        # закрыл руками — тикета нет среди моих незакрытых (кэш my_tickets): вопросы сняты, уроки остаются
+        led.set_state("my_tickets", json.dumps({"at": 0, "tickets": [{"id": "ADAS-1"}]}))
+        pend = "\n".join(Dg.pending_commands(ctx))
+        self.assertNotIn("ADAS-3", pend)
+        self.assertNotIn("ADAS-2", pend)
+        self.assertIn("`прими уроки ADAS-4`", pend)
 
 
 class TestLinksAndChat(unittest.TestCase):
