@@ -10,6 +10,7 @@ from ...services.gitlab_live import trace_errors
 from ...services.repo import build_configured, discard, last_build_log, touched_locks
 from .. import prompts, work
 from ..taskctx import (
+    lockdir,
     engine,
     coder_turn,
     open_task_session,
@@ -26,9 +27,11 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
     gl, git = ctx.services.gitlab, ctx.services.git
     target = mr.get("target") or gl.default_branch(mr["project"])
     if not mr.get("has_conflicts"):
-        if not ctx.acting("rebase (GitLab API)", mr["id"]):
+        if ctx.dry_run:
+            ctx.acting("rebase (GitLab API)", mr["id"])
             return True, f"серверный rebase на {target}"
-        err = gl.rebase(mr["id"])
+        err = ctx.effect("rebase (GitLab API)", mr["id"], lambda: gl.rebase(mr["id"]) or "",
+                         audit="fix_pipeline.server_rebase", detail=lambda e: e[:200] if e else "ok")
         if not err:
             return True, f"серверный rebase на {target}"
         # merge без конфликта, а ребейз по коммитам — с конфликтом: дальше локально (как при has_conflicts)
@@ -90,7 +93,7 @@ def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
     сессии задачи (архитектура c)."""
     from ...core.slots import session_chain
 
-    with session_chain(session_key(mr)):
+    with session_chain(session_key(mr), lockdir(ctx)):
         return _merge_attempt_locked(ctx, mr, wt, target, tsha)
 
 

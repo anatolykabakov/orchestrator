@@ -231,13 +231,8 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
         with open(dest, "w", encoding="utf-8") as f:
             f.write(text + "\n")
         ctx.log.info(f"[dry] новое описание MR {mr['id']} → {dest}")
-    if not ctx.acting("update MR description", mr["id"]):
-        return False
-    gl.set_description(mr["id"], text)
-    ctx.ledger.audit(
-        "gitlab_comments.description", mr["id"], "ok", "; ".join([*notes, *done])[:80], run_id=ctx.run_id
-    )
-    return True
+    return ctx.effect("update MR description", mr["id"], lambda: gl.set_description(mr["id"], text) or True,
+                      audit="gitlab_comments.description", detail="; ".join([*notes, *done])[:80]) is not None
 
 
 @registry.agent("gitlab_comments.select")
@@ -300,7 +295,7 @@ def gitlab_comments_one(ctx, mr):
     между её ходами в ту же сессию не вклинится ход другой джобы (архитектура c)."""
     from ...core.slots import session_chain
 
-    with session_chain(session_key(mr)):
+    with session_chain(session_key(mr), lockdir(ctx)):
         return _gitlab_comments_one(ctx, mr)
 
 
@@ -581,16 +576,12 @@ def _chat(ctx, item, stack):
     out = (
         answer + "\n\n" + getattr(gl, "AGENT_MARK", "")
     )  # подпись: qwen_threads отличит свои реплики
-    if ctx.acting("gitlab_chat reply", f"{mr['id']}#{item['id']}"):
-        gl.reply_thread(mr["id"], item["id"], out, role="chat")
+    where = f"{mr['id']}#{item['id']}"
+    ctx.effect("gitlab_chat reply", where, lambda: gl.reply_thread(mr["id"], item["id"], out, role="chat"),
+               audit="gitlab_chat.reply", detail=query[:60])
+    if ctx.dry_run:
+        ctx.ledger.audit("gitlab_chat.reply", where, "dry", query[:60], run_id=ctx.run_id)
     core.mark(ctx, "glc", req.dedup_key)
-    ctx.ledger.audit(
-        "gitlab_chat.reply",
-        f"{mr['id']}#{item['id']}",
-        "ok" if not ctx.dry_run else "dry",
-        query[:60],
-        run_id=ctx.run_id,
-    )
     return {"mr": mr["id"], "thread": item["id"], "chars": len(answer)}
 
 

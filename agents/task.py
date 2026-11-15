@@ -504,7 +504,7 @@ def task_one(ctx, ticket):
     from ..core.slots import session_chain
 
     key = (ticket.get("key") or ticket.get("id")) if isinstance(ticket, dict) else str(ticket)
-    with session_chain(session_key(ticket=key)):
+    with session_chain(session_key(ticket=key), lockdir(ctx)):
         return _task_one(ctx, ticket)
 
 

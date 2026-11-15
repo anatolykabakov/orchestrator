@@ -664,8 +664,9 @@ def render(ctx, units):
     # опциональная доставка в Mattermost (под acting-гейтом)
     target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
     mm = getattr(ctx.services, "mattermost", None)
-    if target and mm and ctx.acting("post digest", target):
-        mm.post(target, text)
+    if target and mm:
+        ctx.effect("post digest", target, lambda: mm.post(target, text), audit="digest.post",
+                   detail=text.splitlines()[0][:120] if text else "")
     return {"digest": text, "counts": dict(counts)}
 
 

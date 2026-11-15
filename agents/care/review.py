@@ -232,22 +232,30 @@ def _apply_threads(ctx, gl, mr, data, threads, me, links=None) -> dict:
         if verdict == "reply" and mine >= max_rounds:
             verdict, v["why"] = "handoff", v.get("why") or "автор не согласен, а я уже отвечал"
         if verdict in CLOSERS:
-            if not ctx.acting(f"close thread [{verdict}]", f"{mr['id']} {t['id']}"):
+            def _close(t=t, verdict=verdict, reply=reply):
+                nid = t.get("note_id", "")
+                if not any(CLOSED_TAG in n["body"] for n in t["notes"] if _is_mine(n, me, mr)):
+                    nid = gl.reply_thread(mr["id"], t["id"], f"{reply or CLOSING[verdict]}\n{CLOSED_TAG}",
+                                          role="review") or nid
+                gl.resolve_thread(mr["id"], t["id"])
+                return nid
+
+            nid = ctx.effect(f"close thread [{verdict}]", f"{mr['id']} {t['id']}", _close,
+                             audit="review.close", audit_target=mr["id"], detail=f"{verdict}: {t['id'][:8]}")
+            if nid is None:
                 continue
-            nid = t.get("note_id", "")
-            if not any(CLOSED_TAG in n["body"] for n in t["notes"] if _is_mine(n, me, mr)):
-                nid = gl.reply_thread(mr["id"], t["id"], f"{reply or CLOSING[verdict]}\n{CLOSED_TAG}",
-                                      role="review") or nid
-            gl.resolve_thread(mr["id"], t["id"])
             counts["closed"] += 1
             if links is not None:
                 links["closed"].append(nid)
         elif verdict == "reply":
-            if ctx.acting("answer thread", f"{mr['id']} {t['id']}"):
-                nid = gl.reply_thread(mr["id"], t["id"], reply, role="review")
+            nid = ctx.effect("answer thread", f"{mr['id']} {t['id']}",
+                             lambda t=t, reply=reply: gl.reply_thread(mr["id"], t["id"], reply, role="review")
+                             or t.get("note_id", ""),
+                             audit="review.reply", audit_target=mr["id"], detail=reply[:80])
+            if nid is not None:
                 counts["replied"] += 1
                 if links is not None:
-                    links["replied"].append(nid or t.get("note_id", ""))
+                    links["replied"].append(nid)
         elif verdict == "handoff":
             where = f"тред ревью {t.get('path') or ''}:{t.get('line') or ''}"
             if mr.get("web_url") and t.get("note_id"):

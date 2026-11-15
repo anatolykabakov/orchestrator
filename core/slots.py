@@ -114,7 +114,9 @@ _chains_mu = threading.Lock()
 
 
 @contextmanager
-def session_chain(key: str):
+def session_chain(key: str, lock_dir: str = ""):
+    """Лок цепочки ходов сессии `key`. lock_dir — ещё и межпроцессный (flock на <lock_dir>/session-<ключ>.lock):
+    ручной `cli run` другой джобы в той же сессии ждёт цепочку демона. Без lock_dir — только в процессе."""
     if not key:
         yield
         return
@@ -127,8 +129,23 @@ def session_chain(key: str):
     with _chains_mu:
         lock = _chains.setdefault(key, threading.RLock())
     with lock:
+        outer = key not in held
+        fd = None
+        if outer and lock_dir:
+            import fcntl
+            import os
+            import re as _re
+
+            os.makedirs(lock_dir, exist_ok=True)
+            name = "session-" + _re.sub(r"[^\w.-]+", "_", key.removeprefix("opencode.session.")) + ".lock"
+            fd = os.open(os.path.join(lock_dir, name), os.O_RDWR | os.O_CREAT, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX)
         held.append(key)
         try:
             yield
         finally:
             held.pop()
+            if fd is not None:
+                import os
+
+                os.close(fd)  # закрытие снимает flock

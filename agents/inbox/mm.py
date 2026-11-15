@@ -105,10 +105,16 @@ def _turn(ctx, msg, prompt: str) -> str:
     return text
 
 
+def _send(ctx, msg, text: str) -> None:
+    """Ответ в тред Mattermost — через шлюз эффекта (dry → лог, live → отправка → audit mm.reply)."""
+    ctx.effect("reply mattermost", msg["post_id"],
+               lambda: ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"]),
+               audit="mm.reply", detail=text[:80])
+
+
 def _reply(ctx, msg, text: str) -> int:
     text = text[: ctx.settings.get("chat.max_reply_chars", 8000)]
-    if ctx.acting("reply mattermost", msg["post_id"]):
-        ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
+    _send(ctx, msg, text)
     return len(text)
 
 
@@ -274,8 +280,7 @@ def _make_ticket(ctx, msg, query: str) -> dict:
         ctx.ledger.set_state(session_key(ticket=key), sid)
     url = f"{identity.jira_url().rstrip('/')}/browse/{key}"
     text = f"Завёл задачу [{key}]({url}) {assigned or '(назначь на себя — не назначилась)'}: {summary}"
-    if ctx.acting("reply mattermost", msg["post_id"]):
-        ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
+    _send(ctx, msg, text)
     return {"post": msg["post_id"], "ticket": key}
 
 
@@ -283,9 +288,8 @@ def _take_work(ctx, msg, task: str) -> dict:
     """Долгая работа: в очередь work (задача — от модели или текст сообщения при явном «в фоне») + «взял»
     в тред — без модели."""
     wid = queue.enqueue(ctx, WORK_KIND, msg["post_id"], {**msg, "bg_task": task})
-    if wid and ctx.acting("reply mattermost", msg["post_id"]):
-        ctx.services.mattermost.reply(
-            msg["channel_id"], f"взял: {_short(task)} — делаю в фоне, итог напишу сюда", root_id=msg["root_id"])
+    if wid:
+        _send(ctx, msg, f"взял: {_short(task)} — делаю в фоне, итог напишу сюда")
     core.mark(ctx, "chat", msg["post_id"])  # в очереди — сообщение обработано: poll его больше не берёт
     ctx.ledger.audit("chat.queued", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60],
                      run_id=ctx.run_id)
@@ -305,8 +309,7 @@ def _take_task(ctx, msg, todo: str) -> dict:
     if not rows:
         text = (f"не беру: {key} не найдена или назначена не на тебя" if key
                 else f"не беру: не понял, какую задачу ({_short(todo, 80)})")
-        if ctx.acting("reply mattermost", msg["post_id"]):
-            ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
+        _send(ctx, msg, text)
         core.mark(ctx, "chat", msg["post_id"])
         return {"post": msg["post_id"], "refused": key or todo}
     busy = [w for st in ("queued", "running") for w in ctx.ledger.work_items(st)
@@ -314,8 +317,8 @@ def _take_task(ctx, msg, todo: str) -> dict:
     wid = None if busy else queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}", {**msg, "ticket": key})
     text = (f"{key} уже в работе — итог напишу в её тред" if busy
             else f"взял: {key} — {rows[0].get('summary', '')}. Делаю: анализ, правки, MR по репам; ссылки пришлю сюда")
-    if (busy or wid) and ctx.acting("reply mattermost", msg["post_id"]):
-        ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
+    if busy or wid:
+        _send(ctx, msg, text)
     core.mark(ctx, "chat", msg["post_id"])
     ctx.ledger.audit("chat.task", msg["post_id"], "ok" if not ctx.dry_run else "dry", key, run_id=ctx.run_id)
     return {"post": msg["post_id"], "task": key, "queued": wid}
@@ -455,7 +458,7 @@ def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
     elif n == 1:
         text = f"не получилось: {why} — попробую ещё раз"
     if text:  # отчёты джобы chat в канал не идут (notify.skip_jobs) — пишем в тот же тред
-        ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"])
+        _send(ctx, msg, text)
 
 
 @queue.handler(WORK_KIND)

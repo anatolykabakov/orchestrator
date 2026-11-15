@@ -80,11 +80,10 @@ def _play_manual(ctx, mr, jobs) -> list[str]:
     gl, sha = ctx.services.gitlab, mr.get("sha", "")[:12]
     played = []
     for j in jobs:
-        if ctx.acting(f"play manual job «{j['name']}»", mr["id"]):
-            gl.play_job(mr["id"], j["id"])
-            ctx.ledger.mark("fp_play", f"{mr['id']}@{sha}:{j['name']}")
-        ctx.ledger.audit("fix_pipeline.play", mr["id"], "dry" if ctx.dry_run else "ok", j["name"],
-                         run_id=ctx.run_id)
+        ctx.effect(f"play manual job «{j['name']}»", mr["id"], lambda j=j: gl.play_job(mr["id"], j["id"]),
+                   audit="fix_pipeline.play", detail=j["name"], mark=("fp_play", f"{mr['id']}@{sha}:{j['name']}"))
+        if ctx.dry_run:
+            ctx.ledger.audit("fix_pipeline.play", mr["id"], "dry", j["name"], run_id=ctx.run_id)
         played.append(j["name"])
     return played
 
@@ -185,10 +184,11 @@ def _do_retry(ctx, gl, mr, job):
     sha = mr.get("sha", "")[:12]
     key = f"fp_retry.{mr['id']}@{sha}:{job['name']}"
     tries = int(ctx.ledger.get_state(key, "0") or 0) + 1
-    if ctx.acting(f"retry job «{job['name']}» ({tries})", mr["id"]):
-        gl.retry_job(mr["id"], job["id"])
+    if ctx.effect(f"retry job «{job['name']}» ({tries})", mr["id"], lambda: gl.retry_job(mr["id"], job["id"]) or True,
+                  audit="fix_pipeline.retry_job", detail=job["name"]):
         ctx.ledger.set_state(key, str(tries))
-    ctx.ledger.audit("fix_pipeline.retry_job", mr["id"], "dry" if ctx.dry_run else "ok", job["name"], run_id=ctx.run_id)
+    if ctx.dry_run:
+        ctx.ledger.audit("fix_pipeline.retry_job", mr["id"], "dry", job["name"], run_id=ctx.run_id)
     ctx.report(mr, f"перезапустил «{job['name']}» (попытка {tries})")
     return _done(mr, "retry_job")
 
@@ -206,11 +206,11 @@ def _do_ci(ctx, gl, mr, ci):
     if lock_failed:
         return _lock_update(ctx, gl, mr, lock_failed)
     if ci.get("kind") == "infra":
-        rt = ctx.acting("retry pipeline", mr["id"])
-        if rt:
-            gl.retry_pipeline(mr["id"])
+        ctx.effect("retry pipeline", mr["id"], lambda: gl.retry_pipeline(mr["id"]),
+                   audit="fix_pipeline.retry", detail="infra flake")
+        if ctx.dry_run:
+            ctx.ledger.audit("fix_pipeline.retry", mr["id"], "dry", "infra flake", run_id=ctx.run_id)
         ctx.report(mr, f"перезапустил пайплайн (инфра: {', '.join(ci.get('failed') or [])[:120]})")
-        ctx.ledger.audit("fix_pipeline.retry", mr["id"], "ok" if rt else "dry", "infra flake", run_id=ctx.run_id)
         return _done(mr, "retry")
     # Дедуп по head-sha на cooldown (fix_pipeline.retry_after, 4ч): проваленная попытка (кодер, туннель,
     # сборка) не сжигает head навсегда, но и не зацикливает пуши. Метка ДО попытки (live).
@@ -240,9 +240,8 @@ def _lock_update(ctx, gl, mr, lock_failed):
            if fnmatch.fnmatch(j["name"], pat)]
     if not upd:
         _human(ctx, mr, f"{', '.join(lock_failed)} упал, а ручной джобы обновления lock нет")
-    if ctx.acting(f"play manual job «{upd[0]['name']}»", mr["id"]):
-        gl.play_job(mr["id"], upd[0]["id"])
-        ctx.ledger.mark("fp_lockupd", tag)
+    ctx.effect(f"play manual job «{upd[0]['name']}»", mr["id"], lambda: gl.play_job(mr["id"], upd[0]["id"]),
+               audit="fix_pipeline.lock_update", detail=upd[0]["name"], mark=("fp_lockupd", tag))
     _note(ctx, mr, "lock-update", f"{mr['id']}: {', '.join(lock_failed)} → {upd[0]['name']}")
     ctx.report(mr, f"{', '.join(lock_failed)} упал — нажал «{upd[0]['name']}» (CI перегенерирует lock)")
     return _done(mr, "lock-update")
@@ -292,7 +291,7 @@ def _code_fix(ctx, mr, actions):
     """Починка CI ходом кодера в сессии задачи — под локом сессии (архитектура c)."""
     from ...core.slots import session_chain
 
-    with session_chain(session_key(mr)):
+    with session_chain(session_key(mr), lockdir(ctx)):
         return _code_fix_locked(ctx, mr, actions)
 
 

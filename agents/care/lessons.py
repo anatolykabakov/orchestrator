@@ -198,24 +198,29 @@ def accept(ctx, key: str, by: str = "command") -> str:
     if not os.path.exists(path):
         return f"{key}: предложений уроков нет"
     items = _load(path)["items"]
-    if not ctx.acting("accept lessons", key):
-        return f"{key}: dry — не дописываю"
     by_skill: dict = {}
     for it in items:
         by_skill.setdefault(it["skill"], []).append(it)
-    files = []
-    for sk, its in by_skill.items():
-        f = os.path.join(SKILLS, sk, "SKILL.md")
-        text = open(f, encoding="utf-8").read().rstrip("\n")
-        if SECTION not in text:
-            text += f"\n\n{SECTION}\n"
-        text += "".join(f"\n- {it['text']} ({key})" for it in its) + "\n"
-        with open(f, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        files.append(f)
-    os.remove(path)
-    sha = _commit(files, f"lessons: уроки {key} в {', '.join(by_skill)}" + ("" if by == "command" else " (автоподтверждение)"))
-    ctx.ledger.audit("lessons.accept", key, "ok", f"{by}: {', '.join(by_skill)} {sha}", run_id=ctx.run_id)
+
+    def _apply() -> str:
+        files = []
+        for sk, its in by_skill.items():
+            f = os.path.join(SKILLS, sk, "SKILL.md")
+            text = open(f, encoding="utf-8").read().rstrip("\n")
+            if SECTION not in text:
+                text += f"\n\n{SECTION}\n"
+            text += "".join(f"\n- {it['text']} ({key})" for it in its) + "\n"
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            files.append(f)
+        os.remove(path)
+        return _commit(files, f"lessons: уроки {key} в {', '.join(by_skill)}"
+                       + ("" if by == "command" else " (автоподтверждение)"))
+
+    sha = ctx.effect("accept lessons", key, _apply, audit="lessons.accept",
+                     detail=lambda sha: f"{by}: {', '.join(by_skill)} {sha}")
+    if sha is None:
+        return f"{key}: dry — не дописываю"
     where = ", ".join(f"{k} ({len(v)})" for k, v in by_skill.items())
     return f"{key}: дописал в {where}" + (f", коммит {sha}" if sha else " — коммит не вышел, закоммить config/skills")
 
@@ -229,17 +234,18 @@ def reject(ctx, key: str, n: int | None = None) -> str:
     items = data["items"]
     if n is not None and not 1 <= n <= len(items):
         return f"{key}: урока №{n} нет (всего {len(items)})"
-    if not ctx.acting("reject lessons", key):
-        return f"{key}: dry — не отклоняю"
-    if n is None or len(items) == 1:
-        os.remove(path)
-        gone = "все"
-    else:
-        gone = f"№{n}"
+    def _drop() -> str:
+        if n is None or len(items) == 1:
+            os.remove(path)
+            return "все"
         data["items"] = items[:n - 1] + items[n:]
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
-    ctx.ledger.audit("lessons.reject", key, "ok", gone, run_id=ctx.run_id)
+        return f"№{n}"
+
+    gone = ctx.effect("reject lessons", key, _drop, audit="lessons.reject", detail=lambda g: g)
+    if gone is None:
+        return f"{key}: dry — не отклоняю"
     left = 0 if n is None else len(items) - 1
     return f"{key}: отклонил {gone}" + (f"; осталось {left}, приму в срок" if left else "")
 

@@ -104,9 +104,13 @@ def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "
     """acting-гейт → push с lease в ветку MR. → True запушено, False push отклонён, None — acting не пустил
     (dry). seen — ключ сессии задачи: после пуша сессия знает новый head (свой пуш — не «коммиты не от тебя»)."""
     git = ctx.services.git
-    if not ctx.acting(what, ref or mr["id"]):
+    ok = ctx.effect(what, ref or mr["id"], lambda: bool(git.push_with_lease(wt, mr.get("branch", ""))),
+                    audit="git.push", audit_target=mr["id"],
+                    detail=lambda ok: f"{mr.get('branch', '')}" if ok
+                    else f"{mr.get('branch', '')}: push отклонён (lease/права)")
+    if ok is None:
         return None
-    if not git.push_with_lease(wt, mr.get("branch", "")):
+    if not ok:
         return False
     if seen:
         mark_seen(ctx, seen, mr["id"], git.rev_parse(wt.path, "HEAD"))
@@ -131,10 +135,14 @@ def push_branch_mr(ctx, repo: str, wt: str, branch: str, message: str, *, ref: s
     → (итог, mr_ref): итог 'pushed' | 'dry' (acting не пустил) | 'failed' (push не удался)."""
     stage_all(wt)
     _git(wt, "commit", "-q", "-m", message, "--no-verify")
-    if not ctx.acting("push branch", ref):
-        return "dry", mr_ref
     gl = ctx.services.gitlab
-    if not push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo)):
+    ok = ctx.effect("push branch", ref, lambda: bool(push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo))),
+                    audit="git.push", audit_target=repo,
+                    detail=lambda ok: f"{branch} → {_git(wt, 'rev-parse', 'HEAD').strip()[:12]}" if ok
+                    else f"{branch}: push не удался")
+    if ok is None:
+        return "dry", mr_ref
+    if not ok:
         return "failed", mr_ref
     if not mr_ref:
         mr_ref = gl.create_mr(repo, branch, gl.default_branch(repo), mr_title, mr_body) or ""

@@ -40,6 +40,33 @@ class TestSessionChain(unittest.TestCase):
                 with session_chain("k2"):  # вложенная цепочка другой сессии — не ждёт
                     pass
 
+    def test_cross_process_waits(self):
+        """Ручной cli run в той же сессии ждёт цепочку демона (flock в lock_dir)."""
+        import subprocess
+        import sys
+        import tempfile
+        import time
+
+        from orchestrator.core.slots import session_chain
+
+        d = tempfile.mkdtemp()
+        code = ("import sys, time; sys.path.insert(0, sys.argv[2]);"
+                "from orchestrator.core.slots import session_chain\n"
+                "with session_chain('opencode.session.ADAS-7', sys.argv[1]):\n"
+                "    print('held', flush=True); time.sleep(0.6)")
+        import os
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        p = subprocess.Popen([sys.executable, "-c", code, d, root], stdout=subprocess.PIPE, text=True)
+        self.assertEqual(p.stdout.readline().strip(), "held")
+        t0 = time.time()
+        with session_chain("opencode.session.ADAS-7", d):
+            waited = time.time() - t0
+        p.wait()
+        self.assertGreater(waited, 0.3)
+        t0 = time.time()
+        with session_chain("opencode.session.ADAS-8", d):  # другая сессия — без ожидания
+            self.assertLess(time.time() - t0, 0.2)
+
 
 if __name__ == "__main__":
     unittest.main()
