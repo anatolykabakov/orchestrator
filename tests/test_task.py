@@ -318,6 +318,39 @@ class TestTaskPipeline(unittest.TestCase):
         self.assertNotEqual(T._signature(base), T._signature(other))
 
 
+class TestJiraCommentFacts(unittest.TestCase):
+    """ADAS-52713: текст модели утверждал DA-часть, а navigation была красной; !182 повторялся 5 раз."""
+
+    def test_missed_repos_listed_and_mrs_once(self):
+        steps = [{"n": 1, "repo": "adas/adas-spec", "action": "поле"},
+                 {"n": 2, "repo": "x/lmb", "action": "a"}, {"n": 3, "repo": "x/lmb", "action": "b"},
+                 {"n": 4, "repo": "x/navigation", "action": "DA читает"}]
+        results = [dict(steps[0], status="запушено", mr="adas/adas-spec!159", title="поле"),
+                   dict(steps[1], status="запушено", mr="x/lmb!182", title="lmb"),
+                   dict(steps[2], status="запушено", mr="x/lmb!182", title="lmb"),
+                   dict(steps[3], status="сборка красная — не пушу", title="nav")]
+        body = T.jira_comment({"jira_comment": "Сделано всё, DA читает host_lane.valid.", "steps": steps,
+                               "needs": ""}, results)
+        self.assertEqual(body.count("x/lmb!182"), 1)
+        self.assertIn("*Не сделано (в MR не попало):*", body)
+        self.assertIn("navigation: 3.1 — сборка красная — не пушу", body)
+        self.assertNotIn("adas-spec:", body.split("MR:")[0])
+
+
+class TestTaskReviewUnlanded(unittest.TestCase):
+    def test_plan_repo_without_mr_is_a_gap(self):
+        from orchestrator.agents.care import task_review as TR
+        import json as _j
+        led = Ledger(":memory:")
+        led.set_state("task.ADAS-1.plan", _j.dumps({"steps": [
+            {"repo": "adas/adas-spec"}, {"repo": "x/lmb"}, {"repo": "x/lmb"}, {"repo": "x/navigation"}, {}]}))
+        ctx = SimpleNamespace(ledger=led)
+        gaps = TR.unlanded(ctx, "ADAS-1", [{"id": "adas/adas-spec!159"}, {"id": "x/lmb!182"}])
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("x/navigation", gaps[0]["missing"])
+        self.assertEqual(gaps[0]["mr"], "")
+
+
 if __name__ == "__main__":
     unittest.main()
 

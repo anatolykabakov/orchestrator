@@ -583,7 +583,22 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
         body = "\n\n".join(x for x in (head, verdict if verdict and verdict not in body else "", body,
                                        f"*Нужно от владельца:* {plan['needs']}" if plan["needs"] not in body else "",
                                        "Доуточни комментарием здесь — продолжу с ним.") if x)
-    mrs = [f"- {r['mr']} — {r['title'] or r['action'][:60]}" for r in results if r.get("mr")]
+    # Факты — из статусов шагов, не из текста модели: текст пишется до сборки и пуша и может описывать
+    # то, что в итоге не попало ни в один MR (ADAS-52713: «DA читает host_lane.valid», а navigation красная).
+    labels = step_labels(plan.get("steps") or results)
+    missed: dict[str, list[str]] = {}
+    for n, r in enumerate(results, 1):
+        st = str(r.get("status", "") or "")
+        if r.get("repo") and not r.get("mr") and st not in ("запушено", "сделано") and not st.startswith("dry:"):
+            missed.setdefault(r["repo"], []).append(f"{labels.get(r.get('n', n), n)} — {st or 'не сделан'}")
+    if missed and body.strip():  # пустой ответ модели — в тикет ничего (как и раньше)
+        body += "\n\n*Не сделано (в MR не попало):*\n" + "\n".join(
+            f"- {repo.rsplit('/', 1)[-1]}: " + "; ".join(items) for repo, items in missed.items())
+    mrs, seen = [], set()
+    for r in results:
+        if r.get("mr") and r["mr"] not in seen:  # подпункты одной репы — один MR, одна строка
+            seen.add(r["mr"])
+            mrs.append(f"- {r['mr']} — {r['title'] or r['action'][:60]}")
     if mrs:
         body += "\n\nMR:\n" + "\n".join(mrs)
     if results and plan.get("needs"):  # шаг отложен до зависимости (MR/тег) — чего ждём

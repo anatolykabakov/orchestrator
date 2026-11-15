@@ -217,6 +217,25 @@ def _agreed(ctx, mrs: list[dict]) -> str:
     return "Договорённости ревью MR (описания и реплики людей):\n" + (text[:cap] + ("…" if len(text) > cap else ""))
 
 
+def unlanded(ctx, key: str, mrs: list[dict]) -> list[dict]:
+    """Репы из плана задачи, в которых у неё нет ни одного MR: правка там не запушена (красная сборка,
+    пропуск) — пробел по факту, без модели. ADAS-52713: navigation собрался красным и не запушен, а ревьюер
+    по диффам LMB и adas-spec ответил «всё по тикету»."""
+    try:
+        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
+    except ValueError:
+        return []
+    have = {str(m.get("id", "")).split("!")[0] for m in mrs}
+    want: dict[str, int] = {}
+    for st in plan.get("steps") or []:
+        repo = str(st.get("repo") or "").strip()
+        if repo:
+            want[repo] = want.get(repo, 0) + 1
+    return [{"quote": "план задачи", "missing": f"по плану {n} шаг(а) в {repo}, а MR в этой репе нет — правка "
+             "не запушена (сборка красная или шаг пропущен)", "mr": ""}
+            for repo, n in want.items() if repo not in have]
+
+
 def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
     """Пробелы с дословной цитатой из тикета (≥ 12 значащих символов); mr — только из открытых моих."""
     body, out = _norm(ticket_text), []
@@ -273,6 +292,8 @@ def review_one(ctx, item: dict):
     raw = (data.get("gaps") or []) if code_task else []
     gaps = verify(raw, ticket_text, open_ids)
     dropped = len(raw) - len(gaps)
+    if code_task:
+        gaps += unlanded(ctx, key, mrs)
     done = code_task and not gaps
     rec = {"sig": item["sig"], "done": done, "code_task": code_task,
            "summary": str(data.get("summary") or "").strip()[:1500], "gaps": gaps, "mrs": [m["id"] for m in mrs],
