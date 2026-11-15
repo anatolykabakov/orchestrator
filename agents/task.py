@@ -658,6 +658,22 @@ def mr_body(key: str, results: list[dict], mine: list[int], done: list[int], bas
     return "\n".join(lines)
 
 
+TASK_FOOTER = "ИИ-ассистент задачи"
+
+
+def own_last_comment(ctx, key: str) -> str:
+    """id последнего комментария тикета, если он — наш итог задачи (подпись ассистента задачи): тогда итог
+    повторного прогона обновляет его, а не плодит новые. После него кто-то писал — пишем новым (ответ на
+    новое — новым сообщением)."""
+    jira = ctx.services.jira
+    try:
+        cs = jira.comments_full(key) if hasattr(jira, "comments_full") else []
+    except Exception:  # noqa: BLE001
+        return ""
+    last = (cs or [{}])[-1] if cs else {}
+    return str(last.get("id") or "") if TASK_FOOTER in str(last.get("body") or "") else ""
+
+
 def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
     """Черновик ответа модель пишет до сборки и push. Если часть шагов в MR не попала — короткий ход в той же
     сессии: переписать ответ по фактам приземления (ADAS-52713: «DA читает host_lane.valid», а navigation
@@ -784,8 +800,18 @@ def _task_one(ctx, ticket):
             with open(dest, "w", encoding="utf-8") as f:
                 f.write(comment + "\n")
             ctx.log.info(f"[dry] комментарий в {key} → {dest}:\n{comment}")
-        if ctx.effect("comment jira", key, lambda: ctx.services.jira.add_comment(key, comment) or True,
-                      audit="jira.comment", detail=lambda _r: f"итог задачи: {comment[:120]}"):
+        prev = own_last_comment(ctx, key)
+        jira = ctx.services.jira
+
+        def post():
+            if prev and hasattr(jira, "update_comment"):
+                jira.update_comment(key, prev, comment)  # итог — на месте прошлого своего, а не новым
+            else:
+                jira.add_comment(key, comment)
+            return True
+
+        if ctx.effect("comment jira", key, post, audit="jira.comment",
+                      detail=lambda _r: ("обновлён итог задачи: " if prev else "итог задачи: ") + comment[:120]):
             commented = True
     # одна строка в канал на задачу: MR — по разу (подпункты одной репы — один MR), несделанное — по репе один
     # раз, в той же строке (15.11: «!182, !182, !182…» и отдельное «❗ к тебе» на каждый подпункт — спам)

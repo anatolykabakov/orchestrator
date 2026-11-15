@@ -426,6 +426,18 @@ class TestRedBuildFixTurn(unittest.TestCase):
         self.assertIn("da_node_aw_test (Failed)", ex)
 
 
+class TestOwnLastComment(unittest.TestCase):
+    def _ctx(self, comments):
+        return SimpleNamespace(services=SimpleNamespace(jira=SimpleNamespace(comments_full=lambda k: comments)))
+
+    def test_ours_last_is_updated_otherwise_new(self):
+        ours = {"id": "7", "body": "итог\n\n🤖 _Ответ подготовлен: ИИ-ассистент задачи · AI-generated_"}
+        human = {"id": "8", "body": "а что с DA?"}
+        self.assertEqual(T.own_last_comment(self._ctx([human, ours]), "A"), "7")
+        self.assertEqual(T.own_last_comment(self._ctx([ours, human]), "A"), "")
+        self.assertEqual(T.own_last_comment(self._ctx([]), "A"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
 

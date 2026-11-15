@@ -222,6 +222,8 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
             return f"стенд {sid} ({what}) не собрался; лог {log}:\n" + "\n".join(e[:300] for e in err)
     (STANDS / f"{sid}.json").write_text(json.dumps({"pins": refs, "src": src, "replay": rlabel,
                                                     "started": time.time()}))
+    if not d.exists():
+        prune()  # новый стенд — повод убрать давно не нужные (место: стенды по ~300 МБ, rrd по сотням МБ)
     if not d.exists():  # рабочая копия нужной версии replay; build_with.sh из неё же и существующий --out переиспользует
         subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
         w = subprocess.run(["git", "-C", str(SRC), "worktree", "add", "-q", "--detach", str(d), src],
@@ -791,3 +793,44 @@ def fix_check(root, mr: str, bag: str, t0: str, t1: str, with_pins: str = "", li
     lv = live or LIVE_BY_PKG.get(pkg, "")
     return ab_start(root, bag=bag, t0=t0, t1=t1, a=ids[0].group(1), b=ids[1].group(1), live=lv or "lmb",
                     columns=columns, rrd=rrd)
+
+
+# --- чистка ----------------------------------------------------------------------------------------
+def prune(days: float = 7.0, dry: bool = False) -> str:
+    """Прогоны старше days и стенды, которыми не пользовались days (нет свежих прогонов и сборка не идёт),
+    удаляются: стенд ~300 МБ, rrd прогона — сотни МБ (15.11 за день набралось 12 стендов и 2.5 ГБ rrd)."""
+    import shutil
+
+    cutoff = time.time() - days * 86400
+    gone, freed = [], 0
+
+    def size(p: Path) -> int:
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.exists() else 0
+
+    used = set()
+    for run_dir in RUNS.glob("*") if RUNS.exists() else []:
+        if not run_dir.is_dir():
+            continue
+        if run_dir.stat().st_mtime < cutoff:
+            freed += size(run_dir)
+            gone.append(run_dir.name)
+            if not dry:
+                shutil.rmtree(run_dir, ignore_errors=True)
+        else:
+            used.add(run_dir.name.split("-20")[0])  # «s-xxxxxxxxxx-2026_…» → id стенда
+    for meta in STANDS.glob("s-*.json"):
+        sid = meta.stem
+        d = STANDS / sid
+        if sid in used or _alive(STANDS / f"{sid}.building") or meta.stat().st_mtime >= cutoff:
+            continue
+        freed += size(d)
+        gone.append(sid)
+        if not dry:
+            subprocess.run(["git", "-C", str(SRC), "worktree", "remove", "--force", str(d)], capture_output=True)
+            shutil.rmtree(d, ignore_errors=True)
+            for ext in (".json", ".log", ".building", ".run.lock"):
+                (STANDS / f"{sid}{ext}").unlink(missing_ok=True)
+    if not dry:
+        subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
+    return (f"{'удалю' if dry else 'удалено'} {len(gone)} (стендов и прогонов старше {days:g} дн.), "
+            f"{freed / 2**30:.1f} ГБ" + (f": {', '.join(gone[:20])}" if gone else ""))

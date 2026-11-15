@@ -188,6 +188,10 @@ def _r_fix_check(a):
                            a.get("columns") or "", rrd=_yes(a.get("rrd")))
 
 
+def _r_prune(a):
+    return _rt().prune(float(a.get("days") or 7), dry=_yes(a.get("dry")))
+
+
 def _r_ab_status(a):
     return _rt().ab_status(a["job"])
 
@@ -301,6 +305,8 @@ TOOLS = {
                          "момент проблемы из тикета. Стенды не готовы — ответ «повтори через несколько минут»; готовы — "
                          "A/B в фоне, итог replay_ab_status. Порядок и разбор ответа — рунбук "
                          "config/runbooks/usecases/fix_check.md.", _r_fix_check),
+    "replay_prune": ({"days": _S, "dry": _S}, [], "Удалить прогоны replay старше days (деф. 7) и стенды, которыми "
+                     "столько не пользовались; dry=1 — только показать, что и сколько места.", _r_prune),
     "replay_ab_status": ({"job": _S}, ["job"], "Итог A/B, запущенного replay_ab (id задания): таблица и гейт — "
                          "или «идёт», сколько прогонов окна готово.", _r_ab_status),
     "replay_ab": ({"bag": _S, "t0": _S, "t1": _S, "a": _S, "b": _S, "live": _S, "columns": _S, "lead_s": _S,

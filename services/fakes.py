@@ -203,6 +203,9 @@ class FakeJira:
     def add_comment(self, key: str, body: str, role: str = "task"):
         self.commented.append((key, body))
 
+    def update_comment(self, key: str, comment_id: str, body: str, role: str = "task"):
+        self.updated = getattr(self, "updated", []) + [(key, comment_id, body)]
+
     def comments_full(self, key: str) -> list[dict]:
         t = next((t for t in self.tickets if t.get("id") == key or t.get("key") == key), {})
         return list(t.get("comments_full", []))

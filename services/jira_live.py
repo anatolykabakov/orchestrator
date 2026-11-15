@@ -121,6 +121,13 @@ class JiraLive:
         self._c().add_comment(key, body)
         self.commented.append((key, body[:60]))
 
+    def update_comment(self, key: str, comment_id: str, body: str, role: str = "task"):
+        """Заменить текст своего комментария (итог задачи обновляется на месте, а не новым комментарием)."""
+        from .disclosure import mark
+
+        self._c().update_comment(key, comment_id, mark(body, role, hidden=False))
+        self.commented.append((key, body[:60]))
+
     def comments(self, key: str) -> list[str]:
         """Тела комментов тикета (для дедупа бэклога)."""
         return [getattr(c, "body", "") or "" for c in self._c().list_comments(key)]
