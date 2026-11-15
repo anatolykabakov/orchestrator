@@ -19,7 +19,7 @@ done
 
 say() { printf '[install] %s\n' "$*"; }
 
-# 1. агенты opencode (orc-reader / orc-dev / orc-coder) — раздел agent из deploy/opencode-agents.json
+# 1. агенты opencode (orc-reader / orc-dev / orc-chat) — раздел agent из deploy/opencode-agents.json
 if [ -f "$OC" ]; then
   python3 - "$ROOT/deploy/opencode-agents.json" "$OC" <<'PY'
 import json, shutil, sys, time

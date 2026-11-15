@@ -2,7 +2,7 @@ import unittest
 
 from orchestrator.core import Context, Ledger, Logger
 from orchestrator.core.agent import FunctionAgent
-from orchestrator.core.errors import SkipItem, Transient
+from orchestrator.core.errors import SkipItem
 from orchestrator.runtime import Runner
 
 
@@ -47,11 +47,6 @@ class TestRunner(unittest.TestCase):
         a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(SkipItem("nothing")), name="a")
         out = self.runner.run(a)
         self.assertEqual(out.status, "skipped")
-
-    def test_transient_is_error(self):
-        a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(Transient("net")), name="a")
-        out = self.runner.run(a)
-        self.assertEqual(out.status, "error")
 
     def test_bare_exception_is_loud_error(self):
         a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(ValueError("bug")), name="a")

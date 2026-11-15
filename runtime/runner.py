@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from ..core.errors import Paused, Permanent, SkipItem, Transient
+from ..core.errors import SkipItem
 
 
 @dataclass
@@ -112,13 +112,6 @@ class Runner:
             except SkipItem as e:
                 self.ledger.finish_run(run_id, "skipped", str(e))
                 return RunOutcome(run_id, name, "skipped", detail=str(e))
-            except Paused as e:
-                self.ledger.finish_run(run_id, "paused", str(e))
-                return RunOutcome(run_id, name, "paused", detail=str(e))
-            except (Transient, Permanent) as e:
-                self.ledger.audit(name, job, "error", f"{type(e).__name__}: {e}", run_id)
-                self.ledger.finish_run(run_id, "error", str(e))
-                return RunOutcome(run_id, name, "error", detail=str(e))
             except Exception as e:  # bare — «баг должен быть громким»
                 import traceback
 
