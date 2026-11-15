@@ -286,9 +286,8 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
         if not text:
             rest.append(t)
             continue
-        if ctx.acting("reply thread", _origin(mr, t["id"])):
-            _reply(gl, mr, t["id"], text)
-            ctx.ledger.audit("gitlab_comments.fix", mr["id"], "ok", f"(после обрыва) {text[:70]}", run_id=ctx.run_id)
+        ctx.effect("reply thread", _origin(mr, t["id"]), lambda t=t, text=text: _reply(gl, mr, t["id"], text),
+                   audit="gitlab_comments.fix", audit_target=mr["id"], detail=f"(после обрыва) {text[:70]}")
         ctx.log.info(f"{_origin(mr, t['id'])}: ответ по правке {pend.get('sha', '')[:8]} — после обрыва хода")
         _mark(ctx, mr, t)
     ctx.ledger.set_state(_pending_key(mr), "")
@@ -401,11 +400,12 @@ def _gitlab_comments_one(ctx, mr):
                 continue
             if ctx.dry_run:
                 ctx.log.info(f"[dry] ответ {_origin(mr, t['id'])}:\n{reply}")
-            if ctx.acting("reply thread", _origin(mr, t["id"])):
-                nid = _reply(gl, mr, t["id"], reply)
+            nid = ctx.effect("reply thread", _origin(mr, t["id"]),
+                             lambda t=t, reply=reply: _reply(gl, mr, t["id"], reply) or t.get("last_note_id", ""),
+                             audit=f"gitlab_comments.{verdict}", audit_target=mr["id"], detail=reply[:80])
+            if nid is not None:
                 posted += 1
-                links[verdict].append(nid or t.get("last_note_id", ""))
-                ctx.ledger.audit(f"gitlab_comments.{verdict}", mr["id"], "ok", reply[:80], run_id=ctx.run_id)
+                links[verdict].append(nid)
             n_fix += verdict == FIX
             n_ans += verdict == ANSWER
         elif verdict == HUMAN:  # в GitLab не пишем

@@ -127,10 +127,11 @@ def describe(ctx, ref: str) -> str:
         old=(m.get("description") or "(пусто)")[:2000], diff=(gl.diff(m["id"]) or "")[:40000]), timeout=600) or "").strip()
     if len(text) < 80:
         return f"{m['id']}: черновик описания не получился — попробуй позже"
-    if not ctx.acting("set MR description", m["id"]):
+    if ctx.dry_run:
+        ctx.acting("set MR description", m["id"])
         return f"{m['id']}: dry — описание не меняю\n\n{text}"
-    gl.set_description(m["id"], text, role="assistant")
-    ctx.ledger.audit("precheck.describe", m["id"], "ok", text[:80], run_id=ctx.run_id)
+    ctx.effect("set MR description", m["id"], lambda: gl.set_description(m["id"], text, role="assistant"),
+               audit="precheck.describe", detail=text[:80])
     return f"{m['id']}: описание обновлено — {m.get('web_url', '')}"
 
 

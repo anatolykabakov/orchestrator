@@ -565,8 +565,8 @@ def _task_one(ctx, ticket):
             with open(dest, "w", encoding="utf-8") as f:
                 f.write(comment + "\n")
             ctx.log.info(f"[dry] комментарий в {key} → {dest}:\n{comment}")
-        if ctx.acting("comment jira", key):
-            ctx.services.jira.add_comment(key, comment)
+        if ctx.effect("comment jira", key, lambda: ctx.services.jira.add_comment(key, comment) or True,
+                      audit="jira.comment", detail=lambda _r: f"итог задачи: {comment[:120]}"):
             commented = True
             done_mrs = [r["mr"] for r in results if r.get("mr")]
             ctx.report(key, (f"вердикт: {plan['verdict'][:200]}; " if plan.get("verdict") else "")

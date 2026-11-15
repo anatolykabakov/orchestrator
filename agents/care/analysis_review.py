@@ -152,11 +152,12 @@ def review_by_command(ctx, key: str) -> str:
     target = ctx.settings.get("jira_close.review_status", "In Review")
     summary = (_state(ctx, key).get("summary") or "").strip()
     body = prompts.render("task_review.to_review", summary=(f"{summary}\n\n" if summary else "")).strip()
-    if not ctx.acting("jira to review", key):
+    if ctx.dry_run:
+        ctx.acting("jira to review", key)
         return f"{key}: dry — не перевожу"
     try:
-        got = ctx.services.jira.transition(key, target, comment=body)
+        got = ctx.effect("jira to review", key, lambda: ctx.services.jira.transition(key, target, comment=body),
+                         audit="jira.to_review", detail="команда в чате")
     except Exception as e:  # noqa: BLE001
         return f"{key}: не перевелась — {type(e).__name__}: {str(e)[:300]}"
-    ctx.ledger.audit("jira.to_review", key, "ok", "команда в чате", run_id=ctx.run_id)
     return f"{key}: переведена в {got or target}"

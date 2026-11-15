@@ -137,7 +137,7 @@ def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None,
 
 @registry.agent("jira_comments.handle_one")
 def handle_one(ctx, item):
-    jira, key = ctx.services.jira, item["key"]
+    key = item["key"]
     comments = item["comments"]
     eng = engine(ctx, "jira_comments")
     skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
@@ -197,8 +197,8 @@ def handle_one(ctx, item):
 def _answer(ctx, key, c, reply) -> None:
     """Ответ комментарием в тикет: упоминание автора (кроме моих), подпись ИИ."""
     text = (f"[~{c['login']}] " if c.get("login") and not c["mine"] else "") + reply
-    if ctx.acting("jira reply", f"{key} #{c['id']}"):
-        ctx.services.jira.add_comment(key, text, role="jira")
+    ctx.effect("jira reply", f"{key} #{c['id']}", lambda: ctx.services.jira.add_comment(key, text, role="jira"),
+               audit="jira.reply", audit_target=key, detail=text[:120])
 
 
 def _human(ctx, key, c, v) -> None:

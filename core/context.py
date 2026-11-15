@@ -112,6 +112,33 @@ class Context:
         self.log.info(f"{action}{tail}")
         return True
 
+    def effect(self, action: str, target: str, fn, *, audit: str = "", audit_target: str = "",
+               detail="", mark: tuple | None = None):
+        """Шлюз внешнего действия (архитектура a): одна последовательность вместо своей в каждом модуле —
+          уже сделано (`mark` = (kind, key) в done) → None без вызова;
+          dry → лог намерения, None;
+          live → fn() → mark → audit(audit, audit_target|target, ok, detail) → результат fn.
+        Сбой fn → audit error с причиной и проброс (mark не ставится — следующий проход повторит).
+        detail — строка или callable(результат) → строка."""
+        if mark and self.ledger.done(*mark):
+            self.log.info(f"{action} {target}: уже сделано ({mark[0]})")
+            return None
+        if not self.acting(action, target):
+            return None
+        where = audit_target or target
+        try:
+            res = fn()
+        except Exception as e:
+            if audit:
+                self.ledger.audit(audit, where, "error", f"{type(e).__name__}: {str(e)[:300]}", run_id=self.run_id)
+            raise
+        if mark:
+            self.ledger.mark(*mark)
+        if audit:
+            text = detail(res) if callable(detail) else detail
+            self.ledger.audit(audit, where, "ok", str(text or "")[:300], run_id=self.run_id)
+        return res
+
     def bind(self, **overrides) -> "Context":
         """Дочерний контекст с доп. полями (имя агента для логов)."""
         return replace(self, **overrides)

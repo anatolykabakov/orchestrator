@@ -87,14 +87,13 @@ def _review(ctx, key: str, st: dict) -> dict | None:
 def close(ctx, key: str, st: dict, *, by: str) -> str:
     """Перевод + комментарий одним запросом. → статус, куда перевели ('' — dry). by — кто решил (лог/аудит)."""
     target = ctx.settings.get("jira_close.status", "Готово")
-    if not ctx.acting(f"close jira ({by})", key):
-        ctx.log.info(f"[dry] {key} → {target}:\n{close_comment(ctx, key, st)}")
-        return ""
-    got = ctx.services.jira.transition(key, target, comment=close_comment(ctx, key, st))
-    ctx.ledger.mark("jira_close", key)
-    ctx.ledger.audit("jira.close", key, "ok", f"{by}: {', '.join(_ref(m) for m in st['merged'])}"[:200],
-                     run_id=ctx.run_id)
-    return got or target
+    comment = close_comment(ctx, key, st)
+    if ctx.dry_run:
+        ctx.log.info(f"[dry] {key} → {target}:\n{comment}")
+    got = ctx.effect(f"close jira ({by})", key, lambda: ctx.services.jira.transition(key, target, comment=comment)
+                     or target, audit="jira.close", mark=("jira_close", key),
+                     detail=f"{by}: {', '.join(_ref(m) for m in st['merged'])}")
+    return got or ""
 
 
 def _hint(ctx, key: str, st: dict) -> str:

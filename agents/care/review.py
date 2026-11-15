@@ -155,13 +155,15 @@ def _post(ctx, gl, mr, findings, st, ids=None) -> int:
     for f in findings:
         if posted >= budget or (f["file"], f["line"]) in seen and f["line"]:
             continue
-        if ctx.acting("post review comment", f"{mr['id']} {f['file']}:{f['line']}"):
-            nid = gl.post_comment(mr["id"], f["line"], f["comment"], path=f["file"])
+        if ctx.dry_run:  # dry — намерение в журнал (ревью «вхолостую» смотрят по audit)
+            ctx.ledger.audit("review.comment", mr["id"], "dry", f["comment"][:60], run_id=ctx.run_id)
+        nid = ctx.effect("post review comment", f"{mr['id']} {f['file']}:{f['line']}",
+                         lambda f=f: gl.post_comment(mr["id"], f["line"], f["comment"], path=f["file"]) or "",
+                         audit="review.comment", audit_target=mr["id"], detail=f["comment"][:60])
+        if nid is not None:
             posted += 1
             if ids is not None:
-                ids.append(nid or "")
-        ctx.ledger.audit("review.comment", mr["id"], "ok" if not ctx.dry_run else "dry",
-                         f["comment"][:60], run_id=ctx.run_id)
+                ids.append(nid)
     return posted
 
 
@@ -297,13 +299,20 @@ def _approve(ctx, gl, mr, *, findings: int, delta_kind: str, first: bool) -> str
     if stop:
         ctx.log.info(f"{mr['id']}: не апрувлю — {'; '.join(stop)}")
         return ""
-    if not ctx.acting("approve", mr["id"]):
+    if ctx.dry_run:
+        ctx.acting("approve", mr["id"])
         return "dry"
-    if not gl.approve(mr["id"], fresh.get("sha", "")):
+
+    def _approve():
+        if not gl.approve(mr["id"], fresh.get("sha", "")):
+            return False
+        gl.post_note(mr["id"], CLEAN if first else THREADS_CLOSED, role="review")
+        return True
+
+    if not ctx.effect("approve", mr["id"], _approve, audit="review.approve",
+                      detail=lambda ok: "" if ok else "GitLab не принял апрув"):
         ctx.log.warn(f"{mr['id']}: GitLab не принял апрув")
         return ""
-    gl.post_note(mr["id"], CLEAN if first else THREADS_CLOSED, role="review")
-    ctx.ledger.audit("review.approve", mr["id"], "ok", "", run_id=ctx.run_id)
     return "approved"
 
 
