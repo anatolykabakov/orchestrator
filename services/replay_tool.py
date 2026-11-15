@@ -1,0 +1,477 @@
+"""Replay как инструмент: воспроизвести поведение машины на окне бэга и проверить фикс A/B.
+
+Схема — разомкнутый стенд: входы из бэга, «живым» запускается только проверяемый модуль (live: lmb,
+localization), остальное — записанные топики. Одинаковые входы, разная версия модуля → разные данные
+в его выходных топиках; их пишет CSV replay (колонки sim/…, ADAS-54817).
+
+- стенд = replay (SRC, ветка инструмента) + пины модулей (`build_with.sh --set`); кэш по хешу пинов;
+- прогон = окно бэга [t0−lead, t1+tail] на стенде; CSV и лог — в каталоге прогона;
+- A/B = запись (стенд A, всё из бэга) · A (стенд A, live) · B (стенд B, live) по колонкам в окне t0..t1;
+  гейт: A должен повторять запись — иначе вывод по B не делается.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import fcntl
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import statistics
+import subprocess
+import time
+from pathlib import Path
+
+from .bags import BagError, BagStore, fmt_ms, parse_time
+
+HOME = Path(os.path.expanduser("~/atom/.orc"))
+SRC = HOME / "replay-src"
+STANDS = HOME / "stands"
+RUNS = STANDS / "runs"
+
+# live-модуль → флаги node_run_config. Не live — его выход берётся из записи.
+LIVE = {
+    "lmb": {"lmb": True, "lanes_from_recorded_lmb": False},
+    "localization": {"localization": True},
+}
+RECORDED = {"lmb": False, "lanes_from_recorded_lmb": True, "localization": False}
+# колонки по умолчанию для A/B по live-модулю
+FOCUS = {
+    "lmb": "lmb/probe/host_*_range_m,lmb/probe/host_*_y_at_30,lmb/probe/host_*_y_at_60,"
+           "ACCPlannerState/cipv_id,DaDebug/cipv_distance_m",
+    "localization": "localization/fused/velocity/x,localization/fused/position/*",
+}
+CAMERA = ["/J3/debug/ZMQ/camera", "/J3/debug/ZMQ/camera_meta"]  # для rrd: кадр J3 с наложением линий
+HEAVY = re.compile(r"image|rgb|h265|raw2rgb|camera_frame|lidar|point_cloud|ParkingMap|uss", re.I)
+_STAMP = re.compile(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]")
+_SEG = re.compile(r"(\d{4})_(\d\d)_(\d\d)_(\d\d)_(\d\d)_(\d\d)\.bin$")
+
+
+def _store(root) -> BagStore:
+    return BagStore(root)
+
+
+def _zone_s(store: BagStore, bag: str) -> float:
+    return float(store.params(bag).get("zone_delta_hours") or 0) * 3600
+
+
+# --- стенды ------------------------------------------------------------------------------------
+def _bag_pins(store: BagStore, bag: str) -> dict:
+    """Пакеты сборки, на которой записан бэг (паспорт: «пакеты (conan.lock коммита): name ver@chan, …»)."""
+    from .bags import passport
+
+    text = passport(store, bag)
+    line = next((ln for ln in text.splitlines() if "пакеты (conan.lock коммита)" in ln), "")
+    return {m.group(1): f"{m.group(1)}/{m.group(2)}" for m in re.finditer(r"([\w.+-]+) (\S+@[\w/.-]+)", line)}
+
+
+def _resolve(spec: str, store: BagStore | None, bag: str) -> str:
+    """«pkg/ver@chan» — как есть; «pkg@bag» — версия из сборки бэга; «pkg@mr-N» — пакет, опубликованный
+    пайплайном MR (лог conan upload его последнего пайплайна)."""
+    spec = spec.strip()
+    name, _, how = spec.partition("@")
+    if "/" in name:
+        return spec
+    if how == "bag":
+        if not bag or store is None:
+            raise BagError(f"{spec}: нужен bag")
+        pins = _bag_pins(store, bag)
+        if name not in pins:
+            raise BagError(f"{spec}: в паспорте бэга нет {name} (есть: {', '.join(pins) or '—'})")
+        return pins[name]
+    m = re.fullmatch(r"mr-?(\d+)", how)
+    if m:
+        from . import facts
+        from .gitlab_live import GitlabLive
+
+        project = facts.packages().get(name)
+        if not project:
+            raise BagError(f"{spec}: репо пакета {name} не знаю (fix_pipeline.packages)")
+        pubs = GitlabLive().published(f"{project}!{m.group(1)}", ["publish", "cpp_publish"])
+        ref = next((p["ref"] for p in pubs if p["ref"].startswith(f"{name}/")), "")
+        if not ref:
+            raise BagError(f"{spec}: пайплайн {project}!{m.group(1)} не опубликовал {name} (ещё идёт или упал)")
+        return ref
+    raise BagError(f"пин «{spec}»: нужен pkg/ver@chan, pkg@bag или pkg@mr-N")
+
+
+def _src_sha() -> str:
+    return subprocess.run(["git", "-C", str(SRC), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def _alive(pidfile: Path) -> bool:
+    try:
+        os.kill(int(pidfile.read_text()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def stands() -> str:
+    STANDS.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for meta in sorted(STANDS.glob("s-*.json")):
+        m = json.loads(meta.read_text())
+        sid = meta.stem
+        state = ("готов" if (STANDS / sid / "build/Release/replay").exists()
+                 else "собирается" if _alive(STANDS / f"{sid}.building") else "не собран (см. лог)")
+        rows.append(f"{sid}: {', '.join(m['pins']) or 'пины replay'} — {state}; replay {m['src'][:8]}")
+    return "\n".join(rows) or "стендов нет"
+
+
+def stand(pins: list[str], root=None, bag: str = "") -> str:
+    """Стенд под пины: готов — его id; нет — запускает сборку в фоне (минуты–десятки минут)."""
+    if not (SRC / "scripts/build_with.sh").exists():
+        return f"нет исходников replay в {SRC} (ветка инструмента)"
+    store = _store(root) if root else None
+    refs = sorted(_resolve(p, store, bag) for p in pins if p.strip())
+    src = _src_sha()
+    sid = "s-" + hashlib.sha1((src + "|" + "|".join(refs)).encode()).hexdigest()[:10]
+    STANDS.mkdir(parents=True, exist_ok=True)
+    d, log, pid = STANDS / sid, STANDS / f"{sid}.log", STANDS / f"{sid}.building"
+    what = ", ".join(refs) or "пины replay"
+    if (d / "build/Release/replay").exists() and not _alive(pid):
+        return f"стенд {sid} готов: {what}"
+    if _alive(pid):
+        tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.exists() else []
+        return f"стенд {sid} собирается ({what}); последняя строка лога: {tail[0][:200] if tail else '—'}"
+    if log.exists() and "REPLAY_BIN=" not in log.read_text(errors="replace") and d.exists():
+        err = [ln for ln in log.read_text(errors="replace").splitlines() if "error" in ln.lower()][-5:]
+        if not os.environ.get("ORC_REPLAY_REBUILD"):
+            return f"стенд {sid} ({what}) не собрался; лог {log}:\n" + "\n".join(e[:300] for e in err)
+    (STANDS / f"{sid}.json").write_text(json.dumps({"pins": refs, "src": src, "started": time.time()}))
+    args = ["bash", str(SRC / "scripts/build_with.sh"), "--out", str(d)]
+    for r in refs:
+        args += ["--set", r]
+    with open(log, "w") as f:
+        p = subprocess.Popen(args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             start_new_session=True, cwd=str(SRC))
+    pid.write_text(str(p.pid))
+    return f"стенд {sid} ({what}) — сборка запущена, обычно 5–20 мин; повтори replay_stand с теми же пинами"
+
+
+# --- прогон ------------------------------------------------------------------------------------
+def _topics_to_fetch(stand_dir: Path, store: BagStore, bag: str) -> list[str]:
+    """Что replay берёт из бэга (topics.json стенда, кроме play:false и тяжёлого видео) ∩ что есть в бэге."""
+    cfg = json.loads((stand_dir / "config/topics.json").read_text()).get("topicsConfig", {})
+    want = {t for t, c in cfg.items() if c.get("play", True) and t.startswith("/") and not HEAVY.search(t)}
+    want |= {cfg[t]["fallback"] for t in want if cfg[t].get("fallback")}  # старые имена того же топика
+    have = {t["topic"] for t in store.topics(bag)}
+    return sorted(want & have)
+
+
+def _player_start(bag_dir: Path, zone_s: float, topics: list[str]) -> float:
+    """t=0 плеера — начало самого раннего скачанного сегмента среди проигрываемых топиков (скачанные, но не
+    проигрываемые, например Localization/Debug, его не сдвигают). Имена сегментов — местное время."""
+    from .bags import topic_dir
+
+    best = None
+    files = [f for t in topics for f in (bag_dir / topic_dir(t)).glob("*.bin")]
+    for f in files:
+        m = _SEG.search(f.name)
+        if m:
+            t = dt.datetime(*map(int, m.groups()), tzinfo=dt.timezone.utc).timestamp() - zone_s
+            best = t if best is None else min(best, t)
+    if best is None:
+        raise BagError("в бэге нет скачанных сегментов")
+    return best
+
+
+def _abs0(log_text: str, bag_day: str, zone_s: float) -> float | None:
+    """Время бэга в момент старта воспроизведения: первая метка лога с датой бэга (местное время)."""
+    for m in _STAMP.finditer(log_text):
+        if m.group(1).startswith(bag_day):
+            t = dt.datetime.strptime(m.group(1)[:23], "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=dt.timezone.utc)
+            return t.timestamp() - zone_s
+    return None
+
+
+def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s: float = 15.0,
+        tail_s: float = 2.0, da_on_s: float = 3.0, rrd: bool = False, calib: str = "") -> str:
+    """rrd — ещё запись rerun для человека: кадр камеры J3 с наложенными линиями J3/LMB, объекты, CIPV,
+    траектория (видео окна качается отдельно, ~3 МБ/с записи). calib — машина для калибровки камеры
+    (PT-1015; каталог config/share/atom/calibrations/configs/*_<calib>); пусто — по умолчанию replay."""
+    d = STANDS / stand_id
+    binary = d / "build/Release/replay"
+    if not binary.exists():
+        return f"стенда {stand_id} нет или не собран; есть:\n{stands()}"
+    mods = [m.strip() for m in live.split(",") if m.strip()]
+    bad = [m for m in mods if m not in LIVE]
+    if bad:
+        return f"live: {', '.join(bad)} — не знаю; можно: {', '.join(LIVE)}"
+    store = _store(root)
+    zone = _zone_s(store, bag)
+    start_ms = store.start_ms(bag)
+    a, b = parse_time(t0, bag, start_ms) / 1000, parse_time(t1, bag, start_ms) / 1000
+    if b <= a:
+        return "t1 должно быть позже t0"
+    topics = _topics_to_fetch(d, store, bag)
+    have = {t["topic"] for t in store.topics(bag)}
+    cam = [t for t in CAMERA if t in have] if rrd else []
+    if rrd and not cam:
+        return "rrd: в бэге нет видео J3 (/J3/debug/ZMQ/camera) — только CSV, запусти без rrd"
+    store.fetch(bag, topics + cam, window=(fmt_ms(int((a - lead_s) * 1000)), fmt_ms(int((b + tail_s) * 1000))), pad_s=3)
+    bag_dir = Path(str(store.root)) / bag
+    p0 = _player_start(bag_dir, zone, topics)
+    start, end = max(0.0, a - lead_s - p0), b + tail_s - p0
+
+    cfg = json.loads((d / "config/node_run_config.json").read_text())
+    cfg.update(RECORDED)
+    for m in mods:
+        cfg.update(LIVE[m])
+    cfg.update({"navigation": True, "plotjuggler": True, "rerun": rrd, "j3_h265_decoder": rrd})
+    calib_args, calib_name = [], "по умолчанию replay (PT-1011)"
+    if calib:
+        found = sorted((d / "config/share/atom/calibrations/configs").glob(f"*_{calib}"))
+        if not found:
+            have = sorted(p.name.split("_", 1)[-1] for p in (d / "config/share/atom/calibrations/configs").glob("*_*"))
+            return f"калибровки машины {calib} нет; есть: {', '.join(have)}"
+        calib_args, calib_name = ["--calibration-path", str(found[0] / "calibrations")], calib
+    rid = (f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-{'+'.join(mods) or 'rec'}"
+           + ("-rrd" if rrd else ""))
+    out = RUNS / rid
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "node_run_config.json").write_text(json.dumps(cfg, indent=2))
+    lock = open(STANDS / f"{stand_id}.run.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return f"стенд {stand_id} занят другим прогоном — повтори позже"
+    t_wall = time.time()
+    try:
+        with open(out / "replay.log", "w") as log:
+            r = subprocess.run([str(binary), "--bag-path", str(bag_dir), "--config-path", "config",
+                                "--node-config", str(out / "node_run_config.json"),
+                                "--start", f"{start:.2f}", "--end", f"{end:.2f}", "--da-on-at", f"{da_on_s:g}",
+                                "--csv-out", str(out / "out.csv")]
+                               + (["--rerun-out", str(out / "out.rrd")] if rrd else []) + calib_args,
+                               cwd=d, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                               timeout=max(600, 4 * (end - start) + 120))
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+    text = (out / "replay.log").read_text(errors="replace")
+    day = dt.datetime.fromtimestamp(a, dt.timezone.utc).strftime("%Y-%m-%d")
+    abs0 = _abs0(text, day, zone)
+    meta = {"lead": lead_s, "calib": calib_name, "stand": stand_id, "bag": bag, "t0": a, "t1": b, "live": mods, "abs0": abs0, "rc": r.returncode,
+            "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"]}
+    (out / "run.json").write_text(json.dumps(meta))
+    return _summary(rid, meta, text, time.time() - t_wall)
+
+
+def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
+    out = RUNS / rid
+    rows = 0
+    if (out / "out.csv").exists():
+        with open(out / "out.csv") as f:
+            rows = max(0, sum(1 for _ in f) - 1)
+    head = (f"прогон {rid}: код {meta['rc']}, {wall:.0f} с, CSV {rows} строк; стенд {meta['stand']} "
+            f"({', '.join(meta['pins']) or 'пины replay'}); live: {', '.join(meta['live']) or 'нет — всё из записи'}")
+    if meta["abs0"] is None:
+        return head + "\n❗ воспроизведение не стартовало (нет меток времени бэга в логе) — хвост лога:\n" + log_text[-800:]
+    late = meta["abs0"] - (meta["t0"] - meta.get("lead", 0))
+    cover = (f"старт {fmt_ms(int(meta['abs0'] * 1000))}" + (f" (❗ на {late:.0f} с позже нужного)" if late > 2 else "")
+             + f"; окно {fmt_ms(int(meta['t0'] * 1000))}–{fmt_ms(int(meta['t1'] * 1000))}")
+    pubs = re.findall(r"издатель (\S+) pub\.failed_total=(\d+) pub\.published_total=(\d+)", log_text)
+    nodes = {}
+    for name, failed, n in pubs:
+        node, _, topic = name.partition("/")
+        if node in ("bag_player", "") or "debug/ZMQ" in topic or "/PHB" in topic or "log_level" in topic:
+            continue
+        nodes.setdefault(node, []).append(f"{topic.rsplit('/', 1)[-1]} {n}" + (f" (сбоев {failed})" if failed != "0" else ""))
+    zero = sorted({n.rsplit('/', 1)[-1] for n, _, c in pubs if n.startswith("bag_player/") and c == "0"
+                   and "debug/ZMQ" not in n})
+    lines = [head, cover]
+    lines += [f"  {k}: {', '.join(v[:8])}" for k, v in nodes.items()]
+    errs = [ln for ln in log_text.splitlines() if "[error]" in ln and not re.search(r"MQTT|Paho|Topic not found", ln)]
+    if errs:
+        lines.append(f"  ошибок в логе: {len(errs)}, первая: {errs[0][-200:]}")
+    if zero:
+        lines.append(f"  входы без сообщений в окне: {', '.join(zero[:15])}")
+    lines.append(f"  читать: replay_read / replay_stats run={rid}")
+    files = [f for f in ("out.csv", "out.rrd") if (out / f).exists()]
+    lines.append("  файлы для человека: " + ", ".join(str(_host_path(out / f)) for f in files)
+                 + (f"  (rerun <файл>.rrd; CSV — PlotJuggler; калибровка камеры: {meta.get('calib')})"
+                    if "out.rrd" in files else ""))
+    return "\n".join(lines)
+
+
+def _host_path(p: Path) -> Path:
+    """Путь на хосте: в контейнере ~/atom — /workspace/atom, у человека — ~/atom."""
+    host = os.environ.get("ORC_HOST_ATOM", "~/atom")
+    s = str(p)
+    if host and s.startswith(str(Path(os.path.expanduser("~/atom")))):
+        return Path(host + s[len(str(Path(os.path.expanduser("~/atom")))):])
+    return p
+
+
+# --- чтение CSV --------------------------------------------------------------------------------
+def _load(rid: str):
+    out = RUNS / rid
+    if not (out / "run.json").exists():
+        have = sorted(p.name for p in RUNS.glob("*") if (p / "run.json").exists())[-10:]
+        raise BagError(f"прогона {rid} нет; последние: {', '.join(have) or '—'}")
+    meta = json.loads((out / "run.json").read_text())
+    with open(out / "out.csv") as f:
+        rows = list(csv.reader(f))
+    return meta, rows[0] if rows else [], rows[1:]
+
+
+def _pick(header: list[str], masks: str) -> list[int]:
+    idx = []
+    for mask in [m.strip() for m in masks.split(",") if m.strip()]:
+        pat = mask if "*" in mask or "?" in mask else f"*{mask}*"
+        for i, c in enumerate(header):
+            if i and i not in idx and (fnmatch.fnmatch(c, pat) or fnmatch.fnmatch(c, f"*{pat}") or
+                                       fnmatch.fnmatch(c.removesuffix("/value"), f"*{pat}")):
+                idx.append(i)
+    return idx
+
+
+def _short(c: str) -> str:
+    return c.removeprefix("sim/").removesuffix("/value")
+
+
+def _window(meta, rows, t0, t1):
+    base = meta["abs0"] or 0.0
+    lo = parse_time(t0, meta["bag"], None) / 1000 if t0 else meta["t0"]
+    hi = parse_time(t1, meta["bag"], None) / 1000 if t1 else meta["t1"]
+    for r in rows:
+        try:
+            t = base + float(r[0])
+        except (ValueError, IndexError):
+            continue
+        if lo <= t <= hi:
+            yield t, r
+
+
+def read(rid: str, columns: str, t0: str = "", t1: str = "", every: int = 1, limit: int = 40) -> str:
+    meta, header, rows = _load(rid)
+    idx = _pick(header, columns)
+    if not idx:
+        return f"колонок по «{columns}» нет; примеры: " + ", ".join(_short(c) for c in header[1:40:3])
+    out, n = [], 0
+    for t, r in _window(meta, rows, t0, t1):
+        vals = [(header[i], r[i]) for i in idx if i < len(r) and r[i] != ""]
+        if not vals:
+            continue
+        n += 1
+        if (n - 1) % max(1, every):
+            continue
+        out.append(fmt_ms(int(t * 1000)) + "  " + "  ".join(f"{_short(c)}={v}" for c, v in vals))
+        if len(out) >= limit:
+            out.append(f"… ещё есть (every / сузь окно)")
+            break
+    return "\n".join(out) or "в окне значений нет"
+
+
+def _col_stats(values: list[tuple[float, str]]) -> dict:
+    nums = []
+    for _, v in values:
+        try:
+            nums.append(float(v))
+        except ValueError:
+            pass
+    if not nums:
+        return {"n": 0}
+    distinct = sorted(set(nums))
+    st = {"n": len(nums), "med": statistics.median(nums), "min": distinct[0], "max": distinct[-1]}
+    if len(distinct) <= 12 and all(x == int(x) for x in distinct):
+        counts = {x: nums.count(x) for x in distinct}
+        mode = max(counts, key=counts.get)
+        st.update(cat=True, mode=mode, share=counts[mode] / len(nums),
+                  values=", ".join(f"{x:g}×{counts[x]}" for x in distinct))
+        changes, prev = [], None
+        for t, v in values:
+            if v != prev:
+                changes.append(f"{fmt_ms(int(t * 1000))}→{float(v):g}")
+                prev = v
+        st["changes"] = changes
+    return st
+
+
+def _fmt_stats(st: dict) -> str:
+    if not st.get("n"):
+        return "—"
+    if st.get("cat"):
+        return f"{st['mode']:g} ({st['share']:.0%}); {st['values']}"
+    return f"{st['med']:.2f} [{st['min']:.2f}…{st['max']:.2f}] n={st['n']}"
+
+
+def column_stats(rid: str, columns: str, t0: str = "", t1: str = "") -> dict:
+    meta, header, rows = _load(rid)
+    idx = _pick(header, columns)
+    vals = {header[i]: [] for i in idx}
+    for t, r in _window(meta, rows, t0, t1):
+        for i in idx:
+            if i < len(r) and r[i] != "":
+                vals[header[i]].append((t, r[i]))
+    return {_short(c): _col_stats(v) for c, v in vals.items()}
+
+
+def stats(rid: str, columns: str, t0: str = "", t1: str = "") -> str:
+    res = column_stats(rid, columns, t0, t1)
+    if not res:
+        return f"колонок по «{columns}» нет"
+    lines = []
+    for c, st in res.items():
+        lines.append(f"{c}: {_fmt_stats(st)}")
+        if st.get("changes") and len(st["changes"]) > 1:
+            lines.append("    смены: " + " ".join(st["changes"][:12]) + (" …" if len(st["changes"]) > 12 else ""))
+    return "\n".join(lines)
+
+
+# --- A/B ---------------------------------------------------------------------------------------
+def _same(x: dict, y: dict) -> bool:
+    if not x.get("n") or not y.get("n"):
+        return x.get("n", 0) == y.get("n", 0)
+    if x.get("cat") and y.get("cat"):
+        return x["mode"] == y["mode"]
+    return abs(x["med"] - y["med"]) <= max(0.3, 0.1 * abs(y["med"]))
+
+
+def ab(root, bag: str, t0: str, t1: str, a: str, b: str, live: str, columns: str = "",
+       lead_s: float = 15.0, rrd: bool = False, calib: str = "") -> str:
+    mods = [m.strip() for m in live.split(",") if m.strip()]
+    if not mods:
+        return "live: какой модуль проверяем (lmb, localization) — он работает вживую, остальное из записи"
+    columns = columns or ",".join(FOCUS.get(m, "") for m in mods)
+    runs = {}
+    for label, sid, lv in (("запись", a, ""), ("A", a, live), ("B", b, live)):
+        s = run(root, sid, bag, t0, t1, lv, lead_s=lead_s, rrd=rrd and label != "запись", calib=calib)
+        rid = re.match(r"прогон (\S+):", s)
+        if not rid or "❗" in s:
+            return f"{label}: {s}"
+        runs[label] = rid.group(1)
+    st = {k: column_stats(v, columns, t0, t1) for k, v in runs.items()}
+    cols = list(st["A"])
+    lines = [f"A/B {bag} {t0}–{t1}; live: {live}; A={a}, B={b}",
+             "  запись — стенд A без live-модулей: их выход из бэга", ""]
+    lines.append("| колонка | запись | A | B |")
+    lines.append("|---|---|---|---|")
+    gate_bad, diff = [], []
+    for c in cols:
+        r_, a_, b_ = st["запись"].get(c, {}), st["A"].get(c, {}), st["B"].get(c, {})
+        lines.append(f"| {c} | {_fmt_stats(r_)} | {_fmt_stats(a_)} | {_fmt_stats(b_)} |")
+        if r_.get("n") and not _same(a_, r_):
+            gate_bad.append(c)
+        if not _same(b_, a_):
+            diff.append(c)
+    lines.append("")
+    rec_cols = [c for c in cols if st["запись"].get(c, {}).get("n")]
+    if not rec_cols:
+        lines.append("❗ гейт: в записи этих колонок нет — сверить A с машиной не по чему")
+    elif gate_bad:
+        lines.append(f"❗ гейт не пройден: A не повторяет запись по {', '.join(gate_bad)} — стенд воспроизводит не то, "
+                     "что было на машине; вывод по B ненадёжен (сверь пины A с паспортом бэга, live, окно)")
+    else:
+        lines.append(f"✓ гейт: A повторяет запись по {', '.join(rec_cols)}")
+    lines.append(f"B отличается от A: {', '.join(diff)}" if diff else "B не отличается от A по этим колонкам")
+    lines.append("прогоны: " + ", ".join(f"{k}={v}" for k, v in runs.items()) + " — детали replay_stats/replay_read")
+    for k in ("A", "B"):
+        files = [str(_host_path(RUNS / runs[k] / f)) for f in ("out.rrd", "out.csv") if (RUNS / runs[k] / f).exists()]
+        lines.append(f"  {k} для глаз: " + ", ".join(files))
+    return "\n".join(lines)

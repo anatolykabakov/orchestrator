@@ -142,6 +142,42 @@ def _replay(a):
     return SM.replay(ROOT, a["stand"], a["bag"], a["t0"], a["t1"], a.get("params") or "", a.get("env") or "")
 
 
+def _rt():
+    from orchestrator.services import replay_tool
+
+    return replay_tool
+
+
+def _r_stand(a):
+    pins = _list(a, "pins")
+    if not pins and not a.get("build"):
+        return _rt().stands()
+    return _rt().stand(pins, ROOT, a.get("bag") or "")
+
+
+def _r_run(a):
+    return _rt().run(ROOT, a["stand"], a["bag"], a["t0"], a["t1"], a.get("live") or "",
+                     float(a.get("lead_s") or 15), rrd=_yes(a.get("rrd")), calib=a.get("calib") or "")
+
+
+def _r_read(a):
+    return _rt().read(a["run"], a["columns"], a.get("t0") or "", a.get("t1") or "",
+                      int(a.get("every") or 1), int(a.get("limit") or 40))
+
+
+def _r_stats(a):
+    return _rt().stats(a["run"], a["columns"], a.get("t0") or "", a.get("t1") or "")
+
+
+def _r_ab(a):
+    return _rt().ab(ROOT, a["bag"], a["t0"], a["t1"], a["a"], a["b"], a.get("live") or "",
+                    a.get("columns") or "", float(a.get("lead_s") or 15), rrd=_yes(a.get("rrd")), calib=a.get("calib") or "")
+
+
+def _yes(v) -> bool:
+    return str(v or "").strip().lower() in ("1", "true", "yes", "да")
+
+
 _S = {"type": "string"}
 TOOLS = {
     "bag_find": ({"name": _S, "since": _S, "until": _S, "vehicle": _S, "limit": _S}, [],
@@ -209,6 +245,39 @@ TOOLS = {
                    "navigation. params — параметры нод на прогон: «Control.yaw_rate_damp_s=0.1»; env — для "
                    "инструментированных стендов: «ADAS54813_PP_LATENCY_COMP=0». Прогон — минуты; новый стенд "
                    "под другую версию navigation сам не собирает.", _replay),
+    "replay_stand": ({"pins": _S, "bag": _S, "build": _S}, [],
+                     "Стенд replay под версию проверяемого модуля. Без pins — список стендов. pins через запятую: "
+                     "«local_map_builder@bag» — версия из сборки бэга (нужен bag; это стенд A — «как было на машине»), "
+                     "«local_map_builder@mr-150» — пакет, опубликованный пайплайном MR (стенд B — с фиксом), "
+                     "«pkg/ver@channel» — точная. build=1 без pins — стенд на пинах replay. Готов — id стенда; нет — "
+                     "запускает сборку в фоне (5–20 мин), повтори тот же вызов.", _r_stand),
+    "replay_run": ({"stand": _S, "bag": _S, "t0": _S, "t1": _S, "live": _S, "lead_s": _S, "rrd": _S, "calib": _S},
+                   ["stand", "bag", "t0", "t1"],
+                   "Воспроизвести окно бэга на стенде. Разомкнуто: входы из записи; live — какие модули работают "
+                   "вживую (lmb, localization), их выход — от версии стенда, остальное — записанные топики. Без live — "
+                   "всё из записи (так видно, что было на машине). Старт за lead_s (деф. 15) до t0, DA включается "
+                   "командой IVI. → id прогона, что опубликовали ноды; колонки читать replay_stats/replay_read. "
+                   "Колонки: lmb/probe/{host,j3}_{left,right}_y_at_{10..100} (граница полосы LMB/сырого J3 на "
+                   "дистанции, м), *_range_m (докуда линия), ACCPlannerState/cipv_id, DaDebug/{da_status,lat_active,"
+                   "cipv_exists,cipv_distance_m}, navigation/ChassisCommand/*, lmb/LocalMap/*. rrd=1 — ещё запись rerun "
+                   "для человека (кадр J3 с наложенными линиями J3/LMB, объекты, траектория): качает видео окна; calib — машина для калибровки камеры (PT-1015), иначе PT-1011 — "
+                   "проекция линий на кадр может съехать.", _r_run),
+    "replay_read": ({"run": _S, "columns": _S, "t0": _S, "t1": _S, "every": _S, "limit": _S}, ["run", "columns"],
+                    "Значения колонок прогона во времени (UTC бэга). columns — маски через запятую "
+                    "(host_left_range_m, lmb/probe/j3_*_y_at_60, cipv_id).", _r_read),
+    "replay_stats": ({"run": _S, "columns": _S, "t0": _S, "t1": _S}, ["run", "columns"],
+                     "Сводка колонок прогона в окне: медиана [min…max]; для id/статусов — значения и моменты смены.",
+                     _r_stats),
+    "replay_ab": ({"bag": _S, "t0": _S, "t1": _S, "a": _S, "b": _S, "live": _S, "columns": _S, "lead_s": _S,
+                   "rrd": _S, "calib": _S},
+                  ["bag", "t0", "t1", "a", "b", "live"],
+                  "Проверка фикса по бэгу одним вызовом: три прогона окна — запись (стенд a, всё из бэга), A (стенд "
+                  "a, модуль live), B (стенд b, модуль live) — и таблица «запись | A | B» по колонкам в окне t0..t1. "
+                  "Гейт: A должен повторять запись (баг воспроизведён); не повторяет — вывод по B не делать. "
+                  "a — стенд с версией модуля из бэга (replay_stand pins=<pkg>@bag), b — с фиксом (<pkg>@mr-N). "
+                  "columns — по умолчанию для live=lmb: дальность и пробы полосы LMB, cipv_id, дистанция до цели. "
+                  "rrd=1 — для A и B ещё rrd (rerun) и CSV для ручной проверки глазами — пути в ответе.",
+                  _r_ab),
 }
 
 
