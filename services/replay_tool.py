@@ -516,6 +516,83 @@ def stats(rid: str, columns: str, t0: str = "", t1: str = "") -> str:
     return "\n".join(lines)
 
 
+def _series(rid: str, columns: str, t0: str = "", t1: str = "") -> dict:
+    """Колонки прогона → {имя: [(t_abs, value)]} в окне."""
+    meta, header, rows = _load(rid)
+    idx = _pick(header, columns)
+    out = {_short(header[i]): [] for i in idx}
+    for t, r in _window(meta, rows, t0, t1):
+        for i in idx:
+            if i < len(r) and r[i] != "":
+                try:
+                    out[_short(header[i])].append((t, float(r[i])))
+                except ValueError:
+                    pass
+    return out
+
+
+def _on_grid(series: list, grid: list) -> list:
+    """Последнее значение не старше 0.2 с к каждому моменту сетки, иначе None."""
+    out, j = [], 0
+    for g in grid:
+        while j + 1 < len(series) and series[j + 1][0] <= g:
+            j += 1
+        out.append(series[j][1] if series and series[j][0] <= g and g - series[j][0] <= 0.2 else None)
+    return out
+
+
+def diff(run_a: str, run_b: str, columns: str, t0: str = "", t1: str = "", step: float = 0.05) -> dict:
+    """Покадрово A против B на общей сетке (шаг step c): непрерывные — corr, rms и max |B−A|; статусы и id —
+    доля совпавших кадров и первое расхождение."""
+    a, b = _series(run_a, columns, t0, t1), _series(run_b, columns, t0, t1)
+    res = {}
+    for c in a:
+        sa, sb = a[c], b.get(c, [])
+        if not sa or not sb:
+            res[c] = {"n": 0}
+            continue
+        lo, hi = max(sa[0][0], sb[0][0]), min(sa[-1][0], sb[-1][0])
+        grid = [lo + k * step for k in range(int((hi - lo) / step) + 1)]
+        pa, pb = _on_grid(sa, grid), _on_grid(sb, grid)
+        pairs = [(g, x, y) for g, x, y in zip(grid, pa, pb) if x is not None and y is not None]
+        if not pairs:
+            res[c] = {"n": 0}
+            continue
+        xs, ys = [x for _, x, _ in pairs], [y for _, _, y in pairs]
+        cat = len(set(xs) | set(ys)) <= 12 and all(v == int(v) for v in xs + ys)
+        d = {"n": len(pairs), "cat": cat}
+        if cat:
+            same = sum(1 for x, y in zip(xs, ys) if x == y)
+            first = next((g for g, x, y in pairs if x != y), None)
+            d.update(same=same / len(pairs), first=first)
+        else:
+            dif = [y - x for x, y in zip(xs, ys)]
+            mx, my = statistics.fmean(xs), statistics.fmean(ys)
+            sx = sum((x - mx) ** 2 for x in xs) ** 0.5
+            sy = sum((y - my) ** 2 for y in ys) ** 0.5
+            cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+            k = max(range(len(dif)), key=lambda i: abs(dif[i]))
+            d.update(corr=cov / (sx * sy) if sx and sy else (1.0 if not any(dif) else 0.0),
+                     rms=(sum(v * v for v in dif) / len(dif)) ** 0.5, max=abs(dif[k]), at=pairs[k][0],
+                     scale=max(abs(v) for v in xs) or 1.0)
+        res[c] = d
+    return res
+
+
+def _fmt_diff(d: dict) -> str:
+    if not d.get("n"):
+        return "нет данных в одном из прогонов"
+    if d["cat"]:
+        s = f"совпало {d['same']:.1%} кадров"
+        return s + (f", первое расхождение {fmt_ms(int(d['first'] * 1000))}" if d.get("first") else "")
+    return (f"corr {d['corr']:.4f}, rms {d['rms']:.3g}, max |B−A| {d['max']:.3g} в {fmt_ms(int(d['at'] * 1000))} "
+            f"(шкала A ≤ {d['scale']:.3g})")
+
+
+def diff_text(run_a: str, run_b: str, columns: str, t0: str = "", t1: str = "") -> str:
+    return "\n".join(f"{c}: {_fmt_diff(d)}" for c, d in diff(run_a, run_b, columns, t0, t1).items()) or "колонок нет"
+
+
 # --- A/B ---------------------------------------------------------------------------------------
 def _same(x: dict, y: dict) -> bool:
     if not x.get("n") or not y.get("n"):
@@ -544,14 +621,14 @@ def ab(root, bag: str, t0: str, t1: str, a: str, b: str, live: str, columns: str
              "  запись — стенд A без live-модулей: их выход из бэга", ""]
     lines.append("| колонка | запись | A | B |")
     lines.append("|---|---|---|---|")
-    gate_bad, diff = [], []
+    gate_bad, moved = [], []
     for c in cols:
         r_, a_, b_ = st["запись"].get(c, {}), st["A"].get(c, {}), st["B"].get(c, {})
         lines.append(f"| {c} | {_fmt_stats(r_)} | {_fmt_stats(a_)} | {_fmt_stats(b_)} |")
         if r_.get("n") and not _same(a_, r_):
             gate_bad.append(c)
         if not _same(b_, a_):
-            diff.append(c)
+            moved.append(c)
     lines.append("")
     rec_cols = [c for c in cols if st["запись"].get(c, {}).get("n")]
     if not rec_cols:
@@ -561,7 +638,10 @@ def ab(root, bag: str, t0: str, t1: str, a: str, b: str, live: str, columns: str
                      "что было на машине; вывод по B ненадёжен (сверь пины A с паспортом бэга, live, окно)")
     else:
         lines.append(f"✓ гейт: A повторяет запись по {', '.join(rec_cols)}")
-    lines.append(f"B отличается от A: {', '.join(diff)}" if diff else "B не отличается от A по этим колонкам")
+    lines.append(f"B отличается от A (медианы): {', '.join(moved)}" if moved else "B не отличается от A по медианам")
+    lines.append("")
+    lines.append("Покадрово B против A:")
+    lines += [f"- {c}: {_fmt_diff(d)}" for c, d in diff(runs["A"], runs["B"], columns, t0, t1).items()]
     lines.append("прогоны: " + ", ".join(f"{k}={v}" for k, v in runs.items()) + " — детали replay_stats/replay_read")
     for k in ("A", "B"):
         files = [str(_host_path(RUNS / runs[k] / f)) for f in ("out.rrd", "out.csv") if (RUNS / runs[k] / f).exists()]

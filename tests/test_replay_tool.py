@@ -81,5 +81,34 @@ class TestRead(unittest.TestCase):
         self.assertIn("x/cipv_id=39568", text)
 
 
+class TestDiff(unittest.TestCase):
+    def _run(self, runs, name, rows):
+        out = runs / name
+        out.mkdir()
+        abs0 = 1790673667.0
+        (out / "run.json").write_text(json.dumps({"bag": "BAG_2026_09_29_09_10_34", "abs0": abs0,
+                                                  "t0": abs0, "t1": abs0 + 10}))
+        with open(out / "out.csv", "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["timestamp", "sim/n/ChassisCommand/acceleration", "sim/n/DaDebug/da_status/value"])
+            for r in rows:
+                w.writerow(r)
+
+    def test_identical_and_diverging(self):
+        with tempfile.TemporaryDirectory() as d:
+            runs = Path(d)
+            base = [[i * 0.1, 0.1 * (i % 7), 12] for i in range(50)]
+            self._run(runs, "a", base)
+            self._run(runs, "b", [[t, v + (0.5 if t >= 3.0 else 0.0), 12 if t < 4.0 else 6] for t, v, _ in base])
+            with mock.patch.object(R, "RUNS", runs):
+                same = R.diff("a", "a", "acceleration,da_status")
+                d2 = R.diff("a", "b", "acceleration,da_status")
+        self.assertAlmostEqual(same["n/ChassisCommand/acceleration"]["max"], 0.0)
+        self.assertEqual(same["n/DaDebug/da_status"]["same"], 1.0)
+        self.assertAlmostEqual(d2["n/ChassisCommand/acceleration"]["max"], 0.5, places=6)
+        self.assertLess(d2["n/DaDebug/da_status"]["same"], 1.0)
+        self.assertAlmostEqual(d2["n/DaDebug/da_status"]["first"] - 1790673667.0, 4.0, delta=0.11)
+
+
 if __name__ == "__main__":
     unittest.main()

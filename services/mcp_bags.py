@@ -170,6 +170,10 @@ def _r_stats(a):
     return _rt().stats(a["run"], a["columns"], a.get("t0") or "", a.get("t1") or "")
 
 
+def _r_diff(a):
+    return _rt().diff_text(a["run_a"], a["run_b"], a["columns"], a.get("t0") or "", a.get("t1") or "")
+
+
 def _r_ab(a):
     return _rt().ab(ROOT, a["bag"], a["t0"], a["t1"], a["a"], a["b"], a.get("live") or "",
                     a.get("columns") or "", float(a.get("lead_s") or 15), rrd=_yes(a.get("rrd")), calib=a.get("calib") or "")
@@ -273,6 +277,10 @@ TOOLS = {
     "replay_stats": ({"run": _S, "columns": _S, "t0": _S, "t1": _S}, ["run", "columns"],
                      "Сводка колонок прогона в окне: медиана [min…max]; для id/статусов — значения и моменты смены.",
                      _r_stats),
+    "replay_diff": ({"run_a": _S, "run_b": _S, "columns": _S, "t0": _S, "t1": _S}, ["run_a", "run_b", "columns"],
+                    "Покадрово два прогона на общей сетке 50 мс: непрерывные колонки — corr, rms и max |B−A| и где; "
+                    "статусы и id — доля совпавших кадров и первое расхождение. Для регресса: одинаковые входы, разный "
+                    "софт — совпадение должно быть полным, отличие показывает, где поведение разошлось.", _r_diff),
     "replay_ab": ({"bag": _S, "t0": _S, "t1": _S, "a": _S, "b": _S, "live": _S, "columns": _S, "lead_s": _S,
                    "rrd": _S, "calib": _S},
                   ["bag", "t0", "t1", "a", "b", "live"],
