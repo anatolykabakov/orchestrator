@@ -215,6 +215,22 @@ def _topics_to_fetch(stand_dir: Path, store: BagStore, bag: str) -> list[str]:
     return sorted(want & have)
 
 
+RECORDED_PLANNER = "/engineering/adcu/debug/ZMQ/navigation_api/ACCPlannerState"
+
+
+def _recorded_set_speed(root, store: BagStore, bag: str, a: float, b: float) -> float | None:
+    """Целевая скорость, заданная водителем на машине (записанный ACCPlannerState.target_speed, м/с →
+    км/ч, медиана окна). Нет топика в бэге — None (DA останется на своей скорости по умолчанию)."""
+    from . import bagread
+
+    if RECORDED_PLANNER not in {t["topic"] for t in store.topics(bag)}:
+        return None
+    store.fetch(bag, [RECORDED_PLANNER], window=(fmt_ms(int(a * 1000)), fmt_ms(int(b * 1000))), pad_s=1)
+    v = [float(f["target_speed"]) for _, f in bagread.frames(root, bag, RECORDED_PLANNER, fmt_ms(int(a * 1000)),
+                                                             fmt_ms(int(b * 1000))) if f.get("target_speed")]
+    return round(statistics.median(v) * 3.6, 1) if v else None
+
+
 def _player_start(bag_dir: Path, zone_s: float, topics: list[str]) -> float:
     """t=0 плеера — начало самого раннего скачанного сегмента среди проигрываемых топиков (скачанные, но не
     проигрываемые, например Localization/Debug, его не сдвигают). Имена сегментов — местное время."""
@@ -242,10 +258,13 @@ def _abs0(log_text: str, bag_day: str, zone_s: float) -> float | None:
 
 
 def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s: float = 15.0,
-        tail_s: float = 2.0, da_on_s: float = 3.0, rrd: bool = False, calib: str = "") -> str:
+        tail_s: float = 2.0, da_on_s: float = 3.0, rrd: bool = False, calib: str = "",
+        set_speed: str = "auto") -> str:
     """rrd — ещё запись rerun для человека: кадр камеры J3 с наложенными линиями J3/LMB, объекты, CIPV,
     траектория (видео окна качается отдельно, ~3 МБ/с записи). calib — машина для калибровки камеры
-    (PT-1015; каталог config/share/atom/calibrations/configs/*_<calib>); пусто — по умолчанию replay."""
+    (PT-1015; каталог config/share/atom/calibrations/configs/*_<calib>); пусто — по умолчанию replay.
+    set_speed — целевая скорость DA, км/ч: «auto» — как на машине (записанный ACCPlannerState), число — своя,
+    «off» — по умолчанию DA (~28 км/ч: в окне, где машина едет быстрее, ACC весь прогон тормозит)."""
     d = STANDS / stand_id
     binary = d / "build/Release/replay"
     if not binary.exists():
@@ -268,6 +287,11 @@ def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s:
     store.fetch(bag, topics + cam, window=(fmt_ms(int((a - lead_s) * 1000)), fmt_ms(int((b + tail_s) * 1000))), pad_s=3)
     bag_dir = Path(str(store.root)) / bag
     p0 = _player_start(bag_dir, zone, topics)
+    speed = None
+    if set_speed == "auto":
+        speed = _recorded_set_speed(root, store, bag, a, b)
+    elif set_speed not in ("", "off"):
+        speed = float(set_speed)
     start, end = max(0.0, a - lead_s - p0), b + tail_s - p0
 
     cfg = json.loads((d / "config/node_run_config.json").read_text())
@@ -293,22 +317,32 @@ def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s:
     except OSError:
         return f"стенд {stand_id} занят другим прогоном — повтори позже"
     t_wall = time.time()
+    artifacts = []
     try:
-        with open(out / "replay.log", "w") as log:
-            r = subprocess.run([str(binary), "--bag-path", str(bag_dir), "--config-path", "config",
-                                "--node-config", str(out / "node_run_config.json"),
-                                "--start", f"{start:.2f}", "--end", f"{end:.2f}", "--da-on-at", f"{da_on_s:g}",
-                                "--csv-out", str(out / "out.csv")]
-                               + (["--rerun-out", str(out / "out.rrd")] if rrd else []) + calib_args,
-                               cwd=d, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                               timeout=max(600, 4 * (end - start) + 120))
+        for attempt in range(3):
+            with open(out / "replay.log", "w") as log:
+                r = subprocess.run([str(binary), "--bag-path", str(bag_dir), "--config-path", "config",
+                                    "--node-config", str(out / "node_run_config.json"),
+                                    "--start", f"{start:.2f}", "--end", f"{end:.2f}", "--da-on-at", f"{da_on_s:g}",
+                                    "--set-speed", f"{speed:g}" if speed else "-1",
+                                    "--csv-out", str(out / "out.csv")]
+                                   + (["--rerun-out", str(out / "out.rrd")] if rrd else []) + calib_args,
+                                   cwd=d, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                   timeout=max(600, 4 * (end - start) + 120))
+            log_text = (out / "replay.log").read_text(errors="replace")
+            # DANode (navigation) держит tinyware на настенных часах: подвисание replay на 0.5 с — «сигналы
+            # машины устарели», DA выключается (Disabled to INIT). На машине этого нет — прогон повторяем.
+            on = log_text.find("Activated by user")
+            if on < 0 or "[DA] Disabled to INIT" not in log_text[on:]:
+                break
+            artifacts.append(attempt + 1)
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
     text = (out / "replay.log").read_text(errors="replace")
     day = dt.datetime.fromtimestamp(a, dt.timezone.utc).strftime("%Y-%m-%d")
     abs0 = _abs0(text, day, zone)
-    meta = {"lead": lead_s, "calib": calib_name, "stand": stand_id, "bag": bag, "t0": a, "t1": b, "live": mods, "abs0": abs0, "rc": r.returncode,
+    meta = {"lead": lead_s, "calib": calib_name, "set_speed": speed, "artifact_retries": artifacts, "stand": stand_id, "bag": bag, "t0": a, "t1": b, "live": mods, "abs0": abs0, "rc": r.returncode,
             "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"]}
     (out / "run.json").write_text(json.dumps(meta))
     return _summary(rid, meta, text, time.time() - t_wall)
@@ -321,7 +355,8 @@ def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
         with open(out / "out.csv") as f:
             rows = max(0, sum(1 for _ in f) - 1)
     head = (f"прогон {rid}: код {meta['rc']}, {wall:.0f} с, CSV {rows} строк; стенд {meta['stand']} "
-            f"({', '.join(meta['pins']) or 'пины replay'}); live: {', '.join(meta['live']) or 'нет — всё из записи'}")
+            f"({', '.join(meta['pins']) or 'пины replay'}); live: {', '.join(meta['live']) or 'нет — всё из записи'}; "
+            f"целевая скорость DA: {str(meta.get('set_speed')) + ' км/ч (как на машине)' if meta.get('set_speed') else 'по умолчанию DA'}")
     if meta["abs0"] is None:
         return head + "\n❗ воспроизведение не стартовало (нет меток времени бэга в логе) — хвост лога:\n" + log_text[-800:]
     late = meta["abs0"] - (meta["t0"] - meta.get("lead", 0))
@@ -337,6 +372,11 @@ def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
     zero = sorted({n.rsplit('/', 1)[-1] for n, _, c in pubs if n.startswith("bag_player/") and c == "0"
                    and "debug/ZMQ" not in n})
     lines = [head, cover]
+    if meta.get("artifact_retries"):
+        n = len(meta["artifact_retries"])
+        still = "[DA] Disabled to INIT" in log_text[max(0, log_text.find("Activated by user")):]
+        lines.append(f"  ❗ DA выключался по устаревшим сигналам (артефакт replay: DANode на настенных часах) — "
+                     f"повторов {n}" + ("; и в последнем тоже — сравнение DA в этом прогоне ненадёжно" if still else ""))
     lines += [f"  {k}: {', '.join(v[:8])}" for k, v in nodes.items()]
     errs = [ln for ln in log_text.splitlines() if "[error]" in ln and not re.search(r"MQTT|Paho|Topic not found", ln)]
     if errs:

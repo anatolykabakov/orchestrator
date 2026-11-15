@@ -157,7 +157,8 @@ def _r_stand(a):
 
 def _r_run(a):
     return _rt().run(ROOT, a["stand"], a["bag"], a["t0"], a["t1"], a.get("live") or "",
-                     float(a.get("lead_s") or 15), rrd=_yes(a.get("rrd")), calib=a.get("calib") or "")
+                     float(a.get("lead_s") or 15), rrd=_yes(a.get("rrd")), calib=a.get("calib") or "",
+                     set_speed=a.get("set_speed") or "auto")
 
 
 def _r_read(a):
@@ -253,7 +254,8 @@ TOOLS = {
                      "(сборка ADCU целиком — например переезд на новый appware); «lock@adcu» — то же с головы master: "
                      "стенд A для проверки MR adcu на регресс. build=1 без pins — стенд на пинах replay. Готов — id стенда; нет — "
                      "запускает сборку в фоне (5–20 мин), повтори тот же вызов.", _r_stand),
-    "replay_run": ({"stand": _S, "bag": _S, "t0": _S, "t1": _S, "live": _S, "lead_s": _S, "rrd": _S, "calib": _S},
+    "replay_run": ({"stand": _S, "bag": _S, "t0": _S, "t1": _S, "live": _S, "lead_s": _S, "rrd": _S, "calib": _S,
+                    "set_speed": _S},
                    ["stand", "bag", "t0", "t1"],
                    "Воспроизвести окно бэга на стенде. Разомкнуто: входы из записи; live — какие модули работают "
                    "вживую (lmb, localization), их выход — от версии стенда, остальное — записанные топики. Без live — "
@@ -263,7 +265,8 @@ TOOLS = {
                    "дистанции, м), *_range_m (докуда линия), ACCPlannerState/cipv_id, DaDebug/{da_status,lat_active,"
                    "cipv_exists,cipv_distance_m}, navigation/ChassisCommand/*, lmb/LocalMap/*. rrd=1 — ещё запись rerun "
                    "для человека (кадр J3 с наложенными линиями J3/LMB, объекты, траектория): качает видео окна; calib — машина для калибровки камеры (PT-1015), иначе PT-1011 — "
-                   "проекция линий на кадр может съехать.", _r_run),
+                   "проекция линий на кадр может съехать. set_speed — целевая скорость DA: по умолчанию как на машине "
+                   "(записанный ACCPlannerState), число км/ч или off.", _r_run),
     "replay_read": ({"run": _S, "columns": _S, "t0": _S, "t1": _S, "every": _S, "limit": _S}, ["run", "columns"],
                     "Значения колонок прогона во времени (UTC бэга). columns — маски через запятую "
                     "(host_left_range_m, lmb/probe/j3_*_y_at_60, cipv_id).", _r_read),
