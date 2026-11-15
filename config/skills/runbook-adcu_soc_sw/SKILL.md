@@ -66,7 +66,5 @@ description: Карта репы adcu_soc_sw (ADCU, TI TDA4VH): atom_app и но
 - Тесты DA: `tests/adapter/da_full_cycle_test.cpp`, `tests/adapter/simulated_vehicle.hpp`.
 
 ## Грабли
-- Ветки на appware 2.7 локально не линкуют `bev` (неразрешённые символы appware) — в CI зелёные; не путать
-  с поломкой MR.
 - Доки `doc/claude_generated` — до миграции на AW: про da_node/TW верно для старых сборок, не для !2841+.
 - Флаги: `TARGET_BUILD=release`, `-O2 -g`, warnings as errors; `BUILD_TYPE=eng/prod` на флаги не влияет (F2).

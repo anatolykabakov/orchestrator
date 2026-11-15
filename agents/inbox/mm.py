@@ -121,6 +121,7 @@ DESCRIBE_KIND = "chat.describe"
 DIGEST_CMD = re.compile(r"^\s*(?:digest|дайджест|статус)\s*[.!]?\s*$", re.I)
 DIGEST_KIND = "chat.digest"
 LESSONS_CMD = re.compile(r"^\s*прими\s+уроки\s+([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
+REJECT_LESSONS_CMD = re.compile(r"^\s*отклони\s+урок(?:и)?\s+([A-Z][A-Z0-9]+-\d+)(?:\s+(\d+))?\s*[.!]?\s*$", re.I)
 REVIEW_CMD = re.compile(r"^\s*(?:в\s+ревью|переведи\s+в\s+ревью|to\s+review)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$",
                         re.I)
 
@@ -181,6 +182,12 @@ def answer(ctx, msg, query: str) -> dict:
         wid = queue.enqueue(ctx, DESCRIBE_KIND, msg["post_id"], {**msg, "mr": desc.group(1)})
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, "пишу описание по диффу и тикету — отвечу сюда"
                                                         if wid else "описание уже пишется")}
+    rej = REJECT_LESSONS_CMD.match(query)
+    if rej:  # «отклони уроки ADAS-N» / «отклони урок ADAS-N 2» — вето на автоподтверждение уроков
+        from ..care.lessons import reject
+
+        n = int(rej.group(2)) if rej.group(2) else None
+        return {"post": msg["post_id"], "chars": _reply(ctx, msg, reject(ctx, rej.group(1).upper(), n))}
     lessons = LESSONS_CMD.match(query)
     if lessons:  # «прими уроки ADAS-N» — дописать предложения джобы lessons в скиллы
         from ..care.lessons import accept

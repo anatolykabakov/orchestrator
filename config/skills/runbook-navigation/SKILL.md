@@ -83,3 +83,8 @@ description: Карта репы navigation (DA/ACC): control, ACC-солвер�
 - Пакеты `…@atom/mr-254` собираются из merge-ref MR (`refs/merge-requests/254/merge`) — хеша может не быть в ветке.
 - Если реплеится planner state, `DANode` не запускает Assistant (`da_node.cpp:290`).
 - `da_topic_adapter` публикует AW-сообщения из TW-потока (`da_node.cpp:541`).
+
+## Грабли из задач
+
+- Отладочные поля /navigation/DaDebug едут в бэг через protobuf adas-spec (DaDebugSnapshot): поле, которого нет в navigation_api.proto или которое не перенесено в convertToPOD/convertFromPOD (src/adas_bridge/src/conversions.cpp), молча теряется и в бэге всегда показывает дефолт. Проверка — round-trip тест DaDebugSnapshotConversion.RoundTripsThroughProtobufWire, ctest -R conversions. (ADAS-54775)
+- Версия conan-пакета adas-spec берётся из git-тега репы: после мержа в main пакет ещё не опубликован, и бампить пин в navigation (conanfile.py) не на что, пока не выпущен тег. Порядок: MR в adas-spec → тег/релиз → бамп пина и заполнение конверсии в navigation. (ADAS-54775)

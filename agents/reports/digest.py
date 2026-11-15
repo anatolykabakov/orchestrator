@@ -643,7 +643,18 @@ def pending_commands(ctx) -> list[str]:
     d = os.path.join(os.path.dirname(ctx.ledger.path) or ".", "lessons")
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if f.endswith(".json"):
-            out.append(f"  `прими уроки {f[:-5]}` — {tlink(f[:-5])}: предложения в рунбуки")
+            key, when = f[:-5], ""
+            try:
+                import time
+
+                from ..care.lessons import _load
+
+                at = float(_load(os.path.join(d, f)).get("at") or 0)
+                left = at + float((getattr(ctx, "settings", None) or {}).get("lessons.auto_accept_h", 24)) * 3600 - time.time()
+                when = f", приму сам через {max(left, 0) / 3600:.0f} ч (вето: `отклони уроки {key}`)"
+            except (OSError, ValueError, TypeError):
+                pass
+            out.append(f"  `прими уроки {key}` — {tlink(key)}: предложения в рунбуки{when}")
     return out
 
 

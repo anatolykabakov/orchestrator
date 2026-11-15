@@ -87,6 +87,8 @@ task_review:
   max_per_run: 2
   max_diff_chars: 150000
   max_autofix: 1              # автоправок по пробелам ревью на тикет; дальше — только «❗ к тебе»
+lessons:
+  auto_accept_h: 24           # окно на вето («отклони уроки ADAS-N»): дальше уроки в SKILL.md с коммитом сами
 jira_close:
   review_status: "In Review"   # «@qwen в ревью ADAS-N» — задача на анализ с полными выводами
   status: "Готово"           # имя статуса или перехода (из In Review: Done without release → Готово)
