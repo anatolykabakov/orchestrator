@@ -217,8 +217,10 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
         tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.exists() else []
         return f"стенд {sid} собирается ({what}); последняя строка лога: {tail[0][:200] if tail else '—'}"
     if log.exists() and "REPLAY_BIN=" not in log.read_text(errors="replace") and d.exists():
-        err = [ln for ln in log.read_text(errors="replace").splitlines() if "error" in ln.lower()][-5:]
-        if not os.environ.get("ORC_REPLAY_REBUILD"):
+        err = [ln for ln in log.read_text(errors="replace").splitlines()
+               if re.search(r"error:|CMake Error|ERROR:|ConanException", ln)][-5:]
+        # без ошибок в логе — сборку оборвали (перезапуск контейнера убил фоновый процесс): собрать заново
+        if err and not os.environ.get("ORC_REPLAY_REBUILD"):
             return f"стенд {sid} ({what}) не собрался; лог {log}:\n" + "\n".join(e[:300] for e in err)
     (STANDS / f"{sid}.json").write_text(json.dumps({"pins": refs, "src": src, "replay": rlabel,
                                                     "started": time.time()}))
