@@ -60,7 +60,9 @@ Shell — только чтение и простые команды: без п�
 
 <!-- prompt: plan_bags -->
  Проезды — bag_smoke (первый взгляд на заезд одним вызовом), bag_find/bag_topics/bag_fetch/bag_stats/bag_read/bag_grep (MCP orcbags); скилл разбора проезда —
-bag-analysis.
+bag-analysis. Проверить фикс MR модуля на окне бэга (баг воспроизводится → уходит) — replay_fix_check, порядок —
+рунбук /workspace/atom/orchestrator/config/runbooks/usecases/fix_check.md; в плане bugfix с бэгами — шаг
+«проверить по бэгу» с этим вызовом после MR.
 
 <!-- prompt: plan_passports -->
 

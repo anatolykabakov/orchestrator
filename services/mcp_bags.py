@@ -183,6 +183,11 @@ def _r_ab(a):
     return _rt().ab_start(ROOT, **kw)
 
 
+def _r_fix_check(a):
+    return _rt().fix_check(ROOT, a["mr"], a["bag"], a["t0"], a["t1"], a.get("with") or "", a.get("live") or "",
+                           a.get("columns") or "", rrd=_yes(a.get("rrd")))
+
+
 def _r_ab_status(a):
     return _rt().ab_status(a["job"])
 
@@ -289,6 +294,13 @@ TOOLS = {
                     "Покадрово два прогона на общей сетке 50 мс: непрерывные колонки — corr, rms и max |B−A| и где; "
                     "статусы и id — доля совпавших кадров и первое расхождение. Для регресса: одинаковые входы, разный "
                     "софт — совпадение должно быть полным, отличие показывает, где поведение разошлось.", _r_diff),
+    "replay_fix_check": ({"mr": _S, "bag": _S, "t0": _S, "t1": _S, "with": _S, "live": _S, "columns": _S, "rrd": _S},
+                         ["mr", "bag", "t0", "t1"],
+                         "Проверить фикс MR модуля по бэгу одним вызовом: A — сборка ADCU с master, B — то же + пакет из "
+                         "пайплайна этого MR (и with — зависимости фикса через запятую, «adas-spec@mr-129»). Окно t0..t1 — "
+                         "момент проблемы из тикета. Стенды не готовы — ответ «повтори через несколько минут»; готовы — "
+                         "A/B в фоне, итог replay_ab_status. Порядок и разбор ответа — рунбук "
+                         "config/runbooks/usecases/fix_check.md.", _r_fix_check),
     "replay_ab_status": ({"job": _S}, ["job"], "Итог A/B, запущенного replay_ab (id задания): таблица и гейт — "
                          "или «идёт», сколько прогонов окна готово.", _r_ab_status),
     "replay_ab": ({"bag": _S, "t0": _S, "t1": _S, "a": _S, "b": _S, "live": _S, "columns": _S, "lead_s": _S,

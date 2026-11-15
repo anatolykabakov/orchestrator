@@ -764,3 +764,30 @@ def ab_status(jid: str) -> str:
                   and p.stat().st_mtime >= started)
     state = "идёт" if alive else "❗ фон завершился без итога (см. лог " + str(RUNS / f"{jid}.log") + ")"
     return f"{jid}: {state}, {int(time.time() - started)} с; готовых прогонов окна: {len(runs)} из 3"
+
+
+# --- проверка фикса MR по бэгу ----------------------------------------------------------------
+LIVE_BY_PKG = {"local_map_builder": "lmb"}  # пакет → live-модуль; navigation (DA) в replay живой всегда
+
+
+def fix_check(root, mr: str, bag: str, t0: str, t1: str, with_pins: str = "", live: str = "",
+              columns: str = "", rrd: bool = False) -> str:
+    """Фикс MR модуля на окне бэга одним вызовом: A — сборка ADCU с головы master (lock@adcu), B — то же +
+    пакет, опубликованный пайплайном MR (pkg@mr-N) и with_pins (зависимости фикса: «adas-spec@mr-129»).
+    Стенды не готовы — запускает сборку и говорит повторить; готовы — A/B в фоне (id задания)."""
+    from . import facts
+
+    proj, _, iid = mr.strip().rpartition("!")
+    pkg = next((k for k, v in facts.packages().items() if v == proj), "")
+    if not pkg or not iid.isdigit():
+        return f"{mr}: пакет репы {proj or mr} не знаю (fix_pipeline.packages) — нужен MR пакета вида group/proj!N"
+    extra = [p.strip() for p in with_pins.split(",") if p.strip()]
+    sa = stand(["lock@adcu"], root, bag)
+    sb = stand(["lock@adcu", f"{pkg}@mr-{iid}", *extra], root, bag)
+    ids = [re.search(r"стенд (s-[0-9a-f]+)", x) for x in (sa, sb)]
+    ready = [" готов" in x for x in (sa, sb)]
+    if not all(ready) or not all(ids):
+        return f"стенды ещё не готовы — повтори replay_fix_check через несколько минут:\nA: {sa}\nB: {sb}"
+    lv = live or LIVE_BY_PKG.get(pkg, "")
+    return ab_start(root, bag=bag, t0=t0, t1=t1, a=ids[0].group(1), b=ids[1].group(1), live=lv or "lmb",
+                    columns=columns, rrd=rrd)
