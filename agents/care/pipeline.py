@@ -118,7 +118,11 @@ def _do_rebase(ctx, gl, mr, why):
     конфликт в lockfile — локально, механическое слияние; конфликт в коде — merge target в ветку,
     конфликты разрешает модель (автор MR), затем build-gate; не вышло — к человеку."""
     ctx.log.info(f"{mr['id']}: ребейз — {why}")
-    with repo_lock(lockdir(ctx), mr["project"]):
+    from ...core.slots import session_chain
+
+    # порядок локов везде «сессия → репа» (как в gitlab-comments и task): иначе взаимная блокировка
+    # (аудит ponytail 15.11: fix-pipeline держал репу и ждал сессию, gitlab-comments — наоборот)
+    with session_chain(session_key(mr), lockdir(ctx)), repo_lock(lockdir(ctx), mr["project"]):
         done, note = _rebase(ctx, mr)
     if not done and note.startswith(_TRIED):
         # пару head уже пробовали (итог — к человеку раньше): не пишем в журнал/канал каждые 20 мин
@@ -225,7 +229,10 @@ def _do_ci(ctx, gl, mr, ci):
         _note(ctx, mr, "lint-fix", f"{mr['id']}: {', '.join(changed)}" if changed else mr["id"])
         ctx.report(mr, f"lint-fix (clang-format): {len(changed)} файл(ов), push")
         return _done(mr, "lint-fix", pushed=not ctx.dry_run, files=changed)
-    with repo_lock(lockdir(ctx), mr["project"]):  # код → кодер; конфликт с target не блокирует
+    from ...core.slots import session_chain
+
+    # код → кодер; конфликт с target не блокирует. Порядок локов «сессия → репа» (см. _do_rebase)
+    with session_chain(session_key(mr), lockdir(ctx)), repo_lock(lockdir(ctx), mr["project"]):
         return _code_fix(ctx, mr, [])
 
 
