@@ -5,4 +5,4 @@ set -euo pipefail
 recipe=conan
 [ -f conan/conanfile.py ] || recipe=.
 exec conan build "$recipe" --build=missing -s build_type=Release \
-  -c "tools.cmake.cmaketoolchain:extra_variables={'BUILD_TESTING': 'ON'}"
+  -c "&:tools.cmake.cmaketoolchain:extra_variables={'BUILD_TESTING': 'ON'}"
