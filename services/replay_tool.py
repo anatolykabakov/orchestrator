@@ -100,6 +100,46 @@ def _resolve(spec: str, store: BagStore | None, bag: str) -> str:
     raise BagError(f"пин «{spec}»: нужен pkg/ver@chan, pkg@bag или pkg@mr-N")
 
 
+LOCKS = STANDS / "locks"
+ALIASES = {"adcu": "adas/mw/adcu/adcu_soc_sw"}
+
+
+def _lock_of(spec: str) -> tuple[str, Path]:
+    """«lock@<project>!N» (adcu!2830 — сокращение) → (метка с head-sha, путь к conan.lock MR на его head);
+    «lock@<project>» без !N — лок головы master (стенд A для проверки MR adcu на регресс).
+    Версии из лока берутся только для пакетов, которые replay вообще требует (build_with.sh --from-lock)."""
+    from .gitlab_live import GitlabLive
+
+    ref = spec.partition("@")[2]
+    m = re.fullmatch(r"([\w./-]+?)(?:!(\d+))?", ref)
+    if not m:
+        raise BagError(f"«{spec}»: нужен lock@<project>[!N], например lock@adcu!2830 или lock@adcu")
+    project = ALIASES.get(m.group(1), m.group(1))
+    gl = GitlabLive()
+    if m.group(2):
+        sha = gl.mr_state(project, int(m.group(2))).get("sha") or ""
+        what = f"{project}!{m.group(2)}"
+    else:
+        import urllib.parse as up
+
+        br = gl.cli.json("GET", f"/api/v4/projects/{up.quote(project, safe='')}/repository/branches/master") or {}
+        sha = (br.get("commit") or {}).get("id", "")
+        what = f"{project}@master"
+    if not sha:
+        raise BagError(f"{what}: не нашёл head")
+    text = ""
+    for path in ("conan/conan.lock", "conan.lock"):
+        text = gl.raw_file(project, path, sha) or ""
+        if text:
+            break
+    if not text:
+        raise BagError(f"{what}: conan.lock не нашёл")
+    LOCKS.mkdir(parents=True, exist_ok=True)
+    path = LOCKS / f"{project.replace('/', '__')}_{m.group(2) or 'master'}_{sha[:10]}.lock"
+    path.write_text(text)
+    return f"lock {what}@{sha[:8]}", path
+
+
 def _src_sha() -> str:
     return subprocess.run(["git", "-C", str(SRC), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 
@@ -135,7 +175,9 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
     if not (SRC / "scripts/build_with.sh").exists():
         return f"нет исходников replay в {SRC} (ветка инструмента)"
     store = _store(root) if root else None
-    refs = sorted(_resolve(p, store, bag) for p in pins if p.strip())
+    locks = [_lock_of(p.strip()) for p in pins if p.strip().startswith("lock@")]
+    refs = sorted(_resolve(p, store, bag) for p in pins if p.strip() and not p.strip().startswith("lock@"))
+    refs = [label for label, _ in locks] + refs  # метка лока — в id и в списке стендов
     src = _src_sha()
     sid = "s-" + hashlib.sha1((src + "|" + "|".join(refs)).encode()).hexdigest()[:10]
     STANDS.mkdir(parents=True, exist_ok=True)
@@ -152,7 +194,9 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
             return f"стенд {sid} ({what}) не собрался; лог {log}:\n" + "\n".join(e[:300] for e in err)
     (STANDS / f"{sid}.json").write_text(json.dumps({"pins": refs, "src": src, "started": time.time()}))
     args = ["bash", str(SRC / "scripts/build_with.sh"), "--out", str(d)]
-    for r in refs:
+    for _, path in locks[:1]:  # build_with.sh принимает один лок; --set применяются поверх него
+        args += ["--from-lock", str(path)]
+    for r in refs[len(locks):]:
         args += ["--set", r]
     with open(log, "w") as f:
         p = subprocess.Popen(args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
