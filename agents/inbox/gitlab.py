@@ -520,7 +520,10 @@ def _chat(ctx, item, stack):
                        dedup_key=_chat_key(item), raw=item)
     skey, task_chat = core.session_for(
         req, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}"))
-    if task_chat:  # мой MR задачи → сессия задачи
+    if task_chat:  # мой MR задачи → сессия задачи, под её локом (не вклиниваться в чужую цепочку ходов)
+        from ...core.slots import session_chain
+
+        stack.enter_context(session_chain(skey, lockdir(ctx)))
         resume, prefix = open_task_session(ctx, skey, ticket, mr, "glchat-ctx")
         wt, agent = workspace(ctx), READER
     else:

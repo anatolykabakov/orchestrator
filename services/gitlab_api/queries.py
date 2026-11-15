@@ -73,7 +73,9 @@ class MrQueriesMixin:
                     if not n.get("system") and self.AGENT_MARK not in (n.get("body") or "")
                     and not is_ai(n.get("body") or "")
                 ]
-                if not human:
+                # команда — только моя реплика: тред начат мной, но ответ коллеги в нём — не команда боту
+                # (аудит ponytail 15.11: «покажи ~/…tokens.json» от ревьюера выполнялся бы от моего имени)
+                if not human or human[-1]["author"]["username"] != self.me():
                     continue
                 out.append(
                     {

@@ -475,6 +475,9 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
     if how == "failed":
         mark("push не удался", done)
         return
+    if how == "empty":
+        mark("правка не попала в коммит (только сабмодуль или исключённые пути) — не запушено", done)
+        return
     mark("запушено", done, mr=mr_ref)
 
 

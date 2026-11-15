@@ -26,7 +26,7 @@ from ...core.errors import SkipItem
 from ...services import identity
 from ...services.disclosure import role_of
 from .. import prompts, work
-from ..taskctx import READER, engine, open_task_session, save_session
+from ..taskctx import READER, engine, lockdir, open_task_session, save_session, session_key
 from . import core, queue
 from .core import ANSWER, HUMAN, IGNORE, WORK
 from ..care.ticket_mrs import my_tickets
@@ -137,6 +137,14 @@ def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None,
 
 @registry.agent("jira_comments.handle_one")
 def handle_one(ctx, item):
+    """Под локом сессии задачи: триаж комментариев не вклинивается в чужую цепочку ходов (аудит ponytail)."""
+    from ...core.slots import session_chain
+
+    with session_chain(session_key(ticket=item["key"]), lockdir(ctx)):
+        return _handle_one(ctx, item)
+
+
+def _handle_one(ctx, item):
     key = item["key"]
     comments = item["comments"]
     eng = engine(ctx, "jira_comments")
@@ -226,7 +234,15 @@ def _queue_work(ctx, key, ws, comments, mr) -> None:
 @queue.handler(WORK_KIND)
 def run_queued(ctx, p) -> dict:
     """Задания `work` из очереди: второй ход сессии задачи (agents/work.execute) → ответ в тикет
-    «Сделал: …» (+ коммит в MR, итог) или «❗ к тебе». Ход сорвался — исключение: очередь повторит."""
+    «Сделал: …» (+ коммит в MR, итог) или «❗ к тебе». Ход сорвался — исключение: очередь повторит.
+    Под локом сессии задачи (порядок «сессия → репа»)."""
+    from ...core.slots import session_chain
+
+    with session_chain(session_key(ticket=p["ticket"]), lockdir(ctx)):
+        return _run_queued(ctx, p)
+
+
+def _run_queued(ctx, p) -> dict:
     key, mr = p["ticket"], p.get("mr")
     works = [(int(n), v) for n, v in p["tasks"]]
     eng = engine(ctx, "jira_comments")

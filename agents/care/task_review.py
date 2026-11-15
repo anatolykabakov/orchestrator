@@ -323,7 +323,16 @@ def review_one(ctx, item: dict):
 
 @queue.handler(WORK_KIND)
 def run_queued(ctx, p) -> dict:
-    """Пробелы ревью задачи: ход сессии задачи дописывает в её MR → итог в канал (в тикет не пишем)."""
+    """Пробелы ревью задачи: ход сессии задачи дописывает в её MR → итог в канал (в тикет не пишем).
+    Под локом сессии задачи (порядок «сессия → репа»)."""
+    from ...core.slots import session_chain
+    from ..taskctx import lockdir, session_key
+
+    with session_chain(session_key(ticket=p["ticket"]), lockdir(ctx)):
+        return _run_queued(ctx, p)
+
+
+def _run_queued(ctx, p) -> dict:
     from ..inbox import core
     from ..inbox.jira import _do_work
 

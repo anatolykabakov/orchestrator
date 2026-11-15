@@ -24,7 +24,7 @@ import os
 import re
 import subprocess
 
-from ...core import ForEach, Limit, Produce, registry
+from ...core import ForEach, Produce, registry
 from ...core.errors import SkipItem
 from ...services import ensure_repo, repo_lock
 from ...services.opencode import _extract_json
@@ -303,7 +303,11 @@ def _approve(ctx, gl, mr, *, findings: int, delta_kind: str, first: bool) -> str
     if mr.get("mine"):
         return ""  # свой MR не апрувим — ревью ассистента для автора, замечания разбирает ассистент правок
     fresh = gl.get_mr(mr["id"]) or mr  # пайплайн и треды двигаются, пока идёт ревью
+    reviewed = mr.get("sha", "")  # head, который смотрело ревью (ход — десятки минут)
     stop = blockers(ctx, gl, fresh, findings=findings, delta_kind=delta_kind)
+    if reviewed and fresh.get("sha") and fresh["sha"] != reviewed:
+        # аудит ponytail 15.11: автор запушил во время ревью, CI успел позеленеть — апрув ушёл бы на непросмотренный код
+        stop.append(f"head сдвинулся после ревью ({reviewed[:8]} → {fresh['sha'][:8]})")
     if stop:
         ctx.log.info(f"{mr['id']}: не апрувлю — {'; '.join(stop)}")
         return ""
@@ -312,7 +316,7 @@ def _approve(ctx, gl, mr, *, findings: int, delta_kind: str, first: bool) -> str
         return "dry"
 
     def _approve():
-        if not gl.approve(mr["id"], fresh.get("sha", "")):
+        if not gl.approve(mr["id"], reviewed or fresh.get("sha", "")):  # GitLab отклонит, если head уже другой
             return False
         gl.post_note(mr["id"], CLEAN if first else THREADS_CLOSED, role="review")
         return True
@@ -333,6 +337,9 @@ def select_queue(ctx, _params):
     mrs = queue(projects or None)
     ctx.log.info(f"очередь ревью: {len(mrs)} MR")
     return mrs
+
+
+_BUDGET: dict[str, list[int]] = {}  # run_id → [ревью ходом модели в этом прогоне]
 
 
 def _cap(ctx):
@@ -356,6 +363,16 @@ def review_one(ctx, mr):
         if res == "approved":
             ctx.report(mr, "ревью: апрув")
         raise SkipItem(f"{mr['id']}: без изменений @{sha[:8]}" + (" — апрув" if res == "approved" else ""))
+
+    # лимит — на ревью ходом модели, а не на MR очереди (аудит ponytail 15.11: Limit до ForEach съедал
+    # места MR «без изменений», и последние 6 из 16 не смотрелись никогда)
+    run = f"{ctx.run_id}:{id(ctx.ledger)}"
+    if run not in _BUDGET:
+        _BUDGET.clear()  # прошлые прогоны не копим
+    used = _BUDGET.setdefault(run, [0])
+    if used[0] >= _cap(ctx):
+        raise SkipItem(f"{mr['id']}: лимит ревью за прогон ({_cap(ctx)}) — в следующий прогон")
+    used[0] += 1
 
     # чекаут демона общий с gitlab-comments/fix-pipeline (джобы параллельны): ensure_repo переключает
     # ветку и чистит дерево — не посреди чужой правки/сборки; ждём, пока репу отпустят
@@ -448,8 +465,7 @@ mr_review = registry.pipeline(
     [
         Produce(lambda ctx: None),  # источник: игнорируем job-params
         select_queue,
-        Limit(_cap),  # cap из settings
-        ForEach(review_one, on_error="collect"),
+        ForEach(review_one, on_error="collect"),  # лимит ходов модели — внутри review_one (_BUDGET)
         report,
     ],
 )

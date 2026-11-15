@@ -102,6 +102,35 @@ class TestReview(unittest.TestCase):
         self.assertEqual(gl.approved, ["g/p!5"])
         self.assertIn("Апрувлю", gl.notes[0]["text"])
 
+    def test_head_moved_during_review_blocks_approve(self):
+        """Аудит ponytail: автор запушил, пока шло ревью, и CI на новом head зелёный — не апрувим непросмотренное."""
+        gl = FakeGitlab([mr()])
+        ctx = self._ctx(gl, Eng(run_out="ничего", ask_out='{"findings": []}'))
+        real = gl.get_mr
+        reviewed = real("g/p!5")
+        gl.get_mr = lambda i: {**real(i), "sha": "h2", "pipeline": {"status": "success", "sha": "h2"}}
+        with mock.patch.object(R, "ensure_repo", return_value=self.tmp), \
+             mock.patch.object(R, "_git", return_value=SimpleNamespace(stdout="", returncode=1)), \
+             mock.patch.object(R.prompts, "runbooks_once", return_value=("", [])):
+            out = R.review_one(ctx, reviewed)
+        self.assertNotEqual(out["approval"], "approved")
+        self.assertFalse(getattr(gl, "approved", []))
+
+    def test_budget_counts_model_reviews_not_queue(self):
+        """Аудит ponytail: MR «без изменений» не занимают лимит; сверх лимита — в следующий прогон."""
+        a, b, c = mr(id="g/p!5"), mr(id="g/p!6", iid=6), mr(id="g/p!7", iid=7)
+        gl = FakeGitlab([a, b, c])
+        ctx = self._ctx(gl, Eng(run_out="ничего", ask_out='{"findings": []}'))
+        ctx.settings = Settings({"workspace": self.tmp, "review": {"max_mrs_per_run": 1}})
+        ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))  # уже смотрели
+        with self.assertRaises(SkipItem) as e:
+            self._run(ctx, a)
+        self.assertIn("без изменений", str(e.exception))
+        self.assertIn("findings", self._run(ctx, b))  # единственное место — у !6
+        with self.assertRaises(SkipItem) as e:
+            self._run(ctx, c)
+        self.assertIn("лимит ревью", str(e.exception))
+
     def test_red_pipeline_or_open_thread_blocks_approve(self):
         for kw in ({"pipeline": {"status": "failed", "sha": "h1"}},
                    {"my_threads": [{"id": "t1", "resolved": False, "last_author": "me", "notes": []}]},

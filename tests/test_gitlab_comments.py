@@ -226,6 +226,15 @@ class TestFlow(unittest.TestCase):
         self._run(DevOpencode(), git)
         self.assertEqual(self.ledger.get_state("fc.pending.g/lmb!150"), "")  # ответы ушли — очищено
 
+    def test_dirty_but_nothing_committed_goes_to_human(self):
+        """Аудит ponytail (H2): правка только в сабмодуле — dirty, а коммита нет: не пушим и не пишем «Поправил»."""
+        git = FakeGit(os.path.join(self.tmp, "lmb"))
+        git.commit_all = lambda wt, msg: []
+        out, gl = self._run(DevOpencode(), git)
+        self.assertFalse(git.pushed)
+        self.assertNotIn("t1", {r["thread"] for r in gl.replies})
+        self.assertEqual(out["fixed"], 0)
+
     def test_fix_without_diff_goes_to_human(self):
         out, gl = self._run(DevOpencode(), FakeGit("/x", dirty=False))
         self.assertNotIn("t1", {r["thread"] for r in gl.replies})

@@ -22,6 +22,12 @@ TICKET = {
 }
 
 
+def _new_head():
+    """W._git: каждый rev-parse — новый sha (как после настоящего коммита)."""
+    n = iter(range(10 ** 6))
+    return lambda wt, *a: f"sha{next(n)}" if a[:1] == ("rev-parse",) else "sha"
+
+
 class Oc:
     """analyze → plan; implement → done. Записывает промпты и агентов."""
 
@@ -99,7 +105,7 @@ class TestTask(unittest.TestCase):
              mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
              mock.patch.object(T, "land_check", return_value=""), \
              mock.patch.object(W, "push_branch", return_value=True), mock.patch.object(W, "git_authurl"), \
-             mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"), \
+             mock.patch.object(W, "_git", side_effect=_new_head()), \
              mock.patch.object(T, "repo_dir", return_value="lmb"):
             out = T.task_one(ctx, {"id": "ADAS-1"})
         dev = oc.runs[1]
@@ -175,7 +181,7 @@ class TestTask(unittest.TestCase):
              mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
              mock.patch.object(T, "land_check", return_value=""), \
              mock.patch.object(W, "push_branch", return_value=True) as push, mock.patch.object(W, "git_authurl"), \
-             mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"), \
+             mock.patch.object(W, "_git", side_effect=_new_head()), \
              mock.patch.object(T, "repo_dir", side_effect=lambda c, wt: wt.strip("/")), \
              mock.patch.object(gl, "default_branch", return_value="master", create=True):
             out = T.task_one(ctx, {"id": "ADAS-1"})

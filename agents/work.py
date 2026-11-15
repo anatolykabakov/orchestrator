@@ -14,7 +14,6 @@ work отвечает только за механику —
   commit        — коммит всей правки в чекауте демона (opencode не коммитит);
   merge_commit  — коммит слияния target в ветку MR (fix_pipeline, конфликты разрешила модель);
   push          — acting-гейт → push с lease в ветку MR → (seen) «сессия знает новый head»;
-  commit_push   — commit + push (правки по тредам/комментариям);
   push_branch_mr — задача (task): коммит в ветке задачи → push ветки → MR, если его ещё нет.
 """
 
@@ -81,7 +80,12 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments"):
         ctx.log.info(f"{mr['id']}: {why} — НЕ пушу, откатываю, к человеку")
         discard(wt.path, "HEAD")
         return False, ""
-    _files, pushed = commit_push(ctx, mr, wt, message, seen=session_key(mr))  # свой пуш — не «коммиты не от тебя»
+    files = commit(ctx, wt, message)
+    if not files:  # dirty, а коммитить нечего (только сабмодуль/исключённый путь) — не «Поправил в <старый sha>»
+        ctx.log.info(f"{mr['id']}: правка не попала в коммит (только сабмодуль/исключённые пути) — к человеку")
+        discard(wt.path, "HEAD")
+        return False, ""
+    pushed = push(ctx, mr, wt, seen=session_key(mr))  # свой пуш — не «коммиты не от тебя»
     if pushed is None:
         return False, ""
     if not pushed:
@@ -117,13 +121,6 @@ def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "
     return True
 
 
-def commit_push(ctx, mr, wt, message: str, what: str = "push branch", *, ref: str = "",
-                seen: str = "") -> tuple[list[str], bool | None]:
-    """commit + push. → (файлы, итог push как у push)."""
-    files = commit(ctx, wt, message)
-    return files, push(ctx, mr, wt, what, ref=ref, seen=seen)
-
-
 def _git(wt, *a):
     return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
 
@@ -132,9 +129,12 @@ def push_branch_mr(ctx, repo: str, wt: str, branch: str, message: str, *, ref: s
                    mr_title: str = "", mr_body: str = "", seen: str = "") -> tuple[str, str]:
     """Посадка задачи (task): коммит в ветке задачи (--no-verify) → acting-гейт → push ветки (HTTPS+PAT) →
     MR в дефолтную ветку, если его ещё нет → (seen) «сессия знает head». wt — путь чекаута.
-    → (итог, mr_ref): итог 'pushed' | 'dry' (acting не пустил) | 'failed' (push не удался)."""
+    → (итог, mr_ref): итог 'pushed' | 'dry' (acting не пустил) | 'failed' (push не удался) | 'empty' (коммита нет)."""
+    before = _git(wt, "rev-parse", "HEAD").strip()
     stage_all(wt)
     _git(wt, "commit", "-q", "-m", message, "--no-verify")
+    if _git(wt, "rev-parse", "HEAD").strip() == before:  # коммитить нечего — пушить и заводить MR не с чем
+        return "empty", mr_ref
     gl = ctx.services.gitlab
     ok = ctx.effect("push branch", ref, lambda: bool(push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo))),
                     audit="git.push", audit_target=repo,

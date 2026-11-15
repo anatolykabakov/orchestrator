@@ -44,6 +44,9 @@ fi
 LOCAL="$ROOT/config/settings.local.yaml"
 if [ -f "$LOCAL" ]; then
   say "settings.local.yaml есть — не трогаю"
+elif grep -qE '^\s+login:\s*[^C ]' "$ROOT/config/settings.yaml"; then
+  # личное уже в settings.yaml: шаблон с CHANGE_ME перекрыл бы его и сломал демон при перезапуске (15.11)
+  say "user.login задан в settings.yaml — settings.local.yaml не создаю"
 else
   cat > "$LOCAL" <<'YAML'
 # Личное поверх config/settings.yaml (git-ignored). Справка по ключам — docs/settings.md.
