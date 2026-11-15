@@ -240,7 +240,7 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     for s in data.get("steps") or []:
         if not isinstance(s, dict):
             continue
-        base = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when")}
+        base = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when", "base")}
         items = [str(x).strip() for x in (s.get("items") or []) if str(x).strip()] \
             if isinstance(s.get("items"), list) else []
         # шаг правки = репа с подпунктами items: внутри — по шагу на подпункт (по ним отчитывается кодер);
@@ -345,9 +345,26 @@ def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], st
     return results, sid
 
 
-def _checkout(ctx, key: str, repo: str):
-    """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от дефолтной.
-    → (wt, branch, mr_ref); wt=None — чекаута нет."""
+def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
+    """База цепочки для репы: шаг плана с base="group/proj!N" — мой открытый MR той же репы → {id, branch, web_url};
+    иначе {} (ветка от дефолтной, как раньше). Задачи одной цепочки (ADAS-54815…18) — веткой поверх ветки."""
+    ref = next((st.get("base") for st in steps if st.get("repo") == repo and st.get("base")), "")
+    if not ref:
+        return {}
+    gl = ctx.services.gitlab
+    try:
+        m = gl.get_mr(ref) if hasattr(gl, "get_mr") else None
+    except Exception:  # noqa: BLE001
+        m = None
+    if not m or m.get("project") != repo or not m.get("mine", True) or m.get("state", "opened") != "opened":
+        ctx.log.info(f"{repo}: база {ref} не годится (не открыт / не мой / другая репа) — ветка от дефолтной")
+        return {}
+    return {"id": m["id"], "branch": m.get("branch", ""), "web_url": m.get("web_url", "")}
+
+
+def _checkout(ctx, key: str, repo: str, base_branch: str = ""):
+    """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от base_branch (цепочка поверх открытого
+    MR) или от дефолтной. → (wt, branch, mr_ref); wt=None — чекаута нет."""
     gl = ctx.services.gitlab
     # только МОЙ открытый MR задачи: MR коллеги с тем же ключом — не наша ветка, правка туда не идёт
     # (docs/safety.md; ревью кода, H5) — тогда своя ветка orc/<тикет>
@@ -357,7 +374,7 @@ def _checkout(ctx, key: str, repo: str):
         branch = existing[0]["branch"]
         return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, existing[0]["id"]
     branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-"))[:48]
-    wt = fresh_worktree(ctx.settings, gl, repo, gl.default_branch(repo), branch, ctx.log)
+    wt = fresh_worktree(ctx.settings, gl, repo, base_branch or gl.default_branch(repo), branch, ctx.log)
     return wt, branch, ""
 
 
@@ -388,7 +405,8 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
     with ExitStack() as stack:
         for repo in repos:
             stack.enter_context(repo_lock(lockdir(ctx), repo))
-        co = {repo: _checkout(ctx, key, repo) for repo in repos}
+        bases = {repo: stack_base(ctx, repo, steps) for repo in repos}
+        co = {repo: _checkout(ctx, key, repo, bases[repo].get("branch", "")) for repo in repos}
         labels = step_labels(steps)
         lines = []
         for n, st in enumerate(steps, 1):
@@ -418,11 +436,11 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         for repo in repos:
             wt, branch, mr_ref = co[repo]
             if wt:
-                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
+                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, bases[repo])
     return results, sid
 
 
-def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped):
+def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, base=None):
     """Правка одной репы → стиль → сборка → коммит+push+MR (live) | патч (dry). Пишет статусы в results."""
     mine = [n for n, r in enumerate(results, 1) if r["repo"] == repo]
     done = [n for n in mine if n in addressed]
@@ -467,7 +485,8 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
     title = re.sub(rf"^\s*(?:{re.escape(key)}\s*[:\-—]\s*)+", "", title).strip() or title
     how, mr_ref = work.push_branch_mr(
         ctx, repo, wt, branch, f"{key}: {title}", ref=f"{repo} ({key})", mr_ref=mr_ref, mr_title=f"{key}: {title}",
-        mr_body=mr_body(key, results, mine, done), seen=session_key(ticket=key))
+        mr_body=mr_body(key, results, mine, done, base or {}), seen=session_key(ticket=key),
+        target=(base or {}).get("branch", ""))
     if how == "dry":
         mark("не запушено", done)
         return
@@ -533,7 +552,7 @@ def plan_text(steps: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def mr_body(key: str, results: list[dict], mine: list[int], done: list[int]) -> str:
+def mr_body(key: str, results: list[dict], mine: list[int], done: list[int], base: dict | None = None) -> str:
     """Описание MR задачи для ревьюера: что сделано (итоги кодера), что пропущено и почему, как проверено.
     Раньше — тексты шагов плана с «Тест:» и 3000 символов анализа (adas/replay!67, 15.11: «нейрослоп»)."""
     def _one(text: str) -> str:
@@ -545,6 +564,9 @@ def mr_body(key: str, results: list[dict], mine: list[int], done: list[int]) -> 
         lines += ["", "**Не сделано по задаче**"] + [
             f"- {_one(results[n - 1]['title'] or results[n - 1]['action'])[:120]} — "
             f"{_one(results[n - 1]['status']).removeprefix('пропущен:').strip()}" for n in skipped]
+    if base:
+        lines += ["", f"**Поверх {base['id'].rsplit('/', 1)[-1]}** ({base.get('web_url') or base['id']}): ветка от его ветки, "
+                      "MR — в неё; после его мержа GitLab перенаправит этот MR в дефолтную ветку."]
     lines += ["", "**Как проверено**", "- сборка: verify-скрипт репы (config/verify) — зелёный перед push",
               "", f"Задача: {identity.jira_url().rstrip('/')}/browse/{key}"]
     return "\n".join(lines)

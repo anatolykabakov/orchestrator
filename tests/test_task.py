@@ -177,7 +177,7 @@ class TestTask(unittest.TestCase):
         gl = ctx.services.gitlab
         gl.create_mr = mock.Mock(return_value="g/lmb!9")
         co = {"g/lmb": ("/lmb", "orc/ADAS-1", ""), "g/soc": ("/soc", "orc/ADAS-1", "")}
-        with mock.patch.object(T, "_checkout", side_effect=lambda c, k, r: co[r]), \
+        with mock.patch.object(T, "_checkout", side_effect=lambda c, k, r, b="": co[r]), \
              mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
              mock.patch.object(T, "land_check", return_value=""), \
              mock.patch.object(W, "push_branch", return_value=True) as push, mock.patch.object(W, "git_authurl"), \
@@ -404,3 +404,47 @@ class TestOpenMrsBlock(unittest.TestCase):
         self.assertIn("g/replay!68 «ADAS-54816: build_with» (ветка orc/ADAS-54816 → master): scripts/build_with.sh", out)
         self.assertNotIn("!70", out)  # MR самой задачи — у чекаута
         self.assertNotIn("чужой", out)
+
+
+class TestStackedChain(unittest.TestCase):
+    """Цепочка задач: ветка поверх ветки открытого MR, MR задачи — в неё (ADAS-54815 → 54817)."""
+
+    def _ctx(self, mrs):
+        from types import SimpleNamespace
+        from orchestrator.core.context import Logger
+        gl = SimpleNamespace(get_mr=lambda ref: mrs.get(ref), default_branch=lambda r: "master",
+                             mrs_for_ticket=lambda k, r: [])
+        return SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True), settings=None), gl
+
+    def test_stack_base_valid_and_rejected(self):
+        mrs = {"g/replay!67": {"id": "g/replay!67", "project": "g/replay", "branch": "orc/ADAS-54815", "mine": True,
+                               "web_url": "https://g/67"},
+               "g/other!1": {"id": "g/other!1", "project": "g/other", "branch": "x", "mine": True}}
+        ctx, _ = self._ctx(mrs)
+        steps = [{"repo": "g/replay", "base": "g/replay!67"}]
+        self.assertEqual(T.stack_base(ctx, "g/replay", steps)["branch"], "orc/ADAS-54815")
+        self.assertEqual(T.stack_base(ctx, "g/replay", [{"repo": "g/replay", "base": "g/other!1"}]), {})  # другая репа
+        self.assertEqual(T.stack_base(ctx, "g/replay", [{"repo": "g/replay"}]), {})
+
+    def test_checkout_from_base_branch(self):
+        ctx, _ = self._ctx({})
+        with mock.patch.object(T, "fresh_worktree", return_value="/wt") as fw:
+            wt, branch, mr = T._checkout(ctx, "ADAS-54817", "g/replay", "orc/ADAS-54815")
+        self.assertEqual(fw.call_args[0][3], "orc/ADAS-54815")
+        self.assertEqual((wt, branch, mr), ("/wt", "orc/ADAS-54817", ""))
+
+    def test_mr_targets_base_and_body_says_so(self):
+        from types import SimpleNamespace
+        created = {}
+        gl = SimpleNamespace(create_mr=lambda repo, src, tgt, title, body: created.update(tgt=tgt) or "g/replay!70",
+                             default_branch=lambda r: "master")
+        ctx = SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=SimpleNamespace(info=lambda *a: None),
+                              effect=lambda action, target, fn, **kw: fn(), dry_run=False)
+        with mock.patch.object(W, "stage_all"), mock.patch.object(W, "_git", side_effect=_new_head()), \
+             mock.patch.object(W, "push_branch", return_value=True), mock.patch.object(W, "git_authurl"):
+            how, mr = W.push_branch_mr(ctx, "g/replay", "/wt", "orc/ADAS-54817", "m", ref="r",
+                                       target="orc/ADAS-54815")
+        self.assertEqual((how, created["tgt"]), ("pushed", "orc/ADAS-54815"))
+        body = T.mr_body("ADAS-54817", [{"action": "a", "summary": "s"}], [1], [1],
+                         {"id": "g/replay!67", "web_url": "https://g/67"})
+        self.assertIn("**Поверх replay!67**", body)

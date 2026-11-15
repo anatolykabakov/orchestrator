@@ -126,7 +126,7 @@ def _git(wt, *a):
 
 
 def push_branch_mr(ctx, repo: str, wt: str, branch: str, message: str, *, ref: str, mr_ref: str = "",
-                   mr_title: str = "", mr_body: str = "", seen: str = "") -> tuple[str, str]:
+                   mr_title: str = "", mr_body: str = "", seen: str = "", target: str = "") -> tuple[str, str]:
     """Посадка задачи (task): коммит в ветке задачи (--no-verify) → acting-гейт → push ветки (HTTPS+PAT) →
     MR в дефолтную ветку, если его ещё нет → (seen) «сессия знает head». wt — путь чекаута.
     → (итог, mr_ref): итог 'pushed' | 'dry' (acting не пустил) | 'failed' (push не удался) | 'empty' (коммита нет)."""
@@ -145,7 +145,8 @@ def push_branch_mr(ctx, repo: str, wt: str, branch: str, message: str, *, ref: s
     if not ok:
         return "failed", mr_ref
     if not mr_ref:
-        mr_ref = gl.create_mr(repo, branch, gl.default_branch(repo), mr_title, mr_body) or ""
+        # target — ветка базового MR (цепочка задач); иначе дефолтная
+        mr_ref = gl.create_mr(repo, branch, target or gl.default_branch(repo), mr_title, mr_body) or ""
     if mr_ref and seen:
         mark_seen(ctx, seen, mr_ref, _git(wt, "rev-parse", "HEAD").strip())
     return "pushed", mr_ref
