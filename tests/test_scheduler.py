@@ -136,3 +136,21 @@ class TestDailyCatchUp(unittest.TestCase):
     def test_too_late_to_catch_up(self):
         sched, at = self._sched(last_started=None)
         self.assertEqual(sched.due(at(16)), [])  # 7 ч после слота — ждём завтрашнего
+
+
+class TestPause(unittest.TestCase):
+    """var/PAUSE: новые джобы не начинаются, контейнер живёт; файл убран — снова по расписанию."""
+
+    def test_pause_file(self):
+        import os
+        from orchestrator.runtime import loop as L
+
+        d = tempfile.mkdtemp()
+        led = type("Led", (), {"path": os.path.join(d, "ledger.sqlite3"), "_q": lambda self, *a: [{"t": None}]})()
+        runner = type("R", (), {"ledger": led})()
+        jobs = [L.Job(name="a", pipeline="netcheck", trigger_spec={"interval": "1m"})]
+        sched = L.Scheduler(jobs, runner, log=type("Lg", (), {"info": lambda *a: None, "warn": lambda *a: None})())
+        open(os.path.join(d, "PAUSE"), "w").close()
+        self.assertEqual(sched.due(0.0), [])
+        os.remove(os.path.join(d, "PAUSE"))
+        self.assertEqual([j.name for j in sched.due(0.0)], ["a"])

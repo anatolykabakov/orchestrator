@@ -14,6 +14,7 @@ Loop НЕ агент: агент — чистый (ctx,value)->value,
 from __future__ import annotations
 
 import signal
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -100,8 +101,21 @@ class Scheduler:
         last = rows[0]["t"] if rows else None
         return last is None or float(last) < slot
 
+    def paused(self) -> bool:
+        """Пауза без остановки контейнера: файл PAUSE рядом с ledger (`touch var/PAUSE` / `rm var/PAUSE`).
+        Новые джобы не начинаются, начатые доводятся до конца; после снятия — догоняют пропущенные слоты."""
+        led = getattr(self.runner, "ledger", None)
+        path = os.path.join(os.path.dirname(getattr(led, "path", "") or ""), "PAUSE") if led is not None else ""
+        on = bool(path) and os.path.exists(path)
+        if on != getattr(self, "_was_paused", False):
+            self._was_paused = on
+            self.log.info("loop: ПАУЗА (var/PAUSE) — новые джобы не начинаю" if on else "loop: пауза снята")
+        return on
+
     def due(self, now: float) -> list[Job]:
         self._plan(now)
+        if self.paused():
+            return []
         return [j for j in self.jobs if j._next is not None and j._next <= now]
 
     def tick(self, now: float) -> list:
