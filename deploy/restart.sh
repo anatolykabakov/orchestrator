@@ -7,6 +7,12 @@
 # Запуск: ~/atom/orchestrator/deploy/restart.sh [--no-wait]   (--no-wait — не ждать ручные прогоны)
 set -euo pipefail
 C=orchestrator
+# Один перезапуск за раз: второй docker stop поверх идущего (13.11, 20:01) оборвал gitlab-comments между
+# push и ответами в треды — правка в ветке, «Поправил» не написан.
+exec 9>"/tmp/orc-restart.lock"
+if ! flock -n 9; then
+  echo "[restart] уже идёт другой перезапуск — жду его…"; flock 9; echo "[restart] он закончился — демон уже перезапущен"; exit 0
+fi
 WAIT_MANUAL=1
 [ "${1:-}" = "--no-wait" ] && WAIT_MANUAL=0
 

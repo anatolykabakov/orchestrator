@@ -194,6 +194,25 @@ class TestFlow(unittest.TestCase):
         self.assertFalse(self.ledger.done("fc_seen", "g/lmb!150#t2#"))
         self.assertFalse(self.ledger.done("fc_handled", "g/lmb!150#t3"))
 
+    def test_pushed_but_cut_before_replies(self):
+        """13.11, !248: push прошёл, ход оборвался до ответов — следующий прогон отвечает «Поправил в …»
+        по сохранённому, не гоняя кодера (правка уже в ветке → «файлы не изменены» → человеку)."""
+        self.ledger.set_state("fc.pending.g/lmb!150", json.dumps(
+            {"sha": "deadbeef1234", "items": {"t1": "Поправил в deadbeef1234: сегмент только на кадрах."}}))
+        oc = DevOpencode(triage={"items": [{"n": 1, "verdict": "answer", "reply": "Верно, так и есть (a.cpp:3)."},
+                                           {"n": 2, "verdict": "human"}]})
+        out, gl = self._run(oc, FakeGit("/x", dirty=False))
+        replies = {r["thread"]: r["text"] for r in gl.replies}
+        self.assertEqual(replies["t1"], "Поправил в deadbeef1234: сегмент только на кадрах.")
+        self.assertNotIn("старая линия уезжает", oc.runs[0]["prompt"])  # отвеченный тред в триаж не попал
+        self.assertEqual(self.ledger.get_state("fc.pending.g/lmb!150"), "")
+        self.assertTrue(self.ledger.done("fc_handled", "g/lmb!150#t1"))
+
+    def test_push_records_pending_until_replied(self):
+        git = FakeGit(os.path.join(self.tmp, "lmb"))
+        self._run(DevOpencode(), git)
+        self.assertEqual(self.ledger.get_state("fc.pending.g/lmb!150"), "")  # ответы ушли — очищено
+
     def test_fix_without_diff_goes_to_human(self):
         out, gl = self._run(DevOpencode(), FakeGit("/x", dirty=False))
         self.assertNotIn("t1", {r["thread"] for r in gl.replies})

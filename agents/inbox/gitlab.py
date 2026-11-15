@@ -267,9 +267,38 @@ def _short(text: str, n: int = 160) -> str:
 
 
 @registry.agent("gitlab_comments.one_mr")
+def _pending_key(mr) -> str:
+    return f"fc.pending.{mr['id']}"
+
+
+def _flush_pending(ctx, mr, threads) -> list[dict]:
+    """Ответы «Поправил в <sha>» по правке, которая запушена, но ход оборвался до ответов (13.11, !248:
+    перезапуск через 4 с после push — тред остался без ответа, следующий прогон нашёл правку уже в ветке,
+    «файлы не изменены» → к человеку). Публикует их и возвращает треды без отвеченных."""
+    try:
+        pend = json.loads(ctx.ledger.get_state(_pending_key(mr), "") or "{}")
+    except ValueError:
+        pend = {}
+    if not pend.get("items") or ctx.dry_run:
+        return threads
+    gl, rest = ctx.services.gitlab, []
+    for t in threads:
+        text = pend["items"].get(t["id"])
+        if not text:
+            rest.append(t)
+            continue
+        if ctx.acting("reply thread", _origin(mr, t["id"])):
+            _reply(gl, mr, t["id"], text)
+            ctx.ledger.audit("gitlab_comments.fix", mr["id"], "ok", f"(после обрыва) {text[:70]}", run_id=ctx.run_id)
+        ctx.log.info(f"{_origin(mr, t['id'])}: ответ по правке {pend.get('sha', '')[:8]} — после обрыва хода")
+        _mark(ctx, mr, t)
+    ctx.ledger.set_state(_pending_key(mr), "")
+    return rest
+
+
 def gitlab_comments_one(ctx, mr):
     gl, git = ctx.services.gitlab, ctx.services.git
-    threads = _actionable(ctx, mr)
+    threads = _flush_pending(ctx, mr, _actionable(ctx, mr))
     if not threads:
         raise SkipItem(f"{mr['id']}: нет тредов, ждущих меня")
     key, _ = core.session_for(core.Request("gitlab", ticket=parent_ticket(mr), mr=mr), session_key(mr))
@@ -309,6 +338,10 @@ def gitlab_comments_one(ctx, mr):
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
         pushed, sha = _land(ctx, mr, wt, bool(addressed), _commit_msg(threads, addressed)) if wt else (False, "")
+        if pushed and not ctx.dry_run:  # правка в ветке — ответы по ней переживут обрыв хода (_flush_pending)
+            ctx.ledger.set_state(_pending_key(mr), json.dumps({"sha": sha, "items": {
+                threads[n - 1]["id"]: f"Поправил в {sha}: {addressed[n].rstrip('.')}."
+                for n in addressed if 0 < n <= len(threads)}}, ensure_ascii=False))
         if sid:
             if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
                 eng.dump_session(
@@ -375,6 +408,8 @@ def gitlab_comments_one(ctx, mr):
         else:
             n_skip += 1
         _mark(ctx, mr, t)
+    if not ctx.dry_run:
+        ctx.ledger.set_state(_pending_key(mr), "")  # ответы разосланы
     parts = []
     if links[FIX]:
         parts.append(ctx.links(mr, links[FIX], "поправил", f" в {sha[:8]}"))
