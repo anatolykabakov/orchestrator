@@ -40,8 +40,10 @@ LIVE = {
 RECORDED = {"lmb": False, "lanes_from_recorded_lmb": True, "localization": False}
 # колонки по умолчанию для A/B по live-модулю
 FOCUS = {
-    "lmb": "lmb/probe/host_*_range_m,lmb/probe/host_*_y_at_30,lmb/probe/host_*_y_at_60,"
-           "ACCPlannerState/cipv_id,DaDebug/cipv_distance_m",
+    # host — полосы LMB (VisionLaneMarkList), lmbh — его LocalMap.host_lane (дуга + far-horizon сегмент,
+    # ADAS-52774), j3 — сырой J3 на тех же входах: докуда видно на самом деле
+    "lmb": "lmb/probe/j3_*_range_m,lmb/probe/host_*_range_m,lmb/probe/lmbh_*_range_m,lmb/probe/host_*_y_at_30,"
+           "lmb/probe/lmbh_*_y_at_60,ACCPlannerState/cipv_id,DaDebug/cipv_distance_m",
     "localization": "localization/fused/velocity/x,localization/fused/position/*",
 }
 CAMERA = ["/J3/debug/ZMQ/camera", "/J3/debug/ZMQ/camera_meta"]  # для rrd: кадр J3 с наложением линий
