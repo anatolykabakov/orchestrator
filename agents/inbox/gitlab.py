@@ -398,8 +398,12 @@ def gitlab_comments_one(ctx, mr):
 
 
 def _commit_msg(threads, addressed) -> str:
-    """Сообщение коммита правок: заголовок + по строке на тред (где, кто — что сделано)."""
-    lines = [f"- {_who(threads[n - 1])}: {_short(addressed[n], 100)}"
+    """Сообщение коммита правок: заголовок + пункт на тред (где, кто — что сделано). Пункт целиком (до 600
+    симв.), перенос по 72: обрезка на 100 давала «процесс, о которо…» — по истории не понять, что поменялось."""
+    import textwrap
+
+    lines = ["\n".join(textwrap.wrap(f"- {_who(threads[n - 1])}: {_short(addressed[n], 600)}", 72,
+                                      subsequent_indent="  ", break_long_words=False, break_on_hyphens=False))
              for n in sorted(addressed) if 0 < n <= len(threads)]
     head = f"fix: review comments ({len(lines)})" if lines else "fix: address review comments"
     return head + ("\n\n" + "\n".join(lines) if lines else "")

@@ -256,6 +256,10 @@ def _do_rebase(ctx, gl, mr, why):
     ctx.log.info(f"{mr['id']}: ребейз — {why}")
     with repo_lock(lockdir(ctx), mr["project"]):
         done, note = _rebase(ctx, mr)
+    if not done and note.startswith(_TRIED):
+        # пару head уже пробовали (итог — к человеку раньше): не пишем в журнал/канал каждые 20 мин
+        # (14–15.11: 78 записей «уже пробовали N мин назад» по !2841 и !254) — пропуск до нового push
+        raise SkipItem(f"{mr['id']}: {note}")
     ctx.ledger.audit("fix_pipeline.rebase", mr["id"],
                      "ok" if done and not ctx.dry_run else ("dry" if done else "human"), note[:80], run_id=ctx.run_id)
     _note(ctx, mr, "rebase", f"{mr['id']}: {note}")
@@ -458,6 +462,9 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
     return True, f"локальный rebase: {note}"
 
 
+_TRIED = "слияние этой пары head уже пробовали"
+
+
 def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
     """Конфликт в коде: rebase не годится (по ходу на каждый коммит, переписывает чужую историю) —
     вливаем target в ветку (`merge`, обычный push), конфликты разрешает модель одним ходом в
@@ -470,7 +477,7 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
     if not ctx.dry_run:
         age = ctx.ledger.age("fp_merge", tag)
         if age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600):
-            return False, f"слияние этой пары head уже пробовали {int(age // 60)} мин назад"
+            return False, f"{_TRIED} {int(age // 60)} мин назад"
     # метка — ПОСЛЕ попытки (итог или ошибка): оборванная перезапуском демона попытка (сборка убита
     # посреди) не считается — следующий проход повторит, а не «уже пробовали» на 4 ч (adcu !2819)
     try:
