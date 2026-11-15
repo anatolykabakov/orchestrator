@@ -175,8 +175,16 @@ def _r_diff(a):
 
 
 def _r_ab(a):
-    return _rt().ab(ROOT, a["bag"], a["t0"], a["t1"], a["a"], a["b"], a.get("live") or "",
-                    a.get("columns") or "", float(a.get("lead_s") or 15), rrd=_yes(a.get("rrd")), calib=a.get("calib") or "")
+    kw = dict(bag=a["bag"], t0=a["t0"], t1=a["t1"], a=a["a"], b=a["b"], live=a.get("live") or "",
+              columns=a.get("columns") or "", lead_s=float(a.get("lead_s") or 15), rrd=_yes(a.get("rrd")),
+              calib=a.get("calib") or "")
+    if _yes(a.get("wait")):
+        return _rt().ab(ROOT, **kw)
+    return _rt().ab_start(ROOT, **kw)
+
+
+def _r_ab_status(a):
+    return _rt().ab_status(a["job"])
 
 
 def _yes(v) -> bool:
@@ -254,7 +262,7 @@ TOOLS = {
                      "Стенд replay под версию проверяемого модуля. Без pins — список стендов. pins через запятую: "
                      "«local_map_builder@bag» — версия из сборки бэга (нужен bag; это стенд A — «как было на машине»), "
                      "«local_map_builder@mr-150» — пакет, опубликованный пайплайном MR (стенд B — с фиксом), "
-                     "«pkg/ver@channel» — точная; «lock@adcu!2830» — версии всех пакетов из conan.lock этого MR на его head "
+                     "«pkg/ver@channel» — точная; «replay@!71» / «replay@<ветка>» — версия самого replay (по умолчанию master); «lock@adcu!2830» — версии всех пакетов из conan.lock этого MR на его head "
                      "(сборка ADCU целиком — например переезд на новый appware); «lock@adcu» — то же с головы master: "
                      "стенд A для проверки MR adcu на регресс. build=1 без pins — стенд на пинах replay. Готов — id стенда; нет — "
                      "запускает сборку в фоне (5–20 мин), повтори тот же вызов.", _r_stand),
@@ -281,15 +289,18 @@ TOOLS = {
                     "Покадрово два прогона на общей сетке 50 мс: непрерывные колонки — corr, rms и max |B−A| и где; "
                     "статусы и id — доля совпавших кадров и первое расхождение. Для регресса: одинаковые входы, разный "
                     "софт — совпадение должно быть полным, отличие показывает, где поведение разошлось.", _r_diff),
+    "replay_ab_status": ({"job": _S}, ["job"], "Итог A/B, запущенного replay_ab (id задания): таблица и гейт — "
+                         "или «идёт», сколько прогонов окна готово.", _r_ab_status),
     "replay_ab": ({"bag": _S, "t0": _S, "t1": _S, "a": _S, "b": _S, "live": _S, "columns": _S, "lead_s": _S,
-                   "rrd": _S, "calib": _S},
+                   "rrd": _S, "calib": _S, "wait": _S},
                   ["bag", "t0", "t1", "a", "b", "live"],
                   "Проверка фикса по бэгу одним вызовом: три прогона окна — запись (стенд a, всё из бэга), A (стенд "
                   "a, модуль live), B (стенд b, модуль live) — и таблица «запись | A | B» по колонкам в окне t0..t1. "
                   "Гейт: A должен повторять запись (баг воспроизведён); не повторяет — вывод по B не делать. "
                   "a — стенд с версией модуля из бэга (replay_stand pins=<pkg>@bag), b — с фиксом (<pkg>@mr-N). "
                   "columns — по умолчанию для live=lmb: дальность и пробы полосы LMB, cipv_id, дистанция до цели. "
-                  "rrd=1 — для A и B ещё rrd (rerun) и CSV для ручной проверки глазами — пути в ответе.",
+                  "rrd=1 — для A и B ещё rrd (rerun) и CSV для ручной проверки глазами — пути в ответе. Идёт в фоне "
+                  "(минуты на окно): ответ — id задания, итог — replay_ab_status; wait=1 — ждать итога в этом вызове.",
                   _r_ab),
 }
 
