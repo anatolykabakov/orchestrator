@@ -184,7 +184,7 @@ def load_settings(*yaml_texts: str, env_prefix: str = "ORC_") -> Settings:
 # Верхний уровень settings.yaml, который читает код (опечатка в имени секции — молча не работала бы).
 KNOWN_SECTIONS = frozenset({
     "builds", "chat", "checkout_links", "checkouts", "claude", "coder", "digest", "engines", "gitlab_comments", "fix_pipeline",
-    "git", "gitlab", "gitlab_chat", "inbox", "jira", "jira_close", "jira_comments", "loop", "notify", "qwen", "review", "rides", "runbooks",
+    "git", "gitlab", "gitlab_chat", "inbox", "jira", "jira_close", "jira_comments", "lessons", "loop", "notify", "qwen", "review", "rides", "runbooks",
     "session", "task", "task_review", "usecase_runbooks", "user", "workspace",
 })
 
