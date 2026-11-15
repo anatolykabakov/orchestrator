@@ -110,7 +110,7 @@ class TestTask(unittest.TestCase):
             out = T.task_one(ctx, {"id": "ADAS-1"})
         dev = oc.runs[1]
         self.assertEqual((dev["agent"], dev["resume"]), ("orc-dev", "ses_new"))
-        self.assertIn("#1 [lmb/, ветка orc/ADAS-1] не прыгать на соседнюю: гейт | Тест: скачок −2.6→−1.09",
+        self.assertIn("#1 (1.1) [lmb/, ветка orc/ADAS-1] гейт | Тест: скачок −2.6→−1.09",
                       dev["prompt"])
         self.assertEqual(out["opened"], 1)
         self.assertIn("- g/lmb!7 — не прыгать на соседнюю", jira.commented[0][1])
@@ -186,7 +186,7 @@ class TestTask(unittest.TestCase):
              mock.patch.object(gl, "default_branch", return_value="master", create=True):
             out = T.task_one(ctx, {"id": "ADAS-1"})
         self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-dev"])  # один ход правки
-        self.assertIn("#3 [soc/, ветка orc/ADAS-1] t3: a3", oc.runs[1]["prompt"])
+        self.assertIn("#3 (2.1) [soc/, ветка orc/ADAS-1] a3", oc.runs[1]["prompt"])
         self.assertEqual(push.call_count, 1)  # g/soc — всё пропущено, не пушим
         self.assertEqual(gl.create_mr.call_count, 1)  # два шага в g/lmb — один MR
         self.assertEqual(gl.create_mr.call_args[0][3], "ADAS-1: DA departed lane")  # >1 шага — summary

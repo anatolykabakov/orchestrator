@@ -209,20 +209,42 @@ class TestFollowup(unittest.TestCase):
 
 
 class TestTaskReplyLines(unittest.TestCase):
-    """Итог задачи в тред: строка на MR, шаги — своими действиями (ADAS-52978: 4 одинаковые строки)."""
+    """Итог задачи в тред: номер на репу и подпункты 1.1… (ADAS-52978 — 4 одинаковые строки; ADAS-54815 — план)."""
 
-    def test_grouped_by_mr(self):
+    def test_grouped_by_repo_with_subitems(self):
         from orchestrator.agents.inbox.mm import _task_lines
 
         t = "[ADAS-52978]: Python user guide"
         det = [
-            {"repo": "adas/software/appware", "title": t, "action": "страница docs/python_guide.md", "mr": "adas/software/appware!369",
-             "summary": "добавлена страница гайда"},
-            {"repo": "adas/software/appware", "title": t, "action": "пункт в mkdocs.yml nav", "mr": "adas/software/appware!369"},
-            {"repo": "adas/software/appware", "title": t, "action": "создать MR", "status": "пропущен: MR заводит оркестратор"},
+            {"n": 1, "repo": "adas/software/appware", "title": t, "action": "страница docs/python_guide.md",
+             "mr": "adas/software/appware!369", "summary": "добавлена страница гайда", "status": "запушено"},
+            {"n": 2, "repo": "adas/software/appware", "title": t, "action": "пункт в mkdocs.yml nav",
+             "mr": "adas/software/appware!369", "status": "запушено"},
+            {"n": 3, "repo": "adas/software/appware", "title": t, "action": "создать MR",
+             "status": "пропущен: MR заводит оркестратор"},
+            {"n": 4, "repo": "adas/adas-spec", "title": "поле", "action": "proto", "status": "пропущен: ждёт релиза"},
         ]
         lines = _task_lines(det)
         self.assertEqual(sum("appware!369" in ln for ln in lines), 1)
-        self.assertIn("    • добавлена страница гайда", lines)
-        self.assertIn("    • пункт в mkdocs.yml nav", lines)
-        self.assertTrue(lines[-1].startswith("- adas/software/appware: создать MR — пропущен"))
+        self.assertTrue(lines[0].startswith("1. adas/software/appware — "))
+        self.assertIn("   1.1 добавлена страница гайда", lines)
+        self.assertIn("   1.2 пункт в mkdocs.yml nav", lines)
+        self.assertIn("   1.3 ✗ создать MR — MR заводит оркестратор", lines)
+        self.assertEqual(lines[4], "2. adas/adas-spec: поле")
+        self.assertIn("   2.1 ✗ proto — ждёт релиза", lines)
+
+
+class TestPlanItems(unittest.TestCase):
+    """План: шаг правки = репа с items → внутренние шаги по подпунктам; номера 1.1… по порядку реп."""
+
+    def test_labels_and_text(self):
+        from orchestrator.agents.task import plan_text, step_labels
+
+        steps = [{"n": 1, "repo": "a/x", "title": "T", "action": "код"},
+                 {"n": 2, "repo": "a/x", "title": "T", "action": "тест"},
+                 {"n": 3, "repo": "a/y", "title": "U", "action": "пин"},
+                 {"n": 4, "repo": "a/x", "title": "T", "action": "доки"}]  # модель раздробила — группируем по репе
+        self.assertEqual(step_labels(steps), {1: "1.1", 2: "1.2", 3: "2.1", 4: "1.3"})
+        txt = plan_text(steps)
+        self.assertIn("  1. a/x — T", txt)
+        self.assertIn("     1.3 доки", txt)

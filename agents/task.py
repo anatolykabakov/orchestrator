@@ -236,14 +236,17 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         # комментарии тикета», а комментария не было (ADAS-52487). Ошибка → очередь work повторит / ❗ к тебе
         raise RuntimeError(f"{tk['key']}: план не получился — ответ модели пуст или не разобран")
     steps = []
-    for i, s in enumerate(data.get("steps") or [], 1):
+    for s in data.get("steps") or []:
         if not isinstance(s, dict):
             continue
-        st = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when")}
-        st["action"] = str(s.get("do") or s.get("action") or "").strip()  # do — новое имя, action — старое
-        st["n"] = i
-        if st["action"]:
-            steps.append(st)
+        base = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when")}
+        items = [str(x).strip() for x in (s.get("items") or []) if str(x).strip()] \
+            if isinstance(s.get("items"), list) else []
+        # шаг правки = репа с подпунктами items: внутри — по шагу на подпункт (по ним отчитывается кодер);
+        # do/action — шаг анализа или старая схема (do — новое имя, action — старое)
+        for action in items or [str(s.get("do") or s.get("action") or "").strip()]:
+            if action:
+                steps.append({**base, "action": action, "n": len(steps) + 1})
     context = _ctx_text(data.get("context")) or str(data.get("analysis", "") or "").strip()
     kind = str(data.get("type", "") or "").strip().lower()
     if kind not in ("analysis", "bugfix", "feature"):  # не сказал — по шагам: есть репа → правка
@@ -385,15 +388,15 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         for repo in repos:
             stack.enter_context(repo_lock(lockdir(ctx), repo))
         co = {repo: _checkout(ctx, key, repo) for repo in repos}
+        labels = step_labels(steps)
         lines = []
         for n, st in enumerate(steps, 1):
             wt, branch, _ = co[st["repo"]]
             if not wt:
                 results[n - 1]["status"] = "нет чекаута"
                 continue
-            title = st["title"] or st["action"][:60]
             lines.append(
-                f"#{n} [{repo_dir(ctx, wt)}/, ветка {branch}] {title}: {st['action']}"
+                f"#{n} ({labels[n]}) [{repo_dir(ctx, wt)}/, ветка {branch}] {st['action']}"
                 f" | Тест: {st['test'] or '(подбери сам)'}"
             )
         if not lines:
@@ -476,6 +479,36 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped)
     mark("запушено", done, mr=mr_ref)
 
 
+def step_labels(steps: list[dict]) -> dict[int, str]:
+    """n → «репа.подпункт» (1.1, 1.2, 2.1 — по порядку первого появления репы); шаг без репы (анализ) — «N»."""
+    order, sub, out, plain = [], {}, {}, 0
+    for i, st in enumerate(steps, 1):
+        n = st.get("n", i)  # без n (старые итоги) — по позиции
+        repo = st.get("repo") or ""
+        if not repo:
+            plain += 1
+            out[n] = str(plain)
+            continue
+        if repo not in order:
+            order.append(repo)
+        sub[repo] = sub.get(repo, 0) + 1
+        out[n] = f"{order.index(repo) + 1}.{sub[repo]}"
+    return out
+
+
+def plan_text(steps: list[dict]) -> str:
+    """План для лога: строка на репу (заголовок MR) и её подпункты 1.1, 1.2…; шаги анализа — номерами."""
+    labels, lines, seen = step_labels(steps), [], set()
+    for st in steps:
+        repo = st.get("repo") or ""
+        if repo and repo not in seen:
+            seen.add(repo)
+            lines.append(f"  {labels[st['n']].split('.')[0]}. {repo} — {st.get('title') or ''}".rstrip(" —"))
+        pad = "     " if repo else "  "
+        lines.append(f"{pad}{labels[st['n']]} {' '.join(st['action'].split())[:140]}")
+    return "\n".join(lines)
+
+
 def mr_body(key: str, results: list[dict], mine: list[int], done: list[int]) -> str:
     """Описание MR задачи для ревьюера: что сделано (итоги кодера), что пропущено и почему, как проверено.
     Раньше — тексты шагов плана с «Тест:» и 3000 символов анализа (adas/replay!67, 15.11: «нейрослоп»)."""
@@ -537,11 +570,6 @@ def _task_one(ctx, ticket):
     eng = engine(ctx, "task")
     tk = {**tk, "bag_passports": _bag_passports(ctx, _prefetch_bags(ctx, tk))}
     plan, sid = plan_turn(ctx, tk, task_session(ctx, skey, eng), eng)
-    ctx.log.info(
-        f"task {key}: {plan['type']}, шагов {len(plan['steps'])}"
-        + "".join(f"\n  {s['n']}. {s['repo'] + ': ' if s['repo'] else ''}{s['title'] or s['action'][:100]}"
-                  for s in plan["steps"])
-    )
     plan["summary"] = tk.get("summary", "")
     code = [s for s in plan["steps"] if s["repo"]]
     if plan["type"] != "analysis" and code:
@@ -554,6 +582,8 @@ def _task_one(ctx, ticket):
                 last = st["repo"]
             else:
                 st["repo"] = last
+    ctx.log.info(f"task {key}: {plan['type']}, шагов {len(plan['steps'])}\n" + plan_text(plan["steps"]))
+    if plan["type"] != "analysis" and code:
         results, sid = implement(ctx, key, plan, sid, eng)
     elif plan["steps"]:
         results, sid = solve_turn(ctx, key, plan, sid, eng)

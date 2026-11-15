@@ -378,19 +378,30 @@ def _short_step(r: dict, n: int = 110) -> str:
 
 
 def _task_lines(details: list[dict]) -> list[str]:
-    """Итог задачи в тред: строка на MR (репа, ссылка, что сделано по шагам), затем шаги без MR — каждый своим
-    действием и статусом. Раньше строка на шаг с заголовком MR: 4 шага в одном MR — 4 одинаковые строки (ADAS-52978)."""
-    by_mr: dict[str, list[dict]] = {}
-    rest = []
-    for r in details:
-        (by_mr.setdefault(str(r["mr"]), []) if r.get("mr") else rest).append(r)
-    lines = []
-    for mr, rs in by_mr.items():
-        lines.append(f"- {rs[0].get('repo', '')}: {_mr_link(rs[0]['mr'])} — {rs[0].get('title') or ''}".rstrip(" —"))
-        lines += [f"    • {_short_step(r)}" for r in rs]
-    for r in rest:
-        lines.append(f"- {r.get('repo') or '—'}: {_short_step(r, 80)} — {r.get('status', '')}")
+    """Итог задачи в тред: номер на репу («1. adas/replay — replay!67: заголовок»), под ним подпункты 1.1, 1.2 —
+    что сделано (итог кодера) или ✗ и почему не сделано; шаги анализа — номерами. Раньше — строка на шаг
+    с заголовком MR (ADAS-52978: 4 одинаковые строки) и тексты шагов плана (ADAS-54815)."""
+    from ..task import step_labels
+
+    labels = step_labels(details)
+    lines, seen = [], set()
+    for i, r in enumerate(details, 1):
+        repo, lab = r.get("repo") or "", labels.get(r.get("n", i), "?")
+        if repo and repo not in seen:
+            seen.add(repo)
+            mr = next((x.get("mr") for x in details if x.get("repo") == repo and x.get("mr")), "")
+            head = f"{lab.split('.')[0]}. {repo}" + (f" — {_mr_link(mr)}" if mr else "")
+            title = next((x.get("title") for x in details if x.get("repo") == repo and x.get("title")), "")
+            lines.append(head + (f": {title}" if title else ""))
+        status = str(r.get("status") or "")
+        ok = bool(r.get("mr")) or status.startswith(("запушено", "dry"))
+        text = _short_step(r, 110)
+        if not ok and status:
+            why = status.removeprefix("пропущен:").strip()
+            text = f"✗ {_short_step({'action': r.get('action')}, 70)} — {why[:140]}"
+        lines.append(f"{'   ' if repo else ''}{lab} {text}")
     return lines
+
 
 @queue.handler(TASK_KIND)
 def run_task(ctx, msg) -> dict:
