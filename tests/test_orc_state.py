@@ -14,11 +14,30 @@ class TestOrcState(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.path = os.path.join(d, "ledger.sqlite3")
         led = Ledger(self.path)
-        led.set_state("task.ADAS-1.plan", json.dumps({"type": "feature", "deliverable": "поле в DaDebug",
-                                                      "steps": [{"repo": "a/x", "title": "добавить поле"}]}))
-        led.set_state("ticket_mrs.ADAS-1", json.dumps({"at": 0, "mrs": [{"id": "a/x!5", "project": "a/x", "state": "opened"}]}))
-        led.set_state("task_review.ADAS-1", json.dumps({"done": False, "code_task": True, "summary": "s",
-                                                        "gaps": [{"quote": "добавить тест", "missing": "нет теста"}]}))
+        led.set_state(
+            "task.ADAS-1.plan",
+            json.dumps(
+                {
+                    "type": "feature",
+                    "deliverable": "поле в DaDebug",
+                    "steps": [{"repo": "a/x", "title": "добавить поле"}],
+                }
+            ),
+        )
+        led.set_state(
+            "ticket_mrs.ADAS-1", json.dumps({"at": 0, "mrs": [{"id": "a/x!5", "project": "a/x", "state": "opened"}]})
+        )
+        led.set_state(
+            "task_review.ADAS-1",
+            json.dumps(
+                {
+                    "done": False,
+                    "code_task": True,
+                    "summary": "s",
+                    "gaps": [{"quote": "добавить тест", "missing": "нет теста"}],
+                }
+            ),
+        )
         led.set_state("task_review.ADAS-2", json.dumps({"code_task": False}))
         led.mark("notify", "jira_close.ask:ADAS-2:sig")
         led.work_enqueue("task_review.work", "ADAS-1@sig#a/x!5", "{}")
@@ -28,8 +47,14 @@ class TestOrcState(unittest.TestCase):
 
     def test_ticket_status(self):
         out = S.status("adas-1", S._RO(self.path))
-        for s in ("план демона: тип feature", "x!5 opened", "MR смержено 0 из 1", "пробел: «добавить тест»",
-                  "work #1 task_review.work: queued", "task_review gaps"):
+        for s in (
+            "план демона: тип feature",
+            "x!5 opened",
+            "MR смержено 0 из 1",
+            "пробел: «добавить тест»",
+            "work #1 task_review.work: queued",
+            "task_review gaps",
+        ):
             self.assertIn(s, out)
 
     def test_overview_and_queue(self):

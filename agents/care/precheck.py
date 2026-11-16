@@ -41,28 +41,47 @@ def rules(diff: str, mr: dict) -> list[str]:
     conanfile = [f for f in files if f.endswith("conanfile.py")]
     lock = [f for f in files if f.endswith("conan.lock")]
     if conanfile and not lock and any(re.search(r'"[\w.+-]+/[^"]+@', ln) for f in conanfile for ln in added[f]):
-        out.append("conanfile.py поменял пины, conan.lock — нет: лок не перегенерирован (частое замечание: «лок не тот»)")
+        out.append(
+            "conanfile.py поменял пины, conan.lock — нет: лок не перегенерирован (частое замечание: «лок не тот»)"
+        )
     if not mr.get("draft"):
-        pins = sorted({m for f in conanfile + lock for ln in added[f]
-                       for m in re.findall(r'([\w.+-]+/[^"@\s]+@atom/(?:mr-\d+|temp|dev))', ln)})
+        pins = sorted(
+            {
+                m
+                for f in conanfile + lock
+                for ln in added[f]
+                for m in re.findall(r'([\w.+-]+/[^"@\s]+@atom/(?:mr-\d+|temp|dev))', ln)
+            }
+        )
         if pins:
-            out.append(f"пины на тестовом канале перед слиянием: {', '.join(pins[:5])} — «так вливать нельзя», нужен релизный тег")
+            out.append(
+                f"пины на тестовом канале перед слиянием: {', '.join(pins[:5])} — «так вливать нельзя», нужен релизный тег"
+            )
     for f, ls in removed.items():
         if re.search(r"\.(json|ya?ml|cfg)$", f):
             gone = {m.group(1) for ln in ls for m in [re.search(r'^\s*"?([\w.-]+)"?\s*[:=]', ln)] if m}
             kept = {m.group(1) for ln in added.get(f, []) for m in [re.search(r'^\s*"?([\w.-]+)"?\s*[:=]', ln)] if m}
             lost = sorted(gone - kept)
             if lost:
-                out.append(f"{f}: удалены ключи {', '.join(lost[:6])} — на борту конфиг может их содержать (unknown key, нода не стартует)")
-    topics_gone = sorted({t for ls in removed.values() for ln in ls for t in re.findall(r'"(/[\w/]+/[\w]+)"', ln)}
-                         - {t for ls in added.values() for ln in ls for t in re.findall(r'"(/[\w/]+/[\w]+)"', ln)})
+                out.append(
+                    f"{f}: удалены ключи {', '.join(lost[:6])} — на борту конфиг может их содержать (unknown key, нода не стартует)"
+                )
+    topics_gone = sorted(
+        {t for ls in removed.values() for ln in ls for t in re.findall(r'"(/[\w/]+/[\w]+)"', ln)}
+        - {t for ls in added.values() for ln in ls for t in re.findall(r'"(/[\w/]+/[\w]+)"', ln)}
+    )
     if topics_gone:
-        out.append(f"удалены/переименованы топики: {', '.join(topics_gone[:5])} — проверь подписчиков и бэги (старые имена)")
+        out.append(
+            f"удалены/переименованы топики: {', '.join(topics_gone[:5])} — проверь подписчиков и бэги (старые имена)"
+        )
     cxx = {f: a for f, a in added.items() if re.search(r"\.(cpp|cc|h|hpp)$", f)}
     checks = (
         (r"#include\s*<spdlog", "spdlog вместо логгера AW"),
         (r"std::chrono::(system|steady)_clock::now\(", "свои часы (std::chrono::*_clock::now) вместо часов AW"),
-        (r"\bstd::(mutex|condition_variable|thread)\b", "сырые примитивы синхронизации (std::mutex/condition_variable/thread) — в AW-ноде общение топиками"),
+        (
+            r"\bstd::(mutex|condition_variable|thread)\b",
+            "сырые примитивы синхронизации (std::mutex/condition_variable/thread) — в AW-ноде общение топиками",
+        ),
         (r"\b(adc23::|FT_[A-Z])", "типы FT/adc23 в коде Atom"),
         (r"^\s*//\s*TEST(_F)?\(", "закомментированный тест — отключать, а не комментировать"),
     )
@@ -80,17 +99,29 @@ def rules(diff: str, mr: dict) -> list[str]:
 def select(ctx, _p):
     gl = ctx.services.gitlab
     me = gl.me() if hasattr(gl, "me") else ""
-    rows = gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=100") or [] \
-        if hasattr(gl, "cli") else []
+    rows = (
+        gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=100") or []
+        if hasattr(gl, "cli")
+        else []
+    )
     out = []
     for m in rows:
         ref = m.get("references", {}).get("full", "")
         key = f"{ref}@{m.get('sha', '')}"
         if ref and not ctx.ledger.done("precheck", key):
             draft = bool(m.get("draft") or m.get("work_in_progress")) or m.get("title", "").lower().startswith("draft")
-            out.append({"id": ref, "web_url": m.get("web_url", ""), "draft": draft,
-                        "target": m.get("target_branch", ""), "description": m.get("description") or "", "key": key,
-                        "branch": m.get("source_branch", ""), "title": m.get("title", "")})
+            out.append(
+                {
+                    "id": ref,
+                    "web_url": m.get("web_url", ""),
+                    "draft": draft,
+                    "target": m.get("target_branch", ""),
+                    "description": m.get("description") or "",
+                    "key": key,
+                    "branch": m.get("source_branch", ""),
+                    "title": m.get("title", ""),
+                }
+            )
     ctx.log.info(f"precheck: моих MR с новым head {len(out)}")
     return out
 
@@ -124,16 +155,32 @@ def describe(ctx, ref: str) -> str:
             ticket = key.group(0)
     from .. import prompts
 
-    text = (ctx.services.opencode.ask(prompts.render(
-        "precheck.describe", mr=m["id"], title=m.get("title", ""), ticket=ticket or "(тикета нет)",
-        old=(m.get("description") or "(пусто)")[:2000], diff=(gl.diff(m["id"]) or "")[:40000]), timeout=600) or "").strip()
+    text = (
+        ctx.services.opencode.ask(
+            prompts.render(
+                "precheck.describe",
+                mr=m["id"],
+                title=m.get("title", ""),
+                ticket=ticket or "(тикета нет)",
+                old=(m.get("description") or "(пусто)")[:2000],
+                diff=(gl.diff(m["id"]) or "")[:40000],
+            ),
+            timeout=600,
+        )
+        or ""
+    ).strip()
     if len(text) < 80:
         return f"{m['id']}: черновик описания не получился — попробуй позже"
     if ctx.dry_run:
         ctx.acting("set MR description", m["id"])
         return f"{m['id']}: dry — описание не меняю\n\n{text}"
-    ctx.effect("set MR description", m["id"], lambda: gl.set_description(m["id"], text, role="assistant"),
-               audit="precheck.describe", detail=text[:80])
+    ctx.effect(
+        "set MR description",
+        m["id"],
+        lambda: gl.set_description(m["id"], text, role="assistant"),
+        audit="precheck.describe",
+        detail=text[:80],
+    )
     return f"{m['id']}: описание обновлено — {m.get('web_url', '')}"
 
 
@@ -148,8 +195,14 @@ def _head_event(ctx, mr: dict) -> None:
     except Exception:  # noqa: BLE001
         return
     if foreign:
-        units.event(ctx.ledger, units.unit(mr), "MR", f"{mr['id'].rsplit('/', 1)[-1]}: новые коммиты не от демона — "
-                    + "; ".join(foreign[:3]), mr.get("web_url", ""), dry=ctx.dry_run)
+        units.event(
+            ctx.ledger,
+            units.unit(mr),
+            "MR",
+            f"{mr['id'].rsplit('/', 1)[-1]}: новые коммиты не от демона — " + "; ".join(foreign[:3]),
+            mr.get("web_url", ""),
+            dry=ctx.dry_run,
+        )
 
 
 @registry.agent("precheck.report")

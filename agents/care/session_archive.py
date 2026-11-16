@@ -33,7 +33,7 @@ def select(ctx, _p):
     """Ключи сессий, которые можно проверить: тикеты и MR (сессии тредов MM и форки — не трогаем)."""
     out = []
     for key, sid in ctx.ledger.states(PREFIX).items():
-        suffix = key[len(PREFIX):]
+        suffix = key[len(PREFIX) :]
         if not sid or key.startswith(ARCHIVE) or suffix.startswith(("thread-", "glthread-", "archive.")):
             continue
         if _TICKET.match(suffix) or suffix.startswith("mr-"):
@@ -48,7 +48,7 @@ def _closed_tickets(ctx, keys: list[str]) -> set[str]:
         return set()
     done = set()
     for i in range(0, len(keys), 40):
-        part = keys[i:i + 40]
+        part = keys[i : i + 40]
         try:
             rows = jira.search(f"key in ({', '.join(part)}) AND statusCategory = Done", limit=len(part))
         except Exception:  # noqa: BLE001 — не узнали — в следующий раз
@@ -91,7 +91,9 @@ def run(ctx, items):
 
 def _mr_gone(ctx, gl, suffix: str) -> bool:
     """Сессия mr-… без открытого MR: состояние по audit (id MR, по которому демон работал) → GitLab mr_state."""
-    rows = ctx.ledger._q("SELECT DISTINCT target FROM audit WHERE target LIKE ? LIMIT 50", (f"%!{suffix.rsplit('-', 1)[-1]}",))
+    rows = ctx.ledger._q(
+        "SELECT DISTINCT target FROM audit WHERE target LIKE ? LIMIT 50", (f"%!{suffix.rsplit('-', 1)[-1]}",)
+    )
     for (target,) in rows:
         if re.sub(r"[^\w.-]+", "-", target) == suffix[3:] and "!" in target:
             proj, _, iid = target.rpartition("!")
@@ -106,4 +108,3 @@ session_archive = registry.pipeline(
     "session_archive",
     [Produce(lambda ctx: None), select, run],
 )
-

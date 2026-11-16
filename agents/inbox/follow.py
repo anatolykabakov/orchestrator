@@ -45,9 +45,19 @@ def follow(ctx, root: str, unit: str, channel: str = "") -> None:
     if cur.get("unit") == unit:
         return
     now = time.time()
-    ctx.ledger.set_state(key, json.dumps({"unit": unit, "channel": channel or cur.get("channel", ""),
-                                          "since": cur.get("since", now), "last_at": cur.get("last_at", now),
-                                          "checked": 0}, ensure_ascii=False))
+    ctx.ledger.set_state(
+        key,
+        json.dumps(
+            {
+                "unit": unit,
+                "channel": channel or cur.get("channel", ""),
+                "since": cur.get("since", now),
+                "last_at": cur.get("last_at", now),
+                "checked": 0,
+            },
+            ensure_ascii=False,
+        ),
+    )
 
 
 def _get(ctx, root: str) -> dict:
@@ -118,7 +128,7 @@ def select(ctx, _p):
             continue
         if not d:
             continue
-        root = skey[len(PREFIX):]
+        root = skey[len(PREFIX) :]
         if d.get("unit") not in live or time.time() - d.get("last_at", 0) > QUIET_DAYS * 86400:
             _set(ctx, root, {})  # работа закрыта или тред затих — не следим
             continue
@@ -178,9 +188,15 @@ def check(ctx, item: dict) -> dict:
     me, trig = _me(ctx), str(ctx.settings.get("chat.trigger", "@qwen")).lower()
     new = [p for p in posts if p.get("at", 0) > item.get("last_at", 0)]
     last_at = max([item.get("last_at", 0)] + [p.get("at", 0) for p in posts])
-    todo = [p for p in new if p.get("author") != me and not _BOT.search(str(p.get("author", "")))
-            and not is_ai(p.get("text", "")) and trig not in p.get("text", "").lower()
-            and (not me or f"@{me}".lower() not in p.get("text", "").lower())]
+    todo = [
+        p
+        for p in new
+        if p.get("author") != me
+        and not _BOT.search(str(p.get("author", "")))
+        and not is_ai(p.get("text", ""))
+        and trig not in p.get("text", "").lower()
+        and (not me or f"@{me}".lower() not in p.get("text", "").lower())
+    ]
     state = {k: item[k] for k in ("unit", "channel", "since") if k in item}
     state.update(last_at=last_at, checked=time.time())
     if len(posts) > int(ctx.settings.get("chat.follow_big_thread", 40)):
@@ -191,15 +207,27 @@ def check(ctx, item: dict) -> dict:
     if not todo:
         _set(ctx, root, state)
         return {"root": root, "new": 0}
-    todo = todo[-int(ctx.settings.get("chat.follow_posts_per_thread", 5)):]
+    todo = todo[-int(ctx.settings.get("chat.follow_posts_per_thread", 5)) :]
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    thread_txt = "\n".join(f"{p.get('author', '?')}: {' '.join(p['text'].split())[:400]}"
-                           for p in posts if p not in todo)[-3000:]
-    new_txt = "\n".join(f"#{i} {p.get('author', '?')}: {' '.join(p['text'].split())[:800]}" for i, p in enumerate(todo, 1))
+    thread_txt = "\n".join(
+        f"{p.get('author', '?')}: {' '.join(p['text'].split())[:400]}" for p in posts if p not in todo
+    )[-3000:]
+    new_txt = "\n".join(
+        f"#{i} {p.get('author', '?')}: {' '.join(p['text'].split())[:800]}" for i, p in enumerate(todo, 1)
+    )
     data, _ = engine(ctx, "chat").run_json(
-        prompts.render("chat.follow", owner=_owner(ctx, me), unit=unit, card=units.hint(ctx.ledger, unit) or "(пусто)",
-                       thread=thread_txt, new=new_txt),
-        cwd=workspace(ctx), agent=READER, stream_path=os.path.join(tracedir, f"oc-follow-{ctx.run_id}.jsonl"))
+        prompts.render(
+            "chat.follow",
+            owner=_owner(ctx, me),
+            unit=unit,
+            card=units.hint(ctx.ledger, unit) or "(пусто)",
+            thread=thread_txt,
+            new=new_txt,
+        ),
+        cwd=workspace(ctx),
+        agent=READER,
+        stream_path=os.path.join(tracedir, f"oc-follow-{ctx.run_id}.jsonl"),
+    )
     if not isinstance(data, dict) or "items" not in data:
         raise RuntimeError(f"mm_follow {root}: ответ не разобран — повторю")  # last_at не двигаем
     counts = {"info": 0, "ask": 0, "noise": 0}
@@ -213,15 +241,25 @@ def check(ctx, item: dict) -> dict:
             fact = " ".join(str(v["fact"]).split())[:240]
             units.event(ctx.ledger, unit, "MM", f"{p.get('author', '?')}: {fact}", link, dry=ctx.dry_run)
             if v.get("change"):
-                core.to_human(ctx, unit, f"[тред]({link})" if link else "тред", f"новое по работе: {fact}",
-                              once=f"follow:{p['post_id']}")
+                core.to_human(
+                    ctx,
+                    unit,
+                    f"[тред]({link})" if link else "тред",
+                    f"новое по работе: {fact}",
+                    once=f"follow:{p['post_id']}",
+                )
         elif kind == "ask":
             _ask(ctx, p, root, item)
         else:
             kind = "noise"
         counts[kind if kind in counts else "noise"] += 1
-        ctx.ledger.audit(f"mm_follow.{kind}", p["post_id"], "dry" if ctx.dry_run else "ok",
-                         f"{unit} {str(v.get('fact') or v.get('why') or '')[:80]}", run_id=ctx.run_id)
+        ctx.ledger.audit(
+            f"mm_follow.{kind}",
+            p["post_id"],
+            "dry" if ctx.dry_run else "ok",
+            f"{unit} {str(v.get('fact') or v.get('why') or '')[:80]}",
+            run_id=ctx.run_id,
+        )
     _set(ctx, root, state)
     return {"root": root, "unit": unit, **counts}
 
@@ -233,13 +271,24 @@ def _ask(ctx, p: dict, root: str, item: dict) -> None:
 
     if core.seen(ctx, "chat", p["post_id"]):
         return
-    msg = {"post_id": p["post_id"], "channel_id": item.get("channel") or p.get("channel_id", ""), "root_id": root,
-           "author": p.get("author", "?"), "text": p.get("text", ""), "from_other": True}
+    msg = {
+        "post_id": p["post_id"],
+        "channel_id": item.get("channel") or p.get("channel_id", ""),
+        "root_id": root,
+        "author": p.get("author", "?"),
+        "text": p.get("text", ""),
+        "from_other": True,
+    }
     try:
         mention.handle(ctx, msg, msg["text"].strip(), _thread_block(ctx, msg))
     except Exception as e:  # noqa: BLE001 — вопрос не потерян: к тебе
-        core.to_human(ctx, item["unit"], "вопрос в треде", f"{p.get('author')}: {p.get('text', '')[:120]} "
-                      f"(не разобрал: {type(e).__name__})", once=f"follow-ask:{p['post_id']}")
+        core.to_human(
+            ctx,
+            item["unit"],
+            "вопрос в треде",
+            f"{p.get('author')}: {p.get('text', '')[:120]} " f"(не разобрал: {type(e).__name__})",
+            once=f"follow-ask:{p['post_id']}",
+        )
 
 
 @registry.agent("mm_follow.report")

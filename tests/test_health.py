@@ -20,10 +20,12 @@ class HealthTest(unittest.TestCase):
         state = tempfile.mkdtemp()
         led = Ledger(os.path.join(state, "ledger.sqlite3"), clock=lambda: time.time() - 7200)
         led.start_run("r1", "gitlab-comments", "gitlab_comments", "interval", False)  # 2 ч назад
-        with mock.patch.object(health, "_model_url", side_effect=OSError("нет конфига")), \
-             mock.patch("orchestrator.services.GitlabLive", side_effect=RuntimeError("нет токена")), \
-             mock.patch("orchestrator.services.jira_live.JiraLive", side_effect=RuntimeError("нет сети")), \
-             mock.patch("orchestrator.services.mattermost_live.MattermostLive", side_effect=RuntimeError("нет сети")):
+        with (
+            mock.patch.object(health, "_model_url", side_effect=OSError("нет конфига")),
+            mock.patch("orchestrator.services.GitlabLive", side_effect=RuntimeError("нет токена")),
+            mock.patch("orchestrator.services.jira_live.JiraLive", side_effect=RuntimeError("нет сети")),
+            mock.patch("orchestrator.services.mattermost_live.MattermostLive", side_effect=RuntimeError("нет сети")),
+        ):
             res = {n: ok for n, ok, _ in health.run_checks(Settings({}), state, stale_after=60)}
         self.assertFalse(res["gitlab"])
         self.assertFalse(res["model"])
@@ -32,10 +34,12 @@ class HealthTest(unittest.TestCase):
 
     def test_change_me_and_missing_ledger(self):
         st = Settings({"user": {"login": "CHANGE_ME"}})
-        with mock.patch("orchestrator.services.GitlabLive", side_effect=RuntimeError("офлайн")), \
-             mock.patch("orchestrator.services.jira_live.JiraLive", side_effect=RuntimeError("офлайн")), \
-             mock.patch("orchestrator.services.mattermost_live.MattermostLive", side_effect=RuntimeError("офлайн")), \
-             mock.patch.object(health, "_model_url", side_effect=OSError("офлайн")):
+        with (
+            mock.patch("orchestrator.services.GitlabLive", side_effect=RuntimeError("офлайн")),
+            mock.patch("orchestrator.services.jira_live.JiraLive", side_effect=RuntimeError("офлайн")),
+            mock.patch("orchestrator.services.mattermost_live.MattermostLive", side_effect=RuntimeError("офлайн")),
+            mock.patch.object(health, "_model_url", side_effect=OSError("офлайн")),
+        ):
             res = {n: (ok, d) for n, ok, d in health.run_checks(st, tempfile.mkdtemp())}
         self.assertFalse(res["config"][0])
         self.assertIn("user.login", res["config"][1])

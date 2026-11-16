@@ -36,7 +36,10 @@ def _versions() -> dict[str, str]:
 def _tests() -> tuple[bool, str]:
     r = subprocess.run(
         [sys.executable, "-m", "unittest", "discover", "-s", "orchestrator/tests", "-t", "."],
-        cwd=os.path.dirname(_PKG_ROOT), capture_output=True, text=True, timeout=600,
+        cwd=os.path.dirname(_PKG_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=600,
     )
     tail = (r.stderr or "").strip().splitlines()[-1:] or [""]
     if r.returncode == 0:
@@ -51,13 +54,21 @@ def _bag_frame() -> tuple[bool, str]:
 
     root = bagread.env_root()
     try:
-        bags = sorted((b for b in os.listdir(root) if b.startswith("BAG_")
-                       and os.path.isfile(os.path.join(root, b, "params.json"))), reverse=True)
+        bags = sorted(
+            (
+                b
+                for b in os.listdir(root)
+                if b.startswith("BAG_") and os.path.isfile(os.path.join(root, b, "params.json"))
+            ),
+            reverse=True,
+        )
     except OSError:
         return True, "бэгов в кэше нет — пропуск"
     for bag in bags[:5]:
-        topics = sorted((d for d in os.listdir(os.path.join(root, bag)) if d.startswith("__")),
-                        key=lambda d: (not any(k in d for k in PREFERRED), d))
+        topics = sorted(
+            (d for d in os.listdir(os.path.join(root, bag)) if d.startswith("__")),
+            key=lambda d: (not any(k in d for k in PREFERRED), d),
+        )
         for t in topics[:5]:
             topic = t.replace("__", "/")
             try:
@@ -79,8 +90,11 @@ def run(ctx, _v):
     from .netcheck import probe
 
     net = probe()
-    checks = {"тесты": _tests(), "чтение бэга": _bag_frame(),
-              "корп-сеть (NetBird)": (net["ok"], "; ".join(net["problems"]) or "GitLab и Jira достижимы")}
+    checks = {
+        "тесты": _tests(),
+        "чтение бэга": _bag_frame(),
+        "корп-сеть (NetBird)": (net["ok"], "; ".join(net["problems"]) or "GitLab и Jira достижимы"),
+    }
     for name, (ok, detail) in checks.items():
         ctx.log.info(f"selfcheck {name}: {'ok' if ok else 'СЛОМАНО'} — {detail}")
         if not ok:

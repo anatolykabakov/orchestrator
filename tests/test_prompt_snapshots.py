@@ -51,8 +51,13 @@ class TestGitlabCommentsPrompts(Snap):
         gl = FakeGitlab([TG._mr()])
         gl.me = lambda: "me"
         oc = TG.DevOpencode()
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=oc, gitlab=gl, jira=None,
-                      git=TG.FakeGit(os.path.join(tmp, "lmb"))), ledger, Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({"workspace": tmp}),
+            SimpleNamespace(opencode=oc, gitlab=gl, jira=None, git=TG.FakeGit(os.path.join(tmp, "lmb"))),
+            ledger,
+            Logger(quiet=True),
+            dry_run=False,
+        )
         with mock.patch("orchestrator.agents.work.land_check", return_value=""):
             GC.gitlab_comments_one(ctx, gl.mrs[0])
         self.check("gitlab_comments", [r["prompt"] for r in oc.runs], tmp)
@@ -66,19 +71,30 @@ class TestTaskPrompts(Snap):
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "var", "traces"))
-        plan = {"analysis": "a", "jira_comment": "ответ",
-                "steps": [{"repo": "g/lmb", "title": "не прыгать на соседнюю", "action": "гейт",
-                           "test": "скачок −2.6→−1.09"}]}
+        plan = {
+            "analysis": "a",
+            "jira_comment": "ответ",
+            "steps": [
+                {"repo": "g/lmb", "title": "не прыгать на соседнюю", "action": "гейт", "test": "скачок −2.6→−1.09"}
+            ],
+        }
         oc = TT.Oc(plan)
-        ctx = Context(Settings({"workspace": tmp, "checkouts": {"g/lmb": os.path.join(tmp, "lmb")}}),
-                      SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=FakeJira([TT.TICKET])),
-                      Ledger(os.path.join(tmp, "var", "ledger.sqlite3")), Logger(quiet=True), dry_run=False)
-        with mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")), \
-             mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"), \
-             mock.patch.object(T, "land_check", return_value=""), \
-             mock.patch.object(W, "push_branch", return_value=True), mock.patch.object(W, "git_authurl"), \
-             mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"), \
-             mock.patch.object(T, "repo_dir", return_value="lmb"):
+        ctx = Context(
+            Settings({"workspace": tmp, "checkouts": {"g/lmb": os.path.join(tmp, "lmb")}}),
+            SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=FakeJira([TT.TICKET])),
+            Ledger(os.path.join(tmp, "var", "ledger.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+        )
+        with (
+            mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
+            mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
+            mock.patch.object(T, "land_check", return_value=""),
+            mock.patch.object(W, "push_branch", return_value=True),
+            mock.patch.object(W, "git_authurl"),
+            mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"),
+            mock.patch.object(T, "repo_dir", return_value="lmb"),
+        ):
             T.task_one(ctx, {"id": "ADAS-1"})
         self.check("task", [r["prompt"] for r in oc.runs], tmp)
 
@@ -91,34 +107,60 @@ class TestJiraCommentsPrompts(Snap):
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "traces"))
-        comments = [{"id": "4", "author": "Ivan", "login": "ivan", "at": T0, "body": "почему порог 1 м/с?"},
-                    {"id": "5", "author": "Dan", "login": "dan", "at": T0 + 60, "body": "посмотри беги 08_20"},
-                    {"id": "6", "author": "Me", "login": "me", "at": T0 + 120, "body": "заметка: бег 08_40"}]
+        comments = [
+            {"id": "4", "author": "Ivan", "login": "ivan", "at": T0, "body": "почему порог 1 м/с?"},
+            {"id": "5", "author": "Dan", "login": "dan", "at": T0 + 60, "body": "посмотри беги 08_20"},
+            {"id": "6", "author": "Me", "login": "me", "at": T0 + 120, "body": "заметка: бег 08_40"},
+        ]
         jira = FakeJira([{"id": "ADAS-1", "title": "Порог", "comments_full": comments}])
         eng = TJ.Eng(items, work=work)
-        ctx = Context(Settings({"workspace": tmp, "jira_comments": {"max_age_days": 100000}}),
-                      SimpleNamespace(jira=jira, opencode=eng, gitlab=None,
-                                      git=SimpleNamespace(prepared_checkout=lambda p, b: SimpleNamespace(
-                                          path=os.path.join(tmp, "lmb"), project=p), dirty=lambda p: False)),
-                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False, run_id="r1")
-        with mock.patch.object(JC.identity, "login", return_value="me"), \
-             mock.patch.object(JC.identity, "jira_url", return_value="https://jira"), \
-             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")), \
-             mock.patch.object(JC, "_ticket_mrs", return_value=list(mrs)), \
-             mock.patch.object(JC.time, "localtime", side_effect=lambda t: __import__("time").gmtime(t)), \
-             mock.patch("orchestrator.agents.work.land", return_value=(False, "")):
+        ctx = Context(
+            Settings({"workspace": tmp, "jira_comments": {"max_age_days": 100000}}),
+            SimpleNamespace(
+                jira=jira,
+                opencode=eng,
+                gitlab=None,
+                git=SimpleNamespace(
+                    prepared_checkout=lambda p, b: SimpleNamespace(path=os.path.join(tmp, "lmb"), project=p),
+                    dirty=lambda p: False,
+                ),
+            ),
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC.identity, "jira_url", return_value="https://jira"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(JC, "_ticket_mrs", return_value=list(mrs)),
+            mock.patch.object(JC.time, "localtime", side_effect=lambda t: __import__("time").gmtime(t)),
+            mock.patch("orchestrator.agents.work.land", return_value=(False, "")),
+        ):
             JC.handle_one(ctx, JC.poll(ctx, None)[0])
             for row in ctx.ledger.work_claim(10):  # work — через очередь (джоба work)
                 Q.run_one(ctx, row)
         return eng.prompts, tmp
 
     def test_triage_and_work(self):
-        mr = {"id": "g/lmb!151", "project": "g/lmb", "branch": "feat", "mine": True, "title": "EKF",
-              "web_url": "https://g/lmb/-/merge_requests/151"}
+        mr = {
+            "id": "g/lmb!151",
+            "project": "g/lmb",
+            "branch": "feat",
+            "mine": True,
+            "title": "EKF",
+            "web_url": "https://g/lmb/-/merge_requests/151",
+        }
         prompts, tmp = self._run(
-            [{"n": 1, "verdict": "answer", "reply": "из ТЗ"}, {"n": 2, "verdict": "work", "task": "беги 08_20"},
-             {"n": 3, "verdict": "work", "task": "порог 1.5", "mr": "g/lmb!151"}],
-            {"addressed": [{"n": 2, "summary": "s", "result": "r"}]}, mrs=[mr])
+            [
+                {"n": 1, "verdict": "answer", "reply": "из ТЗ"},
+                {"n": 2, "verdict": "work", "task": "беги 08_20"},
+                {"n": 3, "verdict": "work", "task": "порог 1.5", "mr": "g/lmb!151"},
+            ],
+            {"addressed": [{"n": 2, "summary": "s", "result": "r"}]},
+            mrs=[mr],
+        )
         self.check("jira_comments", prompts, tmp)
 
 
@@ -138,13 +180,31 @@ class TestGitlabChatPrompts(Snap):
             def dump_session(self, *a):
                 return ""
 
-        mr = {"id": "g/lmb!150", "project": "g/lmb", "branch": "fix/ADAS-1", "mine": True, "title": "ADAS-1: x",
-              "web_url": "https://g/lmb/-/merge_requests/150", "sha": "s"}
+        mr = {
+            "id": "g/lmb!150",
+            "project": "g/lmb",
+            "branch": "fix/ADAS-1",
+            "mine": True,
+            "title": "ADAS-1: x",
+            "web_url": "https://g/lmb/-/merge_requests/150",
+            "sha": "s",
+        }
         gl = FakeGitlab([mr])
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=Oc(), gitlab=gl),
-                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False, run_id="r1")
-        item = {"mr": mr, "id": "t1", "text": "@qwen почему сегмент пустой?", "last_note_id": "n1",
-                "transcript": ["[nik] старая линия уезжает"]}
+        ctx = Context(
+            Settings({"workspace": tmp}),
+            SimpleNamespace(opencode=Oc(), gitlab=gl),
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
+        item = {
+            "mr": mr,
+            "id": "t1",
+            "text": "@qwen почему сегмент пустой?",
+            "last_note_id": "n1",
+            "transcript": ["[nik] старая линия уезжает"],
+        }
         with mock.patch.object(GCH, "open_task_session", return_value=("ses_t", "КОНТЕКСТ\n")):
             GCH.chat_one(ctx, item)
         self.check("gitlab_chat", seen, tmp)
@@ -164,13 +224,18 @@ class TestChatPrompts(Snap):
                 return "ответ", "ses_c"
 
         mm = SimpleNamespace(reply=lambda *a, **k: None)
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=Oc(), mattermost=mm),
-                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False, run_id="r1")
+        ctx = Context(
+            Settings({"workspace": tmp}),
+            SimpleNamespace(opencode=Oc(), mattermost=mm),
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
         msg = {"post_id": "p1", "root_id": "", "channel_id": "c1", "text": "@qwen проанализируй беги ADAS-1"}
         with mock.patch.object(CH, "resolve_ticket", return_value="ADAS-1"):
             CH.handle_one(ctx, msg)
         self.check("chat", seen, tmp)
-
 
 
 class TestInboxTicketPrompts(Snap):
@@ -191,32 +256,55 @@ class TestInboxTicketPrompts(Snap):
                 seen.append(prompt)
                 return {"summary": "s", "description": "d"}, "ses_c"
 
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=Oc(), jira=FakeJira([])),
-                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=True, run_id="r1")
+        ctx = Context(
+            Settings({"workspace": tmp}),
+            SimpleNamespace(opencode=Oc(), jira=FakeJira([])),
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=True,
+            run_id="r1",
+        )
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(ctx, {"post_id": "p1", "root_id": "r0", "channel_id": "c1",
-                                "text": "@qwen оформи задачей: гейт скачка полосы"})
+            MM.handle_one(
+                ctx,
+                {
+                    "post_id": "p1",
+                    "root_id": "r0",
+                    "channel_id": "c1",
+                    "text": "@qwen оформи задачей: гейт скачка полосы",
+                },
+            )
         self.check("inbox_ticket", seen, tmp)
 
 
 # --- этап 7: юзкейсы «сам находит работу» (review, pipeline) и отчёты (digest) -----------------------
-_RB = SimpleNamespace(usecase_runbooks=SimpleNamespace(item=lambda n: (n, f"РУНБУК ЮЗКЕЙСА {n}", f"/rb/{n}.md")),
-                      runbooks=SimpleNamespace(item=lambda p: (p, "", "", "runbook-lmb")))
+_RB = SimpleNamespace(
+    usecase_runbooks=SimpleNamespace(item=lambda n: (n, f"РУНБУК ЮЗКЕЙСА {n}", f"/rb/{n}.md")),
+    runbooks=SimpleNamespace(item=lambda p: (p, "", "", "runbook-lmb")),
+)
 
 
 class TestReviewPrompts(Snap):
     """mr_review: первое ревью (review → filter) и сопровождение (followup → filter followup)."""
 
     def _ctx(self, tmp, gl, eng):
-        svc = SimpleNamespace(gitlab=gl, opencode=eng, usecase_runbooks=_RB.usecase_runbooks,
-                              runbooks=_RB.runbooks)
-        return Context(Settings({"workspace": tmp}), svc, Ledger(os.path.join(tmp, "l.sqlite3")),
-                       Logger(quiet=True), dry_run=False, run_id="r1")
+        svc = SimpleNamespace(gitlab=gl, opencode=eng, usecase_runbooks=_RB.usecase_runbooks, runbooks=_RB.runbooks)
+        return Context(
+            Settings({"workspace": tmp}),
+            svc,
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
 
     def _run(self, R, ctx, tmp, mr_id, delta=None):
         git = lambda wt, *a: SimpleNamespace(stdout="base123456789abc\n" if a[0] == "merge-base" else "", returncode=1)
-        with mock.patch.object(R, "ensure_repo", return_value=tmp), mock.patch.object(R, "_git", side_effect=git), \
-             mock.patch.object(R, "_delta", return_value=delta or ("none", "")):
+        with (
+            mock.patch.object(R, "ensure_repo", return_value=tmp),
+            mock.patch.object(R, "_git", side_effect=git),
+            mock.patch.object(R, "_delta", return_value=delta or ("none", "")),
+        ):
             return R.review_one(ctx, ctx.services.gitlab.get_mr(mr_id))
 
     def test_first_review(self):
@@ -229,8 +317,16 @@ class TestReviewPrompts(Snap):
         os.makedirs(os.path.join(tmp, "traces"))
         th = {"id": "t0", "resolved": False, "path": "src/x.cpp", "line": 11, "text": "имя переменной"}
         gl = FakeGitlab([TR.mr(description="Деление в фильтре", threads=[th])])
-        eng = TR.Eng(run_out="report: деление на ноль в src/x.cpp:12", ask_out=json.dumps({"findings": [
-            {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "Тут деление на ноль"}]}))
+        eng = TR.Eng(
+            run_out="report: деление на ноль в src/x.cpp:12",
+            ask_out=json.dumps(
+                {
+                    "findings": [
+                        {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "Тут деление на ноль"}
+                    ]
+                }
+            ),
+        )
         self._run(R, self._ctx(tmp, gl, eng), tmp, "g/p!5")
         self.check("mr_review", eng.prompts, tmp)
 
@@ -242,13 +338,27 @@ class TestReviewPrompts(Snap):
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "traces"))
-        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "note_id": "n1",
-              "notes": [{"author": "me", "body": "деление на ноль", "voice": "ai:review"},
-                        {"author": "dev", "body": "поправил", "voice": "dev"}]}
+        th = {
+            "id": "t1",
+            "resolved": False,
+            "path": "src/x.cpp",
+            "line": 12,
+            "note_id": "n1",
+            "notes": [
+                {"author": "me", "body": "деление на ноль", "voice": "ai:review"},
+                {"author": "dev", "body": "поправил", "voice": "dev"},
+            ],
+        }
         gl = FakeGitlab([TR.mr(sha="h2", my_threads=[th], pipeline={"status": "success", "sha": "h2"})])
-        eng = TR.Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved"}], "findings": [
-            {"severity": "critical", "file": "src/x.cpp", "line": 11, "comment": "переполнение"}]}),
-            ask_out='{"findings": []}')
+        eng = TR.Eng(
+            run_out=json.dumps(
+                {
+                    "threads": [{"id": "t1", "verdict": "resolved"}],
+                    "findings": [{"severity": "critical", "file": "src/x.cpp", "line": 11, "comment": "переполнение"}],
+                }
+            ),
+            ask_out='{"findings": []}',
+        )
         ctx = self._ctx(tmp, gl, eng)
         ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1", "comments": 1}))
         self._run(R, ctx, tmp, "g/p!5", delta=("commits", "Коммиты после прошлого ревью (h1..h2):\n+int c = b;"))
@@ -320,15 +430,34 @@ class TestFixPipelinePrompts(Snap):
         os.makedirs(os.path.join(tmp, "var", "traces"))
         repo = os.path.join(tmp, "lmb")
         subprocess.run(["git", "init", "-q", repo], check=True)
-        mr = {"id": "g/lmb!150", "project": "g/lmb", "branch": "fix/ADAS-1", "mine": True, "title": "ADAS-1: x",
-              "target": "master", "sha": "newsha123456", "web_url": "https://g/lmb/-/merge_requests/150",
-              "ci": {"status": "failed", "trace": "src/a.cpp:10: error: 'x' was not declared in this scope"}}
+        mr = {
+            "id": "g/lmb!150",
+            "project": "g/lmb",
+            "branch": "fix/ADAS-1",
+            "mine": True,
+            "title": "ADAS-1: x",
+            "target": "master",
+            "sha": "newsha123456",
+            "web_url": "https://g/lmb/-/merge_requests/150",
+            "ci": {"status": "failed", "trace": "src/a.cpp:10: error: 'x' was not declared in this scope"},
+        }
         gl = FakeGitlab([mr])
         git, eng = _FPGit(repo), _FPEng(final)
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(gitlab=gl, git=git, opencode=eng, jira=None,
-                      usecase_runbooks=_RB.usecase_runbooks, runbooks=_RB.runbooks),
-                      Ledger(os.path.join(tmp, "var", "ledger.sqlite3")), Logger(quiet=True), dry_run=False,
-                      run_id="r1")
+        ctx = Context(
+            Settings({"workspace": tmp}),
+            SimpleNamespace(
+                gitlab=gl,
+                git=git,
+                opencode=eng,
+                jira=None,
+                usecase_runbooks=_RB.usecase_runbooks,
+                runbooks=_RB.runbooks,
+            ),
+            Ledger(os.path.join(tmp, "var", "ledger.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
         return tmp, gl, git, eng, ctx
 
     def test_code_fix(self):
@@ -337,8 +466,7 @@ class TestFixPipelinePrompts(Snap):
         tmp, gl, git, eng, ctx = self._setup("cause: не объявлена x\nfix: объявил")
         ctx.ledger.set_state("opencode.session.ADAS-1", "ses_t")
         ctx.ledger.set_state("task.ADAS-1.seen.g/lmb!150", "oldsha000000")
-        with mock.patch.object(FP, "build_ok", return_value=True), \
-             mock.patch.object(FP, "precommit_fix") as pc:
+        with mock.patch.object(FP, "build_ok", return_value=True), mock.patch.object(FP, "precommit_fix") as pc:
             out = FP._code_fix(ctx, gl.get_mr("g/lmb!150"), [])
         self.check("fix_pipeline_code", eng.prompts, tmp)
         self.assertEqual(git.ops, [("commit", "fix: не объявлена x"), ("push", "fix/ADAS-1")])
@@ -352,18 +480,27 @@ class TestFixPipelinePrompts(Snap):
         tmp, gl, git, eng, ctx = self._setup("=== context ===\nконтекст\nготово")
         mr = gl.get_mr("g/lmb!150")
         wt = git.prepared_checkout(mr["project"], mr["branch"])
-        with mock.patch.object(FP, "build_ok", return_value=True), mock.patch.object(FP, "discard"), \
-             mock.patch.object(FP, "build_configured", return_value=True):
+        with (
+            mock.patch.object(FP, "build_ok", return_value=True),
+            mock.patch.object(FP, "discard"),
+            mock.patch.object(FP, "build_configured", return_value=True),
+        ):
             ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "конфликт не в lockfile")
         self.check("fix_pipeline_merge", eng.prompts, tmp)
         self.assertEqual((ok, note), (True, "merge master: готово"))
-        self.assertEqual(git.ops, [
-            ("git", "merge-base", "HEAD", "tsha1234567890"), ("merge_start", "tsha1234567890"),
-            ("git", "log", "--oneline", "--no-merges", "-n", "30", "base1234567890ab..tsha1234567890"),
-            ("git", "diff", "--name-only", "base1234567890ab", "HEAD"),
-            ("merge_finish", "Merge branch 'master' into fix/ADAS-1", ("src/old.cpp",)),
-            ("git", "branch", "-f", "orc/merge-150", "HEAD"), ("push", "fix/ADAS-1"), ("merge_abort",)])
-
+        self.assertEqual(
+            git.ops,
+            [
+                ("git", "merge-base", "HEAD", "tsha1234567890"),
+                ("merge_start", "tsha1234567890"),
+                ("git", "log", "--oneline", "--no-merges", "-n", "30", "base1234567890ab..tsha1234567890"),
+                ("git", "diff", "--name-only", "base1234567890ab", "HEAD"),
+                ("merge_finish", "Merge branch 'master' into fix/ADAS-1", ("src/old.cpp",)),
+                ("git", "branch", "-f", "orc/merge-150", "HEAD"),
+                ("push", "fix/ADAS-1"),
+                ("merge_abort",),
+            ],
+        )
 
     def test_merge_attempt_marked_after_not_before(self):
         """Метка попытки — после неё: оборванная перезапуском (сборка убита) не блокирует повтор на 4 ч."""
@@ -385,7 +522,6 @@ class TestFixPipelinePrompts(Snap):
         ok, note = FP._merge_resolve(ctx, mr, None, "master", "tsha1234567890", "")
         self.assertIn("уже пробовали", note)
 
-
     def test_merge_red_build_gets_one_repair_turn(self):
         """navigation!254: текст слился, verify красный (смысловой конфликт) — один ход кодера с ошибками
         сборки и коммитами target, коммит правки, verify снова зелёный → пуш слияния вместе с правкой."""
@@ -394,16 +530,22 @@ class TestFixPipelinePrompts(Snap):
         tmp, gl, git, eng, ctx = self._setup("cause: AW-нода слала сырой DaDebug, dev перевёл топик на POD")
         mr = gl.get_mr("g/lmb!150")
         wt = git.prepared_checkout(mr["project"], mr["branch"])
-        with mock.patch.object(FP, "build_ok", side_effect=[False, True]), mock.patch.object(FP, "discard"), \
-             mock.patch.object(FP, "build_configured", return_value=True), \
-             mock.patch.object(FP, "precommit_fix"), \
-             mock.patch.object(FP, "last_build_log", return_value="t.cpp:469: Failure\nnothing was published on /x/DaDebug"):
+        with (
+            mock.patch.object(FP, "build_ok", side_effect=[False, True]),
+            mock.patch.object(FP, "discard"),
+            mock.patch.object(FP, "build_configured", return_value=True),
+            mock.patch.object(FP, "precommit_fix"),
+            mock.patch.object(
+                FP, "last_build_log", return_value="t.cpp:469: Failure\nnothing was published on /x/DaDebug"
+            ),
+        ):
             ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")
         self.check("fix_pipeline_merge_fix", [p for p in eng.prompts if "Слияние master в" in p], tmp)
         self.assertTrue(ok, note)
         self.assertIn("после слияния починил: AW-нода слала сырой DaDebug", note)
-        self.assertIn(("commit", "fix: после слияния master — AW-нода слала сырой DaDebug, dev перевёл топик на POD"),
-                      git.ops)
+        self.assertIn(
+            ("commit", "fix: после слияния master — AW-нода слала сырой DaDebug, dev перевёл топик на POD"), git.ops
+        )
         self.assertEqual(git.ops[-2], ("push", "fix/ADAS-1"))
 
     def test_merge_repair_that_does_not_help_is_not_pushed(self):
@@ -412,9 +554,13 @@ class TestFixPipelinePrompts(Snap):
         tmp, gl, git, eng, ctx = self._setup("cause: что-то")
         mr = gl.get_mr("g/lmb!150")
         wt = git.prepared_checkout(mr["project"], mr["branch"])
-        with mock.patch.object(FP, "build_ok", return_value=False), mock.patch.object(FP, "discard"), \
-             mock.patch.object(FP, "build_configured", return_value=True), \
-             mock.patch.object(FP, "precommit_fix"), mock.patch.object(FP, "last_build_log", return_value="err"):
+        with (
+            mock.patch.object(FP, "build_ok", return_value=False),
+            mock.patch.object(FP, "discard"),
+            mock.patch.object(FP, "build_configured", return_value=True),
+            mock.patch.object(FP, "precommit_fix"),
+            mock.patch.object(FP, "last_build_log", return_value="err"),
+        ):
             ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")
         self.assertFalse(ok)
         self.assertIn("правка кодера не помогла", note)
@@ -439,13 +585,31 @@ class TestDigestPrompts(Snap):
         mr2 = {"id": "g/ldw!7", "project": "g/ldw", "branch": "fix/ADAS-1", "mine": True, "sha": "s2"}
         sig = {"title": "Draft: ADAS-1: x", "bucket": "draft", "ci": "none", "wait_me": 0, "wait_rev": {"nik": 2}}
         units = [
-            {"kind": "ticket", "key": "ADAS-1", "title": "J3", "status": "In Progress", "bucket": "draft",
-             "mrs": [{**sig, "id": mr1["id"], "mr": mr1}, {**sig, "id": mr2["id"], "mr": mr2}]},
-            {"kind": "ticket", "key": "ADAS-2", "title": "Need info", "status": "Need Info", "mrs": [],
-             "bucket": "no_mr"},
+            {
+                "kind": "ticket",
+                "key": "ADAS-1",
+                "title": "J3",
+                "status": "In Progress",
+                "bucket": "draft",
+                "mrs": [{**sig, "id": mr1["id"], "mr": mr1}, {**sig, "id": mr2["id"], "mr": mr2}],
+            },
+            {
+                "kind": "ticket",
+                "key": "ADAS-2",
+                "title": "Need info",
+                "status": "Need Info",
+                "mrs": [],
+                "bucket": "no_mr",
+            },
         ]
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=oc, gitlab=None, jira=None,
-                      mattermost=None), ledger, Logger(quiet=True), dry_run=True, run_id="r")
+        ctx = Context(
+            Settings({"workspace": tmp}),
+            SimpleNamespace(opencode=oc, gitlab=None, jira=None, mattermost=None),
+            ledger,
+            Logger(quiet=True),
+            dry_run=True,
+            run_id="r",
+        )
         tz = os.environ.get("TZ")
         os.environ["TZ"] = "UTC"
         __import__("time").tzset()

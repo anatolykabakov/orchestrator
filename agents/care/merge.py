@@ -30,8 +30,13 @@ def _rebase(ctx, mr) -> tuple[bool, str]:
         if ctx.dry_run:
             ctx.acting("rebase (GitLab API)", mr["id"])
             return True, f"серверный rebase на {target}"
-        err = ctx.effect("rebase (GitLab API)", mr["id"], lambda: gl.rebase(mr["id"]) or "",
-                         audit="fix_pipeline.server_rebase", detail=lambda e: e[:200] if e else "ok")
+        err = ctx.effect(
+            "rebase (GitLab API)",
+            mr["id"],
+            lambda: gl.rebase(mr["id"]) or "",
+            audit="fix_pipeline.server_rebase",
+            detail=lambda e: e[:200] if e else "ok",
+        )
         if not err:
             return True, f"серверный rebase на {target}"
         # merge без конфликта, а ребейз по коммитам — с конфликтом: дальше локально (как при has_conflicts)
@@ -108,8 +113,12 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
     if not ok:
         return False, note
     regen = bool(locks) and os.path.isfile(
-        os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "config", "lock",
-                     mr["project"].replace("/", "__") + ".sh")
+        os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+            "config",
+            "lock",
+            mr["project"].replace("/", "__") + ".sh",
+        )
     )
     if locks and not regen:
         files = files + locks  # перегенерировать нечем — разрешает модель
@@ -122,10 +131,15 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
             lines = [f"- {rd}/{f}" for f in files]
             lines += [f"- {rd}/{f} — MR его удалил, а в {target} правили" for f in deleted]
             if regen:
-                lines += [f"- {rd}/{f} — НЕ трогай: оркестратор перегенерирует его после твоих правок "
-                          "(как lock-джоба CI)" for f in locks]
-            runbook, sent = prompts.runbooks_once(ctx, sid, [
-                ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])])
+                lines += [
+                    f"- {rd}/{f} — НЕ трогай: оркестратор перегенерирует его после твоих правок " "(как lock-джоба CI)"
+                    for f in locks
+                ]
+            runbook, sent = prompts.runbooks_once(
+                ctx,
+                sid,
+                [ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])],
+            )
             msg = prompts.render(
                 "fix_pipeline.merge",
                 tools=prompts.tools_note(resumed(eng, sid)),
@@ -221,10 +235,15 @@ def _merge_repair(ctx, mr, wt, target, base, tsha, key, sid, prefix, eng) -> tup
         tsha=tsha[:12],
         repo_dir=repo_dir(ctx, wt.path),
     )
-    final, sid = coder_turn(ctx, (prefix or "") + msg, key=key, sid=sid, repo_path=wt.path, tag="merge-fix",
-                            eng=eng)
-    cause = next((ln.split(":", 1)[1].strip() for ln in reversed((final or "").splitlines())
-                  if ln.strip().lower().startswith("cause:")), "")
+    final, sid = coder_turn(ctx, (prefix or "") + msg, key=key, sid=sid, repo_path=wt.path, tag="merge-fix", eng=eng)
+    cause = next(
+        (
+            ln.split(":", 1)[1].strip()
+            for ln in reversed((final or "").splitlines())
+            if ln.strip().lower().startswith("cause:")
+        ),
+        "",
+    )
     if touched_locks(wt.path):
         return False, "кодер правил lock-файл", sid
     files = work.commit(ctx, wt, f"fix: после слияния {target} — {cause or 'контракт из ' + target}")

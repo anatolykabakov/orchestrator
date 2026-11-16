@@ -126,8 +126,7 @@ class GitlabBase:
         while True:
             chunk = self.cli.json(
                 "GET",
-                f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions"
-                f"?per_page=100&page={page}",
+                f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions" f"?per_page=100&page={page}",
             )
             if not chunk:
                 break

@@ -47,21 +47,15 @@ def _lint_fix_locked(ctx, mr) -> list[str]:
         if not cf:
             raise SkipItem(f"{mr['id']}: clang-format как в CI не получить ({how}), к человеку")
         ver = how
-        present = [
-            f for f in changed if os.path.isfile(os.path.join(wt.path, f))
-        ]  # changed_files видит и удалённые
+        present = [f for f in changed if os.path.isfile(os.path.join(wt.path, f))]  # changed_files видит и удалённые
         if not present:
             raise SkipItem(f"{mr['id']}: изменённых C++ файлов нет на диске (все удалены?)")
-        r = subprocess.run(
-            [cf, "-i", *present], cwd=wt.path, capture_output=True, text=True, timeout=600
-        )
+        r = subprocess.run([cf, "-i", *present], cwd=wt.path, capture_output=True, text=True, timeout=600)
         if r.returncode != 0:
             raise SkipItem(f"{mr['id']}: clang-format упал ({r.stderr.strip()[:120]}), к человеку")
         files = work.commit(ctx, wt, "style: apply clang-format")
         if not files:
-            raise SkipItem(
-                f"{mr['id']}: clang-format ({ver}) ничего не изменил (линт не воспроизвёлся)"
-            )
+            raise SkipItem(f"{mr['id']}: clang-format ({ver}) ничего не изменил (линт не воспроизвёлся)")
         res = work.push(ctx, mr, wt, "push lint fix", ref=f"{mr['id']} ({branch})")
         pushed = res is not None
         if res is False:

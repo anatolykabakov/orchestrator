@@ -46,9 +46,7 @@ class JiraLive:
                 # в browser-refresh (нет Chromium в контейнере) → 401. Через `or` пустая строка
                 # заменяется дефолтом, и password-login (Seraph, пароль из env) строится.
                 login["username"] = (
-                    login.get("username")
-                    or (cfg.get("user") or {}).get("jira_username")
-                    or identity.login()
+                    login.get("username") or (cfg.get("user") or {}).get("jira_username") or identity.login()
                 )
             self._client = build_jira(cfg)
         return self._client
@@ -163,8 +161,9 @@ class JiraLive:
         row = rows[0] if rows else {"key": key}
         return {**row, "comments": self.comments_full(key)}
 
-    def create(self, project: str, issue_type: str, summary: str, description: str = "",
-               extra: dict | None = None) -> str:
+    def create(
+        self, project: str, issue_type: str, summary: str, description: str = "", extra: dict | None = None
+    ) -> str:
         """Создать задачу; вернуть ключ (ADAS-NNNNN). extra — обязательные поля проекта (Team и т.п.)."""
         c = self._c()
         extra = dict(extra or {})

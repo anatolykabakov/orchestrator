@@ -53,8 +53,7 @@ class WriteMixin:
         proj, iid = self._parts(mr_id)
         self.cli.json(
             "PUT",
-            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions/{thread_id}"
-            "?resolved=true",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions/{thread_id}" "?resolved=true",
         )
         self.resolved.append((mr_id, thread_id))
 
@@ -67,12 +66,17 @@ class WriteMixin:
         if path and line:
             refs = (self.cli.json("GET", base) or {}).get("diff_refs") or {}
             if refs.get("head_sha"):
-                pos = {"position_type": "text", "base_sha": refs.get("base_sha"),
-                       "start_sha": refs.get("start_sha"), "head_sha": refs["head_sha"],
-                       "new_path": path, "old_path": path, "new_line": int(line)}
+                pos = {
+                    "position_type": "text",
+                    "base_sha": refs.get("base_sha"),
+                    "start_sha": refs.get("start_sha"),
+                    "head_sha": refs["head_sha"],
+                    "new_path": path,
+                    "old_path": path,
+                    "new_line": int(line),
+                }
                 try:
-                    return _note_id(self.cli.json("POST", f"{base}/discussions",
-                                                  body={"body": note, "position": pos}))
+                    return _note_id(self.cli.json("POST", f"{base}/discussions", body={"body": note, "position": pos}))
                 except urllib.error.HTTPError:
                     pass  # строки нет в диффе — общим комментом
         where = (f"`{path}:{line}` — " if line else f"`{path}` — ") if path else ""  # без строки — без «:0»
@@ -81,22 +85,29 @@ class WriteMixin:
     def post_note(self, mr_id: str, text: str, role: str = "assistant"):
         """Общий комментарий MR (не тред на строке)."""
         proj, iid = self._parts(mr_id)
-        self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes",
-                      body={"body": mark(text, role)})
+        self.cli.json(
+            "POST", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes", body={"body": mark(text, role)}
+        )
 
     def approvals(self, mr_id: str) -> dict:
         """{user_has_approved, user_can_approve} для меня; {} — не прочиталось."""
         proj, iid = self._parts(mr_id)
         a = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approvals") or {}
-        return {"user_has_approved": bool(a.get("user_has_approved")),
-                "user_can_approve": a.get("user_can_approve")} if a else {}
+        return (
+            {"user_has_approved": bool(a.get("user_has_approved")), "user_can_approve": a.get("user_can_approve")}
+            if a
+            else {}
+        )
 
     def approve(self, mr_id: str, sha: str = "") -> bool:
         """Апрув от моего имени; sha — только если head не сдвинулся (GitLab отклонит иначе)."""
         proj, iid = self._parts(mr_id)
         try:
-            self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approve",
-                          body={"sha": sha} if sha else {})
+            self.cli.json(
+                "POST",
+                f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approve",
+                body={"sha": sha} if sha else {},
+            )
             return True
         except urllib.error.HTTPError:
             return False

@@ -49,11 +49,15 @@ def smoke(root: str, bag: str, adcu_repo: str = "") -> str:
             exits = sum(1 for a, b in zip(st, st[1:]) if a == DA_ACTIVE and b != DA_ACTIVE)
             moving = [v for v in speed if v > 5]
             top = ", ".join(f"{k}: {v * 100 // len(st)}%" for k, v in Counter(st).most_common(4))
-            out.append(f"DA: активен (status {DA_ACTIVE}) {active * 100:.0f}% записи ({dur / 60:.1f} мин); включений {enters}, "
-                       f"выходов из активного {exits}; статусы: {top}")
+            out.append(
+                f"DA: активен (status {DA_ACTIVE}) {active * 100:.0f}% записи ({dur / 60:.1f} мин); включений {enters}, "
+                f"выходов из активного {exits}; статусы: {top}"
+            )
             if moving:
-                out.append(f"скорость: в движении {len(moving) * 100 // len(speed)}% времени, средняя {sum(moving) / len(moving):.0f} км/ч, "
-                           f"максимум {max(speed):.0f} км/ч")
+                out.append(
+                    f"скорость: в движении {len(moving) * 100 // len(speed)}% времени, средняя {sum(moving) / len(moving):.0f} км/ч, "
+                    f"максимум {max(speed):.0f} км/ч"
+                )
     else:
         out.append("DA: топика navigation/DaDebug нет — DA в заезде не работал или не писался")
 
@@ -62,18 +66,26 @@ def smoke(root: str, bag: str, adcu_repo: str = "") -> str:
         if len(t) > 2:
             gaps = [b - a for a, b in zip(t, t[1:]) if b - a > 60]
             mins = (t[-1] - t[0]) / 60000 or 1
-            out.append(f"запись ChassisCommand: дыр >60 мс {len(gaps)} ({len(gaps) / mins:.1f}/мин), худшая "
-                       f"{max(gaps) if gaps else 0} мс")
+            out.append(
+                f"запись ChassisCommand: дыр >60 мс {len(gaps)} ({len(gaps) / mins:.1f}/мин), худшая "
+                f"{max(gaps) if gaps else 0} мс"
+            )
     tel = [n for n in ("LinuxStats", "PerfStats", "node_health/NodeHealth") if any(h.endswith(n) for h in have)]
-    out.append(f"телеметрия: {', '.join(tel) or 'нет'}" + ("" if len(tel) == 3 else
-               f" (нет: {', '.join(n for n in ('LinuxStats', 'PerfStats', 'node_health/NodeHealth') if n not in tel)})"))
+    out.append(
+        f"телеметрия: {', '.join(tel) or 'нет'}"
+        + (
+            ""
+            if len(tel) == 3
+            else f" (нет: {', '.join(n for n in ('LinuxStats', 'PerfStats', 'node_health/NodeHealth') if n not in tel)})"
+        )
+    )
     if any(h.endswith("node_health/NodeHealth") for h in have):
         try:
             store.fetch(bag, [next(h for h in have if h.endswith("node_health/NodeHealth"))])
             nh = bagread.nodehealth(root, bag)
             lines = nh.splitlines()
             i = next((k for k, ln in enumerate(lines) if ln.startswith("не в норме")), None)
-            bad = [ln.strip() for ln in lines[i + 1:] if ln.startswith("  ")][:10] if i is not None else []
+            bad = [ln.strip() for ln in lines[i + 1 :] if ln.startswith("  ")][:10] if i is not None else []
             out.append("NodeHealth не в норме: " + ("; ".join(bad) if bad else "нет"))
         except Exception as e:  # noqa: BLE001
             out.append(f"NodeHealth не прочитан: {type(e).__name__}")

@@ -40,7 +40,10 @@ def my_commits(ctx) -> list[str]:
     for m in mrs:
         proj, _, iid = m["id"].rpartition("!")
         try:
-            rows = cli.json("GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page=50") or []
+            rows = (
+                cli.json("GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page=50")
+                or []
+            )
         except Exception:  # noqa: BLE001
             continue
         for c in rows:
@@ -48,7 +51,9 @@ def my_commits(ctx) -> list[str]:
                 at = dt.datetime.fromisoformat(str(c.get("committed_date", "")).replace("Z", "+00:00"))
             except ValueError:
                 continue
-            if (now - at).total_seconds() > DAYS * 86400 or ctx.ledger.get_state(f"pushed.{str(c.get('id', ''))[:40]}", ""):
+            if (now - at).total_seconds() > DAYS * 86400 or ctx.ledger.get_state(
+                f"pushed.{str(c.get('id', ''))[:40]}", ""
+            ):
                 continue
             if "robot" in str(c.get("author_name", "")).lower():
                 continue  # CI-робот — не я (его коммиты видит precheck)
@@ -84,8 +89,11 @@ def my_comments(ctx) -> list[str]:
 
 def my_requests(ctx) -> list[str]:
     """Мои команды @qwen за неделю (из audit) — что прошу у демона словами."""
-    rows = ctx.ledger._q("SELECT action, detail FROM audit WHERE at > ? AND action IN ('chat.reply','chat.queued',"
-                         "'chat.task','inbox.ticket') ORDER BY at", (_since(),))
+    rows = ctx.ledger._q(
+        "SELECT action, detail FROM audit WHERE at > ? AND action IN ('chat.reply','chat.queued',"
+        "'chat.task','inbox.ticket') ORDER BY at",
+        (_since(),),
+    )
     return [f"{a.split('.')[-1]}: {' '.join(str(d or '').split())[:100]}" for a, d in rows if d]
 
 
@@ -99,32 +107,46 @@ def collect(ctx, _p):
 @registry.agent("interventions.review")
 def review(ctx, data: dict):
     """Сводка мне + 1–3 кандидата в сценарии (ход модели по списку, без инструментов)."""
+
     def block(title, rows, n=25):
         return f"{title} ({len(rows)}):\n" + "\n".join(f"- {r}" for r in rows[:n]) if rows else f"{title}: нет"
 
-    text = "\n\n".join([block("Мои коммиты (не демон)", data["commits"]),
-                        block("Мои комментарии в тикетах", data["comments"]),
-                        block("Мои просьбы @qwen", data["requests"])])
+    text = "\n\n".join(
+        [
+            block("Мои коммиты (не демон)", data["commits"]),
+            block("Мои комментарии в тикетах", data["comments"]),
+            block("Мои просьбы @qwen", data["requests"]),
+        ]
+    )
     ideas = []
     if any(data.values()):
         tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
         try:
             got, _ = engine(ctx, "interventions").run_json(
-                prompts.render("interventions.review", days=DAYS, text=text[:12000]), cwd=workspace(ctx),
-                agent=READER, stream_path=os.path.join(tracedir, f"oc-interventions-{ctx.run_id}.jsonl"))
-            ideas = [i for i in (got or {}).get("ideas") or [] if isinstance(i, dict) and i.get("what")][:3] \
-                if isinstance(got, dict) else []
+                prompts.render("interventions.review", days=DAYS, text=text[:12000]),
+                cwd=workspace(ctx),
+                agent=READER,
+                stream_path=os.path.join(tracedir, f"oc-interventions-{ctx.run_id}.jsonl"),
+            )
+            ideas = (
+                [i for i in (got or {}).get("ideas") or [] if isinstance(i, dict) and i.get("what")][:3]
+                if isinstance(got, dict)
+                else []
+            )
         except Exception as e:  # noqa: BLE001 — сводка и без идей полезна
             ctx.log.info(f"interventions: разбор не вышел ({type(e).__name__})")
-    head = (f"вмешательства за {DAYS} дн: коммитов {len(data['commits'])}, комментариев {len(data['comments'])}, "
-            f"просьб @qwen {len(data['requests'])}")
+    head = (
+        f"вмешательства за {DAYS} дн: коммитов {len(data['commits'])}, комментариев {len(data['comments'])}, "
+        f"просьб @qwen {len(data['requests'])}"
+    )
     lines = [head] + [f"  кандидат в сценарий: {i['what'][:160]} — {str(i.get('how') or '')[:160]}" for i in ideas]
     ctx.report("", "\n".join(lines), once=f"interventions:{time.strftime('%Y%W')}")
     if not ctx.dry_run:
         import json
 
-        ctx.ledger.set_state("interventions.last", json.dumps({"at": time.time(), **data, "ideas": ideas},
-                                                              ensure_ascii=False))
+        ctx.ledger.set_state(
+            "interventions.last", json.dumps({"at": time.time(), **data, "ideas": ideas}, ensure_ascii=False)
+        )
     return {"counts": {k: len(v) for k, v in data.items()}, "ideas": ideas}
 
 

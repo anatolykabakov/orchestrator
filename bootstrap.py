@@ -47,8 +47,10 @@ def build_environment(
 ) -> Environment:
     log = Logger(quiet=quiet, logfile=os.path.join(state_dir, "orchestrator.log"))
     os.makedirs(os.path.join(state_dir, "traces"), exist_ok=True)  # трейсы сессий opencode (агенты пишут сюда)
-    settings = load_settings(_read(os.path.join(_HERE, "config", "settings.yaml")),
-                             _read(os.path.join(_HERE, "config", "settings.local.yaml")))
+    settings = load_settings(
+        _read(os.path.join(_HERE, "config", "settings.yaml")),
+        _read(os.path.join(_HERE, "config", "settings.local.yaml")),
+    )
     ledger = Ledger(os.path.join(state_dir, "ledger.sqlite3"))
     from .core.settings import validate
 

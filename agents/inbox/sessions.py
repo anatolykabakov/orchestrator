@@ -28,8 +28,14 @@ _MR_SHORT = re.compile(r"(?<![\w/.!-])([\w.-]+)?!(\d+)\b")
 _TICKET = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 _MR_KEYS = ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")
 THREAD_DAYS = 7
-_PIPE = {"success": "CI зелёный", "failed": "CI упал", "running": "CI идёт", "pending": "CI ждёт",
-         "manual": "CI ждёт ручного запуска", "canceled": "CI отменён"}
+_PIPE = {
+    "success": "CI зелёный",
+    "failed": "CI упал",
+    "running": "CI идёт",
+    "pending": "CI ждёт",
+    "manual": "CI ждёт ручного запуска",
+    "canceled": "CI отменён",
+}
 
 
 def _thread_state(root: str) -> str:
@@ -77,8 +83,10 @@ def _last_actions(ctx, targets: set[str]) -> dict[str, str]:
     """Последнее действие демона по MR/тикету за неделю — из audit (подсказка «о чём сейчас»)."""
     out: dict[str, str] = {}
     try:
-        rows = ctx.ledger._q("SELECT target, action, detail FROM audit WHERE at > ? ORDER BY at DESC LIMIT 3000",
-                             (time.time() - THREAD_DAYS * 86400,))
+        rows = ctx.ledger._q(
+            "SELECT target, action, detail FROM audit WHERE at > ? ORDER BY at DESC LIMIT 3000",
+            (time.time() - THREAD_DAYS * 86400,),
+        )
     except Exception:  # noqa: BLE001
         return out
     for target, action, detail in rows:
@@ -96,8 +104,11 @@ def catalog(ctx) -> tuple[str, dict]:
     except Exception:  # noqa: BLE001
         mrs = []
     try:
-        tickets = jira.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", limit=30) \
-            if jira is not None and hasattr(jira, "search") else []
+        tickets = (
+            jira.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", limit=30)
+            if jira is not None and hasattr(jira, "search")
+            else []
+        )
     except Exception:  # noqa: BLE001
         tickets = []
     last = _last_actions(ctx, {m["id"] for m in mrs} | {t.get("key") or t.get("id") or "" for t in tickets})
@@ -105,20 +116,38 @@ def catalog(ctx) -> tuple[str, dict]:
     for m in mrs:
         t = parent_ticket(m)
         index[f"mr:{m['id']}"] = {"mr": {k: m[k] for k in _MR_KEYS if k in m}, "ticket": t, "thread": ""}
-        hint = [x for x in (_PIPE.get((m.get("pipeline") or {}).get("status", ""), ""),
-                            f"тикет {t}" if t else "", units.hint(ctx.ledger, units.unit(m)) if not t else "",
-                            last.get(m["id"], "")) if x]
-        lines.append(f"- mr:{m['id']} — {m.get('title', '')[:80]} (ветка {m.get('branch', '')})"
-                     + (f"; {'; '.join(hint)}" if hint else ""))
+        hint = [
+            x
+            for x in (
+                _PIPE.get((m.get("pipeline") or {}).get("status", ""), ""),
+                f"тикет {t}" if t else "",
+                units.hint(ctx.ledger, units.unit(m)) if not t else "",
+                last.get(m["id"], ""),
+            )
+            if x
+        ]
+        lines.append(
+            f"- mr:{m['id']} — {m.get('title', '')[:80]} (ветка {m.get('branch', '')})"
+            + (f"; {'; '.join(hint)}" if hint else "")
+        )
     for r in tickets:
         key = r.get("key") or r.get("id") or ""
         if not key or f"task:{key}" in index:
             continue
         index[f"task:{key}"] = {"mr": None, "ticket": key, "thread": ""}
-        hint = [x for x in (f"[{r.get('status', '')}]" if r.get("status") else "", units.hint(ctx.ledger, key),
-                            last.get(key, "")) if x]
-        lines.append(f"- task:{key} — {str(r.get('summary') or r.get('title') or '')[:80]}"
-                     + (f"; {'; '.join(hint)}" if hint else ""))
+        hint = [
+            x
+            for x in (
+                f"[{r.get('status', '')}]" if r.get("status") else "",
+                units.hint(ctx.ledger, key),
+                last.get(key, ""),
+            )
+            if x
+        ]
+        lines.append(
+            f"- task:{key} — {str(r.get('summary') or r.get('title') or '')[:80]}"
+            + (f"; {'; '.join(hint)}" if hint else "")
+        )
     since = time.time() - THREAD_DAYS * 86400
     for skey, val in ctx.ledger.states("mm.thread.").items():
         try:
@@ -127,10 +156,12 @@ def catalog(ctx) -> tuple[str, dict]:
             continue
         if d.get("at", 0) < since or not d.get("topic"):
             continue
-        root = skey[len("mm.thread."):]
+        root = skey[len("mm.thread.") :]
         index[f"thread:{root}"] = {"mr": None, "ticket": "", "thread": root}
-        lines.append(f"- thread:{root} — тред @qwen: «{d['topic']}»"
-                     + (f" (привязан к {d['session']})" if d.get("session") else ""))
+        lines.append(
+            f"- thread:{root} — тред @qwen: «{d['topic']}»"
+            + (f" (привязан к {d['session']})" if d.get("session") else "")
+        )
     return "\n".join(lines) or "(сессий нет)", index
 
 
@@ -142,8 +173,13 @@ def match(index: dict, text: str) -> str:
     for rx in (_MR_URL, _MR_FULL):
         found += [f"mr:{p}!{n}" for p, n in rx.findall(text) if f"mr:{p}!{n}" in index]
     for short, iid in _MR_SHORT.findall(text):
-        hits = [k for k in index if k.startswith("mr:") and k.endswith(f"!{iid}")
-                and (not short or k[3:].rsplit("!", 1)[0].rsplit("/", 1)[-1] == short)]
+        hits = [
+            k
+            for k in index
+            if k.startswith("mr:")
+            and k.endswith(f"!{iid}")
+            and (not short or k[3:].rsplit("!", 1)[0].rsplit("/", 1)[-1] == short)
+        ]
         if len(hits) == 1:
             found.append(hits[0])
     for t in _TICKET.findall(text):
@@ -174,11 +210,14 @@ def resolve(ctx, msg: dict, posts: list[dict], index: dict) -> str:
 def route(ctx, eng, *, who: str, thread: str, query: str, cat: str, owner: bool) -> dict:
     """Шаг 4: ход модели по каталогу → {"session": ключ|'', "help": bool, "why"}. Для меня (owner) help — всегда."""
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    prompt = prompts.render("chat.route_owner", thread=thread, query=query, sessions=cat) if owner else \
-        prompts.render("chat.mention_route", who=who, thread=thread, query=query, sessions=cat)
-    data, _ = eng.run_json(prompt,
-                           cwd=workspace(ctx), agent=READER,
-                           stream_path=os.path.join(tracedir, f"oc-route-{ctx.run_id}.jsonl"))
+    prompt = (
+        prompts.render("chat.route_owner", thread=thread, query=query, sessions=cat)
+        if owner
+        else prompts.render("chat.mention_route", who=who, thread=thread, query=query, sessions=cat)
+    )
+    data, _ = eng.run_json(
+        prompt, cwd=workspace(ctx), agent=READER, stream_path=os.path.join(tracedir, f"oc-route-{ctx.run_id}.jsonl")
+    )
     if not isinstance(data, dict) or (not owner and "help" not in data):
         raise RuntimeError("выбор сессии не разобран (JSON)")
     if owner:
@@ -192,7 +231,7 @@ def target(index: dict, key: str, msg: dict) -> dict:
     mr, ticket, thread = t.get("mr"), t.get("ticket", ""), t.get("thread", "")
     if mr or ticket:
         skey = session_key(mr=mr, ticket=ticket)
-        label = (mr["id"].rsplit("/", 1)[-1] if mr else ticket)
+        label = mr["id"].rsplit("/", 1)[-1] if mr else ticket
     else:
         root = thread or msg.get("root_id") or msg.get("post_id", "")
         skey, label, key = f"opencode.session.thread-{root}", "", key if thread else ""

@@ -13,10 +13,23 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 
-MR = {"id": "adas/infra/smoke!33", "project": "adas/infra/smoke", "branch": "fix/x", "title": "sysmetrics sync",
-      "web_url": "https://gl/adas/infra/smoke/-/merge_requests/33", "mine": True, "sha": "abc"}
-MSG = {"post_id": "p1", "channel_id": "c1", "root_id": "r1", "author": "daniil", "from_other": True,
-       "text": "@anatoly.kabakov надо сравнивать последнюю непустую строку"}
+MR = {
+    "id": "adas/infra/smoke!33",
+    "project": "adas/infra/smoke",
+    "branch": "fix/x",
+    "title": "sysmetrics sync",
+    "web_url": "https://gl/adas/infra/smoke/-/merge_requests/33",
+    "mine": True,
+    "sha": "abc",
+}
+MSG = {
+    "post_id": "p1",
+    "channel_id": "c1",
+    "root_id": "r1",
+    "author": "daniil",
+    "from_other": True,
+    "text": "@anatoly.kabakov надо сравнивать последнюю непустую строку",
+}
 
 
 class _Eng:
@@ -34,24 +47,36 @@ class TestMention(unittest.TestCase):
         os.makedirs(os.path.join(tmp, "traces"))
         self.ledger = Ledger(os.path.join(tmp, "l.sqlite3"))
         self.sent = []
-        self.mm = SimpleNamespace(reply=lambda ch, text, root_id=None: self.sent.append((root_id, text)),
-                                  permalink=lambda pid: f"https://mm/pl/{pid}",
-                                  poll_mentions_of_me=lambda **kw: [dict(MSG, from_other=None)], thread=lambda r: [])
+        self.mm = SimpleNamespace(
+            reply=lambda ch, text, root_id=None: self.sent.append((root_id, text)),
+            permalink=lambda pid: f"https://mm/pl/{pid}",
+            poll_mentions_of_me=lambda **kw: [dict(MSG, from_other=None)],
+            thread=lambda r: [],
+        )
         self.gl = SimpleNamespace(open_mrs=lambda: [MR])
-        self.jira = SimpleNamespace(search=lambda jql, limit=30: [{"key": "ADAS-7", "summary": "LMB", "status": "In Progress"}])
+        self.jira = SimpleNamespace(
+            search=lambda jql, limit=30: [{"key": "ADAS-7", "summary": "LMB", "status": "In Progress"}]
+        )
         self.reports = []
 
     def ctx(self, answers, mode="all", dry=False):
         self.eng = _Eng(answers)
-        c = Context(Settings({"workspace": os.path.dirname(self.ledger.path), "chat": {"mentions": mode}}),
-                    SimpleNamespace(opencode=self.eng, mattermost=self.mm, gitlab=self.gl, jira=self.jira),
-                    self.ledger, Logger(quiet=True), dry_run=dry, run_id="r1")
+        c = Context(
+            Settings({"workspace": os.path.dirname(self.ledger.path), "chat": {"mentions": mode}}),
+            SimpleNamespace(opencode=self.eng, mattermost=self.mm, gitlab=self.gl, jira=self.jira),
+            self.ledger,
+            Logger(quiet=True),
+            dry_run=dry,
+            run_id="r1",
+        )
         c.report = lambda target, text, once="": self.reports.append(text)
         return c
 
     def run_one(self, ctx):
-        with mock.patch.object(act, "open_task_session", return_value=("sid0", "")), \
-             mock.patch.object(act, "save_session"):
+        with (
+            mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
+            mock.patch.object(act, "save_session"),
+        ):
             return MM.handle_one(ctx, MSG)
 
     def test_catalog_lists_mrs_and_tasks(self):
@@ -72,8 +97,10 @@ class TestMention(unittest.TestCase):
 
     def test_already_answered_in_thread_skips_model(self):
         self.mm.me = lambda: SimpleNamespace(username="me")
-        self.mm.thread = lambda r: [{"post_id": "p1", "at": 1, "author": "daniil", "text": MSG["text"]},
-                                    {"post_id": "p2", "at": 2, "author": "me", "text": "🤖: поправил"}]
+        self.mm.thread = lambda r: [
+            {"post_id": "p1", "at": 1, "author": "daniil", "text": MSG["text"]},
+            {"post_id": "p2", "at": 2, "author": "me", "text": "🤖: поправил"},
+        ]
         out = self.run_one(self.ctx([]))
         self.assertEqual(out["mention"], "answered")
         self.assertEqual((self.eng.prompts, self.sent), ([], []))
@@ -87,29 +114,52 @@ class TestMention(unittest.TestCase):
         self.assertEqual(len(self.eng.prompts), 1)  # триаж в сессии не звали
 
     def test_answer_in_mr_session(self):
-        out = self.run_one(self.ctx([{"help": True, "session": "mr:adas/infra/smoke!33"},
-                                     {"verdict": "answer", "reply": "да, там баннер ssh — уже поправлено"}]))
+        out = self.run_one(
+            self.ctx(
+                [
+                    {"help": True, "session": "mr:adas/infra/smoke!33"},
+                    {"verdict": "answer", "reply": "да, там баннер ssh — уже поправлено"},
+                ]
+            )
+        )
         self.assertEqual(out["session"], "opencode.session.mr-adas-infra-smoke-33")
         self.assertEqual(self.sent, [("r1", "да, там баннер ssh — уже поправлено")])
         self.assertIn("sysmetrics sync", self.eng.prompts[1])
 
     def test_fix_queued_in_my_mr(self):
-        self.run_one(self.ctx([{"help": True, "session": "mr:adas/infra/smoke!33"},
-                               {"verdict": "work", "kind": "fix", "task": "сравнивать последнюю непустую строку"}]))
+        self.run_one(
+            self.ctx(
+                [
+                    {"help": True, "session": "mr:adas/infra/smoke!33"},
+                    {"verdict": "work", "kind": "fix", "task": "сравнивать последнюю непустую строку"},
+                ]
+            )
+        )
         rows = self.ledger.work_items("queued")
         self.assertEqual([r["kind"] for r in rows], [act.WORK_KIND])
         self.assertIn('"branch": "fix/x"', rows[0]["payload"])
         self.assertEqual(self.sent, [])
 
     def test_fix_without_mr_or_answer_mode_goes_to_me(self):
-        self.run_one(self.ctx([{"help": True, "session": "task:ADAS-7"},
-                               {"verdict": "work", "kind": "fix", "task": "поправь чужой MR", "why": "правка"}]))
+        self.run_one(
+            self.ctx(
+                [
+                    {"help": True, "session": "task:ADAS-7"},
+                    {"verdict": "work", "kind": "fix", "task": "поправь чужой MR", "why": "правка"},
+                ]
+            )
+        )
         self.assertEqual(self.ledger.work_items("queued"), [])
         self.assertTrue(any("❗ к тебе" in r for r in self.reports))
 
     def test_answer_mode_no_work(self):
-        ctx = self.ctx([{"help": True, "session": "mr:adas/infra/smoke!33"},
-                        {"verdict": "work", "kind": "fix", "task": "x", "why": "правка"}], mode="answer")
+        ctx = self.ctx(
+            [
+                {"help": True, "session": "mr:adas/infra/smoke!33"},
+                {"verdict": "work", "kind": "fix", "task": "x", "why": "правка"},
+            ],
+            mode="answer",
+        )
         self.run_one(ctx)
         self.assertEqual(self.ledger.work_items("queued"), [])
         self.assertIn("fix/read/task недоступны", self.eng.prompts[1])
@@ -125,22 +175,40 @@ class TestMention(unittest.TestCase):
     def test_run_work_replies_with_commit(self):
         ctx = self.ctx([])
         p = {"msg": MSG, "skey": "opencode.session.mr-x", "ticket": "", "mr": MR, "task": "последняя строка"}
-        with mock.patch.object(act, "open_task_session", return_value=("sid0", "")), \
-             mock.patch.object(act, "save_session"), \
-             mock.patch.object(act.work, "execute", return_value=({1: {"summary": "сравнение по последней строке.",
-                                                                     "result": ""}}, {}, "33e3dc8", True, "s", False)):
+        with (
+            mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
+            mock.patch.object(act, "save_session"),
+            mock.patch.object(
+                act.work,
+                "execute",
+                return_value=(
+                    {1: {"summary": "сравнение по последней строке.", "result": ""}},
+                    {},
+                    "33e3dc8",
+                    True,
+                    "s",
+                    False,
+                ),
+            ),
+        ):
             out = act.run_work(ctx, p)
         self.assertTrue(out["done"])
-        self.assertEqual(self.sent[0][1], "Сделал: сравнение по последней строке. Коммит `33e3dc8` в "
-                                          "[smoke!33](https://gl/adas/infra/smoke/-/merge_requests/33).")
+        self.assertEqual(
+            self.sent[0][1],
+            "Сделал: сравнение по последней строке. Коммит `33e3dc8` в "
+            "[smoke!33](https://gl/adas/infra/smoke/-/merge_requests/33).",
+        )
 
     def test_run_work_not_landed_to_me(self):
         ctx = self.ctx([])
         p = {"msg": MSG, "skey": "k", "ticket": "", "mr": MR, "task": "последняя строка"}
-        with mock.patch.object(act, "open_task_session", return_value=("sid0", "")), \
-             mock.patch.object(act, "save_session"), \
-             mock.patch.object(act.work, "execute", return_value=({1: {"summary": "s", "result": ""}}, {}, "", False,
-                                                                 "s", False)):
+        with (
+            mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
+            mock.patch.object(act, "save_session"),
+            mock.patch.object(
+                act.work, "execute", return_value=({1: {"summary": "s", "result": ""}}, {}, "", False, "s", False)
+            ),
+        ):
             out = act.run_work(ctx, p)
         self.assertFalse(out["done"])
         self.assertEqual(self.sent, [])

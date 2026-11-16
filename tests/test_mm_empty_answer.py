@@ -15,8 +15,13 @@ class TestEmptyAnswer(unittest.TestCase):
     def test_empty_model_answer_raises(self):
         tmp = tempfile.mkdtemp()
         oc = SimpleNamespace(run=lambda prompt, **kw: ("", "ses1"))
-        ctx = Context(Settings({"chat": {"root": tmp}}), SimpleNamespace(opencode=oc),
-                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({"chat": {"root": tmp}}),
+            SimpleNamespace(opencode=oc),
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+        )
         msg = {"post_id": "p1", "root_id": "r1", "channel_id": "c", "text": "@qwen привет"}
         with self.assertRaises(RuntimeError):
             MM._turn(ctx, msg, "вопрос")

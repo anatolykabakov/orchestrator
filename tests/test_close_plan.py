@@ -45,27 +45,52 @@ class TestClosePlan(unittest.TestCase):
         self.calls = []
 
     def ctx(self, gl, jira):
-        oc = SimpleNamespace(run_json=lambda prompt, **kw: (self.calls.append(prompt) or
-                                                            {"steps": [{"who": "демон", "what": "разобрать беги 25.09"}]}, "s"))
-        return Context(Settings({"workspace": os.path.dirname(self.ledger.path)}),
-                       SimpleNamespace(gitlab=gl, jira=jira, opencode=oc), self.ledger, Logger(quiet=True),
-                       dry_run=False, run_id="r1")
+        oc = SimpleNamespace(
+            run_json=lambda prompt, **kw: (
+                self.calls.append(prompt) or {"steps": [{"who": "демон", "what": "разобрать беги 25.09"}]},
+                "s",
+            )
+        )
+        return Context(
+            Settings({"workspace": os.path.dirname(self.ledger.path)}),
+            SimpleNamespace(gitlab=gl, jira=jira, opencode=oc),
+            self.ledger,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
 
     def test_task_steps_epic_and_digest(self):
-        rows = [{"key": "ADAS-1", "type": "Задача", "summary": "LMB полоса", "status": "В работе", "epic": "ADAS-9"},
-                {"key": "ADAS-2", "type": "Задача", "summary": "анализ", "status": "Backlog", "description": "найти"},
-                {"key": "ADAS-3", "type": "Задача", "summary": "ждёт", "status": "Need Info"}]
-        kids = [{"key": "ADAS-1", "status": "В работе", "status_category": "indeterminate", "assignee": "Я"},
-                {"key": "ADAS-7", "status": "Backlog", "status_category": "new", "assignee": "Даниил", "summary": "края"},
-                {"key": "ADAS-8", "status": "Готово", "status_category": "done", "assignee": "Я"}]
-        gl = _Gl({"ci": "success", "reviewers": 1, "approved": 0, "approvals_required": 1, "unresolved": 2,
-                  "last_by_me": False, "updated_days": 3})
+        rows = [
+            {"key": "ADAS-1", "type": "Задача", "summary": "LMB полоса", "status": "В работе", "epic": "ADAS-9"},
+            {"key": "ADAS-2", "type": "Задача", "summary": "анализ", "status": "Backlog", "description": "найти"},
+            {"key": "ADAS-3", "type": "Задача", "summary": "ждёт", "status": "Need Info"},
+        ]
+        kids = [
+            {"key": "ADAS-1", "status": "В работе", "status_category": "indeterminate", "assignee": "Я"},
+            {"key": "ADAS-7", "status": "Backlog", "status_category": "new", "assignee": "Даниил", "summary": "края"},
+            {"key": "ADAS-8", "status": "Готово", "status_category": "done", "assignee": "Я"},
+        ]
+        gl = _Gl(
+            {
+                "ci": "success",
+                "reviewers": 1,
+                "approved": 0,
+                "approvals_required": 1,
+                "unresolved": 2,
+                "last_by_me": False,
+                "updated_days": 3,
+            }
+        )
         self.ledger.set_state("task.ADAS-3.wait", json.dumps({"needs": "ждём мержа adas/adas-spec!159"}))
         ctx = self.ctx(gl, _Jira(rows, kids))
         items = CP.order(ctx, CP.select(ctx, None))
         self.assertEqual([i["key"] for i in items], ["ADAS-1", "ADAS-2", "ADAS-3", "ADAS-9"])
         out = {i["key"]: CP.one(ctx, i) for i in items}
-        self.assertEqual(out["ADAS-1"]["steps"], [{"who": "демон", "what": "[lmb!182](https://gl/lmb/182): открытых тредов 2 — ответить на ревью"}])
+        self.assertEqual(
+            out["ADAS-1"]["steps"],
+            [{"who": "демон", "what": "[lmb!182](https://gl/lmb/182): открытых тредов 2 — ответить на ревью"}],
+        )
         self.assertEqual(out["ADAS-2"]["steps"], [{"who": "демон", "what": "разобрать беги 25.09"}])  # модель
         self.assertEqual(len(self.calls), 1)  # ADAS-3: шаги из состояния — без модели
         self.assertEqual([s["who"] for s in out["ADAS-3"]["steps"]], ["я", "другие"])

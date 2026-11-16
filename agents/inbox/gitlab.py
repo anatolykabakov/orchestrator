@@ -177,8 +177,9 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     rb = getattr(ctx.services, "runbooks", None)  # карта кода проекта — быстрее ориентироваться
     runbook, sent = prompts.runbooks_once(ctx, sid, [rb.item(mr["project"])] if rb else [])
     rules, sent2 = prompts.rules(ctx, sid, "gitlab_comments.triage_rules", "Правила триажа тредов")
-    decisions, sent3 = prompts.decisions_once(ctx, sid, mr.get("resolved_log") or [],
-                                              [t.get("path", "") for t in threads])
+    decisions, sent3 = prompts.decisions_once(
+        ctx, sid, mr.get("resolved_log") or [], [t.get("path", "") for t in threads]
+    )
     prompt = prompts.render(
         "gitlab_comments.triage",
         context=delta_note(ctx, session_key(mr), mr) if sid else "",
@@ -210,8 +211,14 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
         if v["verdict"] == FIX
     )
     rules, sent = prompts.rules(ctx, sid, "gitlab_comments.fix_rules", "Правила правки по ревью")
-    data, sid = _turn(ctx, prompts.render("gitlab_comments.fix", repo=repo, tasks=tasks, rules=rules),
-                      sid=sid, agent=DEV, tag="fix", eng=eng)
+    data, sid = _turn(
+        ctx,
+        prompts.render("gitlab_comments.fix", repo=repo, tasks=tasks, rules=rules),
+        sid=sid,
+        agent=DEV,
+        tag="fix",
+        eng=eng,
+    )
     prompts.mark_sent(ctx, sid, sent)
     if not isinstance(data, dict) or not ("addressed" in data or "skipped" in data):
         return None, {}, sid  # ход кодера сорвался (таймаут, останов демона) — не «решать человеку»
@@ -245,8 +252,16 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
         with open(dest, "w", encoding="utf-8") as f:
             f.write(text + "\n")
         ctx.log.info(f"[dry] новое описание MR {mr['id']} → {dest}")
-    return ctx.effect("update MR description", mr["id"], lambda: gl.set_description(mr["id"], text) or True,
-                      audit="gitlab_comments.description", detail="; ".join([*notes, *done])[:80]) is not None
+    return (
+        ctx.effect(
+            "update MR description",
+            mr["id"],
+            lambda: gl.set_description(mr["id"], text) or True,
+            audit="gitlab_comments.description",
+            detail="; ".join([*notes, *done])[:80],
+        )
+        is not None
+    )
 
 
 @registry.agent("gitlab_comments.select")
@@ -297,8 +312,14 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
             # после обрыва ревьюер дописал в тред — это новая просьба: в обычный триаж, не «Поправил» вслепую
             rest.append(t)
             continue
-        ctx.effect("reply thread", _origin(mr, t["id"]), lambda t=t, text=text: _reply(gl, mr, t["id"], text),
-                   audit="gitlab_comments.fix", audit_target=mr["id"], detail=f"(после обрыва) {text[:70]}")
+        ctx.effect(
+            "reply thread",
+            _origin(mr, t["id"]),
+            lambda t=t, text=text: _reply(gl, mr, t["id"], text),
+            audit="gitlab_comments.fix",
+            audit_target=mr["id"],
+            detail=f"(после обрыва) {text[:70]}",
+        )
         ctx.log.info(f"{_origin(mr, t['id'])}: ответ по правке {pend.get('sha', '')[:8]} — после обрыва хода")
         _mark(ctx, mr, t)
     ctx.ledger.set_state(_pending_key(mr), "")
@@ -345,10 +366,12 @@ def _gitlab_comments_one(ctx, mr):
         # не больше max_fixes_per_mr правок за ход кодера (как autofix orchestra): длинный список задач
         # qwen делает хуже, а лишние треды не теряются — следующий прогон возьмёт их (без ответа и дедупа)
         fix_ns = [n for n, v in enumerate(verdicts, 1) if v["verdict"] == FIX]
-        postponed = set(fix_ns[core.limit(ctx, "gitlab_comments", "max_fixes_per_mr", 5):])
+        postponed = set(fix_ns[core.limit(ctx, "gitlab_comments", "max_fixes_per_mr", 5) :])
         if postponed:
-            ctx.log.info(f"{mr['id']}: правок {len(fix_ns)} — беру {len(fix_ns) - len(postponed)}, "
-                         f"остальные {len(postponed)} в следующий прогон")
+            ctx.log.info(
+                f"{mr['id']}: правок {len(fix_ns)} — беру {len(fix_ns) - len(postponed)}, "
+                f"остальные {len(postponed)} в следующий прогон"
+            )
         to_fix = [dict(v, verdict="later") if n in postponed else v for n, v in enumerate(verdicts, 1)]
         if wt and any(v["verdict"] == FIX for v in to_fix):
             addressed, skipped, sid = fix_turn(ctx, mr, threads, to_fix, repo, sid, eng)
@@ -359,16 +382,28 @@ def _gitlab_comments_one(ctx, mr):
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
         pushed, sha = _land(ctx, mr, wt, bool(addressed), _commit_msg(threads, addressed)) if wt else (False, "")
         if pushed and not ctx.dry_run:  # правка в ветке — ответы по ней переживут обрыв хода (_flush_pending)
-            ctx.ledger.set_state(_pending_key(mr), json.dumps({"sha": sha, "items": {
-                threads[n - 1]["id"]: f"Поправил в {sha}: {addressed[n].rstrip('.')}."
-                for n in addressed if 0 < n <= len(threads)}, "last": {
-                threads[n - 1]["id"]: str(threads[n - 1].get("last_note_id", ""))
-                for n in addressed if 0 < n <= len(threads)}}, ensure_ascii=False))
+            ctx.ledger.set_state(
+                _pending_key(mr),
+                json.dumps(
+                    {
+                        "sha": sha,
+                        "items": {
+                            threads[n - 1]["id"]: f"Поправил в {sha}: {addressed[n].rstrip('.')}."
+                            for n in addressed
+                            if 0 < n <= len(threads)
+                        },
+                        "last": {
+                            threads[n - 1]["id"]: str(threads[n - 1].get("last_note_id", ""))
+                            for n in addressed
+                            if 0 < n <= len(threads)
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+            )
         if sid:
             if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
-                eng.dump_session(
-                    sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-fixcomments-{ctx.run_id}.md")
-                )
+                eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-fixcomments-{ctx.run_id}.md"))
                 ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
             else:
                 save_session(ctx, key, sid, "fixcomments", eng)
@@ -378,7 +413,8 @@ def _gitlab_comments_one(ctx, mr):
     # описание правим только по тому, что реально в ветке: desc у fix — когда правка легла
     # (иначе описание расходится с кодом), у answer/прочих — как есть
     notes = [
-        v["desc"] for n, v in enumerate(verdicts, 1)
+        v["desc"]
+        for n, v in enumerate(verdicts, 1)
         if v["desc"] and n not in postponed and (v["verdict"] != FIX or (landed and n in addressed))
     ]
     done = [addressed[n] for n in sorted(addressed)] if landed else []
@@ -414,9 +450,14 @@ def _gitlab_comments_one(ctx, mr):
                 continue
             if ctx.dry_run:
                 ctx.log.info(f"[dry] ответ {_origin(mr, t['id'])}:\n{reply}")
-            nid = ctx.effect("reply thread", _origin(mr, t["id"]),
-                             lambda t=t, reply=reply: _reply(gl, mr, t["id"], reply) or t.get("last_note_id", ""),
-                             audit=f"gitlab_comments.{verdict}", audit_target=mr["id"], detail=reply[:80])
+            nid = ctx.effect(
+                "reply thread",
+                _origin(mr, t["id"]),
+                lambda t=t, reply=reply: _reply(gl, mr, t["id"], reply) or t.get("last_note_id", ""),
+                audit=f"gitlab_comments.{verdict}",
+                audit_target=mr["id"],
+                detail=reply[:80],
+            )
             if nid is not None:
                 posted += 1
                 links[verdict].append(nid)
@@ -424,10 +465,20 @@ def _gitlab_comments_one(ctx, mr):
             n_ans += verdict == ANSWER
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("gitlab_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
-            why = skipped.get(n) or v.get("why") or (v["task"] and f"правка не легла: {v['task']}") or v["reply"] \
+            why = (
+                skipped.get(n)
+                or v.get("why")
+                or (v["task"] and f"правка не легла: {v['task']}")
+                or v["reply"]
                 or "триаж: решать тебе"
-            core.to_human(ctx, mr, _thread_link(mr, t), _short(why, 100),
-                          once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}")
+            )
+            core.to_human(
+                ctx,
+                mr,
+                _thread_link(mr, t),
+                _short(why, 100),
+                once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}",
+            )
             n_human += 1
         else:
             n_skip += 1
@@ -461,9 +512,19 @@ def _commit_msg(threads, addressed) -> str:
     симв.), перенос по 72: обрезка на 100 давала «процесс, о которо…» — по истории не понять, что поменялось."""
     import textwrap
 
-    lines = ["\n".join(textwrap.wrap(f"- {_who(threads[n - 1])}: {_short(addressed[n], 600)}", 72,
-                                      subsequent_indent="  ", break_long_words=False, break_on_hyphens=False))
-             for n in sorted(addressed) if 0 < n <= len(threads)]
+    lines = [
+        "\n".join(
+            textwrap.wrap(
+                f"- {_who(threads[n - 1])}: {_short(addressed[n], 600)}",
+                72,
+                subsequent_indent="  ",
+                break_long_words=False,
+                break_on_hyphens=False,
+            )
+        )
+        for n in sorted(addressed)
+        if 0 < n <= len(threads)
+    ]
     head = f"fix: review comments ({len(lines)})" if lines else "fix: address review comments"
     return head + ("\n\n" + "\n".join(lines) if lines else "")
 
@@ -474,10 +535,7 @@ _land = work.land  # посадка правки — общая (agents/work.py)
 @registry.agent("gitlab_comments.report")
 def report(ctx, results):
     results = [r for r in results if r]
-    s = {
-        k: sum(r.get(k, 0) for r in results)
-        for k in ("fixed", "answered", "human", "skipped", "replied")
-    }
+    s = {k: sum(r.get(k, 0) for r in results) for k in ("fixed", "answered", "human", "skipped", "replied")}
     ctx.log.info(
         f"gitlab-comments готово: MR={len(results)} правка={s['fixed']} ответ={s['answered']} "
         f"человеку={s['human']} пропуск={s['skipped']}"
@@ -490,9 +548,7 @@ gitlab_comments = registry.pipeline(
     [
         Produce(lambda ctx: None),
         select_my_mrs,
-        Filter(
-            lambda m: m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))
-        ),
+        Filter(lambda m: m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))),
         Limit(lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3)),
         ForEach(gitlab_comments_one, on_error="collect"),
         report,
@@ -536,10 +592,12 @@ def _chat(ctx, item, stack):
     if not query:
         raise SkipItem(f"{mr['id']}#{item['id']}: пустой запрос")
     ticket = parent_ticket(mr)
-    req = core.Request("gitlab_chat", text=query, ticket=ticket, mr=mr, reply_to=item["id"],
-                       dedup_key=_chat_key(item), raw=item)
+    req = core.Request(
+        "gitlab_chat", text=query, ticket=ticket, mr=mr, reply_to=item["id"], dedup_key=_chat_key(item), raw=item
+    )
     skey, task_chat = core.session_for(
-        req, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}"))
+        req, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}")
+    )
     from ...core.slots import session_busy, session_chain
 
     busy = task_chat and session_busy(skey, lockdir(ctx))
@@ -550,16 +608,18 @@ def _chat(ctx, item, stack):
         resume, prefix = open_task_session(ctx, skey, ticket, mr, "glchat-ctx")
         wt, agent = workspace(ctx), READER
     else:
-        resume, prefix, agent = ctx.ledger.get_state(skey, "") or "", "", "orc-chat"  # не дефолтный агент с полным bash (S2)
+        resume, prefix, agent = (
+            ctx.ledger.get_state(skey, "") or "",
+            "",
+            "orc-chat",
+        )  # не дефолтный агент с полным bash (S2)
         # чекаут демона общий с fix-*/ревью (джобы параллельны): ensure_repo переключает ветку —
         # не посреди чужой сборки. Занят — не ждём (сборка до часа), ответим следующим тиком
         try:
             stack.enter_context(repo_lock(lockdir(ctx), mr["project"], wait=False))
         except RepoBusy as e:
             raise SkipItem(f"{mr['id']}#{item['id']}: {e} — отвечу следующим тиком") from e
-        wt = ensure_repo(
-            ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log
-        ) or os.path.expanduser("~")
+        wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log) or os.path.expanduser("~")
     transcript = item.get("transcript") or []
     prompt = prompts.render(
         "chat.mr",
@@ -568,9 +628,7 @@ def _chat(ctx, item, stack):
         mr=mr["id"],
         url=mr.get("web_url", ""),
         ticket=f" — задача {ticket}" if ticket else "",
-        history=prompts.block(prompts.render("chat.history", lines="\n\n".join(transcript[-8:])))
-        if transcript
-        else "",
+        history=prompts.block(prompts.render("chat.history", lines="\n\n".join(transcript[-8:]))) if transcript else "",
         query=query,
     )
     try:
@@ -610,12 +668,15 @@ def _chat(ctx, item, stack):
         pass  # форк — основную сессию задачи не трогаем (контекст, восстановленный open_task_session, в ней уже)
     elif sid and not ctx.dry_run:
         ctx.ledger.set_state(skey, sid)
-    out = (
-        answer + "\n\n" + getattr(gl, "AGENT_MARK", "")
-    )  # подпись: qwen_threads отличит свои реплики
+    out = answer + "\n\n" + getattr(gl, "AGENT_MARK", "")  # подпись: qwen_threads отличит свои реплики
     where = f"{mr['id']}#{item['id']}"
-    ctx.effect("gitlab_chat reply", where, lambda: gl.reply_thread(mr["id"], item["id"], out, role="chat"),
-               audit="gitlab_chat.reply", detail=query[:60])
+    ctx.effect(
+        "gitlab_chat reply",
+        where,
+        lambda: gl.reply_thread(mr["id"], item["id"], out, role="chat"),
+        audit="gitlab_chat.reply",
+        detail=query[:60],
+    )
     if ctx.dry_run:
         ctx.ledger.audit("gitlab_chat.reply", where, "dry", query[:60], run_id=ctx.run_id)
     core.mark(ctx, "glc", req.dedup_key)
@@ -634,8 +695,15 @@ def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
         return text or answer
     if not mr.get("mine", True):
         return (text + "\n\n" if text else "") + "правку в чужом MR не беру — это решает автор"
-    act.queue_work(ctx, f"gl:{_chat_key(item)}", task="; ".join(fixes), skey=skey, ticket=ticket, mr=mr,
-                   gl={"mr": mr["id"], "thread": item["id"]})
+    act.queue_work(
+        ctx,
+        f"gl:{_chat_key(item)}",
+        task="; ".join(fixes),
+        skey=skey,
+        ticket=ticket,
+        mr=mr,
+        gl={"mr": mr["id"], "thread": item["id"]},
+    )
     return (text + "\n\n" if text else "") + "взял правку — коммит пришлю ответом в этот тред"
 
 

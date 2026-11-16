@@ -128,9 +128,7 @@ def cmd_daemon(args):
         max_concurrency=env.settings.get("loop.max_concurrency", 4),
         priority_jobs=env.settings.get("loop.priority_jobs", ["chat", "gitlab-chat"]),
     )
-    sched.run_forever(
-        tick_interval=args.interval, stop_after=args.stop_after, max_ticks=args.max_ticks
-    )
+    sched.run_forever(tick_interval=args.interval, stop_after=args.stop_after, max_ticks=args.max_ticks)
 
 
 def cmd_health(args):
@@ -139,8 +137,9 @@ def cmd_health(args):
     from .core.settings import load_settings
     from .services.health import run_checks
 
-    settings = load_settings(read(os.path.join(_HERE, "config", "settings.yaml")),
-                             read(os.path.join(_HERE, "config", "settings.local.yaml")))
+    settings = load_settings(
+        read(os.path.join(_HERE, "config", "settings.yaml")), read(os.path.join(_HERE, "config", "settings.local.yaml"))
+    )
     state = args.state or os.path.join(_HERE, "var")
     res = run_checks(settings, state, stale_after=args.stale)
     for name, ok, detail in res:
@@ -151,9 +150,7 @@ def cmd_health(args):
 def cmd_runs(args):
     env = _env(args)
     for r in env.ledger.recent_runs(args.limit):
-        print(
-            f"  {r['run_id']} {r['status']:8} job={r['job']} pipeline={r['pipeline']} dry={r['dry_run']}"
-        )
+        print(f"  {r['run_id']} {r['status']:8} job={r['job']} pipeline={r['pipeline']} dry={r['dry_run']}")
 
 
 def cmd_audit(args):
@@ -177,11 +174,7 @@ def cmd_trace(args):
 
     env = _env(args)
     tdir = _os.path.join(_os.path.dirname(env.ledger.path), "traces")
-    files = [
-        f
-        for f in _g.glob(_os.path.join(tdir, "*.md"))
-        if not _os.path.basename(f).startswith("dump-")
-    ]
+    files = [f for f in _g.glob(_os.path.join(tdir, "*.md")) if not _os.path.basename(f).startswith("dump-")]
     files.sort(key=_os.path.getmtime, reverse=True)
     if args.run:
         hit = [f for f in files if args.run in _os.path.basename(f)]
@@ -200,10 +193,7 @@ def cmd_trace(args):
         if not r:
             print("прогон не найден:", args.run)
             return
-        print(
-            f"# Прогон {r['run_id']} job={r['job']} status={r['status']} "
-            f"detail={r['detail'] or '—'}"
-        )
+        print(f"# Прогон {r['run_id']} job={r['job']} status={r['status']} " f"detail={r['detail'] or '—'}")
         for a in con.execute(
             "SELECT target, detail FROM audit WHERE run_id=? AND action='llm' " "ORDER BY at",
             (r["run_id"],),
@@ -227,8 +217,7 @@ def main(argv=None):
     p.add_argument(
         "--dry",
         action="store_true",
-        help="dry-прогон: вычисляем намерения, наружу ничего не пишем "
-        "(для daemon — форсит dry по всем джобам)",
+        help="dry-прогон: вычисляем намерения, наружу ничего не пишем " "(для daemon — форсит dry по всем джобам)",
     )
     p.add_argument(
         "--dry-live",
@@ -243,12 +232,8 @@ def main(argv=None):
 
     r = sub.add_parser("run", help="запустить пайплайн/агент")
     r.add_argument("name")
-    r.add_argument(
-        "--ticket", action="append", help="тикет для task (ADAS-NNNNN, можно несколько)"
-    )
-    r.add_argument(
-        "--mr", action="append", help="URL/ref MR для боевого таргетинга (можно несколько)"
-    )
+    r.add_argument("--ticket", action="append", help="тикет для task (ADAS-NNNNN, можно несколько)")
+    r.add_argument("--mr", action="append", help="URL/ref MR для боевого таргетинга (можно несколько)")
     r.add_argument(
         "--verbose",
         action="store_true",

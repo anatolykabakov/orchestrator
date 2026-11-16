@@ -16,21 +16,39 @@ from orchestrator.services import units
 
 
 def _mr(sha="a1", pipe="running", merge="checking"):
-    return {"id": "g/lmb!182", "project": "g/lmb", "branch": "fix/ADAS-7-x", "title": "ADAS-7: полоса", "mine": True,
-            "sha": sha, "pipeline": {"status": pipe}, "merge_status": merge, "web_url": "https://gl/182"}
+    return {
+        "id": "g/lmb!182",
+        "project": "g/lmb",
+        "branch": "fix/ADAS-7-x",
+        "title": "ADAS-7: полоса",
+        "mine": True,
+        "sha": sha,
+        "pipeline": {"status": pipe},
+        "merge_status": merge,
+        "web_url": "https://gl/182",
+    }
 
 
 class TestEvents(unittest.TestCase):
     def setUp(self):
         self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
         self.mrs = [_mr()]
-        self.tickets = [{"key": "ADAS-7", "summary": "полоса", "status": "В работе", "status_category": "indeterminate"}]
+        self.tickets = [
+            {"key": "ADAS-7", "summary": "полоса", "status": "В работе", "status_category": "indeterminate"}
+        ]
         self.states = {"g/lmb!182": "opened"}
         gl = SimpleNamespace(open_mrs=lambda: self.mrs, mr_state=lambda p, i: {"state": self.states[f"{p}!{i}"]})
-        jira = SimpleNamespace(search=lambda jql, limit=50: [t for t in self.tickets if "key =" not in jql
-                                                               or t["key"] in jql])
-        self.ctx = Context(Settings({}), SimpleNamespace(gitlab=gl, jira=jira), self.led, Logger(quiet=True),
-                           dry_run=False, run_id="r1")
+        jira = SimpleNamespace(
+            search=lambda jql, limit=50: [t for t in self.tickets if "key =" not in jql or t["key"] in jql]
+        )
+        self.ctx = Context(
+            Settings({}),
+            SimpleNamespace(gitlab=gl, jira=jira),
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
 
     def kinds(self):
         return [e["kind"] for e in self.led.events_for("ADAS-7")]
@@ -58,8 +76,10 @@ class TestEvents(unittest.TestCase):
         self.mrs = [_mr(sha="b2")]
         self.tickets[0]["status"] = "In Review"
         W.poll(self.ctx, None)
-        with mock.patch("orchestrator.agents.care.scenarios.check", return_value={"rollbacks": 1}) as chk, \
-             mock.patch("orchestrator.agents.care.close_plan.one", return_value={"steps": [1, 2]}) as one:
+        with (
+            mock.patch("orchestrator.agents.care.scenarios.check", return_value={"rollbacks": 1}) as chk,
+            mock.patch("orchestrator.agents.care.close_plan.one", return_value={"steps": [1, 2]}) as one,
+        ):
             out = events.dispatch(self.ctx)
         chk.assert_called_once()
         self.assertEqual(chk.call_args[0][1]["sha"], "b2")

@@ -15,14 +15,22 @@ class _Ctx(SimpleNamespace):
 
 def _ctx(states):
     gl = SimpleNamespace(mr_state=lambda proj, iid: {"state": states[f"{proj}!{iid}"]})
-    return _Ctx(ledger=Ledger(":memory:"), dry_run=False, services=SimpleNamespace(gitlab=gl), reports=[],
-                run_id="r", log=SimpleNamespace(info=lambda *a, **k: None))
+    return _Ctx(
+        ledger=Ledger(":memory:"),
+        dry_run=False,
+        services=SimpleNamespace(gitlab=gl),
+        reports=[],
+        run_id="r",
+        log=SimpleNamespace(info=lambda *a, **k: None),
+    )
 
 
 class TestTaskWait(unittest.TestCase):
     def test_refs_only_full_paths(self):
-        self.assertEqual(TW.refs("ждём мержа adas/adas-spec!159 и adas/x/lmb!182, ещё !5 и adas/adas-spec!159"),
-                         ["adas/adas-spec!159", "adas/x/lmb!182"])
+        self.assertEqual(
+            TW.refs("ждём мержа adas/adas-spec!159 и adas/x/lmb!182, ещё !5 и adas/adas-spec!159"),
+            ["adas/adas-spec!159", "adas/x/lmb!182"],
+        )
 
     def test_all_merged_resumes_once(self):
         ctx = _ctx({"adas/adas-spec!159": "merged"})

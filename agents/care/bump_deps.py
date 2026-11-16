@@ -36,9 +36,6 @@ CONANFILES = ("conan/conanfile.py", "conanfile.py")
 _RUN_CACHE: dict[str, list[dict]] = {}
 
 
-
-
-
 def _tried(ctx, key: str) -> bool:
     """Бамп (MR, пакет→ref) уже делали: успешно — навсегда; неудачно — повтор после fix_pipeline.retry_after
     (4 ч). Раньше метка «сделано» ставилась ДО применения на весь набор: сорвался один (сабмодуль не
@@ -47,6 +44,7 @@ def _tried(ctx, key: str) -> bool:
         return True
     age = ctx.ledger.age("bump_fail", key) if hasattr(ctx.ledger, "age") else None
     return age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600)
+
 
 def fresh_packages(ctx) -> list[dict]:
     """Пакеты, опубликованные моими открытыми MR (на их текущем head). Раз на прогон."""
@@ -133,12 +131,21 @@ def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
             src = f"{project}!{m.group(1)}"
             st = gl.mr_state(project, int(m.group(1)))
             if st["state"] == "closed":
-                ctx.report(mr, f"❗ к тебе: {name} пинится на сборку закрытого без мержа {_short(src)}",
-                           once=f"bump-closed:{mr['id']}:{src}")
+                ctx.report(
+                    mr,
+                    f"❗ к тебе: {name} пинится на сборку закрытого без мержа {_short(src)}",
+                    once=f"bump-closed:{mr['id']}:{src}",
+                )
                 continue
             if st["state"] == "opened":
-                pub = next((p for p in _source_pubs(ctx, src, st.get("sha", ""), names)
-                            if split_ref(p["ref"])[0] == name and split_ref(p["ref"])[2] == old_chan), None)
+                pub = next(
+                    (
+                        p
+                        for p in _source_pubs(ctx, src, st.get("sha", ""), names)
+                        if split_ref(p["ref"])[0] == name and split_ref(p["ref"])[2] == old_chan
+                    ),
+                    None,
+                )
                 if not pub:
                     continue  # публикации на head ещё нет (пайплайн идёт / упал) — ждём
                 _, new_ver, new_chan = split_ref(pub["ref"])
@@ -149,19 +156,28 @@ def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
                     continue
                 if _tried(ctx, f"{mr['id']}:{pub['ref']}"):
                     continue
-                out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": pub["ref"],
-                            "new_ver": new_ver, "new_chan": new_chan, "why": f"новая сборка {_short(src)}",
-                            "path": path, "producer": src, "job_url": pub.get("job_url", "")})
+                out.append(
+                    {
+                        "name": name,
+                        "old_ver": old_ver,
+                        "old_chan": old_chan,
+                        "ref": pub["ref"],
+                        "new_ver": new_ver,
+                        "new_chan": new_chan,
+                        "why": f"новая сборка {_short(src)}",
+                        "path": path,
+                        "producer": src,
+                        "job_url": pub.get("job_url", ""),
+                    }
+                )
                 break
             if st["state"] != "merged" or not st["merge_sha"]:
                 continue
-            b = _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, [st["merge_sha"]], names,
-                            notag=True)
+            b = _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, [st["merge_sha"]], names, notag=True)
             if b:
                 out.append(b)
                 break
     return out
-
 
 
 _BUILD_SHA = re.compile(r"(?:-g|^\d+(?:\.\d+)*-)([0-9a-f]{7,40})$")
@@ -187,8 +203,11 @@ def _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, shas, name
     tags = sorted(found, key=lambda t: version_key(t.lstrip("v")) or ((-1,), 0), reverse=True)
     if not tags:
         if notag:
-            ctx.report(mr, f"{_short(src)} влит, стабильного тега с ним ещё нет — {name} стоит на сборке MR",
-                       once=f"bump-notag:{mr['id']}:{src}")
+            ctx.report(
+                mr,
+                f"{_short(src)} влит, стабильного тега с ним ещё нет — {name} стоит на сборке MR",
+                once=f"bump-notag:{mr['id']}:{src}",
+            )
         return None
     tag, pub, ref = "", {}, ""
     for i, t in enumerate(tags):
@@ -200,11 +219,17 @@ def _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, shas, name
         if p["status"] == "running" and i == 0:
             return None  # пайплайн самого нового тега идёт — ждём его
         if p["status"] == "failed":
-            ctx.report(mr, f"❗ к тебе: публикация {name} по тегу {t} упала {p.get('job_url', '')}",
-                       once=f"bump-tagfail:{mr['id']}:{src}:{t}")
+            ctx.report(
+                mr,
+                f"❗ к тебе: публикация {name} по тегу {t} упала {p.get('job_url', '')}",
+                once=f"bump-tagfail:{mr['id']}:{src}:{t}",
+            )
         elif p["status"] == "none" and i == 0:
-            ctx.report(mr, f"тег {t} с {_short(src)} есть, но пакет {name} не опубликован — "
-                           f"запусти пайплайн тега", once=f"bump-notpub:{mr['id']}:{src}:{t}")
+            ctx.report(
+                mr,
+                f"тег {t} с {_short(src)} есть, но пакет {name} не опубликован — " f"запусти пайплайн тега",
+                once=f"bump-notpub:{mr['id']}:{src}:{t}",
+            )
     if not ref:
         return None
     _, new_ver, new_chan = split_ref(ref)
@@ -213,10 +238,20 @@ def _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, shas, name
         return None
     if _tried(ctx, f"{mr['id']}:{ref}"):
         return None
-    return {"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": ref, "new_ver": new_ver,
-            "new_chan": new_chan, "why": f"{_short(src)} вошёл в тег {tag}" if "!" not in src
-            else f"{_short(src)} влит, тег {tag}", "path": path, "producer": src, "job_url": pub.get("job_url", ""),
-            "tag": tag, "project": project}
+    return {
+        "name": name,
+        "old_ver": old_ver,
+        "old_chan": old_chan,
+        "ref": ref,
+        "new_ver": new_ver,
+        "new_chan": new_chan,
+        "why": f"{_short(src)} вошёл в тег {tag}" if "!" not in src else f"{_short(src)} влит, тег {tag}",
+        "path": path,
+        "producer": src,
+        "job_url": pub.get("job_url", ""),
+        "tag": tag,
+        "project": project,
+    }
 
 
 def _released_builds(ctx, mr, path: str, text: str, changed: set, taken: set) -> list[dict]:
@@ -238,16 +273,19 @@ def _released_builds(ctx, mr, path: str, text: str, changed: set, taken: set) ->
             # ветку MR переписали перед вливанием (navigation!394): коммита сборки в теге нет — берём
             # merge-коммит влитого MR, в который сборка входила
             if not any(gl.tags_containing(project, x) for x in shas) and getattr(gl, "commit_mrs", None):
-                shas += [c["merge_sha"] for c in gl.commit_mrs(project, m.group(1))
-                         if c["state"] == "merged" and c["merge_sha"]]
-            b = _to_release(ctx, mr, name, project, old_ver, old_chan, path, f"{name} {old_ver}@{old_chan}",
-                            shas, names)
+                shas += [
+                    c["merge_sha"]
+                    for c in gl.commit_mrs(project, m.group(1))
+                    if c["state"] == "merged" and c["merge_sha"]
+                ]
+            b = _to_release(
+                ctx, mr, name, project, old_ver, old_chan, path, f"{name} {old_ver}@{old_chan}", shas, names
+            )
             if b:
                 out.append(b)
                 taken.add(name)
                 break
     return out
-
 
 
 def _companions(ctx, mr, path: str, text: str, changed: set, taken: set) -> list[dict]:
@@ -270,6 +308,7 @@ def _companions(ctx, mr, path: str, text: str, changed: set, taken: set) -> list
                     out += got
                     break
     return out
+
 
 _RC = re.compile(r"^(\d+(?:\.\d+)+)-rc[.\-]?\d+$")
 
@@ -298,15 +337,29 @@ def _release(ctx, mr, path: str, text: str, taken: set) -> list[dict]:
             for tag in (f"v{final}", final):
                 pub = gl.tag_published(project, tag, names)
                 if pub["status"] == "success" and want in pub["refs"]:
-                    out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": want,
-                                "new_ver": final, "new_chan": old_chan, "why": f"вышел релиз {name} {tag}",
-                                "path": path, "producer": f"{project}@{tag}", "job_url": pub.get("job_url", "")})
+                    out.append(
+                        {
+                            "name": name,
+                            "old_ver": old_ver,
+                            "old_chan": old_chan,
+                            "ref": want,
+                            "new_ver": final,
+                            "new_chan": old_chan,
+                            "why": f"вышел релиз {name} {tag}",
+                            "path": path,
+                            "producer": f"{project}@{tag}",
+                            "job_url": pub.get("job_url", ""),
+                        }
+                    )
                     taken.add(name)
                     out += _requires(ctx, mr, path, text, name, final, project, tag, taken)
                     break
                 if pub["status"] == "failed":
-                    ctx.report(mr, f"❗ к тебе: публикация {name} по тегу {tag} упала {pub.get('job_url', '')}",
-                               once=f"bump-relfail:{mr['id']}:{name}:{tag}")
+                    ctx.report(
+                        mr,
+                        f"❗ к тебе: публикация {name} по тегу {tag} упала {pub.get('job_url', '')}",
+                        once=f"bump-relfail:{mr['id']}:{name}:{tag}",
+                    )
                     break
                 if pub["status"] == "running":
                     break  # пайплайн тега идёт — ждём
@@ -314,8 +367,7 @@ def _release(ctx, mr, path: str, text: str, taken: set) -> list[dict]:
     return out
 
 
-def _requires(ctx, mr, path: str, text: str, name: str, ver: str, project: str, ref: str,
-              taken: set) -> list[dict]:
+def _requires(ctx, mr, path: str, text: str, name: str, ver: str, project: str, ref: str, taken: set) -> list[dict]:
     """Зависимости, которых требует новая версия пакета: её conanfile на `ref` (тег релиза) пинит
     пакет, который пинит и MR, — версией новее, чем в MR → бамп в том же коммите. Иначе conan не
     найдёт бинарь под старую зависимость, соберёт пакет из исходников и упадёт (adcu !2875/!2841:
@@ -341,10 +393,20 @@ def _requires(ctx, mr, path: str, text: str, name: str, ver: str, project: str, 
         for old_ver, old_chan in have:
             if not is_forward(old_ver, new_ver):
                 continue  # в MR не старее — не трогаем
-            out.append({"name": dep, "old_ver": old_ver, "old_chan": old_chan,
-                        "ref": f"{dep}/{new_ver}@{new_chan}", "new_ver": new_ver, "new_chan": new_chan,
-                        "why": f"требует {name} {ver}", "path": path, "producer": f"{project}@{ref}",
-                        "job_url": ""})
+            out.append(
+                {
+                    "name": dep,
+                    "old_ver": old_ver,
+                    "old_chan": old_chan,
+                    "ref": f"{dep}/{new_ver}@{new_chan}",
+                    "new_ver": new_ver,
+                    "new_chan": new_chan,
+                    "why": f"требует {name} {ver}",
+                    "path": path,
+                    "producer": f"{project}@{ref}",
+                    "job_url": "",
+                }
+            )
             taken.add(dep)
             break
     return out
@@ -383,28 +445,57 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
             if tip != cur:
                 ref = f"{sm['path']}@{tip[:12]}"
                 if not _tried(ctx, f"{mr['id']}:{ref}"):
-                    out.append({"kind": "submodule", "name": sm["path"], "old_ver": cur[:8], "old_chan": "",
-                                "new_ver": tip[:8], "new_chan": "", "ref": ref, "sha": tip,
-                                "sub_project": sm["project"], "branch": sm_branch,
-                                "why": f"вершина ветки {sm_branch}", "path": sm["path"],
-                                "producer": f"{sm['project']}@{sm_branch}", "job_url": ""})
+                    out.append(
+                        {
+                            "kind": "submodule",
+                            "name": sm["path"],
+                            "old_ver": cur[:8],
+                            "old_chan": "",
+                            "new_ver": tip[:8],
+                            "new_chan": "",
+                            "ref": ref,
+                            "sha": tip,
+                            "sub_project": sm["project"],
+                            "branch": sm_branch,
+                            "why": f"вершина ветки {sm_branch}",
+                            "path": sm["path"],
+                            "producer": f"{sm['project']}@{sm_branch}",
+                            "job_url": "",
+                        }
+                    )
                     taken.add(sm["path"])
             continue
         # своей ветки нет (удалили после мержа): MR, в который входил коммит указателя, влит → указатель на
         # его merge-коммит в target сабмодуля (atom_addon!328 влит → master). Раньше поиска по потомкам:
         # тот находил MR, нацеленный в удалённую ветку (!334 — чужой для этого MR)
-        merged = [c for c in (gl.commit_mrs(sm["project"], cur) if getattr(gl, "commit_mrs", None) else [])
-                  if c["state"] == "merged" and c["merge_sha"]]
+        merged = [
+            c
+            for c in (gl.commit_mrs(sm["project"], cur) if getattr(gl, "commit_mrs", None) else [])
+            if c["state"] == "merged" and c["merge_sha"]
+        ]
         if merged:
             msha = merged[0]["merge_sha"]
             if msha != cur:
                 ref = f"{sm['path']}@{msha[:12]}"
                 if not _tried(ctx, f"{mr['id']}:{ref}"):
-                    out.append({"kind": "submodule", "name": sm["path"], "old_ver": cur[:8], "old_chan": "",
-                                "new_ver": msha[:8], "new_chan": "", "ref": ref, "sha": msha,
-                                "sub_project": sm["project"], "branch": merged[0].get("target") or "master",
-                                "why": f"{_short(sm['project'] + '!' + str(merged[0]['iid']))} влит",
-                                "path": sm["path"], "producer": f"{sm['project']}!{merged[0]['iid']}", "job_url": ""})
+                    out.append(
+                        {
+                            "kind": "submodule",
+                            "name": sm["path"],
+                            "old_ver": cur[:8],
+                            "old_chan": "",
+                            "new_ver": msha[:8],
+                            "new_chan": "",
+                            "ref": ref,
+                            "sha": msha,
+                            "sub_project": sm["project"],
+                            "branch": merged[0].get("target") or "master",
+                            "why": f"{_short(sm['project'] + '!' + str(merged[0]['iid']))} влит",
+                            "path": sm["path"],
+                            "producer": f"{sm['project']}!{merged[0]['iid']}",
+                            "job_url": "",
+                        }
+                    )
                     taken.add(sm["path"])
             continue
         for m in gl.project_mrs(sm["project"]):
@@ -422,16 +513,32 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
                     cands.append(m)
         if len(cands) != 1:
             if cands:
-                ctx.log.info(f"{mr['id']}: {sm['path']} @{cur[:8]} — в нескольких MR ({', '.join(c['ref'] for c in cands)}), не трогаю")
+                ctx.log.info(
+                    f"{mr['id']}: {sm['path']} @{cur[:8]} — в нескольких MR ({', '.join(c['ref'] for c in cands)}), не трогаю"
+                )
             continue
         m = cands[0]
         ref = f"{sm['path']}@{m['sha'][:12]}"
         if _tried(ctx, f"{mr['id']}:{ref}"):
             continue
-        out.append({"kind": "submodule", "name": sm["path"], "old_ver": cur[:8], "old_chan": "",
-                    "new_ver": m["sha"][:8], "new_chan": "", "ref": ref, "sha": m["sha"],
-                    "sub_project": sm["project"], "branch": m["branch"], "why": f"обновился {_short(m['ref'])}",
-                    "path": sm["path"], "producer": m["ref"], "job_url": ""})
+        out.append(
+            {
+                "kind": "submodule",
+                "name": sm["path"],
+                "old_ver": cur[:8],
+                "old_chan": "",
+                "new_ver": m["sha"][:8],
+                "new_chan": "",
+                "ref": ref,
+                "sha": m["sha"],
+                "sub_project": sm["project"],
+                "branch": m["branch"],
+                "why": f"обновился {_short(m['ref'])}",
+                "path": sm["path"],
+                "producer": m["ref"],
+                "job_url": "",
+            }
+        )
         taken.add(sm["path"])
     return out
 
@@ -488,9 +595,20 @@ def _plan(ctx, mr) -> list[dict]:
                 continue
             if _tried(ctx, f"{mr['id']}:{p['ref']}"):
                 continue
-            out.append({"name": name, "old_ver": old_ver, "old_chan": old_chan, "ref": p["ref"],
-                        "new_ver": new_ver, "new_chan": new_chan, "why": why, "path": path,
-                        "producer": p["producer"]["id"], "job_url": p.get("job_url", "")})
+            out.append(
+                {
+                    "name": name,
+                    "old_ver": old_ver,
+                    "old_chan": old_chan,
+                    "ref": p["ref"],
+                    "new_ver": new_ver,
+                    "new_chan": new_chan,
+                    "why": why,
+                    "path": path,
+                    "producer": p["producer"]["id"],
+                    "job_url": p.get("job_url", ""),
+                }
+            )
             taken.add(name)
             break
     return out
@@ -499,8 +617,13 @@ def _plan(ctx, mr) -> list[dict]:
 def apply(ctx, mr, bumps: list[dict]) -> str:
     """Поднять пины в ветке MR, перегенерировать lock, закоммитить и запушить. → строка для отчёта.
     Не вышло — SkipItem (к человеку; попытка на (MR, пакет) одна)."""
-    what = ", ".join(f"{b['name']} {b['old_ver']}" + (f"@{b['old_chan']}" if b.get("old_chan") else "")
-                     + f" → {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "") for b in bumps)
+    what = ", ".join(
+        f"{b['name']} {b['old_ver']}"
+        + (f"@{b['old_chan']}" if b.get("old_chan") else "")
+        + f" → {b['new_ver']}"
+        + (f"@{b['new_chan']}" if b.get("new_chan") else "")
+        for b in bumps
+    )
     try:
         res = _apply(ctx, mr, bumps, what)
     except SkipItem:
@@ -523,7 +646,9 @@ def _apply(ctx, mr, bumps: list[dict], what: str) -> str:
     for b in subs:  # ссылка на сабмодуль: голова ветки MR сабмодуля, в индекс явно (stage_all их не берёт)
         if not git.set_submodule(wt, b["path"], b["sub_project"], b["branch"], b["sha"]):
             discard(wt.path, wt.remote_sha)
-            raise SkipItem(f"{mr['id']}: bump {b['name']} → {b['new_ver']} — не зафетчился {b['sub_project']}@{b['branch']}")
+            raise SkipItem(
+                f"{mr['id']}: bump {b['name']} → {b['new_ver']} — не зафетчился {b['sub_project']}@{b['branch']}"
+            )
     bumps_pins = [b for b in bumps if b.get("kind") != "submodule"]
     if not bumps_pins:
         return _land_bump(ctx, mr, wt, bumps, what)
@@ -543,11 +668,16 @@ def _apply(ctx, mr, bumps: list[dict], what: str) -> str:
         with open(lock_path, "w", encoding="utf-8") as f:
             f.write(lock_text)
     regen = lock_update(mr["project"], wt.path, ctx.log)
-    has_lock = any(f.endswith(".lock") for f in os.listdir(os.path.join(wt.path, os.path.dirname(bumps_pins[0]["path"]) or ".")))
+    has_lock = any(
+        f.endswith(".lock") for f in os.listdir(os.path.join(wt.path, os.path.dirname(bumps_pins[0]["path"]) or "."))
+    )
     if regen is None and has_lock:  # пин без lock — CI падает «not in lockfile» (LMB!150)
         git._git(wt.path, "checkout", "--", ".")
-        ctx.report(mr, f"❗ к тебе: bump {what} — нет скрипта lock (config/lock/{mr['project'].replace('/', '__')}.sh)",
-                   once=f"bump-nolock:{mr['id']}:{what}")
+        ctx.report(
+            mr,
+            f"❗ к тебе: bump {what} — нет скрипта lock (config/lock/{mr['project'].replace('/', '__')}.sh)",
+            once=f"bump-nolock:{mr['id']}:{what}",
+        )
         raise SkipItem(f"{mr['id']}: bump {what} — в репе conan lock, а скрипта перегенерации нет; к человеку")
     if regen is False:
         git._git(wt.path, "checkout", "--", ".")
@@ -559,9 +689,13 @@ def _apply(ctx, mr, bumps: list[dict], what: str) -> str:
 def _land_bump(ctx, mr, wt, bumps: list[dict], what: str) -> str:
     """Коммит бампа (пины и ссылки на сабмодули) и push с lease (agents/work)."""
     src = "; ".join(f"{b['name']} из {_short(b['producer'])}" for b in bumps)
-    msg = "Bump " + ", ".join(
-        f"{b['name']} to {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "") for b in bumps
-    ) + f" ({src})"
+    msg = (
+        "Bump "
+        + ", ".join(
+            f"{b['name']} to {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "") for b in bumps
+        )
+        + f" ({src})"
+    )
     files = work.commit(ctx, wt, msg)
     if not files:
         raise SkipItem(f"{mr['id']}: bump {what} — изменений нет")
@@ -572,7 +706,12 @@ def _land_bump(ctx, mr, wt, bumps: list[dict], what: str) -> str:
     if not res:
         raise SkipItem(f"{mr['id']}: push bump отклонён (ветку двигали?)")
     for b in bumps:
-        ctx.report(mr, f"{b['name']} {b['old_ver']}" + (f"@{b['old_chan']}" if b.get("old_chan") else "")
-                       + f" → {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "")
-                       + f" ({b['why']}, из {_short(b['producer'])}), push")
+        ctx.report(
+            mr,
+            f"{b['name']} {b['old_ver']}"
+            + (f"@{b['old_chan']}" if b.get("old_chan") else "")
+            + f" → {b['new_ver']}"
+            + (f"@{b['new_chan']}" if b.get("new_chan") else "")
+            + f" ({b['why']}, из {_short(b['producer'])}), push",
+        )
     return f"bump: {what}"

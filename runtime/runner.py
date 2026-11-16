@@ -146,6 +146,4 @@ class Runner:
                         and nxt_in[: len(cur_in)] == cur_in
                     ):
                         continue
-                    self.ledger.audit(
-                        "llm", f"{t.get('model', '')}#{i}", "verbose", _io_str(t), run_id
-                    )
+                    self.ledger.audit("llm", f"{t.get('model', '')}#{i}", "verbose", _io_str(t), run_id)

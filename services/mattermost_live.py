@@ -148,14 +148,20 @@ class MattermostLive:
                 author = p.user_id
             if re.search(r"bot", str(author), re.I):
                 continue
-            out.append({"post_id": p.id, "channel_id": p.channel_id, "root_id": p.root_id or p.id, "text": text,
-                        "ts": p.create_at, "author": author})
+            out.append(
+                {
+                    "post_id": p.id,
+                    "channel_id": p.channel_id,
+                    "root_id": p.root_id or p.id,
+                    "text": text,
+                    "ts": p.create_at,
+                    "author": author,
+                }
+            )
         return sorted(out, key=lambda x: x["ts"], reverse=True)
 
     # --- чтение (чат-триггер) -------------------------------------------
-    def poll_mentions(
-        self, trigger: str = "@qwen", limit: int = 20, channel_max_age_s: int = 24 * 3600
-    ) -> list[dict]:
+    def poll_mentions(self, trigger: str = "@qwen", limit: int = 20, channel_max_age_s: int = 24 * 3600) -> list[dict]:
         """Мои недавние сообщения с триггером — по каналам команды И в ЛС.
 
         Возвращает [{post_id, channel_id, text, root_id, ts}], новейшие первыми.

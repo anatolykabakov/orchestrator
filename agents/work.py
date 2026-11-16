@@ -33,8 +33,14 @@ from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tra
 def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str):
     """Ход модели в сессии → (dict | None, sid). None — ответ не JSON-объект (ход сорвался)."""
     kw = {"fork": True} if ctx.dry_run and sid else {}  # dry — ход в форке: живая сессия не помнит откатанное (H6)
-    data, new = eng.run_json(prompt, cwd=workspace(ctx), resume=sid, agent=agent,
-                             stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"), **kw)
+    data, new = eng.run_json(
+        prompt,
+        cwd=workspace(ctx),
+        resume=sid,
+        agent=agent,
+        stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"),
+        **kw,
+    )
     return (data if isinstance(data, dict) else None), (new or sid)
 
 
@@ -43,8 +49,10 @@ def parse_report(data: dict) -> tuple[dict, dict]:
     done, skipped = {}, {}
     for it in (data or {}).get("addressed") or []:
         try:
-            done[int(str(it.get("n", "")).lstrip("#"))] = {"summary": str(it.get("summary") or "").strip(),
-                                                            "result": str(it.get("result") or "").strip()}
+            done[int(str(it.get("n", "")).lstrip("#"))] = {
+                "summary": str(it.get("summary") or "").strip(),
+                "result": str(it.get("result") or "").strip(),
+            }
         except ValueError:
             continue
     for it in (data or {}).get("skipped") or []:
@@ -128,7 +136,10 @@ def foreign_recent(ctx, mr: dict, window_s: int = FOREIGN_WINDOW_S) -> list[str]
     if cli is None or not proj or not iid:
         return []
     try:
-        rows = cli.json("GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page=20") or []
+        rows = (
+            cli.json("GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page=20")
+            or []
+        )
     except Exception:  # noqa: BLE001 — не знаем — не мешаем
         return []
     now = dt.datetime.now(dt.timezone.utc)
@@ -150,10 +161,14 @@ def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "
     """acting-гейт → push с lease в ветку MR. → True запушено, False push отклонён, None — acting не пустил
     (dry). seen — ключ сессии задачи: после пуша сессия знает новый head (свой пуш — не «коммиты не от тебя»)."""
     git = ctx.services.git
-    ok = ctx.effect(what, ref or mr["id"], lambda: bool(git.push_with_lease(wt, mr.get("branch", ""))),
-                    audit="git.push", audit_target=mr["id"],
-                    detail=lambda ok: f"{mr.get('branch', '')}" if ok
-                    else f"{mr.get('branch', '')}: push отклонён (lease/права)")
+    ok = ctx.effect(
+        what,
+        ref or mr["id"],
+        lambda: bool(git.push_with_lease(wt, mr.get("branch", ""))),
+        audit="git.push",
+        audit_target=mr["id"],
+        detail=lambda ok: f"{mr.get('branch', '')}" if ok else f"{mr.get('branch', '')}: push отклонён (lease/права)",
+    )
     if ok is None:
         return None
     if not ok:
@@ -170,8 +185,20 @@ def _git(wt, *a):
     return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
 
 
-def push_branch_mr(ctx, repo: str, wt: str, branch: str, message: str, *, ref: str, mr_ref: str = "",
-                   mr_title: str = "", mr_body: str = "", seen: str = "", target: str = "") -> tuple[str, str]:
+def push_branch_mr(
+    ctx,
+    repo: str,
+    wt: str,
+    branch: str,
+    message: str,
+    *,
+    ref: str,
+    mr_ref: str = "",
+    mr_title: str = "",
+    mr_body: str = "",
+    seen: str = "",
+    target: str = "",
+) -> tuple[str, str]:
     """Посадка задачи (task): коммит в ветке задачи (--no-verify) → acting-гейт → push ветки (HTTPS+PAT) →
     MR в дефолтную ветку, если его ещё нет → (seen) «сессия знает head». wt — путь чекаута.
     → (итог, mr_ref): итог 'pushed' | 'dry' (acting не пустил) | 'failed' (push не удался) | 'empty' (коммита нет)."""
@@ -181,10 +208,16 @@ def push_branch_mr(ctx, repo: str, wt: str, branch: str, message: str, *, ref: s
     if _git(wt, "rev-parse", "HEAD").strip() == before:  # коммитить нечего — пушить и заводить MR не с чем
         return "empty", mr_ref
     gl = ctx.services.gitlab
-    ok = ctx.effect("push branch", ref, lambda: bool(push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo))),
-                    audit="git.push", audit_target=repo,
-                    detail=lambda ok: f"{branch} → {_git(wt, 'rev-parse', 'HEAD').strip()[:12]}" if ok
-                    else f"{branch}: push не удался")
+    ok = ctx.effect(
+        "push branch",
+        ref,
+        lambda: bool(push_branch(wt, branch, ctx.log, remote=git_authurl(gl, repo))),
+        audit="git.push",
+        audit_target=repo,
+        detail=lambda ok: (
+            f"{branch} → {_git(wt, 'rev-parse', 'HEAD').strip()[:12]}" if ok else f"{branch}: push не удался"
+        ),
+    )
     if ok is None:
         return "dry", mr_ref
     if not ok:
@@ -213,8 +246,14 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
         from .taskctx import protected_check, protected_snapshot
 
         guard = protected_snapshot(ctx) if wt is not None else None
-        data, sid = turn(ctx, eng, prompt_for(repo_dir(ctx, wt.path) if wt is not None else None), sid,
-                         DEV if wt is not None else READER, tag)
+        data, sid = turn(
+            ctx,
+            eng,
+            prompt_for(repo_dir(ctx, wt.path) if wt is not None else None),
+            sid,
+            DEV if wt is not None else READER,
+            tag,
+        )
         if guard is not None:
             try:
                 protected_check(ctx, guard, f"{tag} {mr['id']}", allow=wt.path)

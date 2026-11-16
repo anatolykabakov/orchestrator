@@ -16,15 +16,18 @@ from orchestrator.core.settings import Settings
 class TestSelfcheck(unittest.TestCase):
     def _ctx(self):
         tmp = tempfile.mkdtemp(prefix="sc_")
-        return Context(Settings({}), SimpleNamespace(), Ledger(os.path.join(tmp, "l.sqlite3")),
-                       Logger(quiet=True), dry_run=False)
+        return Context(
+            Settings({}), SimpleNamespace(), Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False
+        )
 
     def test_all_ok_is_silent(self):
         ctx = self._ctx()
-        with mock.patch.object(S, "_tests", return_value=(True, "OK")), \
-             mock.patch.object(S, "_bag_frame", return_value=(True, "ok")), \
-             mock.patch("orchestrator.agents.infra.netcheck.probe", return_value={"ok": True, "problems": []}), \
-             mock.patch.object(S, "_versions", return_value={"protobuf": "6.30"}):
+        with (
+            mock.patch.object(S, "_tests", return_value=(True, "OK")),
+            mock.patch.object(S, "_bag_frame", return_value=(True, "ok")),
+            mock.patch("orchestrator.agents.infra.netcheck.probe", return_value={"ok": True, "problems": []}),
+            mock.patch.object(S, "_versions", return_value={"protobuf": "6.30"}),
+        ):
             S.run(ctx, None)
             S.run(ctx, None)
         self.assertEqual(ctx.reports, [])
@@ -32,14 +35,15 @@ class TestSelfcheck(unittest.TestCase):
     def test_broken_bag_and_version_change_reported(self):
         ctx = self._ctx()
         ctx.ledger.set_state("selfcheck.versions", json.dumps({"protobuf": "6.30"}))
-        with mock.patch.object(S, "_tests", return_value=(True, "OK")), \
-             mock.patch.object(S, "_bag_frame", return_value=(False, "BAG_X t: кадр не читается")), \
-             mock.patch("orchestrator.agents.infra.netcheck.probe", return_value={"ok": True, "problems": []}), \
-             mock.patch.object(S, "_versions", return_value={"protobuf": "7.36.2"}):
+        with (
+            mock.patch.object(S, "_tests", return_value=(True, "OK")),
+            mock.patch.object(S, "_bag_frame", return_value=(False, "BAG_X t: кадр не читается")),
+            mock.patch("orchestrator.agents.infra.netcheck.probe", return_value={"ok": True, "problems": []}),
+            mock.patch.object(S, "_versions", return_value={"protobuf": "7.36.2"}),
+        ):
             S.run(ctx, None)
         self.assertTrue(any("❗ чтение бэга: BAG_X" in r for r in ctx.reports))
         self.assertTrue(any("protobuf 6.30 → 7.36.2" in r for r in ctx.reports))
-
 
 
 class MM:
@@ -55,20 +59,26 @@ class MM:
 class TestNetcheck(unittest.TestCase):
     def _ctx(self, mm):
         tmp = tempfile.mkdtemp(prefix="nc_")
-        return Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(mattermost=mm),
-                       Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False)
+        return Context(
+            Settings({"notify": {"channel": "c"}}),
+            SimpleNamespace(mattermost=mm),
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+        )
 
     def test_down_notified_once_retried_until_delivered_then_recovery(self):
         from orchestrator.agents.infra import netcheck as N
+
         mm = MM(up=False)
         ctx = self._ctx(mm)
         down = {"ok": False, "problems": ["GitLab: URLError: timed out"]}
         with mock.patch.object(N, "probe", return_value=down):
-            N.run(ctx, None)                 # MM тоже лежит — не ушло
+            N.run(ctx, None)  # MM тоже лежит — не ушло
             self.assertEqual(mm.sent, [])
             mm.up = True
-            N.run(ctx, None)                 # ушло
-            N.run(ctx, None)                 # повторно не шлём
+            N.run(ctx, None)  # ушло
+            N.run(ctx, None)  # повторно не шлём
         self.assertEqual(len(mm.sent), 1)
         self.assertIn("❗ корп-сеть недоступна", mm.sent[0])
         self.assertIn("netbird up", mm.sent[0])
@@ -80,6 +90,7 @@ class TestNetcheck(unittest.TestCase):
 
     def test_all_ok_silent(self):
         from orchestrator.agents.infra import netcheck as N
+
         mm = MM()
         ctx = self._ctx(mm)
         with mock.patch.object(N, "probe", return_value={"ok": True, "problems": []}):
@@ -107,8 +118,13 @@ class TestAuthCheck(unittest.TestCase):
         mm, jira = MM(up=True), Jira()
         mm.me = lambda: {"id": "me"}
         tmp = tempfile.mkdtemp(prefix="au_")
-        ctx = Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(mattermost=mm, jira=jira),
-                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({"notify": {"channel": "c"}}),
+            SimpleNamespace(mattermost=mm, jira=jira),
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+        )
         with mock.patch.object(N, "probe", return_value={"ok": True, "problems": []}):
             N.run(ctx, None)
             N.run(ctx, None)

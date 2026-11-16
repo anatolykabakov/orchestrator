@@ -57,6 +57,5 @@ class TestCombinators(unittest.TestCase):
         self.assertEqual(Produce(lambda c: 42)(_ctx(), "ignored"), 42)
 
 
-
 if __name__ == "__main__":
     unittest.main()

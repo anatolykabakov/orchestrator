@@ -34,7 +34,9 @@ def one(ctx, item: dict):
     from ...services.bag_smoke import smoke
     from ...services.bagread import env_root
 
-    repo = os.path.expanduser((ctx.settings.get("checkouts", {}) or {}).get("adas/mw/adcu/adcu_soc_sw", "~/atom/adcu_soc_sw"))
+    repo = os.path.expanduser(
+        (ctx.settings.get("checkouts", {}) or {}).get("adas/mw/adcu/adcu_soc_sw", "~/atom/adcu_soc_sw")
+    )
     text = smoke(env_root(), item["bag"], repo)
     mm = ctx.services.mattermost
     link = mm.permalink(item["post_id"]) if hasattr(mm, "permalink") else ""
@@ -54,6 +56,11 @@ def report(ctx, results):
 
 rides = registry.pipeline(
     "rides",
-    [Produce(lambda ctx: None), select, Limit(lambda ctx: ctx.settings.get("rides.max_per_run", 2)),
-     ForEach(one, on_error="collect"), report],
+    [
+        Produce(lambda ctx: None),
+        select,
+        Limit(lambda ctx: ctx.settings.get("rides.max_per_run", 2)),
+        ForEach(one, on_error="collect"),
+        report,
+    ],
 )

@@ -33,8 +33,11 @@ _ANCHOR = "{{anchor:orc-role-{}}}"  # Jira: макрос рендерится п
 _ANCHOR_RE = re.compile(r"\{anchor:orc-role-([\w-]+)\}")
 _VISIBLE_RE = re.compile(r"Ответ подготовлен:\s*([^·_\n]+?)\s*·\s*AI-generated")
 # метки до подписей по ролям — те же голоса
-_LEGACY = (("<!-- orc:fix-comments -->", "fix_comments"), ("<!--qwen-agent-->", "chat"),
-           ("<!--orc-review-closed-->", "review"))
+_LEGACY = (
+    ("<!-- orc:fix-comments -->", "fix_comments"),
+    ("<!--qwen-agent-->", "chat"),
+    ("<!--orc-review-closed-->", "review"),
+)
 # текст начинается блоком разметки (заголовок, таблица, список, код, h3. Jira) — подпись отдельной строкой
 _BLOCK_START = re.compile(r"^(#|\||```|[-*>] |\d+[.)] |h\d\. |\{code|\{noformat)")
 
@@ -96,4 +99,4 @@ def plain(body: str) -> str:
     """Текст реплики без подписи и меток (новых и прежних) — для журнала решений и сверки «что заявили»."""
     t = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
     t = _ANCHOR_RE.sub("", t).split("\n\n🤖")[0].strip()
-    return t[len(PREFIX.strip()):].strip() if t.startswith(PREFIX.strip()) else t
+    return t[len(PREFIX.strip()) :].strip() if t.startswith(PREFIX.strip()) else t

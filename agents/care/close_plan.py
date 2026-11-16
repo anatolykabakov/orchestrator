@@ -72,22 +72,47 @@ def mr_steps(ctx, key: str) -> tuple[list[dict], int]:
         if sig.get("has_conflicts"):
             steps.append({"who": DAEMON, "what": f"{ref}: конфликт с target — ребейз (fix-pipeline)"})
         if sig.get("ci") == "failed":
-            steps.append({"who": OTHERS if failed_common else DAEMON,
-                          "what": f"{ref}: CI красный" + (" — падает у всех, ждём починки теста/стенда" if failed_common
-                                                           else " — fix-pipeline чинит; не вышло — к тебе")})
+            steps.append(
+                {
+                    "who": OTHERS if failed_common else DAEMON,
+                    "what": f"{ref}: CI красный"
+                    + (
+                        " — падает у всех, ждём починки теста/стенда"
+                        if failed_common
+                        else " — fix-pipeline чинит; не вышло — к тебе"
+                    ),
+                }
+            )
         if sig.get("unresolved", 0) > 0:
-            steps.append({"who": OTHERS if sig.get("last_by_me") else DAEMON,
-                          "what": f"{ref}: открытых тредов {sig['unresolved']} — "
-                                  + ("ждём ответа ревьюера" if sig.get("last_by_me") else "ответить на ревью")})
+            steps.append(
+                {
+                    "who": OTHERS if sig.get("last_by_me") else DAEMON,
+                    "what": f"{ref}: открытых тредов {sig['unresolved']} — "
+                    + ("ждём ответа ревьюера" if sig.get("last_by_me") else "ответить на ревью"),
+                }
+            )
         if not sig.get("draft") and sig.get("reviewers", 0) == 0 and sig.get("approved", 0) == 0:
             steps.append({"who": ME, "what": f"{ref}: назначить ревьюера"})
         need = max(1, int(sig.get("approvals_required", 1) or 1))
         if sig.get("reviewers", 0) and sig.get("approved", 0) < need and not sig.get("unresolved"):
-            steps.append({"who": OTHERS, "what": f"{ref}: ждём апрув ({sig.get('approved', 0)}/{need})"
-                          + (f", без движения {sig['updated_days']} дн — напомнить" if sig.get("updated_days", 0) >= 2
-                             else "")})
-        if (not sig.get("draft") and sig.get("approved", 0) >= need and sig.get("ci") in ("success", "passed")
-                and not sig.get("unresolved") and not sig.get("has_conflicts")):
+            steps.append(
+                {
+                    "who": OTHERS,
+                    "what": f"{ref}: ждём апрув ({sig.get('approved', 0)}/{need})"
+                    + (
+                        f", без движения {sig['updated_days']} дн — напомнить"
+                        if sig.get("updated_days", 0) >= 2
+                        else ""
+                    ),
+                }
+            )
+        if (
+            not sig.get("draft")
+            and sig.get("approved", 0) >= need
+            and sig.get("ci") in ("success", "passed")
+            and not sig.get("unresolved")
+            and not sig.get("has_conflicts")
+        ):
             steps.append({"who": ME, "what": f"{ref}: готов — влить"})
     return steps, len(mrs)
 
@@ -119,8 +144,13 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
     for m in (u["analysis"].get("missing") or [])[:3]:
         steps.append({"who": ME, "what": f"нет вывода анализа: {str(m.get('missing') or '')[:150]}"})
     if not n_mrs and units.can_close_by_mrs(u):  # анализ закрывают выводы, не MR (units.analysis_open)
-        steps.append({"who": ME, "what": f"все MR влиты ({len(u['merged_mrs'])}) — перевести тикет в Done"
-                                          + (" (jira-close спросит)" if "review" in st else "")})
+        steps.append(
+            {
+                "who": ME,
+                "what": f"все MR влиты ({len(u['merged_mrs'])}) — перевести тикет в Done"
+                + (" (jira-close спросит)" if "review" in st else ""),
+            }
+        )
     plan = u["plan"]
     if not n_mrs and not u["merged_mrs"] and plan and not u["is_analysis"] and plan.get("steps"):
         steps.append({"who": DAEMON, "what": f"план есть ({len(plan['steps'])} шагов), MR нет — `@qwen сделай {key}`"})
@@ -141,9 +171,18 @@ def model_step(ctx, t: dict) -> list[dict]:
         ctx.ledger.set_state(budget_key, str(used + 1))
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     data, _ = engine(ctx, "close_plan").run_json(
-        prompts.render("close_plan.next", key=t["key"], title=t.get("summary", ""), status=t.get("status", ""),
-                       desc=(t.get("description") or "(пусто)")[:3000], card=units.hint(ctx.ledger, t["key"]) or "(пусто)"),
-        cwd=workspace(ctx), agent=READER, stream_path=os.path.join(tracedir, f"oc-close-{ctx.run_id}.jsonl"))
+        prompts.render(
+            "close_plan.next",
+            key=t["key"],
+            title=t.get("summary", ""),
+            status=t.get("status", ""),
+            desc=(t.get("description") or "(пусто)")[:3000],
+            card=units.hint(ctx.ledger, t["key"]) or "(пусто)",
+        ),
+        cwd=workspace(ctx),
+        agent=READER,
+        stream_path=os.path.join(tracedir, f"oc-close-{ctx.run_id}.jsonl"),
+    )
     steps = []
     for s in (data or {}).get("steps") or [] if isinstance(data, dict) else []:
         who = s.get("who") if s.get("who") in (ME, DAEMON, OTHERS) else ME
@@ -162,8 +201,15 @@ def one(ctx, t: dict) -> dict:
     steps += state_steps(ctx, t, n_mrs)
     if not steps and not n_mrs:
         steps = model_step(ctx, t)
-    out = {"key": t["key"], "kind": "task", "title": t.get("summary", ""), "status": t.get("status", ""),
-           "epic": t.get("epic", ""), "steps": steps, "at": time.time()}
+    out = {
+        "key": t["key"],
+        "kind": "task",
+        "title": t.get("summary", ""),
+        "status": t.get("status", ""),
+        "epic": t.get("epic", ""),
+        "steps": steps,
+        "at": time.time(),
+    }
     units.put(ctx.ledger, t["key"], "close", out, dry=ctx.dry_run)
     return out
 
@@ -184,13 +230,30 @@ def epic(ctx, e: dict) -> dict:
         mine = units.get(ctx.ledger, k["key"], "close")
         first = (mine.get("steps") or [{}])[0] if mine else {}
         if first:
-            steps.append({"who": first.get("who", ME), "what": f"{k['key']} [{k.get('status', '')}]: {first.get('what', '')}"[:220]})
+            steps.append(
+                {
+                    "who": first.get("who", ME),
+                    "what": f"{k['key']} [{k.get('status', '')}]: {first.get('what', '')}"[:220],
+                }
+            )
         else:  # не моя задача (мои уже посчитаны — эпики идут после задач)
-            steps.append({"who": OTHERS if k.get("assignee") else ME,
-                          "what": f"{k['key']} [{k.get('status', '')}] у {k.get('assignee') or 'никого — назначить'}: "
-                                  f"{k.get('summary', '')[:80]}"})
-    out = {"key": e["key"], "kind": "epic", "title": e.get("summary", ""), "status": e.get("status", ""),
-           "progress": [len(done), len(kids)], "steps": steps, "at": time.time(), "mine": bool(e.get("mine"))}
+            steps.append(
+                {
+                    "who": OTHERS if k.get("assignee") else ME,
+                    "what": f"{k['key']} [{k.get('status', '')}] у {k.get('assignee') or 'никого — назначить'}: "
+                    f"{k.get('summary', '')[:80]}",
+                }
+            )
+    out = {
+        "key": e["key"],
+        "kind": "epic",
+        "title": e.get("summary", ""),
+        "status": e.get("status", ""),
+        "progress": [len(done), len(kids)],
+        "steps": steps,
+        "at": time.time(),
+        "mine": bool(e.get("mine")),
+    }
     if kids and len(done) == len(kids) and e.get("mine"):
         out["steps"] = [{"who": ME, "what": "все задачи эпика закрыты — закрыть эпик"}]
     units.put(ctx.ledger, e["key"], "close", out, dry=ctx.dry_run)
@@ -221,9 +284,14 @@ def lines(led, key: str) -> list[str]:
     d = units.get(led, key, "close")
     if not d:
         return []
-    head = "до закрытия" + (f" (эпик: закрыто {d['progress'][0]}/{d['progress'][1]})" if d.get("progress") else "") + ":"
-    return [head] + [f"  [{s['who']}] {s['what']}" for s in d.get("steps") or []] if d.get("steps") else \
-        [head + " шагов нет"]
+    head = (
+        "до закрытия" + (f" (эпик: закрыто {d['progress'][0]}/{d['progress'][1]})" if d.get("progress") else "") + ":"
+    )
+    return (
+        [head] + [f"  [{s['who']}] {s['what']}" for s in d.get("steps") or []]
+        if d.get("steps")
+        else [head + " шагов нет"]
+    )
 
 
 def digest_lines(led) -> list[str]:
@@ -234,9 +302,13 @@ def digest_lines(led) -> list[str]:
         mine = [s for s in d.get("steps") or [] if s.get("who") == ME]
         if d.get("kind") == "epic":
             p = d.get("progress") or [0, 0]
-            out.append(f"- эпик [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {d.get('title', '')[:50]} — "
-                       f"закрыто {p[0]}/{p[1]}" + (f"; от тебя: {mine[0]['what'][:100]}" if mine else ""))
+            out.append(
+                f"- эпик [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {d.get('title', '')[:50]} — "
+                f"закрыто {p[0]}/{p[1]}" + (f"; от тебя: {mine[0]['what'][:100]}" if mine else "")
+            )
         elif mine:
-            out.append(f"- [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {d.get('title', '')[:50]}: "
-                       + "; ".join(s["what"][:110] for s in mine[:2]))
+            out.append(
+                f"- [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {d.get('title', '')[:50]}: "
+                + "; ".join(s["what"][:110] for s in mine[:2])
+            )
     return out

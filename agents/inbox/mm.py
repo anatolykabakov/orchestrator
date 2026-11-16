@@ -54,7 +54,9 @@ def poll(ctx, _params):
     from . import mention
 
     others = mention.poll(ctx)  # упоминания меня другими — после моих @qwen (у тех приоритет)
-    ctx.log.info(f"chat: {len(msgs)} с «{trigger}», {len(fresh)} новых" + (f"; упоминаний — {len(others)}" if others else ""))
+    ctx.log.info(
+        f"chat: {len(msgs)} с «{trigger}», {len(fresh)} новых" + (f"; упоминаний — {len(others)}" if others else "")
+    )
     return fresh + others
 
 
@@ -127,9 +129,13 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
 
 def _send(ctx, msg, text: str) -> None:
     """Ответ в тред Mattermost — через шлюз эффекта (dry → лог, live → отправка → audit mm.reply)."""
-    ctx.effect("reply mattermost", msg["post_id"],
-               lambda: ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"]),
-               audit="mm.reply", detail=text[:80])
+    ctx.effect(
+        "reply mattermost",
+        msg["post_id"],
+        lambda: ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"]),
+        audit="mm.reply",
+        detail=text[:80],
+    )
 
 
 def _reply(ctx, msg, text: str) -> int:
@@ -141,15 +147,18 @@ def _reply(ctx, msg, text: str) -> int:
 CLOSE_CMD = re.compile(r"^\s*(?:закр(?:ой|ыть|ывай)|close)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
 
 
-FAST_CMD = re.compile(r"^\s*(мои\s+задачи|мои\s+(?:mr|мр|мры|мр-ы)|что\s+ждёт\s+меня|что\s+ждет\s+меня)\s*[?.!]?\s*$", re.I)
+FAST_CMD = re.compile(
+    r"^\s*(мои\s+задачи|мои\s+(?:mr|мр|мры|мр-ы)|что\s+ждёт\s+меня|что\s+ждет\s+меня)\s*[?.!]?\s*$", re.I
+)
 DESCRIBE_CMD = re.compile(r"^\s*опиши\s+(?:mr\s+|мр\s+)?(\S+![0-9]+|https?://\S+/merge_requests/\d+)\s*[.!]?\s*$", re.I)
 DESCRIBE_KIND = "chat.describe"
 DIGEST_CMD = re.compile(r"^\s*(?:digest|дайджест|статус)\s*[.!]?\s*$", re.I)
 DIGEST_KIND = "chat.digest"
 LESSONS_CMD = re.compile(r"^\s*прими\s+уроки\s+([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
 REJECT_LESSONS_CMD = re.compile(r"^\s*отклони\s+урок(?:и)?\s+([A-Z][A-Z0-9]+-\d+)(?:\s+(\d+))?\s*[.!]?\s*$", re.I)
-REVIEW_CMD = re.compile(r"^\s*(?:в\s+ревью|переведи\s+в\s+ревью|to\s+review)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$",
-                        re.I)
+REVIEW_CMD = re.compile(
+    r"^\s*(?:в\s+ревью|переведи\s+в\s+ревью|to\s+review)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I
+)
 
 
 _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
@@ -163,7 +172,7 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
     в конце ответа: текст остаётся текстом (длинный markdown в JSON-строке qwen ломает), JSON — только короткие
     действия. Несколько в одном ходе — составные просьбы («заведи и сделай»)."""
     for m in reversed(list(_ACT_BLOCK.finditer(text))):
-        rest = (text[:m.start()] + text[m.end():]).strip()
+        rest = (text[: m.start()] + text[m.end() :]).strip()
         try:
             data = json.loads(m.group(1))
         except ValueError:
@@ -191,7 +200,7 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
     new = ""
     need = {"ticket": "new_ticket", "do": "task_my_ticket", "fix": "fix_my_mr", "background": "read"}
     for a in acts:
-        (k, v), = a.items()
+        ((k, v),) = a.items()
         if not autonomy.does(ctx, need[k], owner=True):  # рамки автономии: это действие решаешь ты сам
             _send(ctx, msg, f"не делаю «{k}»: по рамкам автономии ({need[k]}) это решаешь ты")
             out["actions"].append({k: {"refused": "autonomy"}})
@@ -244,7 +253,7 @@ def _thread_block(ctx, msg) -> str:
 
     cap = int(ctx.settings.get("chat.thread_chars", 8000))
     lines = []
-    for p in [p for p in posts if p["post_id"] != msg["post_id"]][-int(ctx.settings.get("chat.thread_posts", 30)):]:
+    for p in [p for p in posts if p["post_id"] != msg["post_id"]][-int(ctx.settings.get("chat.thread_posts", 30)) :]:
         who = "ассистент" if is_ai(p["text"]) else p.get("author", "?")
         lines.append(f"{who}: {' '.join(p['text'].split())[:800]}")
     text = "\n".join(lines)
@@ -258,19 +267,29 @@ def answer(ctx, msg, query: str) -> dict:
     исполнители по порядку (_run_actions)."""
     if DIGEST_CMD.match(query):  # «digest» — сам юзкейс дайджеста (ходы сессий задач — долго): в очередь work
         wid = queue.enqueue(ctx, DIGEST_KIND, msg["post_id"], dict(msg))
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, "собираю дайджест — пришлю сюда через пару минут"
-                                                        if wid else "дайджест уже собирается")}
+        return {
+            "post": msg["post_id"],
+            "chars": _reply(
+                ctx, msg, "собираю дайджест — пришлю сюда через пару минут" if wid else "дайджест уже собирается"
+            ),
+        }
     fast = FAST_CMD.match(query)
     if fast:  # «мои задачи / мои MR / что ждёт меня» — фактами из кода за секунды, без хода модели
         from ...services import facts
 
-        text = facts.my_mrs(ctx.services.gitlab) if re.search(r"(?i)mr|мр", fast.group(1)) else facts.my_tasks(ctx.ledger)
+        text = (
+            facts.my_mrs(ctx.services.gitlab) if re.search(r"(?i)mr|мр", fast.group(1)) else facts.my_tasks(ctx.ledger)
+        )
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
     desc = DESCRIBE_CMD.match(query)
     if desc:  # «опиши <MR>» — черновик описания моего MR (ход модели — в очереди work)
         wid = queue.enqueue(ctx, DESCRIBE_KIND, msg["post_id"], {**msg, "mr": desc.group(1)})
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, "пишу описание по диффу и тикету — отвечу сюда"
-                                                        if wid else "описание уже пишется")}
+        return {
+            "post": msg["post_id"],
+            "chars": _reply(
+                ctx, msg, "пишу описание по диффу и тикету — отвечу сюда" if wid else "описание уже пишется"
+            ),
+        }
     rej = REJECT_LESSONS_CMD.match(query)
     if rej:  # «отклони уроки ADAS-N» / «отклони урок ADAS-N 2» — вето на автоподтверждение уроков
         from ..care.lessons import reject
@@ -343,8 +362,11 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     if jira is None or not hasattr(jira, "create"):
         raise SkipItem(f"{msg['post_id']}: Jira недоступна — тикет заведу следующим тиком")
     extra = ctx.settings.get("inbox.ticket_fields", {}) or {}  # обязательные поля проекта (ADAS: Team)
-    key = jira.create(project, itype, summary, description, extra=extra) if extra else \
-        jira.create(project, itype, summary, description)
+    key = (
+        jira.create(project, itype, summary, description, extra=extra)
+        if extra
+        else jira.create(project, itype, summary, description)
+    )
     if not key:
         raise RuntimeError("Jira не вернула ключ тикета")
     core.mark(ctx, "chat", msg["post_id"])  # тикет заведён — повтор не должен завести второй
@@ -375,8 +397,18 @@ def _target(ctx, msg, query: str) -> dict:
         cat, index = sessions.catalog(ctx)
         key = sessions.resolve(ctx, msg, mention.thread_posts(ctx, msg), index)
         if not key and index and ctx.settings.get("chat.route", True):
-            key = str(sessions.route(ctx, ctx.services.opencode, who="владелец", thread=_thread_block(ctx, msg),
-                                     query=query, cat=cat, owner=True).get("session") or "").strip()
+            key = str(
+                sessions.route(
+                    ctx,
+                    ctx.services.opencode,
+                    who="владелец",
+                    thread=_thread_block(ctx, msg),
+                    query=query,
+                    cat=cat,
+                    owner=True,
+                ).get("session")
+                or ""
+            ).strip()
     except Exception as e:  # noqa: BLE001 — без выбора сессии отвечаем в треде, как раньше
         ctx.log.info(f"chat: сессия не выбрана ({type(e).__name__}: {e})"[:200])
         index, key = {}, ""
@@ -384,10 +416,16 @@ def _target(ctx, msg, query: str) -> dict:
     mr, ticket = tgt["mr"], tgt["ticket"]
     tgt["warm"] = bool(tgt["key"]) and bool(ctx.ledger.get_state(tgt["skey"], ""))
     if mr or ticket:
-        tgt["where"] = prompts.render("chat.where", what=(f"MR {mr['id']} «{mr.get('title', '')}» (ветка "
-                                      f"{mr.get('branch', '')})" if mr else f"задача {ticket}")
-                                      + (f", тикет {ticket}" if mr and ticket else ""),
-                                      warm="" if tgt["warm"] else " " + prompts.text("chat.where_cold").strip())
+        tgt["where"] = prompts.render(
+            "chat.where",
+            what=(
+                f"MR {mr['id']} «{mr.get('title', '')}» (ветка " f"{mr.get('branch', '')})"
+                if mr
+                else f"задача {ticket}"
+            )
+            + (f", тикет {ticket}" if mr and ticket else ""),
+            warm="" if tgt["warm"] else " " + prompts.text("chat.where_cold").strip(),
+        )
     else:
         tgt["where"] = ""
     sessions.remember_thread(ctx, root, text=_query(ctx, msg), session=tgt["key"] or f"thread:{root}")
@@ -416,9 +454,12 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
 
 def queue_task(ctx, msg, key: str, request: str):
     """Задание task.run по тикету с готовым запросом (упоминание: «<автор> в треде просит: …»); итог — в тред."""
-    return queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}",
-                         {**{k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "text")},
-                          "ticket": key, "request": request})
+    return queue.enqueue(
+        ctx,
+        TASK_KIND,
+        f"{key}#{msg['post_id']}",
+        {**{k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "text")}, "ticket": key, "request": request},
+    )
 
 
 def _take_work(ctx, msg, task: str) -> dict:
@@ -428,8 +469,7 @@ def _take_work(ctx, msg, task: str) -> dict:
     if wid:
         _send(ctx, msg, f"взял: {_short(task)} — делаю в фоне, итог напишу сюда")
     core.mark(ctx, "chat", msg["post_id"])  # в очереди — сообщение обработано: poll его больше не берёт
-    ctx.ledger.audit("chat.queued", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60],
-                     run_id=ctx.run_id)
+    ctx.ledger.audit("chat.queued", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60], run_id=ctx.run_id)
     return {"post": msg["post_id"], "queued": wid}
 
 
@@ -444,16 +484,26 @@ def _take_task(ctx, msg, todo: str) -> dict:
     jira = ctx.services.jira
     rows = jira.search(f"key = {key} AND assignee = currentUser()", limit=1) if key and jira else []
     if not rows:
-        text = (f"не беру: {key} не найдена или назначена не на тебя" if key
-                else f"не беру: не понял, какую задачу ({_short(todo, 80)})")
+        text = (
+            f"не беру: {key} не найдена или назначена не на тебя"
+            if key
+            else f"не беру: не понял, какую задачу ({_short(todo, 80)})"
+        )
         _send(ctx, msg, text)
         core.mark(ctx, "chat", msg["post_id"])
         return {"post": msg["post_id"], "refused": key or todo}
-    busy = [w for st in ("queued", "running") for w in ctx.ledger.work_items(st)
-            if w["kind"] == TASK_KIND and w["key"].startswith(f"{key}#")]
+    busy = [
+        w
+        for st in ("queued", "running")
+        for w in ctx.ledger.work_items(st)
+        if w["kind"] == TASK_KIND and w["key"].startswith(f"{key}#")
+    ]
     wid = None if busy else queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}", {**msg, "ticket": key})
-    text = (f"{key} уже в работе — итог напишу в её тред" if busy
-            else f"взял: {key} — {rows[0].get('summary', '')}. Делаю: анализ, правки, MR по репам; ссылки пришлю сюда")
+    text = (
+        f"{key} уже в работе — итог напишу в её тред"
+        if busy
+        else f"взял: {key} — {rows[0].get('summary', '')}. Делаю: анализ, правки, MR по репам; ссылки пришлю сюда"
+    )
     if busy or wid:
         _send(ctx, msg, text)
     core.mark(ctx, "chat", msg["post_id"])
@@ -499,10 +549,14 @@ def _request_with_thread(ctx, msg) -> str:
 
     me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""
     t0 = next((p["at"] for p in posts if p["post_id"] == msg["post_id"]), 0)
-    extra = [p["text"].strip() for p in posts if p["at"] > t0 and (not me or p.get("author") == me)
-             and not is_ai(p["text"]) and "@qwen" not in p["text"]]
-    return query + ("\n\nУточнения владельца в треде (после просьбы):\n" + "\n".join(f"- {x}" for x in extra) if extra else "")
-
+    extra = [
+        p["text"].strip()
+        for p in posts
+        if p["at"] > t0 and (not me or p.get("author") == me) and not is_ai(p["text"]) and "@qwen" not in p["text"]
+    ]
+    return query + (
+        "\n\nУточнения владельца в треде (после просьбы):\n" + "\n".join(f"- {x}" for x in extra) if extra else ""
+    )
 
 
 def _done(r: dict) -> bool:
@@ -518,15 +572,24 @@ def _task_summary(key: str, details: list[dict]) -> str:
             mrs[r["mr"]] = mrs.get(r["mr"], 0) + 1
         elif r.get("repo") and not _done(r):
             skipped += 1
-    head = f"{key} — MR: " + ", ".join(f"{_mr_link(m)} ({n} {_plural(n)})" for m, n in mrs.items()) if mrs \
+    head = (
+        f"{key} — MR: " + ", ".join(f"{_mr_link(m)} ({n} {_plural(n)})" for m, n in mrs.items())
+        if mrs
         else f"{key} — MR не открыты"
-    return head + (f"; не сделано: {skipped} — подробности в [тикете]({identity.jira_url().rstrip('/')}/browse/{key})"
-                   if skipped else "")
+    )
+    return head + (
+        f"; не сделано: {skipped} — подробности в [тикете]({identity.jira_url().rstrip('/')}/browse/{key})"
+        if skipped
+        else ""
+    )
 
 
 def _plural(n: int) -> str:
-    return "правка" if n % 10 == 1 and n % 100 != 11 else \
-        "правки" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "правок"
+    return (
+        "правка"
+        if n % 10 == 1 and n % 100 != 11
+        else "правки" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "правок"
+    )
 
 
 @queue.handler(TASK_KIND)
@@ -552,8 +615,10 @@ def run_task(ctx, msg) -> dict:
             parts.append(f"Нужно уточнить: {out['needs'][:1500]}")
         url = f"{identity.jira_url().rstrip('/')}/browse/{key}"
         if out.get("commented"):
-            parts.append(f"Вывод и вопросы — в [комментарии тикета]({url}). Доуточни там комментарием — подхвачу и "
-                         f"продолжу; или здесь: `@qwen продолжи {key}: …`")
+            parts.append(
+                f"Вывод и вопросы — в [комментарии тикета]({url}). Доуточни там комментарием — подхвачу и "
+                f"продолжу; или здесь: `@qwen продолжи {key}: …`"
+            )
         else:
             parts.append(f"Комментарий в тикет не ушёл. Доуточни здесь: `@qwen продолжи {key}: …`")
         text = "\n\n".join(parts)
@@ -587,8 +652,9 @@ def handle_one(ctx, msg):
         raise
     if "chars" in out:
         core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
-        ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", query[:60],
-                         run_id=ctx.run_id)
+        ctx.ledger.audit(
+            "chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", query[:60], run_id=ctx.run_id
+        )
     return out
 
 
@@ -619,8 +685,7 @@ def run_queued(ctx, msg) -> dict:
     task = msg.get("bg_task") or _query(ctx, msg)
     text = _turn(ctx, msg, prompts.render("chat.mm_background", task=task))
     chars = _reply(ctx, msg, text)
-    ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60],
-                     run_id=ctx.run_id)
+    ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60], run_id=ctx.run_id)
     return {"post": msg["post_id"], "chars": chars}
 
 

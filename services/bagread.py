@@ -86,8 +86,10 @@ def _bag_pool(params_path: str, mtime: float):
             by_name.setdefault(m.full_name, []).append(m)
             walk(m.nested_types)
 
-    for fdp in [descriptor_pb2.FileDescriptorProto.FromString(base64.b64decode(b))
-                for b in (d.get("descriptor_blobs") or {}).values()]:
+    for fdp in [
+        descriptor_pb2.FileDescriptorProto.FromString(base64.b64decode(b))
+        for b in (d.get("descriptor_blobs") or {}).values()
+    ]:
         try:
             walk(pool.FindFileByName(fdp.name).message_types_by_name.values())
         except KeyError:
@@ -227,10 +229,37 @@ def _select(flat: dict, masks: list[str] | None) -> dict:
 
 
 # --- безопасное условие ----------------------------------------------------------------------
-_ALLOWED = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.USub, ast.UAdd,
-            ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Compare, ast.Eq, ast.NotEq,
-            ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn, ast.Call, ast.Name, ast.Load,
-            ast.Constant, ast.Tuple, ast.List)
+_ALLOWED = (
+    ast.Expression,
+    ast.BoolOp,
+    ast.And,
+    ast.Or,
+    ast.UnaryOp,
+    ast.Not,
+    ast.USub,
+    ast.UAdd,
+    ast.BinOp,
+    ast.Add,
+    ast.Sub,
+    ast.Mult,
+    ast.Div,
+    ast.Mod,
+    ast.Compare,
+    ast.Eq,
+    ast.NotEq,
+    ast.Lt,
+    ast.LtE,
+    ast.Gt,
+    ast.GtE,
+    ast.In,
+    ast.NotIn,
+    ast.Call,
+    ast.Name,
+    ast.Load,
+    ast.Constant,
+    ast.Tuple,
+    ast.List,
+)
 _FUNCS = {"f", "d", "abs", "min", "max", "len"}
 
 
@@ -292,7 +321,6 @@ def _bag(root: str, bag: str):
     return b
 
 
-
 def _shadow(root: Path, bag: str) -> str:
     """Рекордер с 13.11 (ветка «live capture health») пишет в config.variables списки адресов
     (ZMQ_ADCU_HOST: [..5554, ..6554, ..]), а player_api 2.1.11 ждёт строку — «Type is not convertible to string».
@@ -318,6 +346,7 @@ def _shadow(root: Path, bag: str) -> str:
             var[k] = json.dumps(v) if isinstance(v, (dict, bool)) or v is None else str(v)
     (d / "params.json").write_text(json.dumps(params))
     return str(sroot)
+
 
 def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | None = None) -> Iterator[tuple[int, dict]]:
     """(epoch-мс, плоские поля) по кадрам топика в окне."""
@@ -393,6 +422,7 @@ def grep(root, bag, topic, where, t0=None, t1=None, fields=None, limit=60) -> st
     prev: dict = {}
     out, hits = [], 0
     for ms, flat in frames(root, bag, topic, t0, t1):
+
         def f(k, _flat=flat):
             return _flat.get(k)
 
@@ -448,8 +478,10 @@ def spectrum(ts_ms: list[int], vals: list[float], lo: float, hi: float) -> str:
     i = int(np.argmax(np.where(inb, pw, -1)))
     amp = 2 * abs(spec[i]) / w.sum()
     share = pw[inb].sum() / pw[1:].sum()
-    return (f"пик {fr[i]:.2f} Гц (период {1 / fr[i]:.1f} с), амплитуда {amp:.3g}, "
-            f"доля мощности в {lo:g}–{hi:g} Гц {share:.0%}, разрешение {1 / dur:.2f} Гц")
+    return (
+        f"пик {fr[i]:.2f} Гц (период {1 / fr[i]:.1f} с), амплитуда {amp:.3g}, "
+        f"доля мощности в {lo:g}–{hi:g} Гц {share:.0%}, разрешение {1 / dur:.2f} Гц"
+    )
 
 
 PERIOD_BINS_REL = (0.5, 0.9, 1.1, 1.5, 2.5)  # границы корзин в долях номинала: пачки | норма | пропуски
@@ -485,11 +517,13 @@ def period_stats(stamps: list[float], nominal_ms: float | None = None, name: str
     names = [f"<{edges[1]:.0f}", *(f"{a:.0f}–{b:.0f}" for a, b in zip(edges[1:-2], edges[2:-1])), f">{edges[-2]:.0f}"]
     share = ", ".join(f"{n} мс {c / len(d):.1%}" for n, c in zip(names, hist))
     dur_min = (us[-1] - us[0]) / 6e7 or 1e-9
-    return (f"интервалы по полю ({len(d)} шт., номинал {nom:.1f} мс): p1={pct[0]:.2f} p5={pct[1]:.2f} "
-            f"p50={pct[2]:.2f} p95={pct[3]:.2f} p99={pct[4]:.2f} max={d.max():.2f} мс, std={d.std():.2f}; "
-            f"гистограмма: {share}; пропуски >{1.5 * nom:.0f} мс {(d > 1.5 * nom).sum() / dur_min:.1f}/мин, "
-            f"пачки <{0.5 * nom:.0f} мс {(d < 0.5 * nom).sum() / dur_min:.1f}/мин"
-            + (f"; назад во времени {back}" if back else ""))
+    return (
+        f"интервалы по полю ({len(d)} шт., номинал {nom:.1f} мс): p1={pct[0]:.2f} p5={pct[1]:.2f} "
+        f"p50={pct[2]:.2f} p95={pct[3]:.2f} p99={pct[4]:.2f} max={d.max():.2f} мс, std={d.std():.2f}; "
+        f"гистограмма: {share}; пропуски >{1.5 * nom:.0f} мс {(d > 1.5 * nom).sum() / dur_min:.1f}/мин, "
+        f"пачки <{0.5 * nom:.0f} мс {(d < 0.5 * nom).sum() / dur_min:.1f}/мин"
+        + (f"; назад во времени {back}" if back else "")
+    )
 
 
 def stats(root, bag, topic, fields, t0=None, t1=None, band=None, period=None, nominal_ms=None) -> str:
@@ -518,14 +552,18 @@ def stats(root, bag, topic, fields, t0=None, t1=None, band=None, period=None, no
     if not times:
         return "кадров в окне нет"
     gaps = sorted(((b - a, a) for a, b in zip(times, times[1:])), reverse=True)[:3]
-    lines = [f"кадров {len(times)}, {fmt_ms(times[0])}–{fmt_ms(times[-1])}, макс. дыры: "
-             + ", ".join(f"{g} мс @ {fmt_ms(t)}" for g, t in gaps)]
+    lines = [
+        f"кадров {len(times)}, {fmt_ms(times[0])}–{fmt_ms(times[-1])}, макс. дыры: "
+        + ", ".join(f"{g} мс @ {fmt_ms(t)}" for g, t in gaps)
+    ]
     if period:
         lines.append(f"{period}: " + (period_stats(stamps, nominal_ms, period) if stamps else "поля нет в кадрах"))
     for k, a in sorted(agg.items()):
-        lines.append(f"{k}: min={a['min']} max={a['max']} mean={round(a['sum'] / a['n'], 4)} "
-                     f"скачок={round(a['jump'], 4)} @ {fmt_ms(a['at'])}"
-                     + (f"; спектр: {spectrum(*series[k], *rng)}" if rng and k in series else ""))
+        lines.append(
+            f"{k}: min={a['min']} max={a['max']} mean={round(a['sum'] / a['n'], 4)} "
+            f"скачок={round(a['jump'], 4)} @ {fmt_ms(a['at'])}"
+            + (f"; спектр: {spectrum(*series[k], *rng)}" if rng and k in series else "")
+        )
     return "\n".join(lines[:200])
 
 
@@ -535,14 +573,33 @@ def env_root() -> str:
 
 # --- NodeHealth по ноде -----------------------------------------------------------------------
 NODE_HEALTH = "/engineering/adcu/debug/ZMQ/node_health/NodeHealth"
-_NH = re.compile(r"nodes\[(\d+)\]\.(self|(timers|subscriptions|publishers)\[(\d+)\])\.(name|status|"
-                 r"counters\[(.+)\]|gauges\[(.+)\])$")
-_KEY_COUNTERS = ("timer.fired_total", "timer.missed_total", "sub.received_total", "sub.delivered_total",
-                 "sub.dropped_total", "sub.conflated_total", "sub.max_interval_misses_total",
-                 "sub.lifespan_drops_total", "sub.callback_exceptions_total", "pub.published_total",
-                 "pub.failed_total", "node.callback_exceptions_total")
-_KEY_GAUGES = ("timer.interval_us", "timer.p95_cb_us", "timer.window_max_cb_us", "timer.max_drift_us",
-               "sub.p95_cb_us", "sub.window_max_cb_us", "sub.max_interval_in_gap")
+_NH = re.compile(
+    r"nodes\[(\d+)\]\.(self|(timers|subscriptions|publishers)\[(\d+)\])\.(name|status|"
+    r"counters\[(.+)\]|gauges\[(.+)\])$"
+)
+_KEY_COUNTERS = (
+    "timer.fired_total",
+    "timer.missed_total",
+    "sub.received_total",
+    "sub.delivered_total",
+    "sub.dropped_total",
+    "sub.conflated_total",
+    "sub.max_interval_misses_total",
+    "sub.lifespan_drops_total",
+    "sub.callback_exceptions_total",
+    "pub.published_total",
+    "pub.failed_total",
+    "node.callback_exceptions_total",
+)
+_KEY_GAUGES = (
+    "timer.interval_us",
+    "timer.p95_cb_us",
+    "timer.window_max_cb_us",
+    "timer.max_drift_us",
+    "sub.p95_cb_us",
+    "sub.window_max_cb_us",
+    "sub.max_interval_in_gap",
+)
 
 
 def _nh_frame(flat: dict) -> dict:
@@ -550,8 +607,11 @@ def _nh_frame(flat: dict) -> dict:
     nodes: dict[str, dict] = {}
     idx_name = {m.group(1): v for k, v in flat.items() if (m := re.fullmatch(r"nodes\[(\d+)\]\.name", k))}
     for i, name in idx_name.items():
-        nodes[name] = {"status": flat.get(f"nodes[{i}].status", ""), "ents": {},
-                       "reasons": [v for k, v in flat.items() if re.fullmatch(rf"nodes\[{i}\]\.reasons\[\d+\]", k)]}
+        nodes[name] = {
+            "status": flat.get(f"nodes[{i}].status", ""),
+            "ents": {},
+            "reasons": [v for k, v in flat.items() if re.fullmatch(rf"nodes\[{i}\]\.reasons\[\d+\]", k)],
+        }
     ents: dict[tuple, dict] = {}
     for k, v in flat.items():
         m = _NH.match(k)
@@ -612,7 +672,9 @@ def nodehealth(root, bag, node: str = "", t0=None, t1=None, topic: str = NODE_HE
     if not last:
         return head + f"\nноды с «{node}» в имени нет"
     out = [head]
-    for key in sorted(last, key=lambda k: (k[0], ("self", "timers", "subscriptions", "publishers").index(k[1][0]), k[1][1])):
+    for key in sorted(
+        last, key=lambda k: (k[0], ("self", "timers", "subscriptions", "publishers").index(k[1][0]), k[1][1])
+    ):
         nd, (kind, ename) = key
         a, b = first[key]["counters"], last[key]["counters"]
         d = {c: b[c] - a.get(c, 0) for c in _KEY_COUNTERS if isinstance(b.get(c), (int, float))}
@@ -620,15 +682,28 @@ def nodehealth(root, bag, node: str = "", t0=None, t1=None, topic: str = NODE_HE
         short = ename.split("//", 1)[-1] if "//" in ename else ename
         parts = []
         if kind == "timers" and d.get("timer.fired_total"):
-            parts.append(f"тиков {d['timer.fired_total']}, пропущено {d.get('timer.missed_total', 0)} "
-                         f"({100 * d.get('timer.missed_total', 0) / max(1, d['timer.fired_total']):.2f}%)")
-        parts += [f"{c.split('.', 1)[1]} +{v}" for c, v in d.items()
-                  if v and c not in ("timer.fired_total", "timer.missed_total")]
+            parts.append(
+                f"тиков {d['timer.fired_total']}, пропущено {d.get('timer.missed_total', 0)} "
+                f"({100 * d.get('timer.missed_total', 0) / max(1, d['timer.fired_total']):.2f}%)"
+            )
+        parts += [
+            f"{c.split('.', 1)[1]} +{v}"
+            for c, v in d.items()
+            if v and c not in ("timer.fired_total", "timer.missed_total")
+        ]
         parts += [f"{c.split('.', 1)[1]} max {v:g}" for c, v in g.items()]
         st = last[key]["status"]
-        out.append(f"  {nd} · {kind if kind != 'self' else 'нода'} {short}"
-                   + (f" [{st}]" if st and st != "STATUS_OK" else "") + ": " + ("; ".join(parts) or "без событий"))
+        out.append(
+            f"  {nd} · {kind if kind != 'self' else 'нода'} {short}"
+            + (f" [{st}]" if st and st != "STATUS_OK" else "")
+            + ": "
+            + ("; ".join(parts) or "без событий")
+        )
     if bad:
-        out.append("не в норме за окно: " + "; ".join(f"{k}: {', '.join(sorted(v))}" for k, v in sorted(bad.items())
-                                                     if not node or node.lower() in k.lower()))
+        out.append(
+            "не в норме за окно: "
+            + "; ".join(
+                f"{k}: {', '.join(sorted(v))}" for k, v in sorted(bad.items()) if not node or node.lower() in k.lower()
+            )
+        )
     return "\n".join(out[:200])

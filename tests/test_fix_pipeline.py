@@ -13,8 +13,18 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings, load_settings
 from orchestrator.services import FakeGitlab
 
-MR = {"id": "g/p!1", "project": "g/p", "title": "t", "author": "me", "mine": True, "threads": [], "target": "master",
-      "behind": True, "ci": {"status": "success"}, "diff": ""}
+MR = {
+    "id": "g/p!1",
+    "project": "g/p",
+    "title": "t",
+    "author": "me",
+    "mine": True,
+    "threads": [],
+    "target": "master",
+    "behind": True,
+    "ci": {"status": "success"},
+    "diff": "",
+}
 
 
 class TestFixPipeline(unittest.TestCase):
@@ -22,9 +32,18 @@ class TestFixPipeline(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="fp_")
         os.makedirs(os.path.join(tmp, "traces"))
         gl = FakeGitlab([mr])
-        ctx = Context(Settings({"workspace": tmp, "state_dir": tmp, "fix_pipeline": {"play_manual": {
-                          "g/p": ["build"], "*": ["cpp_publish"]}}}), SimpleNamespace(gitlab=gl, git=None),
-                      Ledger(os.path.join(tmp, "ledger.sqlite3")), Logger(quiet=True))
+        ctx = Context(
+            Settings(
+                {
+                    "workspace": tmp,
+                    "state_dir": tmp,
+                    "fix_pipeline": {"play_manual": {"g/p": ["build"], "*": ["cpp_publish"]}},
+                }
+            ),
+            SimpleNamespace(gitlab=gl, git=None),
+            Ledger(os.path.join(tmp, "ledger.sqlite3")),
+            Logger(quiet=True),
+        )
         ctx.lockdir = tmp
         return ctx, gl
 
@@ -65,13 +84,23 @@ class TestFixPipeline(unittest.TestCase):
 
     def test_hil_jobs_retried_in_order_with_limit(self):
         """adcu !2819: auto_tests::neo-6 упал на стенде — перезапуск; гейт test-status — только после него."""
-        jobs = [{"id": 1, "name": "auto_tests::neo-6", "status": "failed", "allow_failure": True},
-                {"id": 2, "name": "test-status::neo 6/6", "status": "failed", "allow_failure": False}]
-        ctx, gl = self._ctx({**MR, "behind": False, "ci": {"status": "failed", "failed": ["test-status::neo 6/6"]},
-                             "jobs": jobs})
-        ctx.settings = Settings({**ctx.settings.data, "fix_pipeline": {
-            **ctx.settings.data["fix_pipeline"], "retry_jobs": {"g/*": ["auto_tests::neo-*", "test-status::neo*"]},
-            "max_job_retries": 1}})
+        jobs = [
+            {"id": 1, "name": "auto_tests::neo-6", "status": "failed", "allow_failure": True},
+            {"id": 2, "name": "test-status::neo 6/6", "status": "failed", "allow_failure": False},
+        ]
+        ctx, gl = self._ctx(
+            {**MR, "behind": False, "ci": {"status": "failed", "failed": ["test-status::neo 6/6"]}, "jobs": jobs}
+        )
+        ctx.settings = Settings(
+            {
+                **ctx.settings.data,
+                "fix_pipeline": {
+                    **ctx.settings.data["fix_pipeline"],
+                    "retry_jobs": {"g/*": ["auto_tests::neo-*", "test-status::neo*"]},
+                    "max_job_retries": 1,
+                },
+            }
+        )
         ctx.dry_run = False
         out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual((out["actions"], gl.retried), (["retry_job"], [("g/p!1", 1)]))
@@ -98,20 +127,29 @@ class TestFixPipeline(unittest.TestCase):
         """Lockfile, не слившийся построчно при rebase, — в merge (lock берётся стороной MR и
         перегенерируется), как и конфликт в коде; раньше оба шли под «конфликт не в lockfile»."""
         from orchestrator.agents.care import merge as MG
+
         ctx, gl = self._ctx({**MR, "merge_status": "need_rebase", "has_conflicts": True})
         ctx.dry_run = False
         wt = SimpleNamespace(path="/x", remote_sha="r")
         ctx.services.git = SimpleNamespace(
-            prepared_checkout=lambda *a: wt, fetch_ref=lambda *a: "tsha",
-            rebase_onto=lambda *a: (False, "lockfile не сливается построчно (перегенерировать): conan.lock"))
+            prepared_checkout=lambda *a: wt,
+            fetch_ref=lambda *a: "tsha",
+            rebase_onto=lambda *a: (False, "lockfile не сливается построчно (перегенерировать): conan.lock"),
+        )
         with unittest.mock.patch.object(MG, "_merge_resolve", return_value=(True, "merge ok")) as mr_:
             self.assertEqual(FP._rebase(ctx, gl.get_mr("g/p!1")), (True, "merge ok"))
         self.assertEqual(mr_.call_count, 1)
 
     def test_live_rebase_waits_and_reads_merge_error(self):
         from orchestrator.services.gitlab_live import GitlabLive
-        states = iter([{"sha": "a"}, {"rebase_in_progress": True, "sha": "a"},
-                       {"rebase_in_progress": False, "sha": "a", "merge_error": "Rebase failed: conflicts"}])
+
+        states = iter(
+            [
+                {"sha": "a"},
+                {"rebase_in_progress": True, "sha": "a"},
+                {"rebase_in_progress": False, "sha": "a", "merge_error": "Rebase failed: conflicts"},
+            ]
+        )
         gl = GitlabLive.__new__(GitlabLive)
         gl.cli = SimpleNamespace(json=lambda m, p, body=None: None if m == "PUT" else next(states))
         gl.rebased, gl._cache = [], {}
@@ -119,10 +157,12 @@ class TestFixPipeline(unittest.TestCase):
         self.assertIn("Rebase failed", gl.rebase("g/p!1", poll=0))
         self.assertEqual(gl.rebased, [])
 
-
     def test_green_mr_plays_configured_manual_jobs_once(self):
-        mr = {**MR, "behind": False, "manual": [{"id": 1, "name": "build"}, {"id": 2, "name": "cpp_publish"},
-                                                {"id": 3, "name": "deploy"}]}
+        mr = {
+            **MR,
+            "behind": False,
+            "manual": [{"id": 1, "name": "build"}, {"id": 2, "name": "cpp_publish"}, {"id": 3, "name": "deploy"}],
+        }
         ctx, gl = self._ctx(mr)
         ctx.dry_run = False
         self.assertEqual(len(FP.select_mrs(ctx, {})), 1)
@@ -145,11 +185,14 @@ class TestFixPipeline(unittest.TestCase):
         self.assertEqual(rules["adas/mw/adcu/adcu_soc_sw"], ["build eng TDA4 SOC"])
         self.assertEqual(rules["adas/*"], ["cpp_publish"])
 
-
     def test_lock_check_failed_plays_lock_update_once(self):
-        mr = {**MR, "behind": False, "sha": "abc123",
-              "ci": {"status": "failed", "failed": ["conan-lock-check"], "kind": "lint"},
-              "manual": [{"id": 9, "name": "conan-lock-update"}, {"id": 8, "name": "build eng TDA4 SOC"}]}
+        mr = {
+            **MR,
+            "behind": False,
+            "sha": "abc123",
+            "ci": {"status": "failed", "failed": ["conan-lock-check"], "kind": "lint"},
+            "manual": [{"id": 9, "name": "conan-lock-update"}, {"id": 8, "name": "build eng TDA4 SOC"}],
+        }
         ctx, gl = self._ctx(mr)
         ctx.dry_run = False
         self.assertEqual(len(FP.select_mrs(ctx, {})), 1)

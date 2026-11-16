@@ -43,7 +43,7 @@ FOCUS = {
     # host — полосы LMB (VisionLaneMarkList), lmbh — его LocalMap.host_lane (дуга + far-horizon сегмент,
     # ADAS-52774), j3 — сырой J3 на тех же входах: докуда видно на самом деле
     "lmb": "lmb/probe/j3_*_range_m,lmb/probe/host_*_range_m,lmb/probe/lmbh_*_range_m,lmb/probe/host_*_y_at_30,"
-           "lmb/probe/lmbh_*_y_at_60,ACCPlannerState/cipv_id,DaDebug/cipv_distance_m",
+    "lmb/probe/lmbh_*_y_at_60,ACCPlannerState/cipv_id,DaDebug/cipv_distance_m",
     "localization": "localization/fused/velocity/x,localization/fused/position/*",
 }
 CAMERA = ["/J3/debug/ZMQ/camera", "/J3/debug/ZMQ/camera_meta"]  # для rrd: кадр J3 с наложением линий
@@ -164,9 +164,14 @@ def stands() -> str:
     for meta in sorted(STANDS.glob("s-*.json")):
         m = json.loads(meta.read_text())
         sid = meta.stem
-        state = ("готов" if (STANDS / sid / "build/Release/replay").exists()
-                 else "собирается" if _alive(STANDS / f"{sid}.building") else "не собран (см. лог)")
-        rows.append(f"{sid}: {', '.join(m['pins']) or 'пины replay'} — {state}; {m.get('replay') or 'replay ' + m['src'][:8]}")
+        state = (
+            "готов"
+            if (STANDS / sid / "build/Release/replay").exists()
+            else "собирается" if _alive(STANDS / f"{sid}.building") else "не собран (см. лог)"
+        )
+        rows.append(
+            f"{sid}: {', '.join(m['pins']) or 'пины replay'} — {state}; {m.get('replay') or 'replay ' + m['src'][:8]}"
+        )
     return "\n".join(rows) or "стендов нет"
 
 
@@ -184,11 +189,16 @@ def _replay_ref(spec: str) -> tuple[str, str]:
         if not branch:
             raise BagError(f"{spec}: MR adas/replay{ref} не найден")
     if re.fullmatch(r"[0-9a-f]{7,40}", branch):
-        sha = subprocess.run(["git", "-C", str(SRC), "rev-parse", branch], capture_output=True, text=True).stdout.strip()
+        sha = subprocess.run(
+            ["git", "-C", str(SRC), "rev-parse", branch], capture_output=True, text=True
+        ).stdout.strip()
     else:
         f = subprocess.run(["git", "-C", str(SRC), "fetch", "-q", "origin", branch], capture_output=True, text=True)
-        sha = subprocess.run(["git", "-C", str(SRC), "rev-parse", "FETCH_HEAD" if f.returncode == 0 else "HEAD"],
-                             capture_output=True, text=True).stdout.strip()
+        sha = subprocess.run(
+            ["git", "-C", str(SRC), "rev-parse", "FETCH_HEAD" if f.returncode == 0 else "HEAD"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
     if not sha:
         raise BagError(f"{spec}: версию replay не нашёл")
     return f"{label}@{sha[:8]}", sha
@@ -217,32 +227,40 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
         tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.exists() else []
         return f"стенд {sid} собирается ({what}); последняя строка лога: {tail[0][:200] if tail else '—'}"
     if log.exists() and "REPLAY_BIN=" not in log.read_text(errors="replace") and d.exists():
-        err = [ln for ln in log.read_text(errors="replace").splitlines()
-               if re.search(r"error:|CMake Error|ERROR:|ConanException", ln)][-5:]
+        err = [
+            ln
+            for ln in log.read_text(errors="replace").splitlines()
+            if re.search(r"error:|CMake Error|ERROR:|ConanException", ln)
+        ][-5:]
         # без ошибок в логе — сборку оборвали (перезапуск контейнера убил фоновый процесс): собрать заново
         if err and not os.environ.get("ORC_REPLAY_REBUILD"):
             return f"стенд {sid} ({what}) не собрался; лог {log}:\n" + "\n".join(e[:300] for e in err)
-    (STANDS / f"{sid}.json").write_text(json.dumps({"pins": refs, "src": src, "replay": rlabel,
-                                                    "started": time.time()}))
+    (STANDS / f"{sid}.json").write_text(
+        json.dumps({"pins": refs, "src": src, "replay": rlabel, "started": time.time()})
+    )
     if not d.exists():
         prune()  # новый стенд — повод убрать давно не нужные (место: стенды по ~300 МБ, rrd по сотням МБ)
-    if not d.exists():  # рабочая копия нужной версии replay; build_with.sh из неё же и существующий --out переиспользует
+    if (
+        not d.exists()
+    ):  # рабочая копия нужной версии replay; build_with.sh из неё же и существующий --out переиспользует
         subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
-        w = subprocess.run(["git", "-C", str(SRC), "worktree", "add", "-q", "--detach", str(d), src],
-                           capture_output=True, text=True)
+        w = subprocess.run(
+            ["git", "-C", str(SRC), "worktree", "add", "-q", "--detach", str(d), src], capture_output=True, text=True
+        )
         if w.returncode != 0:
             return f"стенд {sid}: не создал рабочую копию replay {rlabel}: {w.stderr[-300:]}"
     args = ["bash", str(d / "scripts/build_with.sh"), "--out", str(d)]
     for _, path in locks[:1]:  # build_with.sh принимает один лок; --set применяются поверх него
         args += ["--from-lock", str(path)]
-    for r in refs[len(locks):]:
+    for r in refs[len(locks) :]:
         args += ["--set", r]
     from .heavy import wrap
 
     args = wrap(args)  # сборка стенда — тоже тяжёлая работа: ждёт слот (services/heavy.py)
     with open(log, "w") as f:
-        p = subprocess.Popen(args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             start_new_session=True, cwd=str(d))
+        p = subprocess.Popen(
+            args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(d)
+        )
     pid.write_text(str(p.pid))
     return f"стенд {sid} ({what}) — сборка запущена, обычно 5–20 мин; повтори replay_stand с теми же пинами"
 
@@ -268,8 +286,11 @@ def _recorded_set_speed(root, store: BagStore, bag: str, a: float, b: float) -> 
     if RECORDED_PLANNER not in {t["topic"] for t in store.topics(bag)}:
         return None
     store.fetch(bag, [RECORDED_PLANNER], window=(fmt_ms(int(a * 1000)), fmt_ms(int(b * 1000))), pad_s=1)
-    v = [float(f["target_speed"]) for _, f in bagread.frames(root, bag, RECORDED_PLANNER, fmt_ms(int(a * 1000)),
-                                                             fmt_ms(int(b * 1000))) if f.get("target_speed")]
+    v = [
+        float(f["target_speed"])
+        for _, f in bagread.frames(root, bag, RECORDED_PLANNER, fmt_ms(int(a * 1000)), fmt_ms(int(b * 1000)))
+        if f.get("target_speed")
+    ]
     return round(statistics.median(v) * 3.6, 1) if v else None
 
 
@@ -323,9 +344,20 @@ def _abs0(log_text: str, bag_day: str, zone_s: float) -> float | None:
     return None
 
 
-def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s: float = 15.0,
-        tail_s: float = 2.0, da_on_s: float = 3.0, rrd: bool = False, calib: str = "",
-        set_speed: str = "auto") -> str:
+def run(
+    root,
+    stand_id: str,
+    bag: str,
+    t0: str,
+    t1: str,
+    live: str = "",
+    lead_s: float = 15.0,
+    tail_s: float = 2.0,
+    da_on_s: float = 3.0,
+    rrd: bool = False,
+    calib: str = "",
+    set_speed: str = "auto",
+) -> str:
     """rrd — ещё запись rerun для человека: кадр камеры J3 с наложенными линиями J3/LMB, объекты, CIPV,
     траектория (видео окна качается отдельно, ~3 МБ/с записи). calib — машина для калибровки камеры
     (PT-1015; каталог config/share/atom/calibrations/configs/*_<calib>); пусто — по умолчанию replay.
@@ -356,8 +388,10 @@ def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s:
     if mods or set_speed != "off":
         holes = input_gaps(root, bag, topics, a - lead_s + da_on_s, b + tail_s)
         if holes:
-            return (f"окно непригодно для сравнения DA: в записи дыры входов ≥ {SIGNAL_GAP_S} с — {'; '.join(holes[:4])}. "
-                    "DA в replay выключится на них каждый раз (сигналы машины старше 0.5 с); сдвинь окно")
+            return (
+                f"окно непригодно для сравнения DA: в записи дыры входов ≥ {SIGNAL_GAP_S} с — {'; '.join(holes[:4])}. "
+                "DA в replay выключится на них каждый раз (сигналы машины старше 0.5 с); сдвинь окно"
+            )
     speed = None
     if set_speed == "auto":
         speed = _recorded_set_speed(root, store, bag, a, b)
@@ -377,8 +411,9 @@ def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s:
             have = sorted(p.name.split("_", 1)[-1] for p in (d / "config/share/atom/calibrations/configs").glob("*_*"))
             return f"калибровки машины {calib} нет; есть: {', '.join(have)}"
         calib_args, calib_name = ["--calibration-path", str(found[0] / "calibrations")], calib
-    rid = (f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-{'+'.join(mods) or 'rec'}"
-           + ("-rrd" if rrd else ""))
+    rid = f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-{'+'.join(mods) or 'rec'}" + (
+        "-rrd" if rrd else ""
+    )
     out = RUNS / rid
     out.mkdir(parents=True, exist_ok=True)
     (out / "node_run_config.json").write_text(json.dumps(cfg, indent=2))
@@ -396,14 +431,34 @@ def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s:
     try:
         for attempt in range(3):
             with open(out / "replay.log", "w") as log:
-                r = subprocess.run([str(binary), "--bag-path", str(bag_dir), "--config-path", "config",
-                                    "--node-config", str(out / "node_run_config.json"),
-                                    "--start", f"{start:.2f}", "--end", f"{end:.2f}", "--da-on-at", f"{da_on_s:g}",
-                                    "--set-speed", f"{speed:g}" if speed else "-1",
-                                    "--csv-out", str(out / "out.csv")]
-                                   + (["--rerun-out", str(out / "out.rrd")] if rrd else []) + calib_args,
-                                   cwd=d, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                   timeout=max(600, 4 * (end - start) + 120))
+                r = subprocess.run(
+                    [
+                        str(binary),
+                        "--bag-path",
+                        str(bag_dir),
+                        "--config-path",
+                        "config",
+                        "--node-config",
+                        str(out / "node_run_config.json"),
+                        "--start",
+                        f"{start:.2f}",
+                        "--end",
+                        f"{end:.2f}",
+                        "--da-on-at",
+                        f"{da_on_s:g}",
+                        "--set-speed",
+                        f"{speed:g}" if speed else "-1",
+                        "--csv-out",
+                        str(out / "out.csv"),
+                    ]
+                    + (["--rerun-out", str(out / "out.rrd")] if rrd else [])
+                    + calib_args,
+                    cwd=d,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    timeout=max(600, 4 * (end - start) + 120),
+                )
             log_text = (out / "replay.log").read_text(errors="replace")
             # DANode (navigation) держит tinyware на настенных часах: подвисание replay на 0.5 с — «сигналы
             # машины устарели», DA выключается (Disabled to INIT). На машине этого нет — прогон повторяем.
@@ -418,8 +473,20 @@ def run(root, stand_id: str, bag: str, t0: str, t1: str, live: str = "", lead_s:
     text = (out / "replay.log").read_text(errors="replace")
     day = dt.datetime.fromtimestamp(a, dt.timezone.utc).strftime("%Y-%m-%d")
     abs0 = _abs0(text, day, zone)
-    meta = {"lead": lead_s, "calib": calib_name, "set_speed": speed, "artifact_retries": artifacts, "stand": stand_id, "bag": bag, "t0": a, "t1": b, "live": mods, "abs0": abs0, "rc": r.returncode,
-            "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"]}
+    meta = {
+        "lead": lead_s,
+        "calib": calib_name,
+        "set_speed": speed,
+        "artifact_retries": artifacts,
+        "stand": stand_id,
+        "bag": bag,
+        "t0": a,
+        "t1": b,
+        "live": mods,
+        "abs0": abs0,
+        "rc": r.returncode,
+        "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"],
+    }
     (out / "run.json").write_text(json.dumps(meta))
     return _summary(rid, meta, text, time.time() - t_wall)
 
@@ -430,29 +497,43 @@ def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
     if (out / "out.csv").exists():
         with open(out / "out.csv") as f:
             rows = max(0, sum(1 for _ in f) - 1)
-    head = (f"прогон {rid}: код {meta['rc']}, {wall:.0f} с, CSV {rows} строк; стенд {meta['stand']} "
-            f"({', '.join(meta['pins']) or 'пины replay'}); live: {', '.join(meta['live']) or 'нет — всё из записи'}; "
-            f"целевая скорость DA: {str(meta.get('set_speed')) + ' км/ч (как на машине)' if meta.get('set_speed') else 'по умолчанию DA'}")
+    head = (
+        f"прогон {rid}: код {meta['rc']}, {wall:.0f} с, CSV {rows} строк; стенд {meta['stand']} "
+        f"({', '.join(meta['pins']) or 'пины replay'}); live: {', '.join(meta['live']) or 'нет — всё из записи'}; "
+        f"целевая скорость DA: {str(meta.get('set_speed')) + ' км/ч (как на машине)' if meta.get('set_speed') else 'по умолчанию DA'}"
+    )
     if meta["abs0"] is None:
-        return head + "\n❗ воспроизведение не стартовало (нет меток времени бэга в логе) — хвост лога:\n" + log_text[-800:]
+        return (
+            head
+            + "\n❗ воспроизведение не стартовало (нет меток времени бэга в логе) — хвост лога:\n"
+            + log_text[-800:]
+        )
     late = meta["abs0"] - (meta["t0"] - meta.get("lead", 0))
-    cover = (f"старт {fmt_ms(int(meta['abs0'] * 1000))}" + (f" (❗ на {late:.0f} с позже нужного)" if late > 2 else "")
-             + f"; окно {fmt_ms(int(meta['t0'] * 1000))}–{fmt_ms(int(meta['t1'] * 1000))}")
+    cover = (
+        f"старт {fmt_ms(int(meta['abs0'] * 1000))}"
+        + (f" (❗ на {late:.0f} с позже нужного)" if late > 2 else "")
+        + f"; окно {fmt_ms(int(meta['t0'] * 1000))}–{fmt_ms(int(meta['t1'] * 1000))}"
+    )
     pubs = re.findall(r"издатель (\S+) pub\.failed_total=(\d+) pub\.published_total=(\d+)", log_text)
     nodes = {}
     for name, failed, n in pubs:
         node, _, topic = name.partition("/")
         if node in ("bag_player", "") or "debug/ZMQ" in topic or "/PHB" in topic or "log_level" in topic:
             continue
-        nodes.setdefault(node, []).append(f"{topic.rsplit('/', 1)[-1]} {n}" + (f" (сбоев {failed})" if failed != "0" else ""))
-    zero = sorted({n.rsplit('/', 1)[-1] for n, _, c in pubs if n.startswith("bag_player/") and c == "0"
-                   and "debug/ZMQ" not in n})
+        nodes.setdefault(node, []).append(
+            f"{topic.rsplit('/', 1)[-1]} {n}" + (f" (сбоев {failed})" if failed != "0" else "")
+        )
+    zero = sorted(
+        {n.rsplit("/", 1)[-1] for n, _, c in pubs if n.startswith("bag_player/") and c == "0" and "debug/ZMQ" not in n}
+    )
     lines = [head, cover]
     if meta.get("artifact_retries"):
         n = len(meta["artifact_retries"])
-        still = "[DA] Disabled to INIT" in log_text[max(0, log_text.find("Activated by user")):]
-        lines.append(f"  ❗ DA выключался по устаревшим сигналам (дыр в записи нет — подвисание replay: DANode на настенных часах) — "
-                     f"повторов {n}" + ("; и в последнем тоже — сравнение DA в этом прогоне ненадёжно" if still else ""))
+        still = "[DA] Disabled to INIT" in log_text[max(0, log_text.find("Activated by user")) :]
+        lines.append(
+            f"  ❗ DA выключался по устаревшим сигналам (дыр в записи нет — подвисание replay: DANode на настенных часах) — "
+            f"повторов {n}" + ("; и в последнем тоже — сравнение DA в этом прогоне ненадёжно" if still else "")
+        )
     lines += [f"  {k}: {', '.join(v[:8])}" for k, v in nodes.items()]
     errs = [ln for ln in log_text.splitlines() if "[error]" in ln and not re.search(r"MQTT|Paho|Topic not found", ln)]
     if errs:
@@ -461,9 +542,15 @@ def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
         lines.append(f"  входы без сообщений в окне: {', '.join(zero[:15])}")
     lines.append(f"  читать: replay_read / replay_stats run={rid}")
     files = [f for f in ("out.csv", "out.rrd") if (out / f).exists()]
-    lines.append("  файлы для человека: " + ", ".join(str(_host_path(out / f)) for f in files)
-                 + (f"  (rerun <файл>.rrd; CSV — PlotJuggler; калибровка камеры: {meta.get('calib')})"
-                    if "out.rrd" in files else ""))
+    lines.append(
+        "  файлы для человека: "
+        + ", ".join(str(_host_path(out / f)) for f in files)
+        + (
+            f"  (rerun <файл>.rrd; CSV — PlotJuggler; калибровка камеры: {meta.get('calib')})"
+            if "out.rrd" in files
+            else ""
+        )
+    )
     return "\n".join(lines)
 
 
@@ -472,7 +559,7 @@ def _host_path(p: Path) -> Path:
     host = os.environ.get("ORC_HOST_ATOM", "~/atom")
     s = str(p)
     if host and s.startswith(str(Path(os.path.expanduser("~/atom")))):
-        return Path(host + s[len(str(Path(os.path.expanduser("~/atom")))):])
+        return Path(host + s[len(str(Path(os.path.expanduser("~/atom")))) :])
     return p
 
 
@@ -493,8 +580,15 @@ def _pick(header: list[str], masks: str) -> list[int]:
     for mask in [m.strip() for m in masks.split(",") if m.strip()]:
         pat = mask if "*" in mask or "?" in mask else f"*{mask}*"
         for i, c in enumerate(header):
-            if i and i not in idx and (fnmatch.fnmatch(c, pat) or fnmatch.fnmatch(c, f"*{pat}") or
-                                       fnmatch.fnmatch(c.removesuffix("/value"), f"*{pat}")):
+            if (
+                i
+                and i not in idx
+                and (
+                    fnmatch.fnmatch(c, pat)
+                    or fnmatch.fnmatch(c, f"*{pat}")
+                    or fnmatch.fnmatch(c.removesuffix("/value"), f"*{pat}")
+                )
+            ):
                 idx.append(i)
     return idx
 
@@ -550,8 +644,12 @@ def _col_stats(values: list[tuple[float, str]]) -> dict:
     if len(distinct) <= 12 and all(x == int(x) for x in distinct):
         counts = {x: nums.count(x) for x in distinct}
         mode = max(counts, key=counts.get)
-        st.update(cat=True, mode=mode, share=counts[mode] / len(nums),
-                  values=", ".join(f"{x:g}×{counts[x]}" for x in distinct))
+        st.update(
+            cat=True,
+            mode=mode,
+            share=counts[mode] / len(nums),
+            values=", ".join(f"{x:g}×{counts[x]}" for x in distinct),
+        )
         changes, prev = [], None
         for t, v in values:
             if v != prev:
@@ -648,9 +746,13 @@ def diff(run_a: str, run_b: str, columns: str, t0: str = "", t1: str = "", step:
             sy = sum((y - my) ** 2 for y in ys) ** 0.5
             cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
             k = max(range(len(dif)), key=lambda i: abs(dif[i]))
-            d.update(corr=cov / (sx * sy) if sx and sy else (1.0 if not any(dif) else 0.0),
-                     rms=(sum(v * v for v in dif) / len(dif)) ** 0.5, max=abs(dif[k]), at=pairs[k][0],
-                     scale=max(abs(v) for v in xs) or 1.0)
+            d.update(
+                corr=cov / (sx * sy) if sx and sy else (1.0 if not any(dif) else 0.0),
+                rms=(sum(v * v for v in dif) / len(dif)) ** 0.5,
+                max=abs(dif[k]),
+                at=pairs[k][0],
+                scale=max(abs(v) for v in xs) or 1.0,
+            )
         res[c] = d
     return res
 
@@ -661,8 +763,10 @@ def _fmt_diff(d: dict) -> str:
     if d["cat"]:
         s = f"совпало {d['same']:.1%} кадров"
         return s + (f", первое расхождение {fmt_ms(int(d['first'] * 1000))}" if d.get("first") else "")
-    return (f"corr {d['corr']:.4f}, rms {d['rms']:.3g}, max |B−A| {d['max']:.3g} в {fmt_ms(int(d['at'] * 1000))} "
-            f"(шкала A ≤ {d['scale']:.3g})")
+    return (
+        f"corr {d['corr']:.4f}, rms {d['rms']:.3g}, max |B−A| {d['max']:.3g} в {fmt_ms(int(d['at'] * 1000))} "
+        f"(шкала A ≤ {d['scale']:.3g})"
+    )
 
 
 def diff_text(run_a: str, run_b: str, columns: str, t0: str = "", t1: str = "") -> str:
@@ -678,8 +782,19 @@ def _same(x: dict, y: dict) -> bool:
     return abs(x["med"] - y["med"]) <= max(0.3, 0.1 * abs(y["med"]))
 
 
-def ab(root, bag: str, t0: str, t1: str, a: str, b: str, live: str, columns: str = "",
-       lead_s: float = 15.0, rrd: bool = False, calib: str = "") -> str:
+def ab(
+    root,
+    bag: str,
+    t0: str,
+    t1: str,
+    a: str,
+    b: str,
+    live: str,
+    columns: str = "",
+    lead_s: float = 15.0,
+    rrd: bool = False,
+    calib: str = "",
+) -> str:
     mods = [m.strip() for m in live.split(",") if m.strip()]
     if not mods:
         return "live: какой модуль проверяем (lmb, localization) — он работает вживую, остальное из записи"
@@ -693,8 +808,11 @@ def ab(root, bag: str, t0: str, t1: str, a: str, b: str, live: str, columns: str
         runs[label] = rid.group(1)
     st = {k: column_stats(v, columns, t0, t1) for k, v in runs.items()}
     cols = list(st["A"])
-    lines = [f"A/B {bag} {t0}–{t1}; live: {live}; A={a}, B={b}",
-             "  запись — стенд A без live-модулей: их выход из бэга", ""]
+    lines = [
+        f"A/B {bag} {t0}–{t1}; live: {live}; A={a}, B={b}",
+        "  запись — стенд A без live-модулей: их выход из бэга",
+        "",
+    ]
     lines.append("| колонка | запись | A | B |")
     lines.append("|---|---|---|---|")
     gate_bad, moved = [], []
@@ -710,8 +828,10 @@ def ab(root, bag: str, t0: str, t1: str, a: str, b: str, live: str, columns: str
     if not rec_cols:
         lines.append("❗ гейт: в записи этих колонок нет — сверить A с машиной не по чему")
     elif gate_bad:
-        lines.append(f"❗ гейт не пройден: A не повторяет запись по {', '.join(gate_bad)} — стенд воспроизводит не то, "
-                     "что было на машине; вывод по B ненадёжен (сверь пины A с паспортом бэга, live, окно)")
+        lines.append(
+            f"❗ гейт не пройден: A не повторяет запись по {', '.join(gate_bad)} — стенд воспроизводит не то, "
+            "что было на машине; вывод по B ненадёжен (сверь пины A с паспортом бэга, live, окно)"
+        )
     else:
         lines.append(f"✓ гейт: A повторяет запись по {', '.join(rec_cols)}")
     lines.append(f"B отличается от A (медианы): {', '.join(moved)}" if moved else "B не отличается от A по медианам")
@@ -736,12 +856,20 @@ def ab_start(root, **kw) -> str:
     (RUNS / f"{jid}.json").write_text(json.dumps({"root": str(root), "kw": kw, "started": time.time()}))
     env = {**os.environ, "PYTHONPATH": os.path.expanduser("~/atom")}
     with open(RUNS / f"{jid}.log", "w") as log:
-        p = subprocess.Popen([sys.executable, "-c", f"from orchestrator.services import replay_tool as R; R._ab_job({jid!r})"],
-                             stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+        p = subprocess.Popen(
+            [sys.executable, "-c", f"from orchestrator.services import replay_tool as R; R._ab_job({jid!r})"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+            env=env,
+        )
     (RUNS / f"{jid}.pid").write_text(str(p.pid))
     w = kw.get("t0", ""), kw.get("t1", "")
-    return (f"A/B запущен в фоне: задание {jid} ({kw.get('bag')} {w[0]}–{w[1]}, a={kw.get('a')}, b={kw.get('b')}); "
-            "три прогона — минуты на окно. Итог: replay_ab_status job=" + jid)
+    return (
+        f"A/B запущен в фоне: задание {jid} ({kw.get('bag')} {w[0]}–{w[1]}, a={kw.get('a')}, b={kw.get('b')}); "
+        "три прогона — минуты на окно. Итог: replay_ab_status job=" + jid
+    )
 
 
 def _ab_job(jid: str):
@@ -764,8 +892,9 @@ def ab_status(jid: str) -> str:
     spec = json.loads(meta.read_text())
     alive = _alive(RUNS / f"{jid}.pid")
     started = spec.get("started", time.time())
-    runs = sorted(p.name for p in RUNS.glob(f"*-{spec['kw'].get('bag', '')[4:]}-*") if p.is_dir()
-                  and p.stat().st_mtime >= started)
+    runs = sorted(
+        p.name for p in RUNS.glob(f"*-{spec['kw'].get('bag', '')[4:]}-*") if p.is_dir() and p.stat().st_mtime >= started
+    )
     state = "идёт" if alive else "❗ фон завершился без итога (см. лог " + str(RUNS / f"{jid}.log") + ")"
     return f"{jid}: {state}, {int(time.time() - started)} с; готовых прогонов окна: {len(runs)} из 3"
 
@@ -774,8 +903,9 @@ def ab_status(jid: str) -> str:
 LIVE_BY_PKG = {"local_map_builder": "lmb"}  # пакет → live-модуль; navigation (DA) в replay живой всегда
 
 
-def fix_check(root, mr: str, bag: str, t0: str, t1: str, with_pins: str = "", live: str = "",
-              columns: str = "", rrd: bool = False) -> str:
+def fix_check(
+    root, mr: str, bag: str, t0: str, t1: str, with_pins: str = "", live: str = "", columns: str = "", rrd: bool = False
+) -> str:
     """Фикс MR модуля на окне бэга одним вызовом: A — сборка ADCU с головы master (lock@adcu), B — то же +
     пакет, опубликованный пайплайном MR (pkg@mr-N) и with_pins (зависимости фикса: «adas-spec@mr-129»).
     Стенды не готовы — запускает сборку и говорит повторить; готовы — A/B в фоне (id задания)."""
@@ -793,8 +923,9 @@ def fix_check(root, mr: str, bag: str, t0: str, t1: str, with_pins: str = "", li
     if not all(ready) or not all(ids):
         return f"стенды ещё не готовы — повтори replay_fix_check через несколько минут:\nA: {sa}\nB: {sb}"
     lv = live or LIVE_BY_PKG.get(pkg, "")
-    return ab_start(root, bag=bag, t0=t0, t1=t1, a=ids[0].group(1), b=ids[1].group(1), live=lv or "lmb",
-                    columns=columns, rrd=rrd)
+    return ab_start(
+        root, bag=bag, t0=t0, t1=t1, a=ids[0].group(1), b=ids[1].group(1), live=lv or "lmb", columns=columns, rrd=rrd
+    )
 
 
 # --- чистка ----------------------------------------------------------------------------------------
@@ -834,5 +965,7 @@ def prune(days: float = 7.0, dry: bool = False) -> str:
                 (STANDS / f"{sid}{ext}").unlink(missing_ok=True)
     if not dry:
         subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
-    return (f"{'удалю' if dry else 'удалено'} {len(gone)} (стендов и прогонов старше {days:g} дн.), "
-            f"{freed / 2**30:.1f} ГБ" + (f": {', '.join(gone[:20])}" if gone else ""))
+    return (
+        f"{'удалю' if dry else 'удалено'} {len(gone)} (стендов и прогонов старше {days:g} дн.), "
+        f"{freed / 2**30:.1f} ГБ" + (f": {', '.join(gone[:20])}" if gone else "")
+    )

@@ -57,8 +57,12 @@ class _Remote(unittest.TestCase):
         self.wt_path = self._clone("wt")
         sh(self.wt_path, "checkout", "-q", "feat")
         self.svc = G.GitService(Settings({}), None)
-        self.wt = G.Worktree(path=self.wt_path, branch="feat", repo=self.wt_path,
-                             remote_sha=sh(self.wt_path, "rev-parse", "HEAD").strip())
+        self.wt = G.Worktree(
+            path=self.wt_path,
+            branch="feat",
+            repo=self.wt_path,
+            remote_sha=sh(self.wt_path, "rev-parse", "HEAD").strip(),
+        )
 
     def _clone(self, name):
         d = os.path.join(self.root, name)
@@ -108,10 +112,16 @@ class TestRebaseOnto(_Remote):
         return json.dumps({"requires": [x, *pad, y]}, indent=1) + "\n"
 
     def test_lockfile_adjacent_edits_reported_as_lockfile(self):
-        self._commit(self.seed, "conan.lock", json.dumps({"requires": ["x/2.0", "y/1.0"]}, indent=1) + "\n",
-                     "bump x", push="main")
-        self._commit(self.wt_path, "conan.lock", json.dumps({"requires": ["x/1.0", "y/2.0"]}, indent=1) + "\n",
-                     "bump y")
+        self._commit(
+            self.seed,
+            "conan.lock",
+            json.dumps({"requires": ["x/2.0", "y/1.0"]}, indent=1) + "\n",
+            "bump x",
+            push="main",
+        )
+        self._commit(
+            self.wt_path, "conan.lock", json.dumps({"requires": ["x/1.0", "y/2.0"]}, indent=1) + "\n", "bump y"
+        )
         sh(self.wt_path, "fetch", "-q", "origin", "main")
         ok, note = self.svc.rebase_onto(self.wt, sh(self.wt_path, "rev-parse", "FETCH_HEAD").strip())
         self.assertFalse(ok)
@@ -146,7 +156,9 @@ class TestMerge(_Remote):
         self._commit(self.wt_path, "a.cpp", "int a = 10;\n", "ours")
         self._commit(self.seed, "a.cpp", "int a = 20;\n", "theirs", push="main")
         sh(self.wt_path, "fetch", "-q", "origin", "main")
-        ok, code, deleted, locks, note = self.svc.merge_start(self.wt, sh(self.wt_path, "rev-parse", "FETCH_HEAD").strip())
+        ok, code, deleted, locks, note = self.svc.merge_start(
+            self.wt, sh(self.wt_path, "rev-parse", "FETCH_HEAD").strip()
+        )
         self.assertTrue(ok, note)
         self.assertEqual((code, deleted, locks), (["a.cpp"], [], []))
         self.assertEqual(self.svc.conflict_markers(self.wt, code), ["a.cpp"])

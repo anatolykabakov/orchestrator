@@ -67,8 +67,11 @@ def run_one(ctx, row):
             ctx.log.warn(f"work#{row['id']} {row['kind']}: {why} — повторю")
         else:
             ctx.ledger.work_finish(row["id"], "failed", why)
-            ctx.report(f"work#{row['id']}", f"❗ к тебе: фоновая работа {row['kind']} {row['key']} не вышла — {why}",
-                       once=f"work:{row['id']}")
+            ctx.report(
+                f"work#{row['id']}",
+                f"❗ к тебе: фоновая работа {row['kind']} {row['key']} не вышла — {why}",
+                once=f"work:{row['id']}",
+            )
         ctx.ledger.audit("work.error", f"{row['kind']} {row['key']}", "error", why, run_id=ctx.run_id)
         raise
     if not ctx.dry_run:

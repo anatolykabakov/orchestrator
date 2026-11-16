@@ -87,16 +87,24 @@ def status(ticket: str = "", led=None) -> str:
             with open(os.path.join(_PKG, "config", "settings.yaml"), encoding="utf-8") as f:
                 st = load_settings(f.read())
             out += ["", "Рамки автономии (auto — сам, notify — сам + отчёт, ask — спросить):"] + [
-                "  " + ln for ln in autonomy.table(SimpleNamespace(settings=st))]
+                "  " + ln for ln in autonomy.table(SimpleNamespace(settings=st))
+            ]
         except Exception:  # noqa: BLE001 — без настроек — таблица по умолчанию
             out += ["", "Рамки автономии:"] + ["  " + ln for ln in autonomy.table(None)]
         import time
 
-        bad = [r for r in led._q("SELECT job, status, detail, started FROM runs WHERE status NOT IN ('ok','running') "
-                                 "AND started > ? ORDER BY started DESC LIMIT 5", (time.time() - 86400,))]
+        bad = [
+            r
+            for r in led._q(
+                "SELECT job, status, detail, started FROM runs WHERE status NOT IN ('ok','running') "
+                "AND started > ? ORDER BY started DESC LIMIT 5",
+                (time.time() - 86400,),
+            )
+        ]
         if bad:
-            out += ["", "Последние сбои джоб:"] + [f"  {_t(r['started'])} {r['job']}: {r['status']} {(r['detail'] or '')[:120]}"
-                                                   for r in bad]
+            out += ["", "Последние сбои джоб:"] + [
+                f"  {_t(r['started'])} {r['job']}: {r['status']} {(r['detail'] or '')[:120]}" for r in bad
+            ]
         return "\n".join(out)
 
     if "!" in ticket:  # MR без тикета — единица работы «mr:<id>»: карточка и действия демона
@@ -115,35 +123,49 @@ def status(ticket: str = "", led=None) -> str:
     plan = u["plan"]
     if plan:
         out.append(f"план демона: тип {plan.get('type')}; {(plan.get('deliverable') or '')[:200]}")
-        out += [f"  {i}. {s.get('repo') or '—'}: {(s.get('title') or s.get('action') or '')[:100]}"
-                for i, s in enumerate(plan.get("steps") or [], 1)]
+        out += [
+            f"  {i}. {s.get('repo') or '—'}: {(s.get('title') or s.get('action') or '')[:100]}"
+            for i, s in enumerate(plan.get("steps") or [], 1)
+        ]
         if plan.get("needs"):
             out.append(f"  ждём: {plan['needs'][:200]}")
     if u["mrs"]:
-        out.append(f"MR (кэш {_t(units.get(led, key, 'mrs').get('at'))}): "
-                   + ", ".join(f"{mlink(m)} {m.get('state')}" for m in u["mrs"]))
+        out.append(
+            f"MR (кэш {_t(units.get(led, key, 'mrs').get('at'))}): "
+            + ", ".join(f"{mlink(m)} {m.get('state')}" for m in u["mrs"])
+        )
     pl = units.pipeline(u)
     if pl:
         out.append("⚙ " + pl)
     rv = u["review"]
     if rv:
-        out.append(f"ревью задачи: {'задача на анализ' if rv.get('code_task') is False else 'чисто' if rv.get('done') else 'пробелы'}"
-                   + (f" — {rv.get('summary', '')[:300]}" if rv.get("summary") else ""))
+        out.append(
+            f"ревью задачи: {'задача на анализ' if rv.get('code_task') is False else 'чисто' if rv.get('done') else 'пробелы'}"
+            + (f" — {rv.get('summary', '')[:300]}" if rv.get("summary") else "")
+        )
         out += [f"  пробел: «{g['quote'][:80]}» — {g['missing'][:150]}" for g in rv.get("gaps") or []]
     ar = u["analysis"]
     if ar:
-        out.append(f"выводы анализа: {'полные' if ar.get('complete') else 'неполные'}"
-                   + (f" — {ar.get('summary', '')[:300]}" if ar.get("summary") else ""))
+        out.append(
+            f"выводы анализа: {'полные' if ar.get('complete') else 'неполные'}"
+            + (f" — {ar.get('summary', '')[:300]}" if ar.get("summary") else "")
+        )
         out += [f"  нет вывода: «{m['quote'][:80]}» — {m['missing'][:150]}" for m in ar.get("missing") or []]
-        out += [f"  противоречие: #{c['earlier']} ← #{c['later']}: {c['what'][:150]}" for c in ar.get("contradictions") or []]
+        out += [
+            f"  противоречие: #{c['earlier']} ← #{c['later']}: {c['what'][:150]}"
+            for c in ar.get("contradictions") or []
+        ]
     if led.done("jira_close", key):
         out.append("закрыта джобой jira-close")
     if led.get_state(f"opencode.session.{key}"):
         out.append(f"сессия задачи: {led.get_state(f'opencode.session.{key}')}")
-    work = led._q("SELECT id, kind, status, attempts, updated FROM work WHERE key LIKE ? ORDER BY id DESC LIMIT 5",
-                  (f"%{key}%",))
+    work = led._q(
+        "SELECT id, kind, status, attempts, updated FROM work WHERE key LIKE ? ORDER BY id DESC LIMIT 5", (f"%{key}%",)
+    )
     out += [f"work #{w['id']} {w['kind']}: {w['status']} (попыток {w['attempts']}, {_t(w['updated'])})" for w in work]
-    aud = led._q("SELECT at, action, status, detail FROM audit WHERE target LIKE ? ORDER BY at DESC LIMIT 8", (f"%{key}%",))
+    aud = led._q(
+        "SELECT at, action, status, detail FROM audit WHERE target LIKE ? ORDER BY at DESC LIMIT 8", (f"%{key}%",)
+    )
     if aud:
         out.append("последние действия демона:")
         out += [f"  {_t(a['at'])} {a['action']} {a['status']} {(a['detail'] or '')[:100]}" for a in aud]
@@ -161,9 +183,14 @@ def queue(led=None) -> str:
     out.append(f"джобы сейчас: " + (", ".join(f"{r['job']} с {_t(r['started'])}" for r in runs) or "нет"))
     import time
 
-    last = led._q("SELECT job, status, MAX(started) AS started, detail FROM runs WHERE started > ? GROUP BY job "
-                  "ORDER BY job", (time.time() - 3 * 86400,))
+    last = led._q(
+        "SELECT job, status, MAX(started) AS started, detail FROM runs WHERE started > ? GROUP BY job " "ORDER BY job",
+        (time.time() - 3 * 86400,),
+    )
     out.append("последний прогон по джобам:")
-    out += [f"  {r['job']}: {r['status']} {_t(r['started'])}" + (f" — {(r['detail'] or '')[:100]}" if r['status'] not in ('ok', 'running') else "")
-            for r in last]
+    out += [
+        f"  {r['job']}: {r['status']} {_t(r['started'])}"
+        + (f" — {(r['detail'] or '')[:100]}" if r["status"] not in ("ok", "running") else "")
+        for r in last
+    ]
     return "\n".join(out)

@@ -90,6 +90,7 @@ def _render_anchors(a: dict[str, list[int]]) -> str:
         if start is not None:
             out.append(f"{start}-{prev}" if start != prev else str(start))
         return ", ".join(out)
+
     return "\n".join(f"{p}: {ranges(xs)}" for p, xs in a.items()) or "(добавленных строк нет — line: null)"
 
 
@@ -112,8 +113,12 @@ def _run(ctx, eng, prompt, wt, tag):
     повторная попытка; снова пусто — '' (ревью не засчитывается, см. review_one)."""
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     for attempt in (1, 2):
-        final, _sid = eng.run(prompt, cwd=wt, agent=READER,
-                              stream_path=os.path.join(tracedir, f"oc-review-{tag}-{ctx.run_id}-{attempt}.jsonl"))
+        final, _sid = eng.run(
+            prompt,
+            cwd=wt,
+            agent=READER,
+            stream_path=os.path.join(tracedir, f"oc-review-{tag}-{ctx.run_id}-{attempt}.jsonl"),
+        )
         if (final or "").strip():
             return final
         ctx.log.warn(f"ревью {tag}: пустой ответ модели (попытка {attempt})")
@@ -125,9 +130,16 @@ def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list
     max_comments = int(st.get("review.max_comments_per_mr", 6))
     max_nits = 0 if follow_up else int(st.get("review.max_nits_per_mr", 3))
     prompt = prompts.render(
-        "review.filter", mode=prompts.text("review.filter_followup_mode") if follow_up else "",
-        max_nits=max_nits, style=prompts.text("review.style"), anchors=_render_anchors(diff_anchors),
-        context=_context(mr), existing=_existing(mr), report=report[:60000], max_comments=max_comments)
+        "review.filter",
+        mode=prompts.text("review.filter_followup_mode") if follow_up else "",
+        max_nits=max_nits,
+        style=prompts.text("review.style"),
+        anchors=_render_anchors(diff_anchors),
+        context=_context(mr),
+        existing=_existing(mr),
+        report=report[:60000],
+        max_comments=max_comments,
+    )
     data = _extract_json(eng.ask(prompt))
     if not (isinstance(data, list) or (isinstance(data, dict) and "findings" in data)):
         raise SkipItem(f"{mr['id']}: фильтр ревью не ответил JSON — повторю в следующий раз")
@@ -140,8 +152,14 @@ def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list
         path = str(f.get("file") or "")
         if line and line not in diff_anchors.get(path, []):
             line = 0  # строка не из диффа — общим комментом с файлом
-        out.append({"severity": "critical" if f.get("severity") == "critical" else "nit",
-                    "file": path, "line": line, "comment": str(f["comment"]).strip()})
+        out.append(
+            {
+                "severity": "critical" if f.get("severity") == "critical" else "nit",
+                "file": path,
+                "line": line,
+                "comment": str(f["comment"]).strip(),
+            }
+        )
     crit = [f for f in out if f["severity"] == "critical"]
     nits = [f for f in out if f["severity"] != "critical"][:max_nits]
     return (crit + nits)[:max_comments]
@@ -157,9 +175,14 @@ def _post(ctx, gl, mr, findings, st, ids=None) -> int:
             continue
         if ctx.dry_run:  # dry — намерение в журнал (ревью «вхолостую» смотрят по audit)
             ctx.ledger.audit("review.comment", mr["id"], "dry", f["comment"][:60], run_id=ctx.run_id)
-        nid = ctx.effect("post review comment", f"{mr['id']} {f['file']}:{f['line']}",
-                         lambda f=f: gl.post_comment(mr["id"], f["line"], f["comment"], path=f["file"]) or "",
-                         audit="review.comment", audit_target=mr["id"], detail=f["comment"][:60])
+        nid = ctx.effect(
+            "post review comment",
+            f"{mr['id']} {f['file']}:{f['line']}",
+            lambda f=f: gl.post_comment(mr["id"], f["line"], f["comment"], path=f["file"]) or "",
+            audit="review.comment",
+            audit_target=mr["id"],
+            detail=f["comment"][:60],
+        )
         if nid is not None:
             posted += 1
             if ids is not None:
@@ -180,9 +203,11 @@ def _delta(wt, old: str, target: str) -> tuple[str, str]:
         stat = _git(wt, "diff", "--stat", f"{old}..HEAD").stdout[-4000:]
         diff = _git(wt, "diff", f"{old}..HEAD").stdout[:40000]
         return "commits", f"Коммиты после прошлого ревью ({old[:10]}..{head[:10]}):\n{stat}\n{diff}"
-    return "unknown", (f"Ветку переписали (rebase): прошлый ревьюенный head {old[:10]} не предок текущего. "
-                       f"Сравни сам: `git range-diff origin/{target}...{old} origin/{target}...HEAD` "
-                       "(если коммит доступен) — и смотри только изменения автора, не target.")
+    return "unknown", (
+        f"Ветку переписали (rebase): прошлый ревьюенный head {old[:10]} не предок текущего. "
+        f"Сравни сам: `git range-diff origin/{target}...{old} origin/{target}...HEAD` "
+        "(если коммит доступен) — и смотри только изменения автора, не target."
+    )
 
 
 # --- треды -----------------------------------------------------------------------------------------
@@ -201,7 +226,9 @@ def _render_threads(threads, me: str, mr: dict | None = None) -> str:
     for t in threads:
         mine = sum(1 for n in t["notes"][1:] if _is_mine(n, me, mr))
         talk = "\n".join(f"  [{_who(n, me, mr)}] {n['body'][:800]}" for n in t["notes"])
-        out.append(f"### тред {t['id']}  [{t.get('path') or 'общий'}:{t.get('line') or ''}]  — моих ответов: {mine}\n{talk}")
+        out.append(
+            f"### тред {t['id']}  [{t.get('path') or 'общий'}:{t.get('line') or ''}]  — моих ответов: {mine}\n{talk}"
+        )
     return "\n\n".join(out)
 
 
@@ -232,26 +259,40 @@ def _apply_threads(ctx, gl, mr, data, threads, me, links=None) -> dict:
         if verdict == "reply" and mine >= max_rounds:
             verdict, v["why"] = "handoff", v.get("why") or "автор не согласен, а я уже отвечал"
         if verdict in CLOSERS:
+
             def _close(t=t, verdict=verdict, reply=reply):
                 nid = t.get("note_id", "")
                 if not any(CLOSED_TAG in n["body"] for n in t["notes"] if _is_mine(n, me, mr)):
-                    nid = gl.reply_thread(mr["id"], t["id"], f"{reply or CLOSING[verdict]}\n{CLOSED_TAG}",
-                                          role="review") or nid
+                    nid = (
+                        gl.reply_thread(mr["id"], t["id"], f"{reply or CLOSING[verdict]}\n{CLOSED_TAG}", role="review")
+                        or nid
+                    )
                 gl.resolve_thread(mr["id"], t["id"])
                 return nid
 
-            nid = ctx.effect(f"close thread [{verdict}]", f"{mr['id']} {t['id']}", _close,
-                             audit="review.close", audit_target=mr["id"], detail=f"{verdict}: {t['id'][:8]}")
+            nid = ctx.effect(
+                f"close thread [{verdict}]",
+                f"{mr['id']} {t['id']}",
+                _close,
+                audit="review.close",
+                audit_target=mr["id"],
+                detail=f"{verdict}: {t['id'][:8]}",
+            )
             if nid is None:
                 continue
             counts["closed"] += 1
             if links is not None:
                 links["closed"].append(nid)
         elif verdict == "reply":
-            nid = ctx.effect("answer thread", f"{mr['id']} {t['id']}",
-                             lambda t=t, reply=reply: gl.reply_thread(mr["id"], t["id"], reply, role="review")
-                             or t.get("note_id", ""),
-                             audit="review.reply", audit_target=mr["id"], detail=reply[:80])
+            nid = ctx.effect(
+                "answer thread",
+                f"{mr['id']} {t['id']}",
+                lambda t=t, reply=reply: gl.reply_thread(mr["id"], t["id"], reply, role="review")
+                or t.get("note_id", ""),
+                audit="review.reply",
+                audit_target=mr["id"],
+                detail=reply[:80],
+            )
             if nid is not None:
                 counts["replied"] += 1
                 if links is not None:
@@ -260,8 +301,11 @@ def _apply_threads(ctx, gl, mr, data, threads, me, links=None) -> dict:
             where = f"тред ревью {t.get('path') or ''}:{t.get('line') or ''}"
             if mr.get("web_url") and t.get("note_id"):
                 where = f"[{where}]({mr['web_url']}#note_{t['note_id']})"
-            ctx.report(mr, f"❗ к тебе: {where} — "
-                           f"{str(v.get('why') or '')[:150]}", once=f"review-handoff:{mr['id']}:{t['id']}")
+            ctx.report(
+                mr,
+                f"❗ к тебе: {where} — " f"{str(v.get('why') or '')[:150]}",
+                once=f"review-handoff:{mr['id']}:{t['id']}",
+            )
             counts["handed"] += 1
     return counts
 
@@ -321,8 +365,9 @@ def _approve(ctx, gl, mr, *, findings: int, delta_kind: str, first: bool) -> str
         gl.post_note(mr["id"], CLEAN if first else THREADS_CLOSED, role="review")
         return True
 
-    if not ctx.effect("approve", mr["id"], _approve, audit="review.approve",
-                      detail=lambda ok: "" if ok else "GitLab не принял апрув"):
+    if not ctx.effect(
+        "approve", mr["id"], _approve, audit="review.approve", detail=lambda ok: "" if ok else "GitLab не принял апрув"
+    ):
         ctx.log.warn(f"{mr['id']}: GitLab не принял апрув")
         return ""
     return "approved"
@@ -377,8 +422,7 @@ def review_one(ctx, mr):
     # чекаут демона общий с gitlab-comments/fix-pipeline (джобы параллельны): ensure_repo переключает
     # ветку и чистит дерево — не посреди чужой правки/сборки; ждём, пока репу отпустят
     with repo_lock(lockdir(ctx), mr["project"]):
-        return _review_at(ctx, gl, mr, me=me, st=st, sha=sha, first=first,
-                          open_mine=open_mine)
+        return _review_at(ctx, gl, mr, me=me, st=st, sha=sha, first=first, open_mine=open_mine)
 
 
 def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
@@ -388,8 +432,9 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
         raise SkipItem(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
     eng = engine(ctx, "review")
     target = mr.get("target") or "master"
-    runbook, _sent = prompts.runbooks_once(ctx, "", [
-        ctx.services.usecase_runbooks.item("mr_review"), ctx.services.runbooks.item(mr["project"])])
+    runbook, _sent = prompts.runbooks_once(
+        ctx, "", [ctx.services.usecase_runbooks.item("mr_review"), ctx.services.runbooks.item(mr["project"])]
+    )
     # строки для привязки — из локального диффа чекаута: API /changes обрезает дифф больших файлов,
     # и замечания по ним уходили общими комментариями (lmb!151: ekf_lane_estimator.cpp:0)
     local = _git(wt, "diff", "--unified=0", f"origin/{target}...HEAD").stdout
@@ -399,10 +444,27 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
 
     if first:
         base = _git(wt, "merge-base", f"origin/{target}", "HEAD").stdout.strip()[:12] or f"origin/{target}"
-        slash = f"/code-review {ctx.settings.get('review.effort', 'high')}\n\n" if getattr(eng, "name", "") == "claude" else ""
-        report = _run(ctx, eng, prompts.render(
-            "review.review", slash=slash, runbook=runbook, mr=mr["id"], title=mr.get("title", ""),
-            target=target, base=base, context=_context(mr)), wt, "full")
+        slash = (
+            f"/code-review {ctx.settings.get('review.effort', 'high')}\n\n"
+            if getattr(eng, "name", "") == "claude"
+            else ""
+        )
+        report = _run(
+            ctx,
+            eng,
+            prompts.render(
+                "review.review",
+                slash=slash,
+                runbook=runbook,
+                mr=mr["id"],
+                title=mr.get("title", ""),
+                target=target,
+                base=base,
+                context=_context(mr),
+            ),
+            wt,
+            "full",
+        )
         if not report.strip():
             # таймаут/сбой модели — это не «замечаний нет»: не помечаем ревьюенным и не апрувим
             raise SkipItem(f"{mr['id']}: ревью не получилось (пустой ответ модели) — повторю в следующий раз")
@@ -412,26 +474,46 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
         delta_kind = "none"
     else:
         delta_kind, delta = _delta(wt, st["head"], target)
-        data = _extract_json(_run(ctx, eng, prompts.render(
-            "review.followup", runbook=runbook, mr=mr["id"], title=mr.get("title", ""), context=_context(mr),
-            delta=delta, existing=_existing(mr), threads=_render_threads(open_mine, me, mr),
-            max_rounds=int(ctx.settings.get("review.max_rounds", 1)), style=prompts.text("review.style")),
-            wt, "followup"))
+        data = _extract_json(
+            _run(
+                ctx,
+                eng,
+                prompts.render(
+                    "review.followup",
+                    runbook=runbook,
+                    mr=mr["id"],
+                    title=mr.get("title", ""),
+                    context=_context(mr),
+                    delta=delta,
+                    existing=_existing(mr),
+                    threads=_render_threads(open_mine, me, mr),
+                    max_rounds=int(ctx.settings.get("review.max_rounds", 1)),
+                    style=prompts.text("review.style"),
+                ),
+                wt,
+                "followup",
+            )
+        )
         if not isinstance(data, dict) or not ("threads" in data or "findings" in data):
             raise SkipItem(f"{mr['id']}: сопровождение не получилось (ответ модели не разобран) — повторю")
         out.update(_apply_threads(ctx, gl, mr, data, open_mine, me, links))
         raw = data.get("findings") if isinstance(data, dict) and delta_kind != "none" else []
         if raw:
-            report = "\n".join(f"- [{f.get('severity', 'critical')}] {f.get('file', '')}:{f.get('line', '')} "
-                               f"{f.get('comment', '')}" for f in raw if isinstance(f, dict))
+            report = "\n".join(
+                f"- [{f.get('severity', 'critical')}] {f.get('file', '')}:{f.get('line', '')} "
+                f"{f.get('comment', '')}"
+                for f in raw
+                if isinstance(f, dict)
+            )
             out["findings"] = _filter(ctx, eng, report, mr, diff_anchors, follow_up=True)
             out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
         _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
 
     # блокирует апрув то, что НАЙДЕНО, а не только опубликовано: при исчерпанном лимите комментариев или
     # дубле строки posted=0, а critical есть — иначе апрув «замечаний нет» от имени владельца (ревью кода, H3)
-    critical = sum(1 for f in out["findings"] if isinstance(f, dict)
-                   and str(f.get("severity", "critical")).lower() == "critical")
+    critical = sum(
+        1 for f in out["findings"] if isinstance(f, dict) and str(f.get("severity", "critical")).lower() == "critical"
+    )
     out["approval"] = _approve(ctx, gl, mr, findings=max(out["posted"], critical), delta_kind=delta_kind, first=first)
     parts = []
     if out["posted"]:
@@ -446,8 +528,13 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
         parts.append("замечаний нет")
     if parts:
         ctx.report(mr, "ревью: " + "; ".join(parts))
-    ctx.ledger.audit("review.run", mr["id"], "ok", json.dumps({k: v for k, v in out.items() if k != "findings"},
-                                                             ensure_ascii=False)[:200], run_id=ctx.run_id)
+    ctx.ledger.audit(
+        "review.run",
+        mr["id"],
+        "ok",
+        json.dumps({k: v for k, v in out.items() if k != "findings"}, ensure_ascii=False)[:200],
+        run_id=ctx.run_id,
+    )
     return out
 
 

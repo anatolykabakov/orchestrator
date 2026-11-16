@@ -19,19 +19,25 @@ import urllib.request
 
 from ...core import Produce, registry
 
+
 def _targets():
     from ...services import identity
 
     return (("GitLab", identity.gitlab_url() + "/api/v4/version"), ("Jira", identity.jira_url() + "/status"))
-FIX = ("на gmktec: `netbird status`; `sudo netbird up -m https://vpn.e-kama.com:443` "
-       "(если напечатал ссылку SSO — открыть, войти, дождаться Connected); README «NetBird»")
+
+
+FIX = (
+    "на gmktec: `netbird status`; `sudo netbird up -m https://vpn.e-kama.com:443` "
+    "(если напечатал ссылку SSO — открыть, войти, дождаться Connected); README «NetBird»"
+)
 
 
 def _http(url: str, timeout: float = 8.0) -> str:
     """'' — достижим (любой HTTP-ответ), иначе причина."""
     req = urllib.request.Request(url, headers={"User-Agent": "orc-netcheck"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                         urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ssl.create_default_context())
+    )
     try:
         opener.open(req, timeout=timeout).close()
         return ""
@@ -84,7 +90,9 @@ def run(ctx, _v):
         if st.get("ok", True):
             st = {"ok": False, "since": _now(), "notified": False}
         if not st.get("notified"):
-            st["notified"] = _post(ctx, f"❗ корп-сеть недоступна с {st['since']} UTC: {'; '.join(p['problems'])}. {FIX}")
+            st["notified"] = _post(
+                ctx, f"❗ корп-сеть недоступна с {st['since']} UTC: {'; '.join(p['problems'])}. {FIX}"
+            )
     elif not st.get("ok", True):
         until = _now()
         if _post(ctx, f"корп-сеть восстановилась: недоступна была {st.get('since', '?')} – {until[11:]} UTC"):
@@ -101,11 +109,15 @@ def _auth_check(ctx) -> dict:
     """Токены Jira / GitLab / Mattermost живы: протухший токен раньше всплывал в чате ответом «по данным
     прошлого запроса» (план, этап 1, A5). Сообщает только смену состояния, как сеть."""
     res = {}
-    for name, fn in (("Jira", lambda: ctx.services.jira.search("assignee = currentUser()", limit=1)),
-                     ("GitLab", lambda: ctx.services.gitlab.cli.json("GET", "/api/v4/user")),
-                     ("Mattermost", lambda: ctx.services.mattermost.me())):
+    for name, fn in (
+        ("Jira", lambda: ctx.services.jira.search("assignee = currentUser()", limit=1)),
+        ("GitLab", lambda: ctx.services.gitlab.cli.json("GET", "/api/v4/user")),
+        ("Mattermost", lambda: ctx.services.mattermost.me()),
+    ):
         try:
-            svc, meth = {"Jira": ("jira", "search"), "GitLab": ("gitlab", "cli"), "Mattermost": ("mattermost", "me")}[name]
+            svc, meth = {"Jira": ("jira", "search"), "GitLab": ("gitlab", "cli"), "Mattermost": ("mattermost", "me")}[
+                name
+            ]
             if not hasattr(getattr(ctx.services, svc, None), meth):  # сервиса нет (офлайн/тест) — не проверяем
                 continue
             fn()
@@ -115,7 +127,10 @@ def _auth_check(ctx) -> dict:
     prev = json.loads(ctx.ledger.get_state("netcheck.auth", "") or "{}")
     for name, err in res.items():
         if err and not prev.get(name):
-            _post(ctx, f"❗ {name}: авторизация не проходит — {err}. Чат по {name} отвечать не сможет; обнови токен/сессию")
+            _post(
+                ctx,
+                f"❗ {name}: авторизация не проходит — {err}. Чат по {name} отвечать не сможет; обнови токен/сессию",
+            )
         elif not err and prev.get(name):
             _post(ctx, f"{name}: авторизация снова работает")
     if not ctx.dry_run:

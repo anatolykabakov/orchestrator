@@ -30,9 +30,11 @@ class TestAB(unittest.TestCase):
         self.assertEqual(r["cy"], ("-53", "-263"))
 
     def test_warns_when_more_than_target_differs(self):
-        with mock.patch("orchestrator.services.facts.config_diff", return_value=DIFF), \
-             mock.patch.object(AB, "_windows", return_value=[("10:00:00.0", "10:00:16.0", 52)]), \
-             mock.patch("orchestrator.services.steer_metrics.window_metrics", return_value=METRIC):
+        with (
+            mock.patch("orchestrator.services.facts.config_diff", return_value=DIFF),
+            mock.patch.object(AB, "_windows", return_value=[("10:00:00.0", "10:00:16.0", 52)]),
+            mock.patch("orchestrator.services.steer_metrics.window_metrics", return_value=METRIC),
+        ):
             out = AB.ab(None, "/r", "A", "B", target="appware")
         self.assertIn("отличаются не только appware: ещё navigation", out)
         self.assertIn("| A | 10:00:00.0–10:00:16.0 | 52 | 0.122 (0.53)", out)

@@ -32,9 +32,7 @@ def binary(ver: str, log=None) -> str:
         if not path:
             return False
         try:
-            out = subprocess.run(
-                [path, "--version"], capture_output=True, text=True, timeout=30
-            ).stdout
+            out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30).stdout
         except (OSError, subprocess.SubprocessError):
             return False
         return ver in out
@@ -69,8 +67,6 @@ def binary(ver: str, log=None) -> str:
         if _match(c):
             return c
     return ""
-
-
 
 
 def formatter(wt: str, log=None) -> tuple[str, str]:

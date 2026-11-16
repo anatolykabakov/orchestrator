@@ -24,11 +24,18 @@ def normalize(d: dict) -> dict:
     """Ответ модели → {verdict, reply, task, why}; прежние формы: work + kind fix|read / work + mr → fix."""
     v = str(d.get("verdict") or "").strip()
     if v == "work":
-        v = "fix" if d.get("kind") == "fix" or (d.get("mr") and d.get("kind") != "read") else \
-            "task" if d.get("kind") == "task" else "read"
-    return {"verdict": v if v in VERDICTS else "", "reply": str(d.get("reply") or "").strip(),
-            "task": str(d.get("task") or "").strip(), "why": str(d.get("why") or "").strip(),
-            "mr": str(d.get("mr") or "").strip()}
+        v = (
+            "fix"
+            if d.get("kind") == "fix" or (d.get("mr") and d.get("kind") != "read")
+            else "task" if d.get("kind") == "task" else "read"
+        )
+    return {
+        "verdict": v if v in VERDICTS else "",
+        "reply": str(d.get("reply") or "").strip(),
+        "task": str(d.get("task") or "").strip(),
+        "why": str(d.get("why") or "").strip(),
+        "mr": str(d.get("mr") or "").strip(),
+    }
 
 
 ACTION = {"answer": "answer", "read": "read", "fix": "fix_my_mr", "task": "task_my_ticket", "ticket": "new_ticket"}
@@ -72,7 +79,11 @@ def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work:
 def mine_ticket(ctx, key: str) -> bool:
     jira = ctx.services.jira
     try:
-        return bool(jira.search(f"key = {key} AND assignee = currentUser()", limit=1)) if hasattr(jira, "search") else False
+        return (
+            bool(jira.search(f"key = {key} AND assignee = currentUser()", limit=1))
+            if hasattr(jira, "search")
+            else False
+        )
     except Exception:  # noqa: BLE001
         return False
 
@@ -82,15 +93,20 @@ TASK_KIND = "task.run"
 
 def task_busy(ctx, ticket: str) -> bool:
     """По тикету уже стоит/идёт задача task.run (любая — моя или из упоминания)."""
-    return any(w["kind"] == TASK_KIND and w["key"].startswith(f"{ticket}#")
-               for st in ("queued", "running") for w in ctx.ledger.work_items(st))
+    return any(
+        w["kind"] == TASK_KIND and w["key"].startswith(f"{ticket}#")
+        for st in ("queued", "running")
+        for w in ctx.ledger.work_items(st)
+    )
 
 
 def work_prompt(prefix: str, label: str, mr: dict | None, tasks: str, repo) -> str:
     """Ход работы (тот же, что для комментариев Jira): правка в чекауте MR или работа на чтение."""
-    where = (prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo,
-                            rules=prompts.text("gitlab_comments.fix_rules"))
-             if repo is not None else prompts.text("jira_comments.work_read"))
+    where = (
+        prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo, rules=prompts.text("gitlab_comments.fix_rules"))
+        if repo is not None
+        else prompts.text("jira_comments.work_read")
+    )
     return prefix + prompts.render("jira_comments.work", ticket=label, where=where, tasks=tasks)
 
 
@@ -119,13 +135,31 @@ WORK_KIND = "mm.mention.work"  # вид очереди прежний — уже
 MR_KEYS = ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")
 
 
-def queue_work(ctx, key: str, *, task: str, skey: str, ticket: str = "", mr: dict | None = None,
-               msg: dict | None = None, gl: dict | None = None):
+def queue_work(
+    ctx,
+    key: str,
+    *,
+    task: str,
+    skey: str,
+    ticket: str = "",
+    mr: dict | None = None,
+    msg: dict | None = None,
+    gl: dict | None = None,
+):
     """Задание fix (mr задан) / read (mr нет) в очередь work; итог — в тред MM (msg) или тред MR (gl)."""
-    return queue.enqueue(ctx, WORK_KIND, key, {
-        "msg": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")} if msg else None,
-        "gl": gl, "skey": skey, "ticket": ticket, "task": task,
-        "mr": {k: mr[k] for k in MR_KEYS if k in mr} if mr else None})
+    return queue.enqueue(
+        ctx,
+        WORK_KIND,
+        key,
+        {
+            "msg": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")} if msg else None,
+            "gl": gl,
+            "skey": skey,
+            "ticket": ticket,
+            "task": task,
+            "mr": {k: mr[k] for k in MR_KEYS if k in mr} if mr else None,
+        },
+    )
 
 
 def open_session(ctx, eng, skey: str, ticket: str, mr: dict | None) -> tuple[str, str]:
@@ -156,15 +190,21 @@ def run_work(ctx, p) -> dict:
     def reply(text: str) -> None:
         if gl_to:
             gl = ctx.services.gitlab
-            ctx.effect("gitlab_chat reply", f"{gl_to['mr']}#{gl_to['thread']}",
-                       lambda: gl.reply_thread(gl_to["mr"], gl_to["thread"],
-                                               text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"),
-                       audit="gitlab_chat.reply", detail=text[:60])
+            ctx.effect(
+                "gitlab_chat reply",
+                f"{gl_to['mr']}#{gl_to['thread']}",
+                lambda: gl.reply_thread(
+                    gl_to["mr"], gl_to["thread"], text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"
+                ),
+                audit="gitlab_chat.reply",
+                detail=text[:60],
+            )
         else:
             _send(ctx, msg, text)
 
     def where() -> str:
         return f"[тред {gl_to['mr']}]({(mr or {}).get('web_url', '')})" if gl_to else thread_link(ctx, msg)
+
     eng = engine(ctx, "chat")
     with session_chain(skey, lockdir(ctx)):
         sid, prefix = open_session(ctx, eng, skey, ticket, mr)
@@ -175,8 +215,15 @@ def run_work(ctx, p) -> dict:
             return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" (по просьбе {who})"
 
         done, skipped, sha, pushed, sid, bad = work.execute(
-            ctx, eng, sid, mr, lambda repo: work_prompt(prefix, label, mr, f"#1 {p['task']}", repo),
-            "mentionwork", message_for, ns=[1])
+            ctx,
+            eng,
+            sid,
+            mr,
+            lambda repo: work_prompt(prefix, label, mr, f"#1 {p['task']}", repo),
+            "mentionwork",
+            message_for,
+            ns=[1],
+        )
         if sid and not ctx.dry_run:
             save_session(ctx, skey, sid, "mentionwork", eng)
     if bad:
@@ -184,11 +231,22 @@ def run_work(ctx, p) -> dict:
     tag = msg.get("post_id") or f"{gl_to['mr']}#{gl_to['thread']}"
     if 1 in done and (not mr or pushed):
         reply(done_text(done[1], mr, sha, md_link))
-        units.event(ctx.ledger, units.unit(mr, ticket), "правка" if mr else "разбор",
-                    f"по просьбе {msg.get('author') or 'владельца'}: {done[1]['summary'][:120]}"
-                    + (f" (коммит {sha[:9]})" if sha else ""), (mr or {}).get("web_url", ""), dry=ctx.dry_run)
+        units.event(
+            ctx.ledger,
+            units.unit(mr, ticket),
+            "правка" if mr else "разбор",
+            f"по просьбе {msg.get('author') or 'владельца'}: {done[1]['summary'][:120]}"
+            + (f" (коммит {sha[:9]})" if sha else ""),
+            (mr or {}).get("web_url", ""),
+            dry=ctx.dry_run,
+        )
         return {"post": tag, "done": True, "sha": sha}
     why = skipped.get(1) or ("правка не легла (сборка/проверки)" if 1 in done else "не сделал")
-    core.to_human(ctx, "упоминание" if not gl_to else "правка из треда MR", where(), f"{p['task'][:100]} — {why}",
-                  once=f"mention-work:{tag}")
+    core.to_human(
+        ctx,
+        "упоминание" if not gl_to else "правка из треда MR",
+        where(),
+        f"{p['task'][:100]} — {why}",
+        once=f"mention-work:{tag}",
+    )
     return {"post": tag, "done": False, "why": why}

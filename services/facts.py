@@ -56,27 +56,45 @@ def resolve(gl, ref: str) -> tuple[str, str]:
         except Exception as e:  # noqa: BLE001
             return "", f"паспорт бэга не собрался: {type(e).__name__}: {e}"
         m = re.search(r"СБОРКА[^:]*: adcu_soc_sw ([0-9a-f]{7,40})", text)
-        return (m.group(1), f"бэг {bag.group(0)} (git_info на момент записи)") if m else ("", "сборку бэга не определить")
+        return (
+            (m.group(1), f"бэг {bag.group(0)} (git_info на момент записи)") if m else ("", "сборку бэга не определить")
+        )
     m = re.search(r"/jobs/(\d+)", ref) or re.match(r"(?i)job\s*#?(\d+)$", ref)
     if m:
         j = gl.cli.json("GET", f"/api/v4/projects/{_enc(ADCU)}/jobs/{m.group(1)}") or {}
         sha = (j.get("commit") or {}).get("id", "")
-        return (sha, f"джоба {m.group(1)} ({j.get('name', '')}, ветка {j.get('ref', '')})") if sha else ("", "джоба не найдена")
+        return (
+            (sha, f"джоба {m.group(1)} ({j.get('name', '')}, ветка {j.get('ref', '')})")
+            if sha
+            else ("", "джоба не найдена")
+        )
     m = re.search(r"/pipelines/(\d+)", ref) or re.match(r"(?i)(?:pipeline|пайплайн)\s*#?(\d+)$", ref)
     if m:
         p = gl.cli.json("GET", f"/api/v4/projects/{_enc(ADCU)}/pipelines/{m.group(1)}") or {}
-        return (p.get("sha", ""), f"пайплайн {m.group(1)} (ветка {p.get('ref', '')})") if p.get("sha") else ("", "пайплайн не найден")
+        return (
+            (p.get("sha", ""), f"пайплайн {m.group(1)} (ветка {p.get('ref', '')})")
+            if p.get("sha")
+            else ("", "пайплайн не найден")
+        )
     try:
-        c = gl.cli.json("GET", f"/api/v4/projects/{_enc(ADCU)}/repository/commits/{quote(ref or 'master', safe='')}") or {}
+        c = (
+            gl.cli.json("GET", f"/api/v4/projects/{_enc(ADCU)}/repository/commits/{quote(ref or 'master', safe='')}")
+            or {}
+        )
     except Exception:  # noqa: BLE001
         c = {}
-    return (c.get("id", ""), f"{ref or 'master'} → {c.get('short_id', '')} «{(c.get('title') or '')[:60]}»") if c.get("id") \
+    return (
+        (c.get("id", ""), f"{ref or 'master'} → {c.get('short_id', '')} «{(c.get('title') or '')[:60]}»")
+        if c.get("id")
         else ("", f"не нашёл в adcu_soc_sw: {ref}")
+    )
 
 
 def _raw(gl, project: str, path: str, ref: str) -> str:
     try:
-        return gl.cli.raw("GET", f"/api/v4/projects/{_enc(project)}/repository/files/{_enc(path)}/raw?ref={quote(ref, safe='')}")
+        return gl.cli.raw(
+            "GET", f"/api/v4/projects/{_enc(project)}/repository/files/{_enc(path)}/raw?ref={quote(ref, safe='')}"
+        )
     except Exception:  # noqa: BLE001
         return ""
 
@@ -97,9 +115,11 @@ def build_contents(gl, ref: str) -> str:
     br = [r["name"] for r in refs if r.get("type") == "branch"][:6]
     tags = [r["name"] for r in refs if r.get("type") == "tag"][:3]
     p = pins(gl, sha)
-    out = [f"Сборка: {how}",
-           f"adcu_soc_sw {sha[:10]} ({(c.get('committed_date') or '')[:16]}) «{(c.get('title') or '')[:80]}»",
-           f"ветки: {', '.join(br) or 'нет (MR/ребейз)'}" + (f"; теги: {', '.join(tags)}" if tags else "")]
+    out = [
+        f"Сборка: {how}",
+        f"adcu_soc_sw {sha[:10]} ({(c.get('committed_date') or '')[:16]}) «{(c.get('title') or '')[:80]}»",
+        f"ветки: {', '.join(br) or 'нет (MR/ребейз)'}" + (f"; теги: {', '.join(tags)}" if tags else ""),
+    ]
     addon = _addon_sha(gl, sha)
     if addon:
         out.append(f"atom_addon {addon[:10]}")
@@ -120,8 +140,13 @@ def _contains(gl, project: str, fix_sha: str, pin: str) -> str:
     m = re.search(r"-g([0-9a-f]{7,40})$", ver)
     if m:  # сборка из ветки: коммит фикса — предок коммита сборки?
         try:
-            mb = gl.cli.json("GET", f"/api/v4/projects/{_enc(project)}/repository/merge_base?"
-                                    f"refs[]={fix_sha}&refs[]={m.group(1)}") or {}
+            mb = (
+                gl.cli.json(
+                    "GET",
+                    f"/api/v4/projects/{_enc(project)}/repository/merge_base?" f"refs[]={fix_sha}&refs[]={m.group(1)}",
+                )
+                or {}
+            )
         except Exception:  # noqa: BLE001
             return "?"
         return "да" if (mb.get("id") or "").startswith(fix_sha[:10]) else "нет"
@@ -161,10 +186,18 @@ def where_fix(gl, ref: str, jira=None) -> str:
             out.append(line + ": нет merge-коммита (не смержен?)")
             continue
         if proj == ADCU:
-            br = gl.cli.json("GET", f"/api/v4/projects/{_enc(ADCU)}/repository/commits/{fix}/refs?type=branch&per_page=100") or []
+            br = (
+                gl.cli.json(
+                    "GET", f"/api/v4/projects/{_enc(ADCU)}/repository/commits/{fix}/refs?type=branch&per_page=100"
+                )
+                or []
+            )
             names = [b["name"] for b in br]
-            out.append(line + f": правка в самой прошивке; ветки с ней: "
-                       + ", ".join(n for n in names if n == "master" or n.startswith(("test/", "temp/", "Release")))[:300])
+            out.append(
+                line
+                + f": правка в самой прошивке; ветки с ней: "
+                + ", ".join(n for n in names if n == "master" or n.startswith(("test/", "temp/", "Release")))[:300]
+            )
             continue
         if not pkg:
             out.append(line + f": репо {proj} — не пакет из fix_pipeline.packages, цепочку до прошивки не знаю")
@@ -188,7 +221,10 @@ def _ride_branches(gl, n: int = 3) -> list[tuple[str, str]]:
     """Свежие ветки заездов и наката adcu (temp/da_*, test/*) — по дате коммита."""
     rows = []
     for q in ("temp/da_", "test/"):
-        for b in gl.cli.json("GET", f"/api/v4/projects/{_enc(ADCU)}/repository/branches?search=^{quote(q)}&per_page=50") or []:
+        for b in (
+            gl.cli.json("GET", f"/api/v4/projects/{_enc(ADCU)}/repository/branches?search=^{quote(q)}&per_page=50")
+            or []
+        ):
             rows.append((b.get("commit", {}).get("committed_date", ""), b["name"]))
     return [(name, name) for _d, name in sorted(rows, reverse=True)[:n]]
 
@@ -218,7 +254,10 @@ def _nodes(gl, ref: str) -> tuple[dict, str]:
     if not addon:
         return {}, how or "аддон не найден"
     try:
-        return json.loads(_raw(gl, ADDON, "addon/atom/etc/node_run_config.json", addon) or "{}"), f"atom_addon {addon[:10]}"
+        return (
+            json.loads(_raw(gl, ADDON, "addon/atom/etc/node_run_config.json", addon) or "{}"),
+            f"atom_addon {addon[:10]}",
+        )
     except ValueError:
         return {}, "node_run_config.json не разобрался"
 
@@ -231,8 +270,9 @@ def config_at(gl, ref: str) -> str:
     on = sorted(k for k, v in flat.items() if v)
     off = sorted(k for k, v in flat.items() if not v)
     other = {k: v for k, v in cfg.items() if not isinstance(v, bool)}
-    return (f"{ref}: node_run_config ({how})\nвключены: {', '.join(on) or '—'}\nвыключены: {', '.join(off) or '—'}"
-            + (f"\nпрочее: {other}" if other else ""))
+    return f"{ref}: node_run_config ({how})\nвключены: {', '.join(on) or '—'}\nвыключены: {', '.join(off) or '—'}" + (
+        f"\nпрочее: {other}" if other else ""
+    )
 
 
 def config_diff(gl, a: str, b: str) -> str:
@@ -251,14 +291,24 @@ def config_diff(gl, a: str, b: str) -> str:
     out += ["ноды (A → B):"] + (nd or ["  одинаковые"])
     xa, xb = _addon_sha(gl, sa), _addon_sha(gl, sb)
     if xa and xb and xa != xb:
+
         def blobs(x):
-            t = gl.cli.json("GET", f"/api/v4/projects/{_enc(ADDON)}/repository/tree?path=addon/atom/etc&recursive=true"
-                                   f"&ref={x}&per_page=100") or []
+            t = (
+                gl.cli.json(
+                    "GET",
+                    f"/api/v4/projects/{_enc(ADDON)}/repository/tree?path=addon/atom/etc&recursive=true"
+                    f"&ref={x}&per_page=100",
+                )
+                or []
+            )
             return {e["path"].removeprefix("addon/atom/etc/"): e["id"] for e in t if e.get("type") == "blob"}
 
         ba, bb = blobs(xa), blobs(xb)
-        fd = [f"  {k}: {'нет' if k not in ba else 'есть'} → {'нет' if k not in bb else 'другой' if k in ba else 'есть'}"
-              for k in sorted(set(ba) | set(bb)) if ba.get(k) != bb.get(k)]
+        fd = [
+            f"  {k}: {'нет' if k not in ba else 'есть'} → {'нет' if k not in bb else 'другой' if k in ba else 'есть'}"
+            for k in sorted(set(ba) | set(bb))
+            if ba.get(k) != bb.get(k)
+        ]
         out += [f"конфиги аддона ({xa[:10]} → {xb[:10]}):"] + (fd or ["  одинаковые"])
     elif xa == xb:
         out.append("аддон: тот же коммит")
@@ -271,10 +321,19 @@ def my_mrs(gl) -> str:
     rows = gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=100") or []
     if not rows:
         return "открытых MR нет"
-    human = {"mergeable": "можно мержить", "not_approved": "нужен апрув", "discussions_not_resolved": "открытые треды",
-             "ci_must_pass": "CI не зелёный", "ci_still_running": "CI идёт", "conflict": "конфликт с target",
-             "draft_status": "черновик", "need_rebase": "нужен ребейз", "blocked_status": "заблокирован",
-             "checking": "GitLab проверяет", "unchecked": "не проверен"}
+    human = {
+        "mergeable": "можно мержить",
+        "not_approved": "нужен апрув",
+        "discussions_not_resolved": "открытые треды",
+        "ci_must_pass": "CI не зелёный",
+        "ci_still_running": "CI идёт",
+        "conflict": "конфликт с target",
+        "draft_status": "черновик",
+        "need_rebase": "нужен ребейз",
+        "blocked_status": "заблокирован",
+        "checking": "GitLab проверяет",
+        "unchecked": "не проверен",
+    }
     out = [f"Мои открытые MR ({len(rows)}):"]
     for m in sorted(rows, key=lambda r: r.get("updated_at", ""), reverse=True):
         ref = m.get("references", {}).get("full", "").split("/")[-1] or f"!{m['iid']}"
@@ -299,9 +358,16 @@ def ci_jobs(gl, mr: str) -> str:
     pl = raw.get("head_pipeline") or {}
     if not pl:
         return f"{m['id']}: пайплайна нет"
-    jobs = gl.cli.json("GET", f"/api/v4/projects/{_enc(proj)}/pipelines/{pl['id']}/jobs?per_page=100&include_retried=false") or []
-    out = [f"{m['id']} пайплайн {pl['id']}: {pl.get('status')} ({pl.get('web_url', '')})",
-           f"мержабельность: {raw.get('detailed_merge_status', '?')}; конфликты: {'да' if raw.get('has_conflicts') else 'нет'}"]
+    jobs = (
+        gl.cli.json(
+            "GET", f"/api/v4/projects/{_enc(proj)}/pipelines/{pl['id']}/jobs?per_page=100&include_retried=false"
+        )
+        or []
+    )
+    out = [
+        f"{m['id']} пайплайн {pl['id']}: {pl.get('status')} ({pl.get('web_url', '')})",
+        f"мержабельность: {raw.get('detailed_merge_status', '?')}; конфликты: {'да' if raw.get('has_conflicts') else 'нет'}",
+    ]
     try:
         ap = gl.cli.json("GET", f"/api/v4/projects/{_enc(proj)}/merge_requests/{iid}/approvals") or {}
         who = [a["user"]["username"] for a in ap.get("approved_by") or []]
@@ -313,8 +379,12 @@ def ci_jobs(gl, mr: str) -> str:
         by.setdefault(j.get("stage", "?"), []).append(j)
     for stage, js in by.items():
         out.append(f"{stage}:")
-        out += [f"  {j['name']}: {j['status']}" + (f", {int(j['duration'])} с" if j.get("duration") else "")
-                + (f" — {j['web_url']}" if j["status"] in ("failed", "manual", "running") else "") for j in js]
+        out += [
+            f"  {j['name']}: {j['status']}"
+            + (f", {int(j['duration'])} с" if j.get("duration") else "")
+            + (f" — {j['web_url']}" if j["status"] in ("failed", "manual", "running") else "")
+            for j in js
+        ]
     return "\n".join(out)
 
 
@@ -394,8 +464,14 @@ def increment(gl, ref_from: str, ref_to: str, only: str = "") -> str:
             out.append("  (версии не нашёл в репо — MR не перечислить)")
             continue
         try:
-            cmp = gl.cli.json("GET", f"/api/v4/projects/{_enc(proj)}/repository/compare?from={quote(fr, safe='')}"
-                                     f"&to={quote(to, safe='')}") or {}
+            cmp = (
+                gl.cli.json(
+                    "GET",
+                    f"/api/v4/projects/{_enc(proj)}/repository/compare?from={quote(fr, safe='')}"
+                    f"&to={quote(to, safe='')}",
+                )
+                or {}
+            )
         except Exception as e:  # noqa: BLE001
             out.append(f"  (сравнение не вышло: {type(e).__name__})")
             continue
@@ -403,7 +479,11 @@ def increment(gl, ref_from: str, ref_to: str, only: str = "") -> str:
         for c in cmp.get("commits") or []:
             m = re.search(r"See merge request \S*?!(\d+)", c.get("message") or "")
             if m:
-                title = re.sub(r"^Merge branch .*$", "", (c.get("message") or "").split("\n\n")[1] if "\n\n" in (c.get("message") or "") else "")
+                title = re.sub(
+                    r"^Merge branch .*$",
+                    "",
+                    (c.get("message") or "").split("\n\n")[1] if "\n\n" in (c.get("message") or "") else "",
+                )
                 mrs.append((int(m.group(1)), (title or c.get("title", "")).strip()[:90]))
         if mrs:
             base = gl.cli.json("GET", f"/api/v4/projects/{_enc(proj)}") or {}
@@ -424,8 +504,14 @@ def untagged_merges(gl, days: int = 7) -> list[str]:
 
     me = gl.me()
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=merged&scope=all"
-                              f"&updated_after={since}&per_page=100") or []
+    rows = (
+        gl.cli.json(
+            "GET",
+            f"/api/v4/merge_requests?author_username={me}&state=merged&scope=all"
+            f"&updated_after={since}&per_page=100",
+        )
+        or []
+    )
     pk = {v: k for k, v in packages().items()}
     out = []
     for m in rows:
@@ -436,8 +522,10 @@ def untagged_merges(gl, days: int = 7) -> list[str]:
             continue
         tags = [t for t in gl.tags_containing(proj, sha) if _ver(t)]
         if not tags:
-            out.append(f"  [{ref.split('/')[-1]}]({m['web_url']}) {m['title'][:60]} — смержен "
-                       f"{(m.get('merged_at') or '')[:10]}, тега с ним нет: пакет {pk[proj]} не выпущен, потребители ждут")
+            out.append(
+                f"  [{ref.split('/')[-1]}]({m['web_url']}) {m['title'][:60]} — смержен "
+                f"{(m.get('merged_at') or '')[:10]}, тега с ним нет: пакет {pk[proj]} не выпущен, потребители ждут"
+            )
     return out
 
 

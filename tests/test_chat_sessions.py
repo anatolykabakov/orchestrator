@@ -18,11 +18,23 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 
-MR = {"id": "adas/mw/adcu/adcu_soc_sw!2830", "project": "adas/mw/adcu/adcu_soc_sw", "title": "appware 2.7",
-      "branch": "n.guzhva/appware-2.7.0-migration", "mine": True, "web_url": "https://gl/x/-/merge_requests/2830",
-      "pipeline": {"status": "failed"}}
-MR33 = {"id": "adas/infra/smoke!33", "project": "adas/infra/smoke", "title": "sysmetrics sync", "branch": "fix/x",
-        "mine": True, "web_url": "https://gl/s/-/merge_requests/33"}
+MR = {
+    "id": "adas/mw/adcu/adcu_soc_sw!2830",
+    "project": "adas/mw/adcu/adcu_soc_sw",
+    "title": "appware 2.7",
+    "branch": "n.guzhva/appware-2.7.0-migration",
+    "mine": True,
+    "web_url": "https://gl/x/-/merge_requests/2830",
+    "pipeline": {"status": "failed"},
+}
+MR33 = {
+    "id": "adas/infra/smoke!33",
+    "project": "adas/infra/smoke",
+    "title": "sysmetrics sync",
+    "branch": "fix/x",
+    "mine": True,
+    "web_url": "https://gl/s/-/merge_requests/33",
+}
 
 
 class _Base(unittest.TestCase):
@@ -31,9 +43,12 @@ class _Base(unittest.TestCase):
         os.makedirs(os.path.join(self.tmp, "traces"))
         self.ledger = Ledger(os.path.join(self.tmp, "l.sqlite3"))
         self.sent, self.reports, self.posts = [], [], []
-        self.mm = SimpleNamespace(reply=lambda ch, text, root_id=None: self.sent.append((root_id, text)),
-                                  permalink=lambda pid: f"https://mm/pl/{pid}", thread=lambda r: list(self.posts),
-                                  me=lambda: SimpleNamespace(username="me"))
+        self.mm = SimpleNamespace(
+            reply=lambda ch, text, root_id=None: self.sent.append((root_id, text)),
+            permalink=lambda pid: f"https://mm/pl/{pid}",
+            thread=lambda r: list(self.posts),
+            me=lambda: SimpleNamespace(username="me"),
+        )
         self.gl = SimpleNamespace(open_mrs=lambda: [MR, MR33])
         self.mine = {"ADAS-7"}
         self.jira = SimpleNamespace(search=self._search)
@@ -45,9 +60,14 @@ class _Base(unittest.TestCase):
         return [{"key": "ADAS-7", "summary": "LMB полосы", "status": "In Progress"}]
 
     def ctx(self, oc=None, settings=None):
-        c = Context(Settings({"workspace": self.tmp, **(settings or {})}),
-                    SimpleNamespace(opencode=oc, mattermost=self.mm, gitlab=self.gl, jira=self.jira),
-                    self.ledger, Logger(quiet=True), dry_run=False, run_id="r1")
+        c = Context(
+            Settings({"workspace": self.tmp, **(settings or {})}),
+            SimpleNamespace(opencode=oc, mattermost=self.mm, gitlab=self.gl, jira=self.jira),
+            self.ledger,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
         c.report = lambda target, text, once="": self.reports.append(text)
         return c
 
@@ -59,17 +79,25 @@ class TestSessions(_Base):
         self.ledger.audit("fix-pipeline.rebase", MR["id"], "ok", "rebase через API")
         S.remember_thread(self.ctx(), "r9", text="@qwen разбери беги 25.09")
         text, index = S.catalog(self.ctx())
-        self.assertIn("mr:adas/mw/adcu/adcu_soc_sw!2830 — appware 2.7 (ветка n.guzhva/appware-2.7.0-migration); "
-                      "CI упал; fix-pipeline.rebase: rebase через API", text)
-        self.assertIn("task:ADAS-7 — LMB полосы; [In Progress]; LMB публикует пустую полосу вместо молчания; "
-                      "ждём: ждём мержа adas/adas-spec!159", text)
+        self.assertIn(
+            "mr:adas/mw/adcu/adcu_soc_sw!2830 — appware 2.7 (ветка n.guzhva/appware-2.7.0-migration); "
+            "CI упал; fix-pipeline.rebase: rebase через API",
+            text,
+        )
+        self.assertIn(
+            "task:ADAS-7 — LMB полосы; [In Progress]; LMB публикует пустую полосу вместо молчания; "
+            "ждём: ждём мержа adas/adas-spec!159",
+            text,
+        )
         self.assertIn("thread:r9 — тред @qwen: «@qwen разбери беги 25.09»", text)
         self.assertEqual(index["thread:r9"]["thread"], "r9")
 
     def test_match_forms(self):
         _, index = S.catalog(self.ctx())
-        self.assertEqual(S.match(index, "что с https://gl/adas/mw/adcu/adcu_soc_sw/-/merge_requests/2830 ?"),
-                         "mr:adas/mw/adcu/adcu_soc_sw!2830")
+        self.assertEqual(
+            S.match(index, "что с https://gl/adas/mw/adcu/adcu_soc_sw/-/merge_requests/2830 ?"),
+            "mr:adas/mw/adcu/adcu_soc_sw!2830",
+        )
         self.assertEqual(S.match(index, "в adas/infra/smoke!33 баннер"), "mr:adas/infra/smoke!33")
         self.assertEqual(S.match(index, "в adcu_soc_sw!2830 пин"), "mr:adas/mw/adcu/adcu_soc_sw!2830")
         self.assertEqual(S.match(index, "что с !2830"), "mr:adas/mw/adcu/adcu_soc_sw!2830")
@@ -83,8 +111,11 @@ class TestSessions(_Base):
         ctx = self.ctx()
         _, index = S.catalog(ctx)
         msg = {"post_id": "p2", "root_id": "r1", "text": "а что там с пином?"}
-        posts = [{"post_id": "r1", "text": "смотрим !33"}, {"post_id": "x", "text": "и в !2830 тоже"},
-                 {"post_id": "p2", "text": msg["text"]}]
+        posts = [
+            {"post_id": "r1", "text": "смотрим !33"},
+            {"post_id": "x", "text": "и в !2830 тоже"},
+            {"post_id": "p2", "text": msg["text"]},
+        ]
         self.assertEqual(S.resolve(ctx, msg, posts, index), "mr:adas/mw/adcu/adcu_soc_sw!2830")  # новые первыми
         self.assertEqual(S.resolve(ctx, {**msg, "text": "по ADAS-7"}, posts, index), "task:ADAS-7")
         ai = posts[:2] + [{"post_id": "a", "text": "🤖: закрыты: ADAS-7, !33"}, posts[2]]
@@ -119,8 +150,12 @@ class TestPolicy(_Base):
         self.assertEqual(v("ticket", owner=True), "ticket")
         self.assertEqual(v("ignore", owner=True), "ignore")  # моя заметка в тикете — без «ок» в ответ
         self.assertEqual(v("answer", reply=""), "human")
-        self.assertEqual(act.policy(ctx, act.normalize({"verdict": "read", "task": "x"}), owner=False, mr=None,
-                                    ticket="", can_work=False)["verdict"], "human")
+        self.assertEqual(
+            act.policy(
+                ctx, act.normalize({"verdict": "read", "task": "x"}), owner=False, mr=None, ticket="", can_work=False
+            )["verdict"],
+            "human",
+        )
         self.ledger.work_enqueue("task.run", "ADAS-7#p0", "{}")
         self.assertEqual(v("task", ticket="ADAS-7"), "human")  # одна задача из упоминаний на тикет
 
@@ -129,9 +164,18 @@ class TestMentionTask(_Base):
     def test_task_on_my_ticket_queued_with_request(self):
         answers = [{"help": True, "session": "task:ADAS-7"}, {"verdict": "task", "task": "добавить шаг потребителя"}]
         oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
-        msg = {"post_id": "p1", "channel_id": "c1", "root_id": "r1", "author": "daniil", "from_other": True,
-               "text": "@anatoly.kabakov надо ещё потребителя в navigation"}
-        with mock.patch.object(act, "open_task_session", return_value=("s0", "")), mock.patch.object(act, "save_session"):
+        msg = {
+            "post_id": "p1",
+            "channel_id": "c1",
+            "root_id": "r1",
+            "author": "daniil",
+            "from_other": True,
+            "text": "@anatoly.kabakov надо ещё потребителя в navigation",
+        }
+        with (
+            mock.patch.object(act, "open_task_session", return_value=("s0", "")),
+            mock.patch.object(act, "save_session"),
+        ):
             out = MM.handle_one(self.ctx(oc), msg)
         self.assertEqual(out["mention"], "task")
         row = self.ledger.work_items("queued")[0]
@@ -170,8 +214,9 @@ class TestQwenInSession(_Base):
         self.assertEqual((turn["resume"], turn["cwd"], turn.get("fork")), ("s_mr", os.path.realpath(self.tmp), True))
         self.assertIn("Связано с: MR adas/mw/adcu/adcu_soc_sw!2830", turn["prompt"])
         self.assertEqual(self.ledger.get_state("opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830"), "s_mr")
-        self.assertEqual(S.thread_fork(self.ctx(), "p1"), {"of": "opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830",
-                                                           "sid": "s_new"})
+        self.assertEqual(
+            S.thread_fork(self.ctx(), "p1"), {"of": "opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830", "sid": "s_new"}
+        )
         self.assertEqual(S.bound(self.ctx(), "p1"), "mr:adas/mw/adcu/adcu_soc_sw!2830")
         self.assertFalse([c for c in oc.calls if c.get("json")])  # ссылка в тексте — без хода выбора
         oc2 = _Oc()
@@ -265,19 +310,31 @@ class TestGitlabChatFix(_Base):
 
         ctx = self.ctx()
         item = {"id": "t9", "mr": MR33, "last_note_id": 5, "text": "@qwen поправь сравнение"}
-        out = GC._chat_actions(ctx, MR33, item, "opencode.session.mr-x", "", 
-                               'Поправлю.\n```json\n{"actions": [{"fix": "последняя строка"}]}\n```')
+        out = GC._chat_actions(
+            ctx,
+            MR33,
+            item,
+            "opencode.session.mr-x",
+            "",
+            'Поправлю.\n```json\n{"actions": [{"fix": "последняя строка"}]}\n```',
+        )
         self.assertEqual(out, "Поправлю.\n\nвзял правку — коммит пришлю ответом в этот тред")
         row = self.ledger.work_items("queued")[0]
         p = json.loads(row["payload"])
-        self.assertEqual((row["kind"], p["gl"], p["mr"]["id"]), (act.WORK_KIND, {"mr": MR33["id"], "thread": "t9"},
-                                                                   MR33["id"]))
+        self.assertEqual(
+            (row["kind"], p["gl"], p["mr"]["id"]), (act.WORK_KIND, {"mr": MR33["id"], "thread": "t9"}, MR33["id"])
+        )
         replies = []
         self.gl.reply_thread = lambda mr, tid, text, role="": replies.append((mr, tid, text))
-        with mock.patch.object(act, "open_task_session", return_value=("s0", "")), \
-             mock.patch.object(act, "save_session"), \
-             mock.patch.object(act.work, "execute", return_value=({1: {"summary": "последняя строка", "result": ""}},
-                                                                 {}, "abc1234", True, "s", False)):
+        with (
+            mock.patch.object(act, "open_task_session", return_value=("s0", "")),
+            mock.patch.object(act, "save_session"),
+            mock.patch.object(
+                act.work,
+                "execute",
+                return_value=({1: {"summary": "последняя строка", "result": ""}}, {}, "abc1234", True, "s", False),
+            ),
+        ):
             res = act.run_work(ctx, p)
         self.assertTrue(res["done"])
         self.assertEqual(replies[0][:2], (MR33["id"], "t9"))
@@ -287,8 +344,9 @@ class TestGitlabChatFix(_Base):
     def test_fix_in_foreign_mr_refused(self):
         from orchestrator.agents.inbox import gitlab as GC
 
-        out = GC._chat_actions(self.ctx(), {**MR33, "mine": False}, {"id": "t1"}, "k", "",
-                               '```json\n{"actions": [{"fix": "x"}]}\n```')
+        out = GC._chat_actions(
+            self.ctx(), {**MR33, "mine": False}, {"id": "t1"}, "k", "", '```json\n{"actions": [{"fix": "x"}]}\n```'
+        )
         self.assertIn("правку в чужом MR не беру", out)
         self.assertEqual(self.ledger.work_items("queued"), [])
 
@@ -324,9 +382,18 @@ class TestCards(_Base):
 
         answers = [{"help": True, "session": "mr:adas/infra/smoke!33"}, {"verdict": "answer", "reply": "уже в 33e3dc8"}]
         oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
-        msg = {"post_id": "p1", "channel_id": "c1", "root_id": "r1", "author": "daniil", "from_other": True,
-               "text": "@anatoly.kabakov сравнивай последнюю строку"}
-        with mock.patch.object(act, "open_task_session", return_value=("s0", "")), mock.patch.object(act, "save_session"):
+        msg = {
+            "post_id": "p1",
+            "channel_id": "c1",
+            "root_id": "r1",
+            "author": "daniil",
+            "from_other": True,
+            "text": "@anatoly.kabakov сравнивай последнюю строку",
+        }
+        with (
+            mock.patch.object(act, "open_task_session", return_value=("s0", "")),
+            mock.patch.object(act, "save_session"),
+        ):
             MM.handle_one(self.ctx(oc), msg)
         ev = units.events(self.ledger, "mr:adas/infra/smoke!33")
         self.assertIn("daniil: @anatoly.kabakov сравнивай последнюю строку → answer", ev[-1]["text"])
@@ -336,11 +403,11 @@ class TestSessionArchive(_Base):
     def test_closed_ticket_and_merged_mr_archived_open_kept(self):
         from orchestrator.agents.care import session_archive as SA
 
-        self.ledger.set_state("opencode.session.ADAS-7", "s7")          # тикет в работе
-        self.ledger.set_state("opencode.session.ADAS-5", "s5")          # закрыт
+        self.ledger.set_state("opencode.session.ADAS-7", "s7")  # тикет в работе
+        self.ledger.set_state("opencode.session.ADAS-5", "s5")  # закрыт
         self.ledger.set_state("opencode.session.mr-adas-infra-smoke-33", "s33")  # открыт
-        self.ledger.set_state("opencode.session.mr-g-p-9", "s9")       # влит
-        self.ledger.set_state("opencode.session.thread-r1", "st")      # тред — не трогаем
+        self.ledger.set_state("opencode.session.mr-g-p-9", "s9")  # влит
+        self.ledger.set_state("opencode.session.thread-r1", "st")  # тред — не трогаем
         self.ledger.audit("gitlab_chat.reply", "g/p!9", "ok", "")
         self.jira.search = lambda jql, limit=30: [{"key": "ADAS-5"}] if "statusCategory = Done" in jql else []
         self.gl.mr_state = lambda proj, iid: {"state": "merged"} if (proj, iid) == ("g/p", 9) else {"state": "opened"}
@@ -356,25 +423,57 @@ class TestSessionArchive(_Base):
 
 class TestFollow(_Base):
     def _posts(self):
-        return [{"post_id": "r1", "at": 100, "author": "daniil", "text": "фикс в https://gl/adas/infra/smoke/-/merge_requests/33"},
-                {"post_id": "a1", "at": 200, "author": "me", "text": "🤖: поправил"},
-                {"post_id": "n1", "at": 300, "author": "daniil", "text": "результат: sync помогает, но проверка падает ложно — ssh-баннер"},
-                {"post_id": "n2", "at": 310, "author": "kirill", "text": "Анатолий, а DMS-тесты тоже из-за этого?"},
-                {"post_id": "n3", "at": 320, "author": "adas-infra-bot", "text": "pipeline ok"},
-                {"post_id": "n4", "at": 330, "author": "pavel", "text": "@me глянь"}]
+        return [
+            {
+                "post_id": "r1",
+                "at": 100,
+                "author": "daniil",
+                "text": "фикс в https://gl/adas/infra/smoke/-/merge_requests/33",
+            },
+            {"post_id": "a1", "at": 200, "author": "me", "text": "🤖: поправил"},
+            {
+                "post_id": "n1",
+                "at": 300,
+                "author": "daniil",
+                "text": "результат: sync помогает, но проверка падает ложно — ssh-баннер",
+            },
+            {"post_id": "n2", "at": 310, "author": "kirill", "text": "Анатолий, а DMS-тесты тоже из-за этого?"},
+            {"post_id": "n3", "at": 320, "author": "adas-infra-bot", "text": "pipeline ok"},
+            {"post_id": "n4", "at": 330, "author": "pavel", "text": "@me глянь"},
+        ]
 
     def test_discover_follow_and_check(self):
         from orchestrator.agents.inbox import follow as F
         from orchestrator.services import units
 
-        self.mm.search = lambda q, limit=20: [
-            {"post_id": "r1", "root_id": "r1", "channel_id": "c1", "text": self._posts()[0]["text"]},
-            {"post_id": "d1", "root_id": "d1", "channel_id": "c9", "text": "**fix-pipeline** • smoke!33 merge_requests/33"},
-        ] if "merge_requests/33" in q else []
+        self.mm.search = lambda q, limit=20: (
+            [
+                {"post_id": "r1", "root_id": "r1", "channel_id": "c1", "text": self._posts()[0]["text"]},
+                {
+                    "post_id": "d1",
+                    "root_id": "d1",
+                    "channel_id": "c9",
+                    "text": "**fix-pipeline** • smoke!33 merge_requests/33",
+                },
+            ]
+            if "merge_requests/33" in q
+            else []
+        )
         self.mm.thread = lambda r: self._posts()
-        answers = [{"items": [{"n": 1, "kind": "info", "fact": "sync помогает, проверка падает ложно (ssh-баннер)",
-                               "change": True}, {"n": 2, "kind": "ask"}]},
-                   {"help": False, "why": "DMS — не моя работа"}]
+        answers = [
+            {
+                "items": [
+                    {
+                        "n": 1,
+                        "kind": "info",
+                        "fact": "sync помогает, проверка падает ложно (ssh-баннер)",
+                        "change": True,
+                    },
+                    {"n": 2, "kind": "ask"},
+                ]
+            },
+            {"help": False, "why": "DMS — не моя работа"},
+        ]
         oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s"))
         ctx = self.ctx(oc)
         items = F.select(ctx, None)
@@ -394,7 +493,7 @@ class TestFollow(_Base):
 
         ctx = self.ctx(SimpleNamespace())
         self.ledger.set_state("mm.follow.x1", json.dumps({"unit": "ADAS-99", "last_at": 9e9}))  # закрыта
-        self.ledger.set_state("mm.follow.x2", json.dumps({"unit": "ADAS-7", "last_at": 1}))     # затих
+        self.ledger.set_state("mm.follow.x2", json.dumps({"unit": "ADAS-7", "last_at": 1}))  # затих
         self.ledger.set_state("mm.follow.x3", json.dumps({"unit": "ADAS-7", "last_at": 9e9}))
         self.ledger.set_state("mm.follow_discover.at", "9e9")
         self.assertEqual([i["root"] for i in F.select(ctx, None)], ["x3"])
@@ -403,8 +502,9 @@ class TestFollow(_Base):
     def test_qwen_answer_starts_following(self):
         self.ledger.set_state("opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830", "s_mr")
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(self.ctx(_Oc()), {"post_id": "p1", "root_id": "p1", "channel_id": "c1",
-                                            "text": "@qwen что с !2830?"})
+            MM.handle_one(
+                self.ctx(_Oc()), {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen что с !2830?"}
+            )
         self.assertEqual(json.loads(self.ledger.get_state("mm.follow.p1"))["unit"], "mr:adas/mw/adcu/adcu_soc_sw!2830")
 
 
@@ -431,8 +531,10 @@ class TestAutonomy(_Base):
     def test_qwen_action_refused_by_table(self):
         oc = _Oc(text='```json\n{"actions": [{"fix": "что-то"}]}\n```')
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
-            MM.handle_one(self.ctx(oc, settings={"autonomy": {"fix_my_mr": {"owner": "ask"}}}),
-                          {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen в !33 поправь"})
+            MM.handle_one(
+                self.ctx(oc, settings={"autonomy": {"fix_my_mr": {"owner": "ask"}}}),
+                {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen в !33 поправь"},
+            )
         self.assertIn("по рамкам автономии (fix_my_mr) это решаешь ты", self.sent[0][1])
         self.assertEqual(self.ledger.work_items("queued"), [])
 

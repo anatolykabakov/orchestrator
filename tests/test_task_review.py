@@ -13,13 +13,23 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
 
-DESC = ("Что сделать:\n* актуализировать существующую доку по appware: параметр менеджер\n"
-        "* пошаговый туториал: как объявлять параметры")
+DESC = (
+    "Что сделать:\n* актуализировать существующую доку по appware: параметр менеджер\n"
+    "* пошаговый туториал: как объявлять параметры"
+)
 
 
 def _mr(iid, state, sha="aaa"):
-    return {"id": f"a/aw!{iid}", "project": "a/aw", "iid": iid, "state": state, "sha": sha,
-            "title": "ADAS-7: туториал", "branch": "orc/ADAS-7", "web_url": f"https://gl/a/aw/-/merge_requests/{iid}"}
+    return {
+        "id": f"a/aw!{iid}",
+        "project": "a/aw",
+        "iid": iid,
+        "state": state,
+        "sha": sha,
+        "title": "ADAS-7: туториал",
+        "branch": "orc/ADAS-7",
+        "web_url": f"https://gl/a/aw/-/merge_requests/{iid}",
+    }
 
 
 class Eng:
@@ -36,7 +46,9 @@ class TestTaskReview(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.tmp, "traces"))
         self.ledger = Ledger(os.path.join(self.tmp, "ledger.sqlite3"))
-        self.jira = FakeJira([{"id": "ADAS-7", "title": "Доки appware", "summary": "Доки appware", "description": DESC}])
+        self.jira = FakeJira(
+            [{"id": "ADAS-7", "title": "Доки appware", "summary": "Доки appware", "description": DESC}]
+        )
         self.gl = FakeGitlab([])
         self.gl.diff = lambda mr_id: "+++ src/tutorials/18/main.cpp"
         self.gl.get_mr = lambda mr_id: {"id": mr_id, "mine": True}
@@ -44,23 +56,42 @@ class TestTaskReview(unittest.TestCase):
 
     def _ctx(self, eng, **review):
         services = SimpleNamespace(jira=self.jira, gitlab=self.gl, opencode=eng)
-        return Context(Settings({"workspace": self.tmp, "task_review": {"enabled": True, **review},
-                                "jira_close": {"mrs_cache_s": self.cache_s}}), services,
-                       self.ledger, Logger(quiet=True), dry_run=False, run_id="r1")
+        return Context(
+            Settings(
+                {
+                    "workspace": self.tmp,
+                    "task_review": {"enabled": True, **review},
+                    "jira_close": {"mrs_cache_s": self.cache_s},
+                }
+            ),
+            services,
+            self.ledger,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
 
     def test_verify_drops_gaps_without_ticket_quote(self):
-        gaps = [{"quote": "актуализировать существующую доку по appware", "missing": "нет docs", "mr": "a/aw!1"},
-                {"quote": "добавить CI-джобу для доков", "missing": "нет CI", "mr": "a/aw!1"},
-                {"quote": "пошаговый   туториал: как объявлять", "missing": "нет текста", "mr": "x!9"}]
+        gaps = [
+            {"quote": "актуализировать существующую доку по appware", "missing": "нет docs", "mr": "a/aw!1"},
+            {"quote": "добавить CI-джобу для доков", "missing": "нет CI", "mr": "a/aw!1"},
+            {"quote": "пошаговый   туториал: как объявлять", "missing": "нет текста", "mr": "x!9"},
+        ]
         out = R.verify(gaps, DESC, {"a/aw!1"})
         self.assertEqual([g["missing"] for g in out], ["нет docs", "нет текста"])
         self.assertEqual(out[1]["mr"], "")  # MR не из открытых моих — к человеку
 
     def test_gap_with_open_mr_goes_to_work_queue_once_per_sha(self):
         self.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened")]}
-        eng = Eng({"done": False, "summary": "только пример",
-                   "gaps": [{"quote": "актуализировать существующую доку по appware", "missing": "нет docs/",
-                             "mr": "a/aw!1"}]})
+        eng = Eng(
+            {
+                "done": False,
+                "summary": "только пример",
+                "gaps": [
+                    {"quote": "актуализировать существующую доку по appware", "missing": "нет docs/", "mr": "a/aw!1"}
+                ],
+            }
+        )
         ctx = self._ctx(eng)
         items = R.select(ctx, None)
         self.assertEqual(len(items), 1)
@@ -88,8 +119,15 @@ class TestTaskReview(unittest.TestCase):
 
     def test_close_blocked_by_review_gaps(self):
         self.gl.ticket_mrs = {"ADAS-7": [_mr(1, "merged")]}
-        ctx = self._ctx(Eng({"done": False, "summary": "",
-                             "gaps": [{"quote": "пошаговый туториал: как объявлять параметры", "missing": "нет текста"}]}))
+        ctx = self._ctx(
+            Eng(
+                {
+                    "done": False,
+                    "summary": "",
+                    "gaps": [{"quote": "пошаговый туториал: как объявлять параметры", "missing": "нет текста"}],
+                }
+            )
+        )
         out = R.review_one(ctx, R.select(ctx, None)[0])
         self.assertEqual(out["human"], 1)  # всё смержено — дописать некуда, к тебе
         self.assertIn("❗ к тебе: ревью задачи", ctx.reports[-1])
@@ -99,8 +137,16 @@ class TestTaskReview(unittest.TestCase):
 
     def test_analysis_ticket_not_closed_by_merged_mrs(self):
         self.gl.ticket_mrs = {"ADAS-7": [_mr(1, "merged")]}
-        ctx = self._ctx(Eng({"code_task": False, "done": True, "summary": "MR — логирование для анализа",
-                             "gaps": [{"quote": "пошаговый туториал: как объявлять параметры", "missing": "x"}]}))
+        ctx = self._ctx(
+            Eng(
+                {
+                    "code_task": False,
+                    "done": True,
+                    "summary": "MR — логирование для анализа",
+                    "gaps": [{"quote": "пошаговый туториал: как объявлять параметры", "missing": "x"}],
+                }
+            )
+        )
         out = R.review_one(ctx, R.select(ctx, None)[0])
         self.assertTrue(out["analysis"])
         self.assertEqual(self.ledger.work_items(), [])
@@ -112,6 +158,7 @@ class TestTaskReview(unittest.TestCase):
 
     def test_ticket_mrs_cached_between_jobs(self):
         from orchestrator.agents.care.ticket_mrs import all_mrs
+
         calls = []
         self.gl.mrs_for_ticket = lambda key, repo=None, state="opened": calls.append(key) or [_mr(1, "opened")]
         self.cache_s = 600
@@ -161,8 +208,11 @@ class TestAutofixCap(unittest.TestCase):
         t = TestTaskReview()
         t.setUp()
         t.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened")]}
-        gap = {"done": False, "summary": "", "gaps": [{"quote": "актуализировать существующую доку по appware",
-                                                       "missing": "нет docs/", "mr": "a/aw!1"}]}
+        gap = {
+            "done": False,
+            "summary": "",
+            "gaps": [{"quote": "актуализировать существующую доку по appware", "missing": "нет docs/", "mr": "a/aw!1"}],
+        }
         ctx = t._ctx(Eng(gap))
         self.assertEqual(R.review_one(ctx, R.select(ctx, None)[0])["queued"], 1)
         t.gl.ticket_mrs["ADAS-7"][0]["sha"] = "bbb"  # своя правка — новый head
@@ -174,13 +224,19 @@ class TestAutofixCap(unittest.TestCase):
 class TestFollowup(unittest.TestCase):
     def test_only_autopush_goes_to_targeted_check(self):
         import json as _j
+
         t = TestTaskReview()
         t.setUp()
         t.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened", sha="aaa")]}
-        t.gl.cli = SimpleNamespace(json=lambda *a, **k: {"diffs": [{"old_path": "docs/x.md", "new_path": "docs/x.md", "diff": "+текст"}]})
+        t.gl.cli = SimpleNamespace(
+            json=lambda *a, **k: {"diffs": [{"old_path": "docs/x.md", "new_path": "docs/x.md", "diff": "+текст"}]}
+        )
         t.gl._enc = lambda p: p
-        gap = {"done": False, "summary": "", "gaps": [{"quote": "актуализировать существующую доку по appware",
-                                                       "missing": "нет docs/", "mr": "a/aw!1"}]}
+        gap = {
+            "done": False,
+            "summary": "",
+            "gaps": [{"quote": "актуализировать существующую доку по appware", "missing": "нет docs/", "mr": "a/aw!1"}],
+        }
         ctx = t._ctx(Eng(gap))
         R.review_one(ctx, R.select(ctx, None)[0])  # полное: пробел, автоправка в очередь
         ctx.ledger.set_state("task_review.autopush.ADAS-7", _j.dumps({"a/aw!1": "bbb"}))  # её пуш
@@ -196,11 +252,15 @@ class TestFollowup(unittest.TestCase):
 
     def test_human_commit_means_full_review(self):
         import json as _j
+
         t = TestTaskReview()
         t.setUp()
         t.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened", sha="aaa")]}
-        gap = {"done": False, "summary": "", "gaps": [{"quote": "актуализировать существующую доку по appware",
-                                                       "missing": "нет docs/", "mr": "a/aw!1"}]}
+        gap = {
+            "done": False,
+            "summary": "",
+            "gaps": [{"quote": "актуализировать существующую доку по appware", "missing": "нет docs/", "mr": "a/aw!1"}],
+        }
         ctx = t._ctx(Eng(gap))
         R.review_one(ctx, R.select(ctx, None)[0])
         ctx.ledger.set_state("task_review.autopush.ADAS-7", _j.dumps({"a/aw!1": "bbb"}))
@@ -218,19 +278,37 @@ class TestTaskReplySummary(unittest.TestCase):
 
         t = "[ADAS-52978]: Python user guide"
         det = [
-            {"n": 1, "repo": "adas/software/appware", "title": t, "mr": "adas/software/appware!369", "status": "запушено"},
-            {"n": 2, "repo": "adas/software/appware", "title": t, "mr": "adas/software/appware!369", "status": "запушено"},
+            {
+                "n": 1,
+                "repo": "adas/software/appware",
+                "title": t,
+                "mr": "adas/software/appware!369",
+                "status": "запушено",
+            },
+            {
+                "n": 2,
+                "repo": "adas/software/appware",
+                "title": t,
+                "mr": "adas/software/appware!369",
+                "status": "запушено",
+            },
             {"n": 3, "repo": "adas/software/appware", "title": t, "status": "пропущен: MR заводит оркестратор"},
             {"n": 4, "repo": "adas/adas-spec", "title": "поле", "status": "пропущен: ждёт релиза"},
             {"n": 5, "action": "анализ", "status": "готово"},
         ]
-        with mock.patch.object(mm.identity, "gitlab_url", return_value="https://gl"), \
-             mock.patch.object(mm.identity, "jira_url", return_value="https://jira"):
+        with (
+            mock.patch.object(mm.identity, "gitlab_url", return_value="https://gl"),
+            mock.patch.object(mm.identity, "jira_url", return_value="https://jira"),
+        ):
             text = mm._task_summary("ADAS-52978", det)
-        self.assertEqual(text, "ADAS-52978 — MR: [appware!369](https://gl/adas/software/appware/-/merge_requests/369)"
-                               " (2 правки); не сделано: 2 — подробности в [тикете](https://jira/browse/ADAS-52978)")
-        self.assertEqual([mm._plural(n) for n in (1, 2, 5, 11, 21, 22)],
-                         ["правка", "правки", "правок", "правок", "правка", "правки"])
+        self.assertEqual(
+            text,
+            "ADAS-52978 — MR: [appware!369](https://gl/adas/software/appware/-/merge_requests/369)"
+            " (2 правки); не сделано: 2 — подробности в [тикете](https://jira/browse/ADAS-52978)",
+        )
+        self.assertEqual(
+            [mm._plural(n) for n in (1, 2, 5, 11, 21, 22)], ["правка", "правки", "правок", "правок", "правка", "правки"]
+        )
 
 
 class TestPlanItems(unittest.TestCase):
@@ -239,10 +317,12 @@ class TestPlanItems(unittest.TestCase):
     def test_labels_and_text(self):
         from orchestrator.agents.task import plan_text, step_labels
 
-        steps = [{"n": 1, "repo": "a/x", "title": "T", "action": "код"},
-                 {"n": 2, "repo": "a/x", "title": "T", "action": "тест"},
-                 {"n": 3, "repo": "a/y", "title": "U", "action": "пин"},
-                 {"n": 4, "repo": "a/x", "title": "T", "action": "доки"}]  # модель раздробила — группируем по репе
+        steps = [
+            {"n": 1, "repo": "a/x", "title": "T", "action": "код"},
+            {"n": 2, "repo": "a/x", "title": "T", "action": "тест"},
+            {"n": 3, "repo": "a/y", "title": "U", "action": "пин"},
+            {"n": 4, "repo": "a/x", "title": "T", "action": "доки"},
+        ]  # модель раздробила — группируем по репе
         self.assertEqual(step_labels(steps), {1: "1.1", 2: "1.2", 3: "2.1", 4: "1.3"})
         txt = plan_text(steps)
         self.assertIn("  1. a/x — T", txt)

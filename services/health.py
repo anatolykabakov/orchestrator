@@ -33,14 +33,19 @@ def _check(name, fn):
 
 def job_problems(led, hours: float = 24) -> list[str]:
     """«джоба: статус (деталь)» по джобам, чей ПОСЛЕДНИЙ прогон за `hours` — error или partial."""
-    rows = led._q("SELECT job, status, detail, started FROM runs WHERE started > ? ORDER BY started",
-                  (time.time() - hours * 3600,))
+    rows = led._q(
+        "SELECT job, status, detail, started FROM runs WHERE started > ? ORDER BY started",
+        (time.time() - hours * 3600,),
+    )
     last = {}
     for r in rows:
         if r["status"] != "running":
             last[r["job"]] = r
-    return [f"{j}: {r['status']} ({(r['detail'] or '').splitlines()[0][:100] if r['detail'] else '—'})"
-            for j, r in sorted(last.items()) if r["status"] in ("error", "partial")]
+    return [
+        f"{j}: {r['status']} ({(r['detail'] or '').splitlines()[0][:100] if r['detail'] else '—'})"
+        for j, r in sorted(last.items())
+        if r["status"] in ("error", "partial")
+    ]
 
 
 def run_checks(settings, state_dir: str, stale_after: int = 1800) -> list[tuple[str, bool, str]]:
@@ -105,6 +110,13 @@ def run_checks(settings, state_dir: str, stale_after: int = 1800) -> list[tuple[
             raise RuntimeError("; ".join(bad))
         return "последние прогоны джоб — ok"
 
-    checks = [("config", config), ("gitlab", gitlab), ("jira", jira), ("mattermost", mattermost),
-              ("model", model), ("daemon", daemon), ("jobs", jobs)]
+    checks = [
+        ("config", config),
+        ("gitlab", gitlab),
+        ("jira", jira),
+        ("mattermost", mattermost),
+        ("model", model),
+        ("daemon", daemon),
+        ("jobs", jobs),
+    ]
     return [_check(n, f) for n, f in checks]

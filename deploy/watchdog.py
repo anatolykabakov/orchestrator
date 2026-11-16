@@ -62,8 +62,9 @@ def _netbird(st: dict, now: str) -> None:
     if not waiting:
         NB_LOG.parent.mkdir(parents=True, exist_ok=True)
         with open(NB_LOG, "w") as f:  # ждёт входа сам; ссылка — в его выводе
-            subprocess.Popen(["netbird", "up", "--no-browser"], stdout=f, stderr=subprocess.STDOUT,
-                             start_new_session=True)
+            subprocess.Popen(
+                ["netbird", "up", "--no-browser"], stdout=f, stderr=subprocess.STDOUT, start_new_session=True
+            )
         import time
 
         time.sleep(8)
@@ -72,12 +73,16 @@ def _netbird(st: dict, now: str) -> None:
     m = re.search(r"https://\S+", NB_LOG.read_text(errors="replace") if NB_LOG.exists() else "")
     link = m.group(0) if m else ""
     if link and link != st.get("nb_link"):
-        if _post(f"❗ NetBird требует входа ({now}) — открой ссылку и войди: {link}\n"
-                 "Демон ходит в GitLab/Jira через VPN: пока не войдёшь, джобы падают по таймаутам."):
+        if _post(
+            f"❗ NetBird требует входа ({now}) — открой ссылку и войди: {link}\n"
+            "Демон ходит в GitLab/Jira через VPN: пока не войдёшь, джобы падают по таймаутам."
+        ):
             st["nb_link"] = link
     elif not link and not st.get("nb_link"):
-        _post(f"❗ NetBird не подключён ({now}), ссылку на вход получить не удалось: "
-              f"`netbird status` / `netbird up` на gmktec; вывод: {NB_LOG}")
+        _post(
+            f"❗ NetBird не подключён ({now}), ссылку на вход получить не удалось: "
+            f"`netbird status` / `netbird up` на gmktec; вывод: {NB_LOG}"
+        )
         st["nb_link"] = "-"
 
 
@@ -99,8 +104,11 @@ def main() -> int:
             return 0
         r = _sh("docker", "start", NAME)
         ok = r.returncode == 0
-        msg = (f"❗ демон был остановлен — поднял контейнер `{NAME}` ({now})" if ok else
-               f"❗ демон остановлен и не поднимается: {(r.stderr or r.stdout).strip()[:200]}")
+        msg = (
+            f"❗ демон был остановлен — поднял контейнер `{NAME}` ({now})"
+            if ok
+            else f"❗ демон остановлен и не поднимается: {(r.stderr or r.stdout).strip()[:200]}"
+        )
         st["down_reported"] = _post(msg) or st.get("down_reported", False)
         STATE.parent.mkdir(parents=True, exist_ok=True)
         STATE.write_text(json.dumps(st))
@@ -110,8 +118,10 @@ def main() -> int:
     last = _sh("docker", "logs", "--since", f"{SILENT_MIN}m", NAME)
     silent = not (last.stdout.strip() or last.stderr.strip())
     if silent and not st.get("silent_reported"):
-        st["silent_reported"] = _post(f"❗ демон молчит больше {SILENT_MIN} мин ({now}): контейнер запущен, "
-                                      "лога нет — посмотри `docker logs orchestrator`")
+        st["silent_reported"] = _post(
+            f"❗ демон молчит больше {SILENT_MIN} мин ({now}): контейнер запущен, "
+            "лога нет — посмотри `docker logs orchestrator`"
+        )
     elif not silent and st.get("silent_reported"):
         _post(f"демон снова пишет лог ({now})")
         st["silent_reported"] = False

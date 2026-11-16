@@ -32,8 +32,10 @@ def unanswered_mentions(mm, hours: int = 24, limit: int = 40) -> list[str]:
             continue
         link = mm.permalink(p["post_id"]) if hasattr(mm, "permalink") else ""
         text = " ".join(p["text"].split())[:110]
-        out.append(f"  {time.strftime('%d.%m %H:%M', time.localtime(p['at']))} {p['author']}: "
-                   + (f"[{text}]({link})" if link else text))
+        out.append(
+            f"  {time.strftime('%d.%m %H:%M', time.localtime(p['at']))} {p['author']}: "
+            + (f"[{text}]({link})" if link else text)
+        )
     return out
 
 

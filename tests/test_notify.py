@@ -21,9 +21,22 @@ class MM:
         self.sent.append((target, text))
 
 
-MR = {"id": "g/p!7", "iid": 7, "project": "g/p", "title": "t", "author": "me", "mine": True, "threads": [],
-      "target": "master", "behind": True, "ci": {"status": "success"}, "diff": "", "sha": "abc",
-      "web_url": "https://gl/g/p/-/merge_requests/7", "merge_status": "need_rebase"}
+MR = {
+    "id": "g/p!7",
+    "iid": 7,
+    "project": "g/p",
+    "title": "t",
+    "author": "me",
+    "mine": True,
+    "threads": [],
+    "target": "master",
+    "behind": True,
+    "ci": {"status": "success"},
+    "diff": "",
+    "sha": "abc",
+    "web_url": "https://gl/g/p/-/merge_requests/7",
+    "merge_status": "need_rebase",
+}
 
 
 class TestNotify(unittest.TestCase):
@@ -32,21 +45,30 @@ class TestNotify(unittest.TestCase):
         os.makedirs(os.path.join(self.tmp, "traces"))
         self.ledger = Ledger(os.path.join(self.tmp, "ledger.sqlite3"))
         self.mm, self.gl = MM(), FakeGitlab([dict(MR)])
-        self.st = Settings({"workspace": self.tmp, "state_dir": self.tmp,
-                            "notify": {"channel": "chan", "skip_jobs": ["chat"]}})
+        self.st = Settings(
+            {"workspace": self.tmp, "state_dir": self.tmp, "notify": {"channel": "chan", "skip_jobs": ["chat"]}}
+        )
 
     def _runner(self):
         def factory(run_id, dry):
-            ctx = Context(self.st, SimpleNamespace(gitlab=self.gl, git=None, mattermost=self.mm), self.ledger,
-                          Logger(quiet=True), dry_run=dry, run_id=run_id)
+            ctx = Context(
+                self.st,
+                SimpleNamespace(gitlab=self.gl, git=None, mattermost=self.mm),
+                self.ledger,
+                Logger(quiet=True),
+                dry_run=dry,
+                run_id=run_id,
+            )
             ctx.lockdir = self.tmp
             return ctx
+
         return Runner(factory, self.ledger)
 
     def test_one_message_per_run_with_mr_link(self):
         def agent(ctx, _):
             ctx.report(ctx.services.gitlab.get_mr("g/p!7"), "ребейз, push")
             ctx.bind(agent="x").report("ADAS-1", "комментарий в задаче")  # bind — тот же список
+
         self._runner().run(agent, dry_run=False, job="fix-pipeline")
         self.assertEqual(len(self.mm.sent), 1)
         target, text = self.mm.sent[0]
@@ -66,6 +88,7 @@ class TestNotify(unittest.TestCase):
     def test_human_once_per_key(self):
         def agent(ctx, _):
             ctx.report("g/p!7", "❗ к тебе: z", once="k1")
+
         r = self._runner()
         r.run(agent, dry_run=False, job="fix-pipeline")
         r.run(agent, dry_run=False, job="fix-pipeline")
@@ -74,10 +97,10 @@ class TestNotify(unittest.TestCase):
     def test_fix_pipeline_rebase_reports(self):
         def agent(ctx, _):
             return FP.fix_pipeline_one(ctx, ctx.services.gitlab.get_mr("g/p!7"))
+
         self._runner().run(agent, dry_run=False, job="fix-pipeline")
         self.assertEqual(len(self.mm.sent), 1)
         self.assertIn("ребейз: серверный rebase на master, push", self.mm.sent[0][1])
-
 
 
 class TestDisclosure(unittest.TestCase):
@@ -139,6 +162,7 @@ class TestDisclosure(unittest.TestCase):
         self.assertFalse(is_ai("а робот 🤖: тут в середине"))
         self.assertFalse(is_ai("сам пишу"))
 
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -146,6 +170,7 @@ if __name__ == "__main__":
 class NotifyChunksTest(unittest.TestCase):
     def test_long_report_is_split_by_lines(self):
         from orchestrator.runtime.runner import _chunks
+
         lines = [f"• тред {i}: " + "x" * 600 for i in range(30)]
         msgs = _chunks("**gitlab-comments**", lines, limit=9000)
         self.assertGreater(len(msgs), 1)
@@ -176,8 +201,13 @@ class TestOnceAfterDelivery(unittest.TestCase):
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
         for fail, marked in ((True, False), (False, True)):
             mm = MM(fail)
-            ctx = Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(mattermost=mm), led,
-                          Logger(quiet=True), dry_run=False)
+            ctx = Context(
+                Settings({"notify": {"channel": "c"}}),
+                SimpleNamespace(mattermost=mm),
+                led,
+                Logger(quiet=True),
+                dry_run=False,
+            )
             ctx.report("ADAS-1", "❗ к тебе: x", once="k1")
             self.assertFalse(led.done("notify", "k1"))  # до доставки не помечено
             RN._notify(ctx, "job", "p", False)

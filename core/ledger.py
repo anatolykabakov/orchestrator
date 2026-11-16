@@ -106,12 +106,9 @@ class Ledger:
         return rows[0][0] if rows else None
 
     # --- audit -----------------------------------------------------------
-    def audit(
-        self, action: str, target: str = "", status: str = "ok", detail: str = "", run_id: str = "-"
-    ):
+    def audit(self, action: str, target: str = "", status: str = "ok", detail: str = "", run_id: str = "-"):
         self._w(
-            "INSERT INTO audit(at, run_id, action, target, status, detail) "
-            "VALUES (?,?,?,?,?,?)",
+            "INSERT INTO audit(at, run_id, action, target, status, detail) " "VALUES (?,?,?,?,?,?)",
             (self._clock(), run_id, action, target, status, detail),
         )
 
@@ -165,11 +162,17 @@ class Ledger:
     def work_claim(self, limit: int = 1) -> list[dict]:
         """Взять до limit задач queued (старые первыми) → running, attempts+1."""
         with self._lock, self._db:
-            rows = [dict(r) for r in self._db.execute(
-                "SELECT * FROM work WHERE status='queued' ORDER BY id LIMIT ?", (int(limit),)).fetchall()]
+            rows = [
+                dict(r)
+                for r in self._db.execute(
+                    "SELECT * FROM work WHERE status='queued' ORDER BY id LIMIT ?", (int(limit),)
+                ).fetchall()
+            ]
             for r in rows:
-                self._db.execute("UPDATE work SET status='running', attempts=attempts+1, updated=? WHERE id=?",
-                                 (self._clock(), r["id"]))
+                self._db.execute(
+                    "UPDATE work SET status='running', attempts=attempts+1, updated=? WHERE id=?",
+                    (self._clock(), r["id"]),
+                )
                 r["status"], r["attempts"] = "running", r["attempts"] + 1
         return rows
 
@@ -180,10 +183,10 @@ class Ledger:
     def work_requeue(self) -> int:
         """Старт демона: running прошлого процесса — interrupted, interrupted — снова queued. → сколько."""
         with self._lock, self._db:
-            self._db.execute("UPDATE work SET status='interrupted', updated=? WHERE status='running'",
-                             (self._clock(),))
-            cur = self._db.execute("UPDATE work SET status='queued', updated=? WHERE status='interrupted'",
-                                   (self._clock(),))
+            self._db.execute("UPDATE work SET status='interrupted', updated=? WHERE status='running'", (self._clock(),))
+            cur = self._db.execute(
+                "UPDATE work SET status='queued', updated=? WHERE status='interrupted'", (self._clock(),)
+            )
             return cur.rowcount
 
     def work_items(self, status: str | None = None, limit: int = 50) -> list[dict]:
@@ -199,7 +202,8 @@ class Ledger:
         with self._lock, self._db:
             cur = self._db.execute(
                 "INSERT OR IGNORE INTO events(at, source, unit, kind, key, payload) VALUES (?,?,?,?,?,?)",
-                (self._clock(), source, unit, kind, key, payload))
+                (self._clock(), source, unit, kind, key, payload),
+            )
             return cur.lastrowid if cur.rowcount else None
 
     def events_pending(self, limit: int = 50) -> list[dict]:
@@ -220,8 +224,10 @@ class Ledger:
 
     def states(self, prefix: str) -> dict[str, str]:
         """Все ключи state с префиксом → {key: val} (очереди ожиданий: task.<KEY>.wait)."""
-        rows = self._q("SELECT key, val FROM state WHERE key LIKE ? ESCAPE '\\'",
-                       (prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",))
+        rows = self._q(
+            "SELECT key, val FROM state WHERE key LIKE ? ESCAPE '\\'",
+            (prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
+        )
         return {r["key"]: r["val"] for r in rows}
 
     def get_state(self, key: str, default=None):

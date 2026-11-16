@@ -18,12 +18,18 @@ class TestUnits(unittest.TestCase):
 
     def test_code_task_close_by_mrs(self):
         self.put("task.ADAS-1.plan", {"type": "code", "steps": [{"repo": "a/lmb"}, {"repo": "a/spec"}]})
-        self.put("ticket_mrs.ADAS-1", {"mrs": [{"project": "a/lmb", "state": "merged"}, {"project": "a/spec", "state": "opened"}]})
+        self.put(
+            "ticket_mrs.ADAS-1",
+            {"mrs": [{"project": "a/lmb", "state": "merged"}, {"project": "a/spec", "state": "opened"}]},
+        )
         u = units.load(self.led, "ADAS-1")
         self.assertEqual((u["expected_repos"], u["merged_repos"]), (["a/lmb", "a/spec"], ["a/lmb"]))
         self.assertFalse(units.can_close_by_mrs(u))  # один ещё открыт
         self.assertEqual(units.pipeline(u), "MR смержено 1 из 2")
-        self.put("ticket_mrs.ADAS-1", {"mrs": [{"project": "a/lmb", "state": "merged"}, {"project": "a/spec", "state": "merged"}]})
+        self.put(
+            "ticket_mrs.ADAS-1",
+            {"mrs": [{"project": "a/lmb", "state": "merged"}, {"project": "a/spec", "state": "merged"}]},
+        )
         self.assertTrue(units.can_close_by_mrs(units.load(self.led, "ADAS-1")))
 
     def test_analysis_closes_by_conclusions_not_mrs(self):

@@ -68,8 +68,14 @@ class TestJiraComments(unittest.TestCase):
 
     def _ctx(self, eng, settings=None):
         services = SimpleNamespace(jira=self.jira, opencode=eng, gitlab=None)
-        return Context(Settings({"workspace": self.tmp, **(settings or {})}), services, self.ledger, Logger(quiet=True),
-                       dry_run=False, run_id="r1")
+        return Context(
+            Settings({"workspace": self.tmp, **(settings or {})}),
+            services,
+            self.ledger,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
 
     def test_pending_after_last_ai_reply_skips_robots_and_old(self):
         with mock.patch.object(JC.identity, "login", return_value="me"):
@@ -79,20 +85,29 @@ class TestJiraComments(unittest.TestCase):
 
     def test_deferred_comment_survives_later_ai_reply(self):
         ctx = self._ctx(Eng([]))
-        comments = [_c(10, "ivan", "просьба 1"), _c(11, "dan", "просьба 2 — отложена (сверх max_works)"),
-                    _c(12, "me", mark("ответ на просьбу 1", "jira", where="jira"))]
+        comments = [
+            _c(10, "ivan", "просьба 1"),
+            _c(11, "dan", "просьба 2 — отложена (сверх max_works)"),
+            _c(12, "me", mark("ответ на просьбу 1", "jira", where="jira")),
+        ]
         ctx.ledger.mark("jc_seen", "10")
         ctx.ledger.mark("jc_later", "11")
         with mock.patch.object(JC.identity, "login", return_value="me"):
             self.assertEqual([c["id"] for c in JC.pending(ctx, comments, "me")], ["11"])
 
     def test_answer_human_ignore(self):
-        eng = Eng([{"n": 1, "verdict": "answer", "reply": "порог из ТЗ, ekf_lane_estimator.hpp:84"},
-                   {"n": 2, "verdict": "human", "why": "просят поменять порог и срок"},
-                   {"n": 3, "verdict": "ignore"}])
+        eng = Eng(
+            [
+                {"n": 1, "verdict": "answer", "reply": "порог из ТЗ, ekf_lane_estimator.hpp:84"},
+                {"n": 2, "verdict": "human", "why": "просят поменять порог и срок"},
+                {"n": 3, "verdict": "ignore"},
+            ]
+        )
         ctx = self._ctx(eng)
-        with mock.patch.object(JC.identity, "login", return_value="me"), \
-             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+        ):
             item = JC.poll(ctx, None)[0]
             out = JC.handle_one(ctx, item)
         self.assertEqual((out["answer"], out["human"], out["ignore"]), (1, 1, 1))
@@ -105,13 +120,27 @@ class TestJiraComments(unittest.TestCase):
 
     def test_work_read_only_analysis_answers_with_result(self):
         """«проанализируй беги» → work без MR: ход на чтение, итог — ответом в тикет."""
-        eng = Eng([{"n": 1, "verdict": "work", "task": "посмотреть беги 08_20, порог cut-in"},
-                   {"n": 2, "verdict": "human", "why": "сроки"}, {"n": 3, "verdict": "ignore"}],
-                  work={"addressed": [{"n": 1, "summary": "разобрал беги 08_20",
-                                       "result": "v_y на дуге до 3.8 м/с, гейт режет лид 41% кадров"}]})
+        eng = Eng(
+            [
+                {"n": 1, "verdict": "work", "task": "посмотреть беги 08_20, порог cut-in"},
+                {"n": 2, "verdict": "human", "why": "сроки"},
+                {"n": 3, "verdict": "ignore"},
+            ],
+            work={
+                "addressed": [
+                    {
+                        "n": 1,
+                        "summary": "разобрал беги 08_20",
+                        "result": "v_y на дуге до 3.8 м/с, гейт режет лид 41% кадров",
+                    }
+                ]
+            },
+        )
         ctx = self._ctx(eng)
-        with mock.patch.object(JC.identity, "login", return_value="me"), \
-             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+        ):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
             self.assertEqual(self.jira.commented, [])  # work — в очереди, триаж в тикет не пишет
             self.assertTrue(self.ledger.done("jc_seen", "4"))
@@ -124,17 +153,31 @@ class TestJiraComments(unittest.TestCase):
         self.assertEqual((out["work"], out["human"]), (1, 1))
 
     def test_work_in_mr_lands_and_links_commit(self):
-        mr = {"id": "g/lmb!151", "project": "g/lmb", "branch": "feat", "mine": True, "web_url": "https://g/lmb/-/merge_requests/151"}
-        eng = Eng([{"n": 1, "verdict": "work", "task": "поднять порог до 1.5", "mr": "g/lmb!151"},
-                   {"n": 2, "verdict": "ignore"}, {"n": 3, "verdict": "ignore"}],
-                  work={"addressed": [{"n": 1, "summary": "порог 1.5 м/с"}]})
+        mr = {
+            "id": "g/lmb!151",
+            "project": "g/lmb",
+            "branch": "feat",
+            "mine": True,
+            "web_url": "https://g/lmb/-/merge_requests/151",
+        }
+        eng = Eng(
+            [
+                {"n": 1, "verdict": "work", "task": "поднять порог до 1.5", "mr": "g/lmb!151"},
+                {"n": 2, "verdict": "ignore"},
+                {"n": 3, "verdict": "ignore"},
+            ],
+            work={"addressed": [{"n": 1, "summary": "порог 1.5 м/с"}]},
+        )
         ctx = self._ctx(eng)
-        ctx.services.git = SimpleNamespace(prepared_checkout=lambda p, b: SimpleNamespace(path=self.tmp, project=p),
-                                           dirty=lambda p: True)
-        with mock.patch.object(JC.identity, "login", return_value="me"), \
-             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")), \
-             mock.patch.object(JC, "_ticket_mrs", return_value=[mr]), \
-             mock.patch("orchestrator.agents.work.land", return_value=(True, "abc123def456")) as land:
+        ctx.services.git = SimpleNamespace(
+            prepared_checkout=lambda p, b: SimpleNamespace(path=self.tmp, project=p), dirty=lambda p: True
+        )
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(JC, "_ticket_mrs", return_value=[mr]),
+            mock.patch("orchestrator.agents.work.land", return_value=(True, "abc123def456")) as land,
+        ):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
             _drain(ctx)
         self.assertEqual(eng.agents[1], "orc-dev")
@@ -144,11 +187,19 @@ class TestJiraComments(unittest.TestCase):
 
     def test_work_coder_failed_is_retried_by_queue(self):
         """Ход работы сорвался — комментарий уже помечен (в очереди), повторяет очередь; не вышло — ❗ к тебе."""
-        eng = Eng([{"n": 1, "verdict": "work", "task": "анализ"}, {"n": 2, "verdict": "ignore"},
-                   {"n": 3, "verdict": "ignore"}], work=None)
+        eng = Eng(
+            [
+                {"n": 1, "verdict": "work", "task": "анализ"},
+                {"n": 2, "verdict": "ignore"},
+                {"n": 3, "verdict": "ignore"},
+            ],
+            work=None,
+        )
         ctx = self._ctx(eng)
-        with mock.patch.object(JC.identity, "login", return_value="me"), \
-             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+        ):
             JC.handle_one(ctx, JC.poll(ctx, None)[0])
             self.assertIsInstance(_drain(ctx)[0], RuntimeError)
             self.assertEqual(self.ledger.work_items("queued")[0]["kind"], "jira.work")  # повтор
@@ -161,18 +212,27 @@ class TestJiraComments(unittest.TestCase):
     def test_work_goes_to_queue_grouped_by_mr(self):
         """triage → по заданию work на группу (MR / на чтение): {ticket, mr, tasks, comments}; dry — не ставит."""
         mr = {"id": "g/lmb!151", "project": "g/lmb", "branch": "feat", "mine": True, "threads": [1]}
-        eng = Eng([{"n": 1, "verdict": "work", "task": "беги"}, {"n": 2, "verdict": "work", "task": "порог",
-                    "mr": "g/lmb!151"}, {"n": 3, "verdict": "ignore"}])
+        eng = Eng(
+            [
+                {"n": 1, "verdict": "work", "task": "беги"},
+                {"n": 2, "verdict": "work", "task": "порог", "mr": "g/lmb!151"},
+                {"n": 3, "verdict": "ignore"},
+            ]
+        )
         ctx = self._ctx(eng)
-        with mock.patch.object(JC.identity, "login", return_value="me"), \
-             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")), \
-             mock.patch.object(JC, "_ticket_mrs", return_value=[mr]):
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(JC, "_ticket_mrs", return_value=[mr]),
+        ):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
         rows = self.ledger.work_items("queued")
         self.assertEqual([(r["kind"], r["key"]) for r in rows], [("jira.work", "ADAS-1#4"), ("jira.work", "ADAS-1#5")])
         p = json.loads(rows[1]["payload"])
-        self.assertEqual((p["ticket"], p["mr"], p["tasks"][0][0]), ("ADAS-1", {k: mr[k] for k in
-                         ("id", "project", "branch", "mine")}, 2))
+        self.assertEqual(
+            (p["ticket"], p["mr"], p["tasks"][0][0]),
+            ("ADAS-1", {k: mr[k] for k in ("id", "project", "branch", "mine")}, 2),
+        )
         self.assertEqual((p["comments"][0]["id"], p["comments"][0]["login"]), ("5", "dan"))
         self.assertIsNone(json.loads(rows[0]["payload"])["mr"])
         self.assertEqual(out["work"], 2)
@@ -180,10 +240,14 @@ class TestJiraComments(unittest.TestCase):
 
     def test_autonomy_table_applies_to_jira(self):
         """Общая политика (inbox/act): анализ по чужому комментарию — по рамкам «спросить» → к тебе, не в очередь."""
-        eng = Eng([{"n": 1, "verdict": "work", "task": "беги"}, {"n": 2, "verdict": "ignore"}, {"n": 3, "verdict": "ignore"}])
+        eng = Eng(
+            [{"n": 1, "verdict": "work", "task": "беги"}, {"n": 2, "verdict": "ignore"}, {"n": 3, "verdict": "ignore"}]
+        )
         ctx = self._ctx(eng, {"autonomy": {"read": {"other": "ask"}}})
-        with mock.patch.object(JC.identity, "login", return_value="me"), \
-             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+        ):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
         self.assertEqual((out["work"], out["human"]), (0, 1))
         self.assertEqual(self.ledger.work_items("queued"), [])
@@ -193,9 +257,12 @@ class TestJiraComments(unittest.TestCase):
         class Bad(Eng):
             def run_json(self, prompt, **kw):
                 return "мусор", "ses_t"
+
         ctx = self._ctx(Bad([]))
-        with mock.patch.object(JC.identity, "login", return_value="me"), \
-             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+        ):
             item = JC.poll(ctx, None)[0]
             with self.assertRaises(Exception):
                 JC.handle_one(ctx, item)

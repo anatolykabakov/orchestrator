@@ -69,7 +69,9 @@ class Context:
     agent: str = "-"
     reports: list = field(default_factory=list)  # строки «что сделал» за прогон (общий список на bind)
     once_keys: list = field(default_factory=list)
-    item_errors: list = field(default_factory=list)  # упавшие элементы ForEach за прогон → статус partial  # ключи дедупа строк — метятся ПОСЛЕ доставки (runner._notify)
+    item_errors: list = field(
+        default_factory=list
+    )  # упавшие элементы ForEach за прогон → статус partial  # ключи дедупа строк — метятся ПОСЛЕ доставки (runner._notify)
 
     @staticmethod
     def links(mr, note_ids, label: str = "", after: str = "") -> str:
@@ -132,8 +134,17 @@ class Context:
         self.log.info(f"{action}{tail}")
         return True
 
-    def effect(self, action: str, target: str, fn, *, audit: str = "", audit_target: str = "",
-               detail="", mark: tuple | None = None):
+    def effect(
+        self,
+        action: str,
+        target: str,
+        fn,
+        *,
+        audit: str = "",
+        audit_target: str = "",
+        detail="",
+        mark: tuple | None = None,
+    ):
         """Шлюз внешнего действия (архитектура a): одна последовательность вместо своей в каждом модуле —
           уже сделано (`mark` = (kind, key) в done) → None без вызова;
           dry → лог намерения, None;

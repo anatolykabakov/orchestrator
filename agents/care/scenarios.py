@@ -65,8 +65,10 @@ def common_failure(ctx, gl, mr: dict, failed: list[str]) -> str:
     hits = {n: refs for n, refs in failing_elsewhere(ctx, gl, mr, failed).items() if len(refs) >= need}
     if not hits:
         return ""
-    lines = [f"«{n}» красная ещё в {len(refs)} MR: {', '.join(r.rsplit('/', 1)[-1] for r in refs[:6])}"
-             for n, refs in hits.items()]
+    lines = [
+        f"«{n}» красная ещё в {len(refs)} MR: {', '.join(r.rsplit('/', 1)[-1] for r in refs[:6])}"
+        for n, refs in hits.items()
+    ]
     text = "падает у всех — не код этого MR: " + "; ".join(lines)
     day = time.strftime("%Y%m%d")
     for n in hits:
@@ -108,11 +110,18 @@ def _restore(ctx, mr: dict, rolls: list[dict]) -> bool:
     if wt is None:
         return False
     for r in rolls:
-        subprocess.run(["git", "-C", wt.path, "update-index", "--cacheinfo", f"160000,{r['target_sha']},{r['path']}"],
-                       check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", wt.path, "update-index", "--cacheinfo", f"160000,{r['target_sha']},{r['path']}"],
+            check=True,
+            capture_output=True,
+        )
     paths = ", ".join(f"{r['path']} → {r['target_sha'][:9]}" for r in rolls)
-    work.commit(ctx, wt, f"Restore submodule pins as in {mr.get('target') or 'master'}: {paths}\n\n"
-                         "A later commit moved them back to older commits (dropping fixes that are in the target).")
+    work.commit(
+        ctx,
+        wt,
+        f"Restore submodule pins as in {mr.get('target') or 'master'}: {paths}\n\n"
+        "A later commit moved them back to older commits (dropping fixes that are in the target).",
+    )
     return bool(work.push(ctx, mr, wt, "restore submodule pins"))
 
 
@@ -128,15 +137,27 @@ def check(ctx, mr: dict) -> dict:
     from ...core import autonomy
 
     # явная настройка scenarios.pin_rollback (report / fix) — как раньше; иначе рамки автономии (pin_rollback)
-    mode = str(ctx.settings.get("scenarios.pin_rollback", "") or
-               ("fix" if autonomy.does(ctx, "pin_rollback", owner=False) else "report"))
+    mode = str(
+        ctx.settings.get("scenarios.pin_rollback", "")
+        or ("fix" if autonomy.does(ctx, "pin_rollback", owner=False) else "report")
+    )
     allowed = [p for p in ctx.settings.get("scenarios.pin_rollback_fix_projects", ["*"]) or []]
     if mode == "fix" and any(fnmatch.fnmatch(mr["project"], p) for p in allowed):
         ok = _restore(ctx, mr, rolls)
-        ctx.report(mr, f"вернул пины сабмодулей как в target: {what}" if ok else f"❗ к тебе: откат пина — {what}; "
-                   "вернуть сам не смог (чекаут/push)", once=f"pins:{mr['id']}@{mr['sha']}")
+        ctx.report(
+            mr,
+            (
+                f"вернул пины сабмодулей как в target: {what}"
+                if ok
+                else f"❗ к тебе: откат пина — {what}; " "вернуть сам не смог (чекаут/push)"
+            ),
+            once=f"pins:{mr['id']}@{mr['sha']}",
+        )
         return {"mr": mr["id"], "rollbacks": len(rolls), "fixed": bool(ok)}
     cmd = " && ".join(f"git update-index --cacheinfo 160000,{r['target_sha']},{r['path']}" for r in rolls)
-    ctx.report(mr, f"❗ к тебе: MR откатывает сабмодуль на коммит старше target — {what}. Вернуть: `{cmd}` и коммит",
-               once=f"pins:{mr['id']}@{mr['sha']}")
+    ctx.report(
+        mr,
+        f"❗ к тебе: MR откатывает сабмодуль на коммит старше target — {what}. Вернуть: `{cmd}` и коммит",
+        once=f"pins:{mr['id']}@{mr['sha']}",
+    )
     return {"mr": mr["id"], "rollbacks": len(rolls), "fixed": False}

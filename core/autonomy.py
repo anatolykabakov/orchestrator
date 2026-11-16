@@ -15,13 +15,13 @@ from __future__ import annotations
 MODES = ("auto", "notify", "ask", "off")
 
 DEFAULTS: dict[str, dict[str, str]] = {
-    "answer": {"owner": "auto", "other": "auto"},            # ответ фактами в тред / тикет
-    "read": {"owner": "auto", "other": "auto"},              # работа на чтение: беги, CI, код → итог
-    "fix_my_mr": {"owner": "auto", "other": "notify"},       # правка в моём MR (сборка, push)
+    "answer": {"owner": "auto", "other": "auto"},  # ответ фактами в тред / тикет
+    "read": {"owner": "auto", "other": "auto"},  # работа на чтение: беги, CI, код → итог
+    "fix_my_mr": {"owner": "auto", "other": "notify"},  # правка в моём MR (сборка, push)
     "task_my_ticket": {"owner": "auto", "other": "notify"},  # пайплайн task по моему тикету
-    "new_ticket": {"owner": "auto", "other": "ask"},         # завести тикет на меня
-    "retry_ci": {"owner": "auto", "other": "auto"},          # перезапуск джобы / пайплайна
-    "pin_rollback": {"owner": "ask", "other": "ask"},        # вернуть пин сабмодуля как в target
+    "new_ticket": {"owner": "auto", "other": "ask"},  # завести тикет на меня
+    "retry_ci": {"owner": "auto", "other": "auto"},  # перезапуск джобы / пайплайна
+    "pin_rollback": {"owner": "ask", "other": "ask"},  # вернуть пин сабмодуля как в target
     "merge": {"owner": "ask", "other": "ask"},
     "force_push": {"owner": "ask", "other": "ask"},
     "close_ticket": {"owner": "ask", "other": "ask"},

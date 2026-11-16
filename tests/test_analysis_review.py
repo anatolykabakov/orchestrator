@@ -14,8 +14,10 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
 
-DESC = "Результат\n- Вердикт по А: какое изменение между мостом 2.6.5 и мостом 2.7.0 даёт осцилляции.\n" \
-       "- Рекомендация: можно ли вливать 2.7.0 без миграции"
+DESC = (
+    "Результат\n- Вердикт по А: какое изменение между мостом 2.6.5 и мостом 2.7.0 даёт осцилляции.\n"
+    "- Рекомендация: можно ли вливать 2.7.0 без миграции"
+)
 
 
 class Eng:
@@ -32,25 +34,41 @@ class TestAnalysisReview(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.tmp, "traces"))
         self.ledger = Ledger(os.path.join(self.tmp, "ledger.sqlite3"))
-        comments = [{"id": "1", "login": "me", "at": 1, "body": "задержка 480 мс в регуляторе"},
-                    {"id": "2", "login": "ivan", "at": 2, "body": "а что с 2.6.5?"},
-                    {"id": "3", "login": "me", "at": 3, "body": "исправление: задержки в регуляторе нет"}]
-        self.jira = FakeJira([{"id": "ADAS-9", "title": "Анализ", "summary": "Анализ", "description": DESC,
-                               "comments_full": comments}])
+        comments = [
+            {"id": "1", "login": "me", "at": 1, "body": "задержка 480 мс в регуляторе"},
+            {"id": "2", "login": "ivan", "at": 2, "body": "а что с 2.6.5?"},
+            {"id": "3", "login": "me", "at": 3, "body": "исправление: задержки в регуляторе нет"},
+        ]
+        self.jira = FakeJira(
+            [{"id": "ADAS-9", "title": "Анализ", "summary": "Анализ", "description": DESC, "comments_full": comments}]
+        )
         self.ledger.set_state("task.ADAS-9.plan", json.dumps({"type": "analysis", "steps": []}))
 
     def _ctx(self, eng):
         services = SimpleNamespace(jira=self.jira, gitlab=FakeGitlab([]), opencode=eng)
-        return Context(Settings({"workspace": self.tmp}), services, self.ledger, Logger(quiet=True),
-                       dry_run=False, run_id="r1")
+        return Context(
+            Settings({"workspace": self.tmp}), services, self.ledger, Logger(quiet=True), dry_run=False, run_id="r1"
+        )
 
     def test_missing_and_contradiction(self):
-        eng = Eng({"complete": False, "summary": "s",
-                   "items": [{"quote": "Вердикт по А: какое изменение между мостом 2.6.5 и мостом 2.7.0 даёт осцилляции",
-                              "status": "missing", "missing": "нет сравнения с 2.6.5"},
-                             {"quote": "придуманный пункт которого нет", "status": "missing", "missing": "x"}],
-                   "contradictions": [{"earlier": 1, "later": 2, "what": "знак задержки"},
-                                      {"earlier": 2, "later": 9, "what": "битая ссылка"}]})
+        eng = Eng(
+            {
+                "complete": False,
+                "summary": "s",
+                "items": [
+                    {
+                        "quote": "Вердикт по А: какое изменение между мостом 2.6.5 и мостом 2.7.0 даёт осцилляции",
+                        "status": "missing",
+                        "missing": "нет сравнения с 2.6.5",
+                    },
+                    {"quote": "придуманный пункт которого нет", "status": "missing", "missing": "x"},
+                ],
+                "contradictions": [
+                    {"earlier": 1, "later": 2, "what": "знак задержки"},
+                    {"earlier": 2, "later": 9, "what": "битая ссылка"},
+                ],
+            }
+        )
         with mock.patch.object(A.identity, "login", return_value="me"):
             ctx = self._ctx(eng)
             items = A.select(ctx, None)
@@ -76,13 +94,22 @@ class TestAnalysisReview(unittest.TestCase):
         self.ledger._w("DELETE FROM state WHERE key='task.ADAS-9.plan'")
         ctx = self._ctx(Eng({}))
         self.assertTrue(A.is_analysis(ctx, "ADAS-9", {"title": "Анализ осцилляций DA", "messages": []}))
-        self.assertTrue(A.is_analysis(ctx, "ADAS-9", {"title": "x", "messages": [{"text": "Что сделать\nh3. Результат\n- Вердикт"}]}))
-        self.assertFalse(A.is_analysis(ctx, "ADAS-9", {"title": "Добавить поле в DaDebug", "messages": [{"text": "Что сделать: поле"}]}))
+        self.assertTrue(
+            A.is_analysis(
+                ctx, "ADAS-9", {"title": "x", "messages": [{"text": "Что сделать\nh3. Результат\n- Вердикт"}]}
+            )
+        )
+        self.assertFalse(
+            A.is_analysis(
+                ctx, "ADAS-9", {"title": "Добавить поле в DaDebug", "messages": [{"text": "Что сделать: поле"}]}
+            )
+        )
         self.ledger.set_state("task_review.ADAS-9", json.dumps({"code_task": True}))
         self.assertFalse(A.is_analysis(ctx, "ADAS-9", {"title": "Анализ", "messages": []}))  # ревью сказало «код»
 
     def test_tickets_cached_between_jobs(self):
         from orchestrator.agents.care.ticket_mrs import my_tickets
+
         ctx = self._ctx(Eng({}))
         with mock.patch.object(self.jira, "poll", wraps=self.jira.poll) as p:
             my_tickets(ctx)
@@ -98,6 +125,8 @@ class TestAwaitingOwner(unittest.TestCase):
     def test_task_waiting_for_owner_is_skipped(self):
         t = TestAnalysisReview()
         t.setUp()
-        t.ledger.set_state("task.ADAS-9.plan", json.dumps({"type": "analysis", "steps": [], "needs": "подтвердить (а)–(в)"}))
+        t.ledger.set_state(
+            "task.ADAS-9.plan", json.dumps({"type": "analysis", "steps": [], "needs": "подтвердить (а)–(в)"})
+        )
         with mock.patch.object(A.identity, "login", return_value="me"):
             self.assertEqual(A.select(t._ctx(Eng({})), None), [])

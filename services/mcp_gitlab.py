@@ -70,9 +70,7 @@ def _mr_diff(a):
 
 
 def _gitlab_file(a):
-    return _gl().file(
-        a["project"], a["path"], a.get("ref", "HEAD"), int(a.get("start", 1)), int(a.get("end", 0))
-    )
+    return _gl().file(a["project"], a["path"], a.get("ref", "HEAD"), int(a.get("start", 1)), int(a.get("end", 0)))
 
 
 def _gitlab_grep(a):
@@ -89,19 +87,13 @@ def _gitlab_mrs(a):
     which = a.get("which", "mine")
     mrs = _gl().review_queue() if which == "review" else _gl().open_mrs()
     # кликабельные markdown-ссылки (Mattermost их рендерит): [ref](web_url)
-    return (
-        "\n".join(f"[{m['id']}]({m.get('web_url', '')}) {m.get('title', '')}" for m in mrs)
-        or "нет MR"
-    )
+    return "\n".join(f"[{m['id']}]({m.get('web_url', '')}) {m.get('title', '')}" for m in mrs) or "нет MR"
 
 
 def _mrs_for_ticket(a):
     mrs = _gl().mrs_for_ticket(a["ticket"])
     return (
-        "\n".join(
-            f"[{m['id']}]({m.get('web_url', '')}) ({m.get('project')}) {m.get('title', '')}"
-            for m in mrs
-        )
+        "\n".join(f"[{m['id']}]({m.get('web_url', '')}) ({m.get('project')}) {m.get('title', '')}" for m in mrs)
         or "нет MR"
     )
 
@@ -110,9 +102,7 @@ def _jira_search(a):
     rows = _jira().search(a["jql"], int(a.get("limit", 20)))
     return (
         "\n".join(
-            f"[{r.get('key')}]({identity.jira_url()}/browse/{r.get('key')}): "
-            f"{r.get('summary', '')}"
-            for r in rows
+            f"[{r.get('key')}]({identity.jira_url()}/browse/{r.get('key')}): " f"{r.get('summary', '')}" for r in rows
         )
         or "ничего"
     )
@@ -124,10 +114,39 @@ def _when(ts: float) -> str:
     return datetime.datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else "?"
 
 
-_GIT_READ = {"log", "show", "diff", "blame", "status", "grep", "ls-files", "ls-tree", "rev-parse",
-             "merge-base", "describe", "rev-list", "branch", "cat-file", "shortlog"}
-_GIT_BAD = ("--output", "--exec", "--upload-pack", "--receive-pack", "--ext-diff", "-D", "-d", "-m", "-M",
-            "--delete", "--move", "--set-upstream", "--edit-description", "--force")
+_GIT_READ = {
+    "log",
+    "show",
+    "diff",
+    "blame",
+    "status",
+    "grep",
+    "ls-files",
+    "ls-tree",
+    "rev-parse",
+    "merge-base",
+    "describe",
+    "rev-list",
+    "branch",
+    "cat-file",
+    "shortlog",
+}
+_GIT_BAD = (
+    "--output",
+    "--exec",
+    "--upload-pack",
+    "--receive-pack",
+    "--ext-diff",
+    "-D",
+    "-d",
+    "-m",
+    "-M",
+    "--delete",
+    "--move",
+    "--set-upstream",
+    "--edit-description",
+    "--force",
+)
 
 
 def _git_read(a):
@@ -219,8 +238,9 @@ def _fetch_missing(path: str, args: list[str]) -> bool:
     if not shas:
         return False
     remote = git_authurl(gl, project) or "origin"
-    r = subprocess.run(["git", "-C", path, "fetch", "-q", "--no-tags", remote, *shas],
-                       capture_output=True, text=True, timeout=300)
+    r = subprocess.run(
+        ["git", "-C", path, "fetch", "-q", "--no-tags", remote, *shas], capture_output=True, text=True, timeout=300
+    )
     return r.returncode == 0
 
 
@@ -271,11 +291,7 @@ def _jira_issue(a):
 
 
 def _create_mr(a):
-    return str(
-        _gl().create_mr(
-            a["project"], a["source"], a["target"], a.get("title", ""), a.get("description", "")
-        )
-    )
+    return str(_gl().create_mr(a["project"], a["source"], a["target"], a.get("title", ""), a.get("description", "")))
 
 
 _STR = {"type": "string"}

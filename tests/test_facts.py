@@ -45,16 +45,27 @@ class TestFacts(unittest.TestCase):
 
     def test_pins(self):
         g = G({"conan.lock": LOCK})
-        self.assertEqual(F.pins(g, "s"), {"navigation": "0.14.1@atom/stable",
-                                          "local_map_builder": "0.4.13-5-gabc1234@atom/mr-9"})
+        self.assertEqual(
+            F.pins(g, "s"), {"navigation": "0.14.1@atom/stable", "local_map_builder": "0.4.13-5-gabc1234@atom/mr-9"}
+        )
 
     def test_where_fix_by_tag_and_by_merge_base(self):
         routes = {"conan.lock": LOCK, "repository/branches": [], "merge_base": {"id": "fix1"}}
-        g = G(routes, ticket_mrs=[{"id": "adas/software/navigation/navigation!5", "state": "merged", "title": "fix"},
-                                  {"id": "adas/software/calibration-and-mapping/local_map_builder!7", "state": "merged",
-                                   "title": "lmb fix"}])
-        pk = {"navigation": "adas/software/navigation/navigation",
-              "local_map_builder": "adas/software/calibration-and-mapping/local_map_builder"}
+        g = G(
+            routes,
+            ticket_mrs=[
+                {"id": "adas/software/navigation/navigation!5", "state": "merged", "title": "fix"},
+                {
+                    "id": "adas/software/calibration-and-mapping/local_map_builder!7",
+                    "state": "merged",
+                    "title": "lmb fix",
+                },
+            ],
+        )
+        pk = {
+            "navigation": "adas/software/navigation/navigation",
+            "local_map_builder": "adas/software/calibration-and-mapping/local_map_builder",
+        }
         with mock.patch.object(F, "packages", return_value=pk):
             out = F.where_fix(g, "ADAS-1")
         self.assertIn("первый тег с фиксом v0.15.0", out)
@@ -68,12 +79,32 @@ if __name__ == "__main__":
 
 class TestCleanup(unittest.TestCase):
     def test_idle_drafts_and_dupes(self):
-        rows = [{"iid": 1, "title": "Draft: ADAS-1: old thing", "draft": True, "updated_at": "2026-01-01T00:00:00Z",
-                 "web_url": "u1", "project_id": 7},
-                {"iid": 2, "title": "ADAS-2: same title here", "draft": False, "updated_at": "2099-01-01T00:00:00Z",
-                 "web_url": "u2", "project_id": 7},
-                {"iid": 3, "title": "ADAS-3: same title here", "draft": False, "updated_at": "2099-01-01T00:00:00Z",
-                 "web_url": "u3", "project_id": 7}]
+        rows = [
+            {
+                "iid": 1,
+                "title": "Draft: ADAS-1: old thing",
+                "draft": True,
+                "updated_at": "2026-01-01T00:00:00Z",
+                "web_url": "u1",
+                "project_id": 7,
+            },
+            {
+                "iid": 2,
+                "title": "ADAS-2: same title here",
+                "draft": False,
+                "updated_at": "2099-01-01T00:00:00Z",
+                "web_url": "u2",
+                "project_id": 7,
+            },
+            {
+                "iid": 3,
+                "title": "ADAS-3: same title here",
+                "draft": False,
+                "updated_at": "2099-01-01T00:00:00Z",
+                "web_url": "u3",
+                "project_id": 7,
+            },
+        ]
         g = G({"merge_requests?author_username": rows})
         g.me = lambda: "me"
         out = "\n".join(F.cleanup(g))
@@ -83,13 +114,23 @@ class TestCleanup(unittest.TestCase):
 
 class TestIncrement(unittest.TestCase):
     def test_mrs_between_versions(self):
-        routes = {"repository/commits/old": {"id": "a", "short_id": "a", "title": "t"},
-                  "repository/commits/new": {"id": "b", "short_id": "b", "title": "t"},
-                  "conan.lock/raw?ref=a": '"navigation/0.14.0@atom/stable#r%1"',
-                  "conan.lock/raw?ref=b": '"navigation/0.15.0@atom/stable#r%1"',
-                  "repository/tags/v0.14.0": {"name": "v0.14.0"}, "repository/tags/v0.15.0": {"name": "v0.15.0"},
-                  "repository/compare": {"commits": [{"message": "Merge branch 'x' into 'dev'\n\nADAS-1: fix lanes\n\nSee merge request adas/nav!413", "title": "Merge"}]},
-                  "/api/v4/projects/adas%2Fsoftware%2Fnavigation%2Fnavigation": {"web_url": "https://gl/nav"}}
+        routes = {
+            "repository/commits/old": {"id": "a", "short_id": "a", "title": "t"},
+            "repository/commits/new": {"id": "b", "short_id": "b", "title": "t"},
+            "conan.lock/raw?ref=a": '"navigation/0.14.0@atom/stable#r%1"',
+            "conan.lock/raw?ref=b": '"navigation/0.15.0@atom/stable#r%1"',
+            "repository/tags/v0.14.0": {"name": "v0.14.0"},
+            "repository/tags/v0.15.0": {"name": "v0.15.0"},
+            "repository/compare": {
+                "commits": [
+                    {
+                        "message": "Merge branch 'x' into 'dev'\n\nADAS-1: fix lanes\n\nSee merge request adas/nav!413",
+                        "title": "Merge",
+                    }
+                ]
+            },
+            "/api/v4/projects/adas%2Fsoftware%2Fnavigation%2Fnavigation": {"web_url": "https://gl/nav"},
+        }
         g = G(routes)
         with mock.patch.object(F, "packages", return_value={"navigation": "adas/software/navigation/navigation"}):
             out = F.increment(g, "old", "new")
@@ -99,9 +140,11 @@ class TestIncrement(unittest.TestCase):
 
 class TestStage3(unittest.TestCase):
     def test_jira_hygiene(self):
-        tickets = [{"id": "ADAS-1", "status": "Backlog", "title": "a", "messages": [{"text": "есть"}]},
-                   {"id": "ADAS-2", "status": "Сделать", "title": "b", "messages": [{"text": ""}]},
-                   {"id": "ADAS-3", "status": "В работе", "title": "c", "messages": [{"text": "x"}]}]
+        tickets = [
+            {"id": "ADAS-1", "status": "Backlog", "title": "a", "messages": [{"text": "есть"}]},
+            {"id": "ADAS-2", "status": "Сделать", "title": "b", "messages": [{"text": ""}]},
+            {"id": "ADAS-3", "status": "В работе", "title": "c", "messages": [{"text": "x"}]},
+        ]
         tm = {"ADAS-1": [{"state": "merged"}], "ADAS-2": [{"state": "opened"}], "ADAS-3": [{"state": "merged"}]}
         out = "\n".join(F.jira_hygiene(tickets, tm))
         self.assertIn("ADAS-1 в «Backlog», а MR смержены", out)
@@ -110,8 +153,15 @@ class TestStage3(unittest.TestCase):
         self.assertNotIn("ADAS-3", out)
 
     def test_untagged_merge(self):
-        rows = [{"references": {"full": "adas/software/navigation/navigation!5"}, "merge_commit_sha": "m1",
-                 "title": "fix", "web_url": "u", "merged_at": "2026-11-13T10:00:00Z"}]
+        rows = [
+            {
+                "references": {"full": "adas/software/navigation/navigation!5"},
+                "merge_commit_sha": "m1",
+                "title": "fix",
+                "web_url": "u",
+                "merged_at": "2026-11-13T10:00:00Z",
+            }
+        ]
         g = G({"state=merged": rows})
         g.me = lambda: "me"
         g.tags_containing = lambda p, s: []

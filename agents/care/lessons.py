@@ -85,9 +85,12 @@ def lessons_one(ctx, key: str):
     mine = [c for c in (tk.get("comments") or []) if not me or c.get("login") == me]
     known = {s: open(os.path.join(SKILLS, s, "SKILL.md"), encoding="utf-8").read() for s in skills()}
     prompt = prompts.render(
-        "lessons.propose", ticket=key, ticket_text=f"{tk.get('summary', '')}\n\n{tk.get('description') or ''}"[:12000],
+        "lessons.propose",
+        ticket=key,
+        ticket_text=f"{tk.get('summary', '')}\n\n{tk.get('description') or ''}"[:12000],
         comments="\n\n".join(f"#{n}:\n{(c.get('body') or '')[:6000]}" for n, c in enumerate(mine, 1)) or "(нет)",
-        skills="\n".join(f"- {s}: {_describe(known[s])}" for s in known))
+        skills="\n".join(f"- {s}: {_describe(known[s])}" for s in known),
+    )
     data, _ = work.turn(ctx, engine(ctx, "task_review"), prompt, "", READER, "lessons")
     if not isinstance(data, dict) or "items" not in data:
         raise SkipItem(f"{key}: ответ уроков не разобран — повторю")
@@ -105,13 +108,22 @@ def lessons_one(ctx, key: str):
                 json.dump({"at": time.time(), "items": good}, f, ensure_ascii=False, indent=1)
     hours = _hours(ctx)
     if good:
-        ctx.report(key, f"уроки в рунбуки ({len(good)}), приму сам через {hours:g} ч: "
-                        + "; ".join(f"{n}. [{i['skill']}] {i['text'][:140]}" for n, i in enumerate(good, 1))
-                        + f". Вето: `отклони уроки {key}` или `отклони урок {key} N`; сразу: `прими уроки {key}`")
+        ctx.report(
+            key,
+            f"уроки в рунбуки ({len(good)}), приму сам через {hours:g} ч: "
+            + "; ".join(f"{n}. [{i['skill']}] {i['text'][:140]}" for n, i in enumerate(good, 1))
+            + f". Вето: `отклони уроки {key}` или `отклони урок {key} N`; сразу: `прими уроки {key}`",
+        )
     if bad:
-        ctx.report(key, "уроки не беру: " + "; ".join(
-            f"[{i['skill']}] {i['text'][:100]} — {'противоречит' if i['verdict'] == 'contradicts' else 'дубль'}: "
-            f"{i['check'][:160]}" for i in bad))
+        ctx.report(
+            key,
+            "уроки не беру: "
+            + "; ".join(
+                f"[{i['skill']}] {i['text'][:100]} — {'противоречит' if i['verdict'] == 'contradicts' else 'дубль'}: "
+                f"{i['check'][:160]}"
+                for i in bad
+            ),
+        )
     ctx.log.info(f"lessons {key}: предложений {len(items)}, в работу {len(good)}, отсеяно {len(bad)}")
     return {"ticket": key, "items": len(good), "rejected": len(bad)}
 
@@ -144,7 +156,7 @@ def route(items: list[dict], runbooks: list[str], known: dict[str, str]) -> list
     for it in items:
         sk = it["skill"]
         if sk.startswith("runbook-") and runbooks and sk not in runbooks:
-            named = [r for r in runbooks if r[len("runbook-"):].lower() in it["text"].lower()]
+            named = [r for r in runbooks if r[len("runbook-") :].lower() in it["text"].lower()]
             to = named[0] if named else (runbooks[0] if len(runbooks) == 1 else "")
             if to and to in known:
                 it = {**it, "skill": to, "moved_from": sk}
@@ -157,9 +169,16 @@ def check(ctx, it: dict, skill_text: str) -> dict:
     ADAS-54384: «правь conan.lock вместе с conanfile» — а lock в adcu перегенерирует CI, кодеру его править
     запрещено. Ответ не разобран — не ok (урок уйдёт человеку, а не в скилл)."""
     rules = prompts.render("gitlab_comments.fix_rules")
-    data, _ = work.turn(ctx, engine(ctx, "task_review"), prompts.render(
-        "lessons.check", skill=it["skill"], lesson=it["text"], skill_text=skill_text[:20000], rules=rules),
-        "", READER, "lessons-check")
+    data, _ = work.turn(
+        ctx,
+        engine(ctx, "task_review"),
+        prompts.render(
+            "lessons.check", skill=it["skill"], lesson=it["text"], skill_text=skill_text[:20000], rules=rules
+        ),
+        "",
+        READER,
+        "lessons-check",
+    )
     v = str((data or {}).get("verdict") or "").strip()
     if v not in ("ok", "contradicts", "duplicate"):
         return {"verdict": "contradicts", "why": "проверка не ответила — решай сам"}
@@ -214,11 +233,13 @@ def accept(ctx, key: str, by: str = "command") -> str:
                 fh.write(text)
             files.append(f)
         os.remove(path)
-        return _commit(files, f"lessons: уроки {key} в {', '.join(by_skill)}"
-                       + ("" if by == "command" else " (автоподтверждение)"))
+        return _commit(
+            files, f"lessons: уроки {key} в {', '.join(by_skill)}" + ("" if by == "command" else " (автоподтверждение)")
+        )
 
-    sha = ctx.effect("accept lessons", key, _apply, audit="lessons.accept",
-                     detail=lambda sha: f"{by}: {', '.join(by_skill)} {sha}")
+    sha = ctx.effect(
+        "accept lessons", key, _apply, audit="lessons.accept", detail=lambda sha: f"{by}: {', '.join(by_skill)} {sha}"
+    )
     if sha is None:
         return f"{key}: dry — не дописываю"
     where = ", ".join(f"{k} ({len(v)})" for k, v in by_skill.items())
@@ -234,11 +255,12 @@ def reject(ctx, key: str, n: int | None = None) -> str:
     items = data["items"]
     if n is not None and not 1 <= n <= len(items):
         return f"{key}: урока №{n} нет (всего {len(items)})"
+
     def _drop() -> str:
         if n is None or len(items) == 1:
             os.remove(path)
             return "все"
-        data["items"] = items[:n - 1] + items[n:]
+        data["items"] = items[: n - 1] + items[n:]
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
         return f"№{n}"
@@ -256,7 +278,9 @@ def _commit(files: list[str], msg: str) -> str:
     r = subprocess.run(["git", "-C", _ROOT, "commit", "-q", "-m", msg, "--", *rel], capture_output=True, text=True)
     if r.returncode != 0:
         return ""
-    return subprocess.run(["git", "-C", _ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", _ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
 
 
 @registry.agent("lessons.report")

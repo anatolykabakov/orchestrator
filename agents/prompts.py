@@ -145,7 +145,6 @@ def runbooks_once(ctx, sid: str, items) -> tuple[str, list[str]]:
     return out, kinds
 
 
-
 def _stem(path: str) -> str:
     """Модуль файла: .hpp/.cpp/.h одного имени — один модуль (тред на .cpp, вопрос — на .hpp)."""
     base = (path or "").rsplit("/", 1)[-1]

@@ -70,7 +70,8 @@ class MrQueriesMixin:
                 human = [
                     n
                     for n in ns
-                    if not n.get("system") and self.AGENT_MARK not in (n.get("body") or "")
+                    if not n.get("system")
+                    and self.AGENT_MARK not in (n.get("body") or "")
                     and not is_ai(n.get("body") or "")
                 ]
                 # команда — только моя реплика: тред начат мной, но ответ коллеги в нём — не команда боту
@@ -84,8 +85,7 @@ class MrQueriesMixin:
                         "text": human[-1].get("body", "").strip(),
                         "last_note_id": human[-1].get("id", ""),
                         "transcript": [
-                            f"[{n['author']['username']}] {(n.get('body') or '')[:800]}"
-                            for n in human[:-1]
+                            f"[{n['author']['username']}] {(n.get('body') or '')[:800]}" for n in human[:-1]
                         ],
                     }
                 )
@@ -155,8 +155,8 @@ class MrQueriesMixin:
             me = ""
         mrs = (
             self.cli.json(
-                "GET", f"/api/v4/merge_requests?search={key}&in=title,source_branch&scope=all&state={state}"
-                       "&per_page=50"
+                "GET",
+                f"/api/v4/merge_requests?search={key}&in=title,source_branch&scope=all&state={state}" "&per_page=50",
             )
             or []
         )
@@ -168,7 +168,9 @@ class MrQueriesMixin:
                 continue
             # ключ — целиком, по границе: ADAS-123 не совпадает с ADAS-1234 (подмешивался чужой тикет в прогресс
             # и закрытие; ревью кода, H5)
-            if not re.search(rf"(?<![A-Za-z0-9]){re.escape(key)}(?!\d)", f"{m.get('title', '')} {m.get('source_branch', '')}"):
+            if not re.search(
+                rf"(?<![A-Za-z0-9]){re.escape(key)}(?!\d)", f"{m.get('title', '')} {m.get('source_branch', '')}"
+            ):
                 continue
             if repo and proj != repo:
                 continue

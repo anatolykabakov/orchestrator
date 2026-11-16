@@ -6,16 +6,18 @@ from __future__ import annotations
 class RepoFilesMixin:
     def diff(self, mr_id: str) -> str:
         proj, iid = self._parts(mr_id)
-        ch = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/changes"
-        )
+        ch = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/changes")
         return "\n".join(
-            f"--- {c['old_path']}\n+++ {c['new_path']}\n{c['diff']}"
-            for c in (ch or {}).get("changes", [])
+            f"--- {c['old_path']}\n+++ {c['new_path']}\n{c['diff']}" for c in (ch or {}).get("changes", [])
         )
 
     def file(
-        self, project: str, path: str, ref: str = "HEAD", start: int = 1, end: int = 0,
+        self,
+        project: str,
+        path: str,
+        ref: str = "HEAD",
+        start: int = 1,
+        end: int = 0,
         max_chars: int = 150_000,
     ) -> str:
         """Прочитать файл репозитория по GitLab API (без чекаута), с нумерацией строк. Без end —
@@ -25,8 +27,7 @@ class RepoFilesMixin:
         enc = quote(path, safe="")
         txt = self.cli.raw(
             "GET",
-            f"/api/v4/projects/{self._enc(project)}"
-            f"/repository/files/{enc}/raw?ref={quote(ref, safe='')}",
+            f"/api/v4/projects/{self._enc(project)}" f"/repository/files/{enc}/raw?ref={quote(ref, safe='')}",
         )
         lines = txt.splitlines()
         end = end or len(lines)
@@ -47,11 +48,14 @@ class RepoFilesMixin:
 
         out, page = [], 1
         while len(out) < limit:
-            rows = self.cli.json(
-                "GET",
-                f"/api/v4/projects/{self._enc(project)}/repository/tree?recursive=true&per_page=100"
-                f"&page={page}&ref={quote(ref, safe='')}" + (f"&path={quote(path, safe='')}" if path else ""),
-            ) or []
+            rows = (
+                self.cli.json(
+                    "GET",
+                    f"/api/v4/projects/{self._enc(project)}/repository/tree?recursive=true&per_page=100"
+                    f"&page={page}&ref={quote(ref, safe='')}" + (f"&path={quote(path, safe='')}" if path else ""),
+                )
+                or []
+            )
             out += [r["path"] for r in rows if r.get("type") == "blob"]
             if len(rows) < 100:
                 break
@@ -62,9 +66,7 @@ class RepoFilesMixin:
         p = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}")
         return (p or {}).get("default_branch", "master")
 
-    def grep(
-        self, project: str, query: str, ref: str | None = None, limit: int = 100
-    ) -> list[tuple[str, int, str]]:
+    def grep(self, project: str, query: str, ref: str | None = None, limit: int = 100) -> list[tuple[str, int, str]]:
         """Серверный grep по коду репо (GitLab blob-search), без чекаута.
 
         Поиск по КЛЮЧЕВЫМ словам (не regex). ref honored (на e-kama advanced search включён —
@@ -93,9 +95,7 @@ class RepoFilesMixin:
 
     def changed_files(self, mr_id: str) -> list[str]:
         proj, iid = self._parts(mr_id)
-        ch = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/changes"
-        )
+        ch = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/changes")
         return [c["new_path"] for c in (ch or {}).get("changes", []) if not c.get("deleted_file")]
 
     def raw_file(self, project: str, path: str, ref: str) -> str:
@@ -103,11 +103,14 @@ class RepoFilesMixin:
         from urllib.parse import quote
 
         try:
-            return self.cli.raw(
-                "GET",
-                f"/api/v4/projects/{self._enc(project)}/repository/files/{quote(path, safe='')}/raw"
-                f"?ref={quote(ref, safe='')}",
-            ) or ""
+            return (
+                self.cli.raw(
+                    "GET",
+                    f"/api/v4/projects/{self._enc(project)}/repository/files/{quote(path, safe='')}/raw"
+                    f"?ref={quote(ref, safe='')}",
+                )
+                or ""
+            )
         except Exception:  # noqa: BLE001 — 404: файла нет в этой репе/ветке
             return ""
 
@@ -115,17 +118,14 @@ class RepoFilesMixin:
         proj, iid = self._parts(mr_id)
         mr = self.cli.json(
             "GET",
-            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}"
-            "?include_diverged_commits_count=true",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}" "?include_diverged_commits_count=true",
         )
         return bool(mr.get("diverged_commits_count"))
 
     def is_empty(self, mr_id: str) -> bool:
         """В MR нет изменений: последняя версия диффа — head == base (ветка совпала с target)."""
         proj, iid = self._parts(mr_id)
-        vs = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/versions?per_page=1"
-        ) or []
+        vs = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/versions?per_page=1") or []
         return bool(vs) and vs[0].get("head_commit_sha") == vs[0].get("base_commit_sha")
 
     # --- сабмодули (bump_deps / слияние) ------------------------------------------------------
@@ -144,9 +144,14 @@ class RepoFilesMixin:
             sub = submodule_project(url, project)
             if not (path and sub):
                 continue
-            info = self.cli.json(
-                "GET", f"/api/v4/projects/{self._enc(project)}/repository/files/"
-                       f"{self._enc(path)}?ref={self._enc(ref)}") or {}
+            info = (
+                self.cli.json(
+                    "GET",
+                    f"/api/v4/projects/{self._enc(project)}/repository/files/"
+                    f"{self._enc(path)}?ref={self._enc(ref)}",
+                )
+                or {}
+            )
             if info.get("blob_id"):
                 out.append({"path": path, "project": sub, "sha": info["blob_id"], "branch": branch})
         return out
@@ -158,7 +163,12 @@ class RepoFilesMixin:
         if not branch:
             return ""
         try:
-            b = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/branches/{quote(branch, safe='')}") or {}
+            b = (
+                self.cli.json(
+                    "GET", f"/api/v4/projects/{self._enc(project)}/repository/branches/{quote(branch, safe='')}"
+                )
+                or {}
+            )
         except Exception:  # noqa: BLE001 — 404: ветки с таким именем нет
             return ""
         return (b.get("commit") or {}).get("id") or ""
@@ -167,18 +177,30 @@ class RepoFilesMixin:
         """a — предок b (или тот же коммит) в репе project."""
         if a == b:
             return True
-        r = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(project)}/repository/merge_base?refs[]={a}&refs[]={b}") or {}
+        r = (
+            self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/merge_base?refs[]={a}&refs[]={b}")
+            or {}
+        )
         return (r.get("id") or "") == a
 
     def project_mrs(self, project: str, state: str = "opened") -> list[dict]:
         """MR проекта: [{iid, ref, sha, branch, target, author, merged_sha}]."""
-        rows = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(project)}/merge_requests?state={state}&per_page=50") or []
-        return [{"iid": m["iid"], "ref": f"{project}!{m['iid']}", "sha": m.get("sha") or "",
-                 "branch": m.get("source_branch", ""), "target": m.get("target_branch", ""),
-                 "author": (m.get("author") or {}).get("username", ""),
-                 "merged_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""} for m in rows]
+        rows = (
+            self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/merge_requests?state={state}&per_page=50")
+            or []
+        )
+        return [
+            {
+                "iid": m["iid"],
+                "ref": f"{project}!{m['iid']}",
+                "sha": m.get("sha") or "",
+                "branch": m.get("source_branch", ""),
+                "target": m.get("target_branch", ""),
+                "author": (m.get("author") or {}).get("username", ""),
+                "merged_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or "",
+            }
+            for m in rows
+        ]
 
 
 def submodule_project(url: str, parent: str = "") -> str:

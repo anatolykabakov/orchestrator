@@ -13,8 +13,14 @@ from orchestrator.services import FakeGitlab, FakeJira
 
 
 def _mr(proj, iid, state, title="ADAS-7: правка"):
-    return {"id": f"{proj}!{iid}", "project": proj, "iid": iid, "state": state, "title": title,
-            "web_url": f"https://gl/{proj}/-/merge_requests/{iid}"}
+    return {
+        "id": f"{proj}!{iid}",
+        "project": proj,
+        "iid": iid,
+        "state": state,
+        "title": title,
+        "web_url": f"https://gl/{proj}/-/merge_requests/{iid}",
+    }
 
 
 class Ask:
@@ -36,14 +42,26 @@ class TestJiraClose(unittest.TestCase):
 
     def _ctx(self, **st):
         services = SimpleNamespace(jira=self.jira, gitlab=self.gl, opencode=self.ask)
-        return Context(Settings({"jira_close": {"mrs_cache_s": 0, **st}, "task_review": {"enabled": self.review}}), services, self.ledger,
-                       Logger(quiet=True),
-                       dry_run=False, run_id="r1")
+        return Context(
+            Settings({"jira_close": {"mrs_cache_s": 0, **st}, "task_review": {"enabled": self.review}}),
+            services,
+            self.ledger,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
 
     def _plan(self, *repos):
-        self.ledger.set_state("task.ADAS-7.plan", json.dumps(
-            {"type": "feature", "deliverable": "LDW принимает линии из LocalMap",
-             "steps": [{"n": i, "repo": r} for i, r in enumerate(repos, 1)]}))
+        self.ledger.set_state(
+            "task.ADAS-7.plan",
+            json.dumps(
+                {
+                    "type": "feature",
+                    "deliverable": "LDW принимает линии из LocalMap",
+                    "steps": [{"n": i, "repo": r} for i, r in enumerate(repos, 1)],
+                }
+            ),
+        )
 
     def test_daemon_task_waits_for_all_planned_repos(self):
         self._plan("a/ldw", "a/nav", "a/adcu")
@@ -60,8 +78,9 @@ class TestJiraClose(unittest.TestCase):
 
     def test_daemon_task_closes_with_comment(self):
         self._plan("a/ldw", "a/nav")
-        self.gl.ticket_mrs = {"ADAS-7": [_mr("a/ldw", 1, "merged"), _mr("a/nav", 2, "merged"),
-                                         _mr("a/nav", 3, "closed")]}
+        self.gl.ticket_mrs = {
+            "ADAS-7": [_mr("a/ldw", 1, "merged"), _mr("a/nav", 2, "merged"), _mr("a/nav", 3, "closed")]
+        }
         ctx = self._ctx(status="Готово")
         out = C.one(ctx, "ADAS-7")
         self.assertTrue(out["closed"])

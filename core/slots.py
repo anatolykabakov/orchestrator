@@ -167,7 +167,9 @@ def session_busy(key: str, lock_dir: str = "") -> bool:
         import os
         import re as _re
 
-        path = os.path.join(lock_dir, "session-" + _re.sub(r"[^\w.-]+", "_", key.removeprefix("opencode.session.")) + ".lock")
+        path = os.path.join(
+            lock_dir, "session-" + _re.sub(r"[^\w.-]+", "_", key.removeprefix("opencode.session.")) + ".lock"
+        )
         if not os.path.exists(path):
             return False
         fd = os.open(path, os.O_RDWR)

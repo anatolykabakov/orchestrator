@@ -18,6 +18,18 @@
 """
 
 from . import (  # noqa: F401 — регистрация в реестре
-    analysis_review, bump_deps, close, close_plan, lessons, pipeline, precheck, review, rides, scenarios, session_archive, task_review,
-    task_wait, watch,
+    analysis_review,
+    bump_deps,
+    close,
+    close_plan,
+    lessons,
+    pipeline,
+    precheck,
+    review,
+    rides,
+    scenarios,
+    session_archive,
+    task_review,
+    task_wait,
+    watch,
 )

@@ -40,16 +40,19 @@ class TestLessons(unittest.TestCase):
         self.ledger = Ledger(os.path.join(self.tmp, "ledger.sqlite3"))
         self.ledger.set_state("analysis_review.ADAS-9", json.dumps({"complete": True}))
         self.ledger.mark("jira_close", "ADAS-8")
-        self.jira = FakeJira([{"id": "ADAS-9", "summary": "Анализ", "description": "d",
-                               "comments": [{"login": "me", "body": "вывод"}]}])
+        self.jira = FakeJira(
+            [{"id": "ADAS-9", "summary": "Анализ", "description": "d", "comments": [{"login": "me", "body": "вывод"}]}]
+        )
         os.makedirs(os.path.join(self.skills, "runbook-navigation"))
         os.makedirs(os.path.join(self.skills, "runbook-adcu_soc_sw"))
         for sk in ("runbook-navigation", "runbook-adcu_soc_sw"):
             with open(os.path.join(self.skills, sk, "SKILL.md"), "w") as f:
                 f.write(f"---\nname: {sk}\ndescription: {sk}\n---\n- **Lockfile** правит CI.\n")
-        self.ps = [mock.patch.object(L, "SKILLS", self.skills),
-                   mock.patch.object(L, "_commit", return_value="abc123"),  # не коммитить в настоящий репо
-                   mock.patch.object(L, "repo_runbooks", return_value=[])]
+        self.ps = [
+            mock.patch.object(L, "SKILLS", self.skills),
+            mock.patch.object(L, "_commit", return_value="abc123"),  # не коммитить в настоящий репо
+            mock.patch.object(L, "repo_runbooks", return_value=[]),
+        ]
         for p in self.ps:
             p.start()
 
@@ -59,15 +62,30 @@ class TestLessons(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _ctx(self, eng):
-        return Context(Settings({"workspace": self.tmp}), SimpleNamespace(jira=self.jira, opencode=eng), self.ledger,
-                       Logger(quiet=True), dry_run=False, run_id="r1")
+        return Context(
+            Settings({"workspace": self.tmp}),
+            SimpleNamespace(jira=self.jira, opencode=eng),
+            self.ledger,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
 
     def test_propose_and_accept(self):
-        eng = Eng({"items": [
-            {"skill": "bag-analysis", "text": "Фаза качания — по взаимному спектру, не по корреляции: знак и "
-                                              "сдвиг на полпериода неотличимы.", "why": "ADAS-54813"},
-            {"skill": "нет-такого", "text": "что-то длинное достаточно для проверки", "why": ""},
-            {"skill": "bag-analysis", "text": "Уже записано: колебания — band. И ещё что-то", "why": "дубль"}]})
+        eng = Eng(
+            {
+                "items": [
+                    {
+                        "skill": "bag-analysis",
+                        "text": "Фаза качания — по взаимному спектру, не по корреляции: знак и "
+                        "сдвиг на полпериода неотличимы.",
+                        "why": "ADAS-54813",
+                    },
+                    {"skill": "нет-такого", "text": "что-то длинное достаточно для проверки", "why": ""},
+                    {"skill": "bag-analysis", "text": "Уже записано: колебания — band. И ещё что-то", "why": "дубль"},
+                ]
+            }
+        )
         ctx = self._ctx(eng)
         self.assertEqual(L.select(ctx, None), ["ADAS-8", "ADAS-9"])
         with mock.patch.object(L.identity, "login", return_value="me"):
@@ -86,14 +104,28 @@ class TestLessons(unittest.TestCase):
 
     def test_route_check_veto_auto(self):
         L.repo_runbooks.return_value = ["runbook-navigation"]
-        eng = Eng({"items": [
-            {"skill": "runbook-adcu_soc_sw", "text": "adas-spec берётся из git-тега: бамп пина в navigation — после тега.",
-             "why": "x"},
-            {"skill": "runbook-navigation", "text": "Bump пакета — правь conanfile.py и conan.lock синхронно руками.",
-             "why": "y"},
-            {"skill": "bag-analysis", "text": "Поле всегда дефолт — сначала проверь спеку и конверсию, потом значение.",
-             "why": "z"}]},
-            checks=[{"verdict": "ok", "why": ""}, {"verdict": "contradicts", "why": "«Lockfile правит CI»"}])
+        eng = Eng(
+            {
+                "items": [
+                    {
+                        "skill": "runbook-adcu_soc_sw",
+                        "text": "adas-spec берётся из git-тега: бамп пина в navigation — после тега.",
+                        "why": "x",
+                    },
+                    {
+                        "skill": "runbook-navigation",
+                        "text": "Bump пакета — правь conanfile.py и conan.lock синхронно руками.",
+                        "why": "y",
+                    },
+                    {
+                        "skill": "bag-analysis",
+                        "text": "Поле всегда дефолт — сначала проверь спеку и конверсию, потом значение.",
+                        "why": "z",
+                    },
+                ]
+            },
+            checks=[{"verdict": "ok", "why": ""}, {"verdict": "contradicts", "why": "«Lockfile правит CI»"}],
+        )
         ctx = self._ctx(eng)
         with mock.patch.object(L.identity, "login", return_value="me"):
             out = L.lessons_one(ctx, "ADAS-9")

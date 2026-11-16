@@ -92,6 +92,7 @@ if __name__ == "__main__":
 class TestStopBetweenJobs(unittest.TestCase):
     def test_signal_stops_before_next_job_of_the_tick(self):
         from orchestrator.runtime import loop as L
+
         ran = []
 
         class Runner:

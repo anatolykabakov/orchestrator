@@ -34,9 +34,7 @@ def _env() -> dict:
 class OpencodeService:
     name = "opencode"
 
-    def __init__(
-        self, model: str = "local-server/halogen-qwen3.8-flash-next", timeout: int = 3000, log=None
-    ):
+    def __init__(self, model: str = "local-server/halogen-qwen3.8-flash-next", timeout: int = 3000, log=None):
         self.model = model
         self.timeout = timeout
         self.log = log
@@ -246,9 +244,7 @@ class FakeOpencode:
     def ask_json(self, prompt, *, model=None, timeout=None):
         return {}
 
-    def run_json(
-        self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path="", fork=False
-    ):
+    def run_json(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path="", fork=False):
         return {}, ""
 
     def export_session(self, session_id, cwd):
@@ -427,9 +423,7 @@ def render_session_md(data: dict) -> str:
                     st = part.get("state") or {}
                     inp = json.dumps(st.get("input", {}), ensure_ascii=False)
                     res = str(st.get("output") or st.get("status") or "")[:1500]
-                    out.append(
-                        f"\n### Ход {hod}: **{part.get('tool')}** `{inp[:400]}`\n```\n{res}\n```"
-                    )
+                    out.append(f"\n### Ход {hod}: **{part.get('tool')}** `{inp[:400]}`\n```\n{res}\n```")
         elif t == "idle":
             out.append(f"\n_(итог: {m.get('outcome')})_")
     return "\n".join(out)

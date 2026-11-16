@@ -45,7 +45,9 @@ class RecOpencode:
         return "=== context ===\nсделано: X; решение: float", self._sid(resume)
 
     def run_json(self, prompt, *, cwd, agent=None, resume="", **kw):
-        self.calls.append({"prompt": prompt, "cwd": cwd, "agent": agent, "resume": resume, "fork": kw.get("fork", False)})
+        self.calls.append(
+            {"prompt": prompt, "cwd": cwd, "agent": agent, "resume": resume, "fork": kw.get("fork", False)}
+        )
         return self.json_data, self._sid(resume)
 
     def session_exists(self, sid, cwd):
@@ -76,9 +78,7 @@ MR = {
     "sha": "bbbbbbbbbbbb",
     "web_url": "https://gl/g/lmb/-/merge_requests/151",
     "description": "EKF cov",
-    "threads": [
-        {"id": "t0", "path": "ekf.cpp", "line": 180, "text": "вынеси константу", "resolved": True}
-    ],
+    "threads": [{"id": "t0", "path": "ekf.cpp", "line": 180, "text": "вынеси константу", "resolved": True}],
 }
 
 
@@ -88,9 +88,7 @@ class TaskSessionTest(unittest.TestCase):
         self.ws = os.path.join(self.tmp, "atom")
         os.makedirs(os.path.join(self.ws, "lmb"))
         os.makedirs(os.path.join(self.tmp, "var"))
-        self.settings = Settings(
-            {"workspace": self.ws, "checkouts": {"g/lmb": os.path.join(self.ws, "lmb")}}
-        )
+        self.settings = Settings({"workspace": self.ws, "checkouts": {"g/lmb": os.path.join(self.ws, "lmb")}})
         self.ledger = Ledger(os.path.join(self.tmp, "var", "ledger.sqlite3"))
         os.environ.pop("ORC_SESSION_FRESH", None)
 
@@ -98,9 +96,7 @@ class TaskSessionTest(unittest.TestCase):
         services = SimpleNamespace(
             opencode=oc,
             gitlab=gl or FakeGitlab([]),
-            jira=SimpleNamespace(
-                search=lambda q: [{"summary": "ковариация позиции", "description": "добавить cov"}]
-            ),
+            jira=SimpleNamespace(search=lambda q: [{"summary": "ковариация позиции", "description": "добавить cov"}]),
             usecase_runbooks=SimpleNamespace(get=lambda *_: "", item=lambda p: (p, "", "")),
             runbooks=SimpleNamespace(get=lambda *_: "", item=lambda p: (p, "", "")),
         )
@@ -116,20 +112,14 @@ class TaskSessionTest(unittest.TestCase):
     # --- ключи и тёплый/холодный старт ------------------------------------
     def test_session_key_by_ticket_or_mr(self):
         self.assertEqual(taskctx.session_key(MR), "opencode.session.ADAS-1")
-        self.assertEqual(
-            taskctx.session_key({**MR, "mine": False}), "opencode.session.mr-g-lmb-151"
-        )
-        self.assertEqual(
-            taskctx.session_key({**MR, "branch": "feat"}), "opencode.session.mr-g-lmb-151"
-        )
+        self.assertEqual(taskctx.session_key({**MR, "mine": False}), "opencode.session.mr-g-lmb-151")
+        self.assertEqual(taskctx.session_key({**MR, "branch": "feat"}), "opencode.session.mr-g-lmb-151")
         self.assertEqual(taskctx.session_key(ticket="ADAS-2"), "opencode.session.ADAS-2")
 
     def test_task_session_warm_only_if_opencode_knows_it(self):
         key = "opencode.session.ADAS-1"
         self.ledger.set_state(key, "ses_old")
-        self.assertEqual(
-            taskctx.task_session(self.ctx(RecOpencode(known={"ses_old"})), key), "ses_old"
-        )
+        self.assertEqual(taskctx.task_session(self.ctx(RecOpencode(known={"ses_old"})), key), "ses_old")
         self.assertEqual(taskctx.task_session(self.ctx(RecOpencode()), key), "")
 
     def test_fresh_starts_cold_once_per_run(self):
@@ -285,7 +275,9 @@ class TestDryForks(unittest.TestCase):
         led = Ledger(os.path.join(tmp, "l.sqlite3"))
         led.set_state("opencode.session.ADAS-1", "ses_live")
         eng = Eng()
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(opencode=eng), led, Logger(quiet=True), dry_run=True)
+        ctx = Context(
+            Settings({"workspace": tmp}), SimpleNamespace(opencode=eng), led, Logger(quiet=True), dry_run=True
+        )
         with unittest.mock.patch.object(T, "_has_changes", return_value=True):
             T.coder_turn(ctx, "p", key="opencode.session.ADAS-1", sid="ses_live", repo_path=tmp, tag="t", eng=eng)
         self.assertTrue(eng.calls[0].get("fork"))
@@ -309,7 +301,9 @@ class TestProtectedGuard(unittest.TestCase):
             d = os.path.join(ws, name)
             os.makedirs(d)
             subprocess.run(["git", "init", "-q", d], check=True)
-        ctx = Context(Settings({"workspace": ws}), SimpleNamespace(), Ledger(":memory:"), Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({"workspace": ws}), SimpleNamespace(), Ledger(":memory:"), Logger(quiet=True), dry_run=False
+        )
         before = T.protected_snapshot(ctx)
         open(os.path.join(ws, "own", "ok.txt"), "w").write("x")
         T.protected_check(ctx, before, "t", allow=os.path.join(ws, "own"))  # свой клон — можно

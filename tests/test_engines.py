@@ -70,13 +70,16 @@ class TestClaudeAdapter(unittest.TestCase):
         return out, run.call_args
 
     def test_parses_stream_and_builds_command(self):
-        stream = "\n".join(json.dumps(e) for e in [
-            {"type": "system", "session_id": "s-1"},
-            {"type": "assistant", "session_id": "s-1"},
-            {"type": "result", "session_id": "s-1", "result": "готово {\"ok\": true}"},
-        ])
+        stream = "\n".join(
+            json.dumps(e)
+            for e in [
+                {"type": "system", "session_id": "s-1"},
+                {"type": "assistant", "session_id": "s-1"},
+                {"type": "result", "session_id": "s-1", "result": 'готово {"ok": true}'},
+            ]
+        )
         (final, sid), call = self._run(stream, agent="orc-dev", resume="s-0", fork=True)
-        self.assertEqual((final, sid), ("готово {\"ok\": true}", "s-1"))
+        self.assertEqual((final, sid), ('готово {"ok": true}', "s-1"))
         cmd = call.args[0]
         self.assertEqual(call.kwargs["input"], "промпт")  # промпт — через stdin
         self.assertIn("--strict-mcp-config", cmd)
@@ -105,8 +108,23 @@ class TestGitRead(unittest.TestCase):
         repo = os.path.join(self.ws, "r")
         os.makedirs(repo)
         subprocess.run(["git", "init", "-q", repo], check=True)
-        subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q",
-                        "--allow-empty", "-m", "first"], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                repo,
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "first",
+            ],
+            check=True,
+        )
 
     def _call(self, repo, args):
         from orchestrator.services import mcp_gitlab as m
@@ -133,6 +151,7 @@ class TestOpencodeFailure(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
         from orchestrator.services import opencode as O
+
         svc = O.OpencodeService.__new__(O.OpencodeService)
         svc.log, svc.timeout = None, 10
         svc._model = lambda m=None: "m"
@@ -147,11 +166,16 @@ class TestJsonNotLast(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
         from orchestrator.services import opencode as O
-        lines = [_j.dumps({"type": "text", "part": {"text": 'Итог:\n```json\n{"type": "analysis", "steps": []}\n```'}}),
-                 _j.dumps({"type": "text", "part": {"text": "Продолжаю сбор фактов."}})]
+
+        lines = [
+            _j.dumps({"type": "text", "part": {"text": 'Итог:\n```json\n{"type": "analysis", "steps": []}\n```'}}),
+            _j.dumps({"type": "text", "part": {"text": "Продолжаю сбор фактов."}}),
+        ]
         svc = O.OpencodeService.__new__(O.OpencodeService)
         svc.log, svc.timeout = None, 10
         svc._model = lambda m=None: "m"
-        with mock.patch.object(O.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="\n".join(lines), stderr="400")):
+        with mock.patch.object(
+            O.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="\n".join(lines), stderr="400")
+        ):
             data, _ = O.OpencodeService.run_json(svc, "p", cwd="/tmp")
         self.assertEqual(data, {"type": "analysis", "steps": []})

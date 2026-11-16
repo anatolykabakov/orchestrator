@@ -24,11 +24,43 @@ _HERE = Path(__file__).resolve().parent
 
 # bash только на чтение — тот же смысл, что permission.bash у orc-reader/orc-dev в opencode
 _READ_BASH = [
-    "git log", "git diff", "git show", "git status", "git blame", "git grep", "git branch",
-    "git rev-parse", "git ls-files", "git ls-tree", "git cat-file", "git merge-base",
-    "git describe", "git rev-list", "rg", "grep", "ls", "cat", "head", "tail", "wc", "sed -n",
-    "sort", "uniq", "cut", "tr", "nl", "stat", "file", "tree", "du", "pwd", "echo", "realpath",
-    "diff", "jq", "python3 -m json.tool",
+    "git log",
+    "git diff",
+    "git show",
+    "git status",
+    "git blame",
+    "git grep",
+    "git branch",
+    "git rev-parse",
+    "git ls-files",
+    "git ls-tree",
+    "git cat-file",
+    "git merge-base",
+    "git describe",
+    "git rev-list",
+    "rg",
+    "grep",
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "sed -n",
+    "sort",
+    "uniq",
+    "cut",
+    "tr",
+    "nl",
+    "stat",
+    "file",
+    "tree",
+    "du",
+    "pwd",
+    "echo",
+    "realpath",
+    "diff",
+    "jq",
+    "python3 -m json.tool",
 ]  # git в другом каталоге («git -C repo», «cd repo && git») Claude Code сам требует подтвердить —
 # для этого MCP git_read (orcgitlab): подкоманды на чтение по белому списку
 _READ = ["Read", "Grep", "Glob", "Skill", "TodoWrite", "mcp__orcgitlab", "mcp__orcbags"] + [
@@ -63,20 +95,41 @@ class ClaudeCodeService:
         # orc-reader и всё прочее — только чтение
         return ["--allowedTools", *_READ, "--disallowedTools", *_EDIT, "--permission-mode", "default"]
 
-    def run(self, prompt: str, *, cwd: str, agent=None, resume: str = "", model=None,
-            timeout: int | None = None, stream_path: str = "", fork: bool = False):
+    def run(
+        self,
+        prompt: str,
+        *,
+        cwd: str,
+        agent=None,
+        resume: str = "",
+        model=None,
+        timeout: int | None = None,
+        stream_path: str = "",
+        fork: bool = False,
+    ):
         """Ход агента → (финальный текст, session_id). Ошибка/таймаут → ('', '')."""
-        cmd = [self.bin, "-p", "--output-format", "stream-json", "--verbose",
-               "--setting-sources", "project",
-               "--strict-mcp-config", "--mcp-config", self._mcp_config(), *self._agent_args(agent)]
+        cmd = [
+            self.bin,
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--setting-sources",
+            "project",
+            "--strict-mcp-config",
+            "--mcp-config",
+            self._mcp_config(),
+            *self._agent_args(agent),
+        ]
         if model or self.model:
             cmd += ["--model", model or self.model]
         if resume:
             cmd += ["--resume", resume] + (["--fork-session"] if fork else [])
         try:
             with model_turn():  # слот модели на процесс (core/slots): только на время хода
-                r = subprocess.run(cmd, cwd=cwd, input=prompt, capture_output=True, text=True,
-                                   timeout=timeout or self.timeout)
+                r = subprocess.run(
+                    cmd, cwd=cwd, input=prompt, capture_output=True, text=True, timeout=timeout or self.timeout
+                )
         except subprocess.TimeoutExpired:
             if self.log:
                 self.log.warn("claude: таймаут")
@@ -106,8 +159,16 @@ class ClaudeCodeService:
         return final, sid
 
     def run_json(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path="", fork=False):
-        final, sid = self.run(prompt, cwd=cwd, agent=agent, resume=resume, model=model,
-                              timeout=timeout, stream_path=stream_path, fork=fork)
+        final, sid = self.run(
+            prompt,
+            cwd=cwd,
+            agent=agent,
+            resume=resume,
+            model=model,
+            timeout=timeout,
+            stream_path=stream_path,
+            fork=fork,
+        )
         return _extract_json(final), sid
 
     def ask(self, prompt: str, *, model=None, timeout: int | None = None) -> str:

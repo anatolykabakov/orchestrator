@@ -56,15 +56,21 @@ def check(ctx, item: dict) -> dict:
             states[ref] = ""
     closed = [r for r, st in states.items() if st == "closed"]
     if closed:
-        ctx.report(key, f"❗ к тебе: задача ждала мержа {', '.join(closed)}, а он закрыт без мержа — продолжать "
-                        f"не по чему; ждали: {item.get('needs', '')[:200]}", once=f"task_wait:{key}:closed:{','.join(closed)}")
+        ctx.report(
+            key,
+            f"❗ к тебе: задача ждала мержа {', '.join(closed)}, а он закрыт без мержа — продолжать "
+            f"не по чему; ждали: {item.get('needs', '')[:200]}",
+            once=f"task_wait:{key}:closed:{','.join(closed)}",
+        )
         units.put(ctx.ledger, key, "wait", None, dry=ctx.dry_run)
         return {"ticket": key, "closed": closed}
     if mrs and all(st == "merged" for st in states.values()):
         why = f"дождались мержа {', '.join(mrs)} (было в needs: {item.get('needs', '')[:300]}) — продолжай отложенные шаги"
         wid = queue.enqueue(ctx, RESUME_KIND, f"{key}@{'+'.join(mrs)}", {"ticket": key, "request": why})
         units.put(ctx.ledger, key, "wait", None, dry=ctx.dry_run)
-        ctx.report(key, f"влиты {', '.join(mrs)} — продолжение задачи в очереди", once=f"task_wait:{key}:{'+'.join(mrs)}")
+        ctx.report(
+            key, f"влиты {', '.join(mrs)} — продолжение задачи в очереди", once=f"task_wait:{key}:{'+'.join(mrs)}"
+        )
         return {"ticket": key, "resumed": bool(wid)}
     return {"ticket": key, "waiting": [r for r, st in states.items() if st != "merged"]}
 
@@ -79,7 +85,9 @@ def resume(ctx, payload) -> dict:
 @registry.agent("task_wait.report")
 def report(ctx, results):
     results = [r for r in results if r]
-    ctx.log.info(f"task_wait готово: проверено {len(results)}, продолжено {sum(1 for r in results if r.get('resumed'))}")
+    ctx.log.info(
+        f"task_wait готово: проверено {len(results)}, продолжено {sum(1 for r in results if r.get('resumed'))}"
+    )
     return {"checked": len(results), "details": results}
 
 

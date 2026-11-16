@@ -41,10 +41,24 @@ class Eng:
 
 
 def mr(**kw):
-    base = {"id": "g/p!5", "iid": 5, "project": "g/p", "title": "Fix", "description": "", "branch": "b",
-            "target": "master", "mine": False, "sha": "h1", "diff": DIFF, "threads": [], "my_threads": [],
-            "draft": False, "has_conflicts": False, "blocking_resolved": True,
-            "pipeline": {"status": "success", "sha": "h1"}}
+    base = {
+        "id": "g/p!5",
+        "iid": 5,
+        "project": "g/p",
+        "title": "Fix",
+        "description": "",
+        "branch": "b",
+        "target": "master",
+        "mine": False,
+        "sha": "h1",
+        "diff": DIFF,
+        "threads": [],
+        "my_threads": [],
+        "draft": False,
+        "has_conflicts": False,
+        "blocking_resolved": True,
+        "pipeline": {"status": "success", "sha": "h1"},
+    }
     return {**base, **kw}
 
 
@@ -58,24 +72,42 @@ class TestReview(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="rev_")
 
     def _ctx(self, gl, eng):
-        svc = SimpleNamespace(gitlab=gl, opencode=eng,
-                              usecase_runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")),
-                              runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")))
-        return Context(Settings({"workspace": self.tmp}), svc, Ledger(os.path.join(self.tmp, "l.sqlite3")),
-                       Logger(quiet=True), dry_run=False, run_id="r1")
+        svc = SimpleNamespace(
+            gitlab=gl,
+            opencode=eng,
+            usecase_runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")),
+            runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")),
+        )
+        return Context(
+            Settings({"workspace": self.tmp}),
+            svc,
+            Ledger(os.path.join(self.tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
 
     def _run(self, ctx, m):
-        with mock.patch.object(R, "ensure_repo", return_value=self.tmp), \
-             mock.patch.object(R, "_git", return_value=SimpleNamespace(stdout="", returncode=1)), \
-             mock.patch.object(R.prompts, "runbooks_once", return_value=("", [])):
+        with (
+            mock.patch.object(R, "ensure_repo", return_value=self.tmp),
+            mock.patch.object(R, "_git", return_value=SimpleNamespace(stdout="", returncode=1)),
+            mock.patch.object(R.prompts, "runbooks_once", return_value=("", [])),
+        ):
             return R.review_one(ctx, ctx.services.gitlab.get_mr(m["id"]))
 
     def test_first_review_posts_filtered_and_no_approve_with_findings(self):
         gl = FakeGitlab([mr()])
-        eng = Eng(run_out="report: деление на ноль в src/x.cpp:12",
-                  ask_out=json.dumps({"findings": [
-                      {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "Тут деление на ноль"},
-                      {"severity": "nit", "file": "src/x.cpp", "line": 99, "comment": "имя"}]}))
+        eng = Eng(
+            run_out="report: деление на ноль в src/x.cpp:12",
+            ask_out=json.dumps(
+                {
+                    "findings": [
+                        {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "Тут деление на ноль"},
+                        {"severity": "nit", "file": "src/x.cpp", "line": 99, "comment": "имя"},
+                    ]
+                }
+            ),
+        )
         ctx = self._ctx(gl, eng)
         out = self._run(ctx, mr())
         self.assertEqual(out["posted"], 2)
@@ -85,8 +117,12 @@ class TestReview(unittest.TestCase):
 
     def test_found_critical_blocks_approve_even_if_not_posted(self):
         gl = FakeGitlab([mr()])
-        eng = Eng(run_out="report", ask_out=json.dumps({"findings": [
-            {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "деление на ноль"}]}))
+        eng = Eng(
+            run_out="report",
+            ask_out=json.dumps(
+                {"findings": [{"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "деление на ноль"}]}
+            ),
+        )
         ctx = self._ctx(gl, eng)
         ctx.ledger.set_state("review.state.g/p!5", json.dumps({"comments": 6}))  # бюджет MR уже выбран
         out = self._run(ctx, mr())
@@ -109,9 +145,11 @@ class TestReview(unittest.TestCase):
         real = gl.get_mr
         reviewed = real("g/p!5")
         gl.get_mr = lambda i: {**real(i), "sha": "h2", "pipeline": {"status": "success", "sha": "h2"}}
-        with mock.patch.object(R, "ensure_repo", return_value=self.tmp), \
-             mock.patch.object(R, "_git", return_value=SimpleNamespace(stdout="", returncode=1)), \
-             mock.patch.object(R.prompts, "runbooks_once", return_value=("", [])):
+        with (
+            mock.patch.object(R, "ensure_repo", return_value=self.tmp),
+            mock.patch.object(R, "_git", return_value=SimpleNamespace(stdout="", returncode=1)),
+            mock.patch.object(R.prompts, "runbooks_once", return_value=("", [])),
+        ):
             out = R.review_one(ctx, reviewed)
         self.assertNotEqual(out["approval"], "approved")
         self.assertFalse(getattr(gl, "approved", []))
@@ -132,9 +170,12 @@ class TestReview(unittest.TestCase):
         self.assertIn("лимит ревью", str(e.exception))
 
     def test_red_pipeline_or_open_thread_blocks_approve(self):
-        for kw in ({"pipeline": {"status": "failed", "sha": "h1"}},
-                   {"my_threads": [{"id": "t1", "resolved": False, "last_author": "me", "notes": []}]},
-                   {"blocking_resolved": False}, {"draft": True}):
+        for kw in (
+            {"pipeline": {"status": "failed", "sha": "h1"}},
+            {"my_threads": [{"id": "t1", "resolved": False, "last_author": "me", "notes": []}]},
+            {"blocking_resolved": False},
+            {"draft": True},
+        ):
             gl = FakeGitlab([mr(**kw)])
             ctx = self._ctx(gl, Eng(ask_out='{"findings": []}'))
             ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))
@@ -143,11 +184,16 @@ class TestReview(unittest.TestCase):
             self.assertFalse(getattr(gl, "approved", []), kw)
 
     def test_followup_closes_fixed_thread_with_poprav_and_approves(self):
-        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "dev",
-              "notes": [{"author": "me", "body": "деление на ноль"}, {"author": "dev", "body": "поправил"}]}
+        th = {
+            "id": "t1",
+            "resolved": False,
+            "path": "src/x.cpp",
+            "line": 12,
+            "last_author": "dev",
+            "notes": [{"author": "me", "body": "деление на ноль"}, {"author": "dev", "body": "поправил"}],
+        }
         gl = FakeGitlab([mr(sha="h2", my_threads=[th], pipeline={"status": "success", "sha": "h2"})])
-        eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved", "reply": None}],
-                                      "findings": []}))
+        eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved", "reply": None}], "findings": []}))
         ctx = self._ctx(gl, eng)
         ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1", "comments": 1}))
         with mock.patch.object(R, "_delta", return_value=("commits", "diff h1..h2")):
@@ -159,8 +205,14 @@ class TestReview(unittest.TestCase):
         self.assertIn("Все мои замечания закрыты", gl.notes[0]["text"])
 
     def test_rebase_unknown_blocks_approve(self):
-        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "dev",
-              "notes": [{"author": "me", "body": "x"}, {"author": "dev", "body": "поправил"}]}
+        th = {
+            "id": "t1",
+            "resolved": False,
+            "path": "src/x.cpp",
+            "line": 12,
+            "last_author": "dev",
+            "notes": [{"author": "me", "body": "x"}, {"author": "dev", "body": "поправил"}],
+        }
         gl = FakeGitlab([mr(sha="h2", my_threads=[th], pipeline={"status": "success", "sha": "h2"})])
         ctx = self._ctx(gl, Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved"}]})))
         ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))
@@ -168,11 +220,23 @@ class TestReview(unittest.TestCase):
         self.assertEqual((out["closed"], out["approval"]), (1, ""))
 
     def test_reply_round_limit_hands_over(self):
-        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "dev",
-              "notes": [{"author": "me", "body": "x"}, {"author": "dev", "body": "нет"},
-                        {"author": "me", "body": "да"}, {"author": "dev", "body": "всё равно нет"}]}
+        th = {
+            "id": "t1",
+            "resolved": False,
+            "path": "src/x.cpp",
+            "line": 12,
+            "last_author": "dev",
+            "notes": [
+                {"author": "me", "body": "x"},
+                {"author": "dev", "body": "нет"},
+                {"author": "me", "body": "да"},
+                {"author": "dev", "body": "всё равно нет"},
+            ],
+        }
         gl = FakeGitlab([mr(sha="h2", my_threads=[th])])
-        eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "reply", "reply": "ещё раз", "why": "спор"}]}))
+        eng = Eng(
+            run_out=json.dumps({"threads": [{"id": "t1", "verdict": "reply", "reply": "ещё раз", "why": "спор"}]})
+        )
         ctx = self._ctx(gl, eng)
         ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))
         out = self._run(ctx, mr())
@@ -182,8 +246,14 @@ class TestReview(unittest.TestCase):
 
     def test_no_self_withdraw_without_author_reply(self):
         """lmb!151: замечание о поведении снято по доке без ответа автора — нельзя, только wait."""
-        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "me",
-              "notes": [{"author": "me", "body": "гейт режет лид на кривых"}]}
+        th = {
+            "id": "t1",
+            "resolved": False,
+            "path": "src/x.cpp",
+            "line": 12,
+            "last_author": "me",
+            "notes": [{"author": "me", "body": "гейт режет лид на кривых"}],
+        }
         gl = FakeGitlab([mr(sha="h2", my_threads=[th])])
         eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "clarified", "reply": "снимаю"}]}))
         ctx = self._ctx(gl, eng)
@@ -200,9 +270,17 @@ class TestReview(unittest.TestCase):
         self.assertFalse(getattr(gl, "approved", []))
 
     def test_voices_fix_assistant_reply_triggers_followup(self):
-        th = {"id": "t1", "resolved": False, "path": "src/x.cpp", "line": 12, "last_author": "me",
-              "notes": [{"author": "me", "body": "деление", "voice": "ai:review"},
-                        {"author": "me", "body": "Поправил в abc", "voice": "ai:fix_comments"}]}
+        th = {
+            "id": "t1",
+            "resolved": False,
+            "path": "src/x.cpp",
+            "line": 12,
+            "last_author": "me",
+            "notes": [
+                {"author": "me", "body": "деление", "voice": "ai:review"},
+                {"author": "me", "body": "Поправил в abc", "voice": "ai:fix_comments"},
+            ],
+        }
         gl = FakeGitlab([mr(mine=True, my_threads=[th])])
         eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved"}]}))
         ctx = self._ctx(gl, eng)
@@ -211,7 +289,6 @@ class TestReview(unittest.TestCase):
             out = self._run(ctx, mr())
         self.assertEqual(out["closed"], 1)
         self.assertIn("автор MR (ассистент правок)", eng.prompts[0])
-
 
     def test_model_timeout_is_not_clean_review(self):
         gl = FakeGitlab([mr()])
@@ -236,17 +313,23 @@ if __name__ == "__main__":
 class ReportLinksTest(unittest.TestCase):
     def test_links_to_notes(self):
         from orchestrator.core.context import Context
+
         mr = {"web_url": "https://g/p/-/merge_requests/5"}
-        self.assertEqual(Context.links(mr, ["11", "12"], "замечаний"),
-                         "замечаний 2: [#1](https://g/p/-/merge_requests/5#note_11), "
-                         "[#2](https://g/p/-/merge_requests/5#note_12)")
+        self.assertEqual(
+            Context.links(mr, ["11", "12"], "замечаний"),
+            "замечаний 2: [#1](https://g/p/-/merge_requests/5#note_11), "
+            "[#2](https://g/p/-/merge_requests/5#note_12)",
+        )
         self.assertEqual(Context.links(mr, ["", ""], "закрыл тредов"), "закрыл тредов 2")  # id нет — число
         self.assertEqual(Context.links({}, ["11"], "ответил"), "ответил 1")
-        self.assertEqual(Context.links(mr, ["11"], "поправил", " в 1027bb99"),
-                         "поправил 1 в 1027bb99: [#1](https://g/p/-/merge_requests/5#note_11)")
+        self.assertEqual(
+            Context.links(mr, ["11"], "поправил", " в 1027bb99"),
+            "поправил 1 в 1027bb99: [#1](https://g/p/-/merge_requests/5#note_11)",
+        )
 
     def test_note_id_from_api_answer(self):
         from orchestrator.services.gitlab_api.write import _note_id
+
         self.assertEqual(_note_id({"id": "d1", "notes": [{"id": 77}]}), "77")  # новая дискуссия
         self.assertEqual(_note_id({"id": 78, "body": "x"}), "78")  # нота
         self.assertEqual(_note_id(None), "")

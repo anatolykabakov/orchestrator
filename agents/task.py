@@ -143,8 +143,13 @@ _BAG = re.compile(r"BAG_\d{4}(?:_\d\d){5}")
 def _prefetch_bags(ctx, tk: dict) -> list[str]:
     """Бэги из тикета — индекс tar + meta параллельно ДО хода модели (первое обращение к бэгу ~10 мин:
     обход индекса 3-ГБ архива; модель иначе ждёт их по одному)."""
-    text = " ".join([tk.get("summary", ""), tk.get("description", "") or "",
-                     *[(c.get("body") or "") for c in tk.get("comments") or []]])
+    text = " ".join(
+        [
+            tk.get("summary", ""),
+            tk.get("description", "") or "",
+            *[(c.get("body") or "") for c in tk.get("comments") or []],
+        ]
+    )
     bags = sorted(set(_BAG.findall(text)))
     if not bags or not ctx.settings.get("task.prefetch_bags", True):
         return []
@@ -182,8 +187,13 @@ def _bag_passports(ctx, bags: list[str]) -> str:
         from ..services.bags import BagStore, passport
     except Exception:  # noqa: BLE001
         return ""
-    store, repo, out = BagStore(env_root()), os.path.expanduser(
-        (ctx.settings.get("checkouts", {}) or {}).get("adas/mw/adcu/adcu_soc_sw", "~/atom/adcu_soc_sw")), []
+    store, repo, out = (
+        BagStore(env_root()),
+        os.path.expanduser(
+            (ctx.settings.get("checkouts", {}) or {}).get("adas/mw/adcu/adcu_soc_sw", "~/atom/adcu_soc_sw")
+        ),
+        [],
+    )
     for b in bags[: int(ctx.settings.get("task.max_passports", 8))]:
         try:
             out.append(passport(store, b, repo))
@@ -206,8 +216,13 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/" for p in checkouts)
     # блок про проезды — только задачам с бэгами (имя бэга или слово «бэг/проезд» в тикете): задаче про код
     # он лишний шум для локальной модели
-    txt = " ".join([tk.get("summary", ""), tk.get("description", "") or "",
-                    *[(c.get("body") or "") for c in tk.get("comments") or []]])
+    txt = " ".join(
+        [
+            tk.get("summary", ""),
+            tk.get("description", "") or "",
+            *[(c.get("body") or "") for c in tk.get("comments") or []],
+        ]
+    )
     bagged = bool(_BAG.search(txt) or re.search(r"(?i)\bbag|бэг|проезд", txt))
     data, sid = _turn(
         ctx,
@@ -222,8 +237,8 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
             comments=_comments(tk),
             ws=workspace(ctx),
             repos=repos or "- (см. каталоги cwd)",
-            bags=(prompts.text("task.plan_bags") if bagged else "") + (
-                prompts.render("task.plan_passports", passports=tk["bag_passports"]) if tk.get("bag_passports") else ""),
+            bags=(prompts.text("task.plan_bags") if bagged else "")
+            + (prompts.render("task.plan_passports", passports=tk["bag_passports"]) if tk.get("bag_passports") else ""),
             bags_facts=prompts.text("task.plan_bags_facts") + "\n" if bagged else "",
             open_mrs=open_mrs_block(ctx, tk["key"]),
         ),
@@ -232,8 +247,9 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         tag="plan",
         eng=eng,
     )
-    if not isinstance(data, dict) or not (data.get("steps") or data.get("jira_comment") or data.get("needs")
-                                           or data.get("deliverable")):
+    if not isinstance(data, dict) or not (
+        data.get("steps") or data.get("jira_comment") or data.get("needs") or data.get("deliverable")
+    ):
         # пустой ответ хода (таймаут, сбой, неразобранный JSON) — не «шагов нет»: раньше в тред уходило «итог в
         # комментарии тикета», а комментария не было (ADAS-52487). Ошибка → очередь work повторит / ❗ к тебе
         raise RuntimeError(f"{tk['key']}: план не получился — ответ модели пуст или не разобран")
@@ -242,8 +258,11 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         if not isinstance(s, dict):
             continue
         base = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when", "base")}
-        items = [str(x).strip() for x in (s.get("items") or []) if str(x).strip()] \
-            if isinstance(s.get("items"), list) else []
+        items = (
+            [str(x).strip() for x in (s.get("items") or []) if str(x).strip()]
+            if isinstance(s.get("items"), list)
+            else []
+        )
         # шаг правки = репа с подпунктами items: внутри — по шагу на подпункт (по ним отчитывается кодер);
         # do/action — шаг анализа или старая схема (do — новое имя, action — старое)
         for action in items or [str(s.get("do") or s.get("action") or "").strip()]:
@@ -292,8 +311,7 @@ def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], st
     Незакрытые шаги — до task.max_nudges реплик «доделай» той же сессией; не закрылось — в ответ честно."""
     steps = plan["steps"]
     lines = "\n".join(
-        f"#{s['n']} {s['action']}" + (f" — готово, когда: {s['done_when']}" if s["done_when"] else "")
-        for s in steps
+        f"#{s['n']} {s['action']}" + (f" — готово, когда: {s['done_when']}" if s["done_when"] else "") for s in steps
     )
     data, sid = _turn(
         ctx,
@@ -338,9 +356,14 @@ def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], st
         )
     plan["jira_comment"] = comment
     results = [
-        {"repo": "", "title": s["action"][:60], "action": s["action"], "test": "",
-         "status": "сделано" if s["n"] not in missing else "не закрыт",
-         **(got.get(s["n"]) or {})}
+        {
+            "repo": "",
+            "title": s["action"][:60],
+            "action": s["action"],
+            "test": "",
+            "status": "сделано" if s["n"] not in missing else "не закрыт",
+            **(got.get(s["n"]) or {}),
+        }
         for s in steps
     ]
     return results, sid
@@ -369,8 +392,11 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = ""):
     gl = ctx.services.gitlab
     # только МОЙ открытый MR задачи: MR коллеги с тем же ключом — не наша ветка, правка туда не идёт
     # (docs/safety.md; ревью кода, H5) — тогда своя ветка orc/<тикет>
-    existing = [m for m in (gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else [])
-                if m.get("mine", True) and m.get("state", "opened") == "opened"]
+    existing = [
+        m
+        for m in (gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else [])
+        if m.get("mine", True) and m.get("state", "opened") == "opened"
+    ]
     if existing:
         branch = existing[0]["branch"]
         return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, existing[0]["id"]
@@ -423,11 +449,18 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             return results, sid
         clash = overlaps(ctx, key, steps, bases)
         if clash:
-            lines += ["", "ПЕРЕСЕЧЕНИЕ С МОИМИ ОТКРЫТЫМИ MR (эти файлы уже меняет другой невлитый MR — не делай его работу "
-                      "заново и не перетирай: нужное там уже есть — используй/дополни по нему; спорное — в skipped с "
-                      "причиной «пересекается с !N»):", *clash]
-            ctx.report(key, "пересечение плана с моими открытыми MR: " + "; ".join(c.lstrip("- ") for c in clash),
-                       once=f"task-overlap:{key}:{'|'.join(clash)}")
+            lines += [
+                "",
+                "ПЕРЕСЕЧЕНИЕ С МОИМИ ОТКРЫТЫМИ MR (эти файлы уже меняет другой невлитый MR — не делай его работу "
+                "заново и не перетирай: нужное там уже есть — используй/дополни по нему; спорное — в skipped с "
+                "причиной «пересекается с !N»):",
+                *clash,
+            ]
+            ctx.report(
+                key,
+                "пересечение плана с моими открытыми MR: " + "; ".join(c.lstrip("- ") for c in clash),
+                once=f"task-overlap:{key}:{'|'.join(clash)}",
+            )
         data, sid = _turn(
             ctx,
             prompts.render(
@@ -441,18 +474,24 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
         if str(data.get("jira_comment", "") or "").strip():
             plan["jira_comment"] = str(data["jira_comment"]).strip()
+
         def fix_red(repo, wt, why):
             """Красная сборка → один ход «почини» в той же сессии: упавшие тесты и вывод из лога."""
             nonlocal sid
             excerpt = red_excerpt(last_build_log(repo))
-            _, sid = _turn(ctx, prompts.render("task.fix_red", repo=repo_dir(ctx, wt), why=why, log=excerpt),
-                           sid=sid, agent=DEV, tag="fixred", eng=eng)
+            _, sid = _turn(
+                ctx,
+                prompts.render("task.fix_red", repo=repo_dir(ctx, wt), why=why, log=excerpt),
+                sid=sid,
+                agent=DEV,
+                tag="fixred",
+                eng=eng,
+            )
 
         for repo in repos:
             wt, branch, mr_ref = co[repo]
             if wt:
-                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, bases[repo],
-                      fix=fix_red)
+                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, bases[repo], fix=fix_red)
     return results, sid
 
 
@@ -536,9 +575,18 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
     # ключ — один раз: модель часто сама начинает заголовок с «ADAS-N: »
     title = re.sub(rf"^\s*(?:{re.escape(key)}\s*[:\-—]\s*)+", "", title).strip() or title
     how, mr_ref = work.push_branch_mr(
-        ctx, repo, wt, branch, f"{key}: {title}", ref=f"{repo} ({key})", mr_ref=mr_ref, mr_title=f"{key}: {title}",
-        mr_body=mr_body(key, results, mine, done, base or {}), seen=session_key(ticket=key),
-        target=(base or {}).get("branch", ""))
+        ctx,
+        repo,
+        wt,
+        branch,
+        f"{key}: {title}",
+        ref=f"{repo} ({key})",
+        mr_ref=mr_ref,
+        mr_title=f"{key}: {title}",
+        mr_body=mr_body(key, results, mine, done, base or {}),
+        seen=session_key(ticket=key),
+        target=(base or {}).get("branch", ""),
+    )
     if how == "dry":
         mark("не запушено", done)
         return
@@ -565,16 +613,21 @@ def overlaps(ctx, key: str, steps: list[dict], bases: dict | None = None) -> lis
         return []
     out = []
     for repo in sorted({s.get("repo") for s in steps if s.get("repo")}):
-        text = " ".join(f"{s.get('action', '')} {' '.join(map(str, s.get('items') or []))}" for s in steps
-                        if s.get("repo") == repo)
+        text = " ".join(
+            f"{s.get('action', '')} {' '.join(map(str, s.get('items') or []))}" for s in steps if s.get("repo") == repo
+        )
         want = {m.group(1).lstrip("./") for m in _PATH.finditer(text)}
         if not want:
             continue
         base = ((bases or {}).get(repo) or {}).get("id", "")
         for m in mrs or []:
             mid = str(m.get("id", ""))
-            if not mid.startswith(f"{repo}!") or mid == base or not m.get("mine", True) \
-                    or key in f"{m.get('title', '')} {m.get('branch', '')}":
+            if (
+                not mid.startswith(f"{repo}!")
+                or mid == base
+                or not m.get("mine", True)
+                or key in f"{m.get('title', '')} {m.get('branch', '')}"
+            ):
                 continue
             try:
                 files = set(gl.changed_files(mid)) if hasattr(gl, "changed_files") else set()
@@ -604,8 +657,10 @@ def open_mrs_block(ctx, key: str, files_max: int = 8) -> str:
         except Exception:  # noqa: BLE001
             files = []
         more = f" (+{len(files) - files_max})" if len(files) > files_max else ""
-        lines.append(f"- {m['id']} «{str(m.get('title', ''))[:100]}» (ветка {m.get('branch', '?')} → "
-                     f"{m.get('target', '?')}): {', '.join(files[:files_max]) or '—'}{more}")
+        lines.append(
+            f"- {m['id']} «{str(m.get('title', ''))[:100]}» (ветка {m.get('branch', '?')} → "
+            f"{m.get('target', '?')}): {', '.join(files[:files_max]) or '—'}{more}"
+        )
     return "\n".join(lines) or "(нет)"
 
 
@@ -642,6 +697,7 @@ def plan_text(steps: list[dict]) -> str:
 def mr_body(key: str, results: list[dict], mine: list[int], done: list[int], base: dict | None = None) -> str:
     """Описание MR задачи для ревьюера: что сделано (итоги кодера), что пропущено и почему, как проверено.
     Раньше — тексты шагов плана с «Тест:» и 3000 символов анализа (adas/replay!67, 15.11: «нейрослоп»)."""
+
     def _one(text: str) -> str:
         return " ".join(str(text or "").split())
 
@@ -650,15 +706,23 @@ def mr_body(key: str, results: list[dict], mine: list[int], done: list[int], bas
     if skipped:
         lines += ["", "**Не сделано по задаче**"] + [
             f"- {_one(results[n - 1]['title'] or results[n - 1]['action'])[:120]} — "
-            f"{_one(results[n - 1]['status']).removeprefix('пропущен:').strip()}" for n in skipped]
+            f"{_one(results[n - 1]['status']).removeprefix('пропущен:').strip()}"
+            for n in skipped
+        ]
     if base:
-        lines += ["", f"**Поверх {base['id'].rsplit('/', 1)[-1]}** ({base.get('web_url') or base['id']}): ветка от его ветки, "
-                      "MR — в неё; после его мержа GitLab перенаправит этот MR в дефолтную ветку."]
-    lines += ["", "**Как проверено**", "- сборка: verify-скрипт репы (config/verify) — зелёный перед push",
-              "", f"Задача: {identity.jira_url().rstrip('/')}/browse/{key}"]
+        lines += [
+            "",
+            f"**Поверх {base['id'].rsplit('/', 1)[-1]}** ({base.get('web_url') or base['id']}): ветка от его ветки, "
+            "MR — в неё; после его мержа GitLab перенаправит этот MR в дефолтную ветку.",
+        ]
+    lines += [
+        "",
+        "**Как проверено**",
+        "- сборка: verify-скрипт репы (config/verify) — зелёный перед push",
+        "",
+        f"Задача: {identity.jira_url().rstrip('/')}/browse/{key}",
+    ]
     return "\n".join(lines)
-
-
 
 
 def own_last_comment(ctx, key: str) -> str:
@@ -692,8 +756,14 @@ def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
             missed.append(f"- {r['repo']} — {lab}: {r.get('status') or 'не сделан'}")
     if not draft or not missed or not sid or ctx.dry_run:
         return draft
-    data, _ = _turn(ctx, prompts.render("task.recap", draft=draft, landed="\n".join(landed) or "(ничего)",
-                                       missed="\n".join(missed)), sid=sid, agent=DEV, tag="recap", eng=eng)
+    data, _ = _turn(
+        ctx,
+        prompts.render("task.recap", draft=draft, landed="\n".join(landed) or "(ничего)", missed="\n".join(missed)),
+        sid=sid,
+        agent=DEV,
+        tag="recap",
+        eng=eng,
+    )
     text = str(data.get("jira_comment") or "").strip()
     if text:
         ctx.log.info(f"task {key}: ответ в тикет переписан по фактам приземления ({len(missed)} не попало)")
@@ -708,9 +778,17 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
         # jira-comments подхватит и продолжит (ADAS-52487)
         head = "*В нынешнем виде задачу не начать — нужно уточнить.*"
         verdict = (plan.get("verdict") or plan.get("deliverable") or "").strip()
-        body = "\n\n".join(x for x in (head, verdict if verdict and verdict not in body else "", body,
-                                       f"*Нужно от владельца:* {plan['needs']}" if plan["needs"] not in body else "",
-                                       "Доуточни комментарием здесь — продолжу с ним.") if x)
+        body = "\n\n".join(
+            x
+            for x in (
+                head,
+                verdict if verdict and verdict not in body else "",
+                body,
+                f"*Нужно от владельца:* {plan['needs']}" if plan["needs"] not in body else "",
+                "Доуточни комментарием здесь — продолжу с ним.",
+            )
+            if x
+        )
     # Факты — из статусов шагов, не из текста модели: текст пишется до сборки и пуша и может описывать
     # то, что в итоге не попало ни в один MR (ADAS-52713: «DA читает host_lane.valid», а navigation красная).
     labels = step_labels(plan.get("steps") or results)
@@ -721,7 +799,8 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
             missed.setdefault(r["repo"], []).append(f"{labels.get(r.get('n', n), n)} — {st or 'не сделан'}")
     if missed and body.strip():  # пустой ответ модели — в тикет ничего (как и раньше)
         body += "\n\n*Не сделано (в MR не попало):*\n" + "\n".join(
-            f"- {repo.rsplit('/', 1)[-1]}: " + "; ".join(items) for repo, items in missed.items())
+            f"- {repo.rsplit('/', 1)[-1]}: " + "; ".join(items) for repo, items in missed.items()
+        )
     mrs, seen = [], set()
     for r in results:
         if r.get("mr") and r["mr"] not in seen:  # подпункты одной репы — один MR, одна строка
@@ -753,8 +832,13 @@ def _task_one(ctx, ticket):
         key, tk = str(ticket), _ticket(ctx, str(ticket))
     request = (ticket.get("request") or "").strip() if isinstance(ticket, dict) else ""
     if request:  # просьба из чата («тег выпустил — продолжай») — свежее всех комментариев тикета
-        tk = {**tk, "comments": [*(tk.get("comments") or []), {"author": "владелец задачи (Mattermost, сейчас)",
-                                                              "body": request}]}
+        tk = {
+            **tk,
+            "comments": [
+                *(tk.get("comments") or []),
+                {"author": "владелец задачи (Mattermost, сейчас)", "body": request},
+            ],
+        }
     skey = session_key(ticket=key)
     eng = engine(ctx, "task")
     tk = {**tk, "bag_passports": _bag_passports(ctx, _prefetch_bags(ctx, tk))}
@@ -782,14 +866,16 @@ def _task_one(ctx, ticket):
         ctx.log.info(f"task {key} / {r['repo']}: {r.get('status', '?')}")
     if sid:
         if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
-            eng.dump_session(
-                sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-task-{ctx.run_id}.md")
-            )
+            eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-task-{ctx.run_id}.md"))
             ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
         else:
             save_session(ctx, skey, sid, "task", eng)
-            units.put(ctx.ledger, key, "plan",
-                      {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")})
+            units.put(
+                ctx.ledger,
+                key,
+                "plan",
+                {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")},
+            )
     plan["jira_comment"] = recap(ctx, key, plan, results, sid, eng)
     comment = jira_comment(plan, results)
     commented = False
@@ -809,8 +895,13 @@ def _task_one(ctx, ticket):
                 jira.add_comment(key, comment)
             return True
 
-        if ctx.effect("comment jira", key, post, audit="jira.comment",
-                      detail=lambda _r: ("обновлён итог задачи: " if prev else "итог задачи: ") + comment[:120]):
+        if ctx.effect(
+            "comment jira",
+            key,
+            post,
+            audit="jira.comment",
+            detail=lambda _r: ("обновлён итог задачи: " if prev else "итог задачи: ") + comment[:120],
+        ):
             commented = True
     # одна строка в канал на задачу: MR — по разу (подпункты одной репы — один MR), несделанное — по репе один
     # раз, в той же строке (15.11: «!182, !182, !182…» и отдельное «❗ к тебе» на каждый подпункт — спам)
@@ -821,9 +912,11 @@ def _task_one(ctx, ticket):
         if r.get("repo") and any(w in st for w in ("красн", "не удался", "не запушено", "нет чекаута")):
             failed.setdefault(r["repo"].rsplit("/", 1)[-1], st)
     if not ctx.dry_run and (commented or failed):
-        line = (f"вердикт: {plan['verdict'][:200]}; " if plan.get("verdict") else "") \
-            + ("комментарий в задаче" if commented else "в задачу не писал") \
+        line = (
+            (f"вердикт: {plan['verdict'][:200]}; " if plan.get("verdict") else "")
+            + ("комментарий в задаче" if commented else "в задачу не писал")
             + (f"; MR: {', '.join(done_mrs)}" if done_mrs else "")
+        )
         if failed:
             line = "❗ к тебе: " + line + "; не сделано: " + "; ".join(f"{repo} — {st}" for repo, st in failed.items())
         ctx.report(key, line, once=f"task:{key}:{'|'.join(done_mrs)}:{'|'.join(failed)}")

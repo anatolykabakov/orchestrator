@@ -29,9 +29,17 @@ DIFF = """--- a/conan/conanfile.py
 class TestPrecheck(unittest.TestCase):
     def test_rules(self):
         out = "\n".join(rules(DIFF, {"id": "g/p!1", "draft": False, "description": ""}))
-        for s in ("лок не перегенерирован", "navigation/0.14.1-26-gec907d2f@atom/mr-254", "width_memory_tau_s",
-                  "/vehicle/atom/adcu/LocalMap", "spdlog", "свои часы", "сырые примитивы", "закомментированный тест",
-                  "опиши g/p!1"):
+        for s in (
+            "лок не перегенерирован",
+            "navigation/0.14.1-26-gec907d2f@atom/mr-254",
+            "width_memory_tau_s",
+            "/vehicle/atom/adcu/LocalMap",
+            "spdlog",
+            "свои часы",
+            "сырые примитивы",
+            "закомментированный тест",
+            "опиши g/p!1",
+        ):
             self.assertIn(s, out)
 
     def test_draft_allows_test_channel_pins(self):

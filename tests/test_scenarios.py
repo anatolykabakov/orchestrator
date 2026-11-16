@@ -13,23 +13,40 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 
-MR = {"id": "adas/mw/adcu/adcu_soc_sw!2830", "project": "adas/mw/adcu/adcu_soc_sw", "branch": "n.guzhva/aw",
-      "target": "master", "sha": "aaff1f44", "mine": True, "author": "n.guzhva", "title": "appware 2.7",
-      "web_url": "https://gl/2830"}
+MR = {
+    "id": "adas/mw/adcu/adcu_soc_sw!2830",
+    "project": "adas/mw/adcu/adcu_soc_sw",
+    "branch": "n.guzhva/aw",
+    "target": "master",
+    "sha": "aaff1f44",
+    "mine": True,
+    "author": "n.guzhva",
+    "title": "appware 2.7",
+    "web_url": "https://gl/2830",
+}
 
 
 class _Gl:
     def __init__(self):
-        self.subs = {"aaff1f44": [{"path": "app/atom/fusa", "project": "adas/fusa", "sha": "15c4dec8a"},
-                                  {"path": "depend/x", "project": "adas/x", "sha": "111"}],
-                     "master": [{"path": "app/atom/fusa", "project": "adas/fusa", "sha": "8a186d918"},
-                                {"path": "depend/x", "project": "adas/x", "sha": "000"}]}
+        self.subs = {
+            "aaff1f44": [
+                {"path": "app/atom/fusa", "project": "adas/fusa", "sha": "15c4dec8a"},
+                {"path": "depend/x", "project": "adas/x", "sha": "111"},
+            ],
+            "master": [
+                {"path": "app/atom/fusa", "project": "adas/fusa", "sha": "8a186d918"},
+                {"path": "depend/x", "project": "adas/x", "sha": "000"},
+            ],
+        }
         self.changed = ["app/atom/fusa", "app/common/mqtt_client.cpp"]
-        self.mrs = [{"ref": "adas/mw/adcu/adcu_soc_sw!2889", "author": "daniil"},
-                    {"ref": "adas/mw/adcu/adcu_soc_sw!2835", "author": "zein"},
-                    {"ref": "adas/mw/adcu/adcu_soc_sw!2830", "author": "n.guzhva"}]
-        self.jobs_by = {r["ref"]: [{"name": "auto_tests::neo-6", "status": "failed", "allow_failure": False}]
-                        for r in self.mrs}
+        self.mrs = [
+            {"ref": "adas/mw/adcu/adcu_soc_sw!2889", "author": "daniil"},
+            {"ref": "adas/mw/adcu/adcu_soc_sw!2835", "author": "zein"},
+            {"ref": "adas/mw/adcu/adcu_soc_sw!2830", "author": "n.guzhva"},
+        ]
+        self.jobs_by = {
+            r["ref"]: [{"name": "auto_tests::neo-6", "status": "failed", "allow_failure": False}] for r in self.mrs
+        }
 
     def open_mrs(self):
         return [MR]
@@ -58,20 +75,29 @@ class TestScenarios(unittest.TestCase):
         self.reports = []
 
     def ctx(self, settings=None):
-        c = Context(Settings(settings or {}), SimpleNamespace(gitlab=self.gl, git=None), self.ledger,
-                    Logger(quiet=True), dry_run=False, run_id="r1")
+        c = Context(
+            Settings(settings or {}),
+            SimpleNamespace(gitlab=self.gl, git=None),
+            self.ledger,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
         c.report = lambda target, text, once="": self.reports.append(text)
         return c
 
     def test_pin_rollback_detected_and_reported_once_per_head(self):
         ctx = self.ctx()
         rolls = SC.pin_rollbacks(ctx, self.gl, MR)
-        self.assertEqual(rolls, [{"path": "app/atom/fusa", "project": "adas/fusa", "mr_sha": "15c4dec8a",
-                                  "target_sha": "8a186d918"}])  # depend/x — MR его не менял
+        self.assertEqual(
+            rolls, [{"path": "app/atom/fusa", "project": "adas/fusa", "mr_sha": "15c4dec8a", "target_sha": "8a186d918"}]
+        )  # depend/x — MR его не менял
         out = SC.check(ctx, MR)
         self.assertEqual((out["rollbacks"], out["fixed"]), (1, False))
         self.assertIn("git update-index --cacheinfo 160000,8a186d918,app/atom/fusa", self.reports[0])
-        self.assertTrue(self.ledger.done("scenario.pins", f"{MR['id']}@{MR['sha']}"))  # тот же head — обработчик mr.head не повторит
+        self.assertTrue(
+            self.ledger.done("scenario.pins", f"{MR['id']}@{MR['sha']}")
+        )  # тот же head — обработчик mr.head не повторит
 
     def test_pin_rollback_fix_mode(self):
         ctx = self.ctx({"scenarios": {"pin_rollback": "fix"}})

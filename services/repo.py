@@ -32,8 +32,16 @@ def _bounded(cmd, *, timeout: int, shell: bool = False, cwd=None, env=None):
     кода, M7). Своя группа процессов — по таймауту гасим всё дерево (shell=True: иначе живут дети). None — таймаут."""
     import signal
 
-    p = subprocess.Popen(cmd, shell=shell, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True, start_new_session=True)
+    p = subprocess.Popen(
+        cmd,
+        shell=shell,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
     try:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -109,8 +117,10 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
         return False
     if r.returncode != 0 and log:
         dest = _save_build_log(project, r)
-        log.info(f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}"
-                 + (f" (полный лог: {dest})" if dest else ""))
+        log.info(
+            f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}"
+            + (f" (полный лог: {dest})" if dest else "")
+        )
     return r.returncode == 0
 
 
@@ -187,9 +197,7 @@ def precommit_fix(wt: str, files: list[str] | None = None, log=None, amend: bool
     try:
         for _ in range(2):
             stage_all(wt)
-            r = subprocess.run(
-                [exe, "run", "--files", *files], cwd=wt, capture_output=True, text=True, timeout=900
-            )
+            r = subprocess.run([exe, "run", "--files", *files], cwd=wt, capture_output=True, text=True, timeout=900)
             if r.returncode == 0:
                 break
         else:
@@ -236,9 +244,17 @@ def stage_all(wt: str) -> None:
             foreign = [ln.rstrip("/") for ln in f.read().splitlines() if ln.strip()]
     # ссылки на подмодули правкой не меняем: кодер их не трогает, а грязный подмодуль от прошлого MR
     # иначе уезжает в коммит (adcu !2841: atom_addon переставлен на коммит !2875)
-    subs = [ln.split(" ", 1)[1] for ln in _run(
-        ["git", "-C", wt, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]
-    ).stdout.splitlines() if " " in ln] if os.path.exists(os.path.join(wt, ".gitmodules")) else []
+    subs = (
+        [
+            ln.split(" ", 1)[1]
+            for ln in _run(
+                ["git", "-C", wt, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]
+            ).stdout.splitlines()
+            if " " in ln
+        ]
+        if os.path.exists(os.path.join(wt, ".gitmodules"))
+        else []
+    )
     _run(["git", "-C", wt, "add", "-A", "--", ".", *(f":(exclude){p}" for p in foreign + subs)])
 
 
@@ -271,9 +287,9 @@ def _ws(settings) -> str:
 
 def _origin_is(dest: str, project: str) -> bool:
     url = _run(["git", "-C", dest, "remote", "get-url", "origin"]).stdout.strip()
-    return url.removesuffix(".git").removesuffix("/").endswith("/" + project) or url.removesuffix(
-        ".git"
-    ).endswith(":" + project)
+    return url.removesuffix(".git").removesuffix("/").endswith("/" + project) or url.removesuffix(".git").endswith(
+        ":" + project
+    )
 
 
 def checkout_path(settings, project: str) -> str:
@@ -328,8 +344,11 @@ def _auth(gitlab) -> list[str]:
     return out
 
 
-_NET_ERR = re.compile(r"proxy|SOCKS|port 1080|Failed to connect|Could not resolve|unable to access|"
-                      r"Connection (?:refused|reset|timed out)|early EOF", re.I)
+_NET_ERR = re.compile(
+    r"proxy|SOCKS|port 1080|Failed to connect|Could not resolve|unable to access|"
+    r"Connection (?:refused|reset|timed out)|early EOF",
+    re.I,
+)
 _HOST = re.compile(r"https://(?:[^@/\s]+@)?([^/\s]+)/")
 
 
@@ -362,8 +381,13 @@ def abort_unfinished(wt: str, log=None) -> list[str]:
         return []
     gd = gd if os.path.isabs(gd) else os.path.join(wt, gd)
     done = []
-    for marker, cmd in (("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"),
-                        ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")):
+    for marker, cmd in (
+        ("MERGE_HEAD", "merge"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ):
         if os.path.exists(os.path.join(gd, marker)) and cmd not in done:
             _run(["git", "-C", wt, cmd, "--abort"])
             done.append(cmd)
@@ -405,10 +429,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
             r = _git_net(auth, gitlab, ["clone", "-q", "--no-checkout", url, dest], log, f"clone {project}")
         if r.returncode != 0:
             if log:
-                log.info(
-                    f"clone {project} → {dest} упал: "
-                    f"{(r.stderr or '').replace(gitlab.token(), '***')[:160]}"
-                )
+                log.info(f"clone {project} → {dest} упал: " f"{(r.stderr or '').replace(gitlab.token(), '***')[:160]}")
             return None
         if log:
             log.info(f"{project}: свой чекаут демона {dest}")
@@ -421,8 +442,10 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
     r = _git_net(auth, gitlab, ["-C", dest, "fetch", "origin", branch], log, f"fetch {project}@{branch}")
     if r.returncode != 0:
         if log:
-            log.warn(f"{project}: fetch {branch} не прошёл и без прокси — чекаута нет "
-                     f"({(r.stderr or '').replace(gitlab.token(), '***').strip()[-160:]})")
+            log.warn(
+                f"{project}: fetch {branch} не прошёл и без прокси — чекаута нет "
+                f"({(r.stderr or '').replace(gitlab.token(), '***').strip()[-160:]})"
+            )
         return None
     if _run(["git", "-C", dest, "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"]).returncode != 0:
         return None
@@ -450,9 +473,7 @@ def reset_submodules(wt: str) -> None:
     _run(["git", "-C", wt, "submodule", "update", "-q", "--init", "--recursive", "-f"])
 
 
-def fresh_worktree(
-    settings, gitlab, project: str, base: str, new_branch: str, log=None
-) -> str | None:
+def fresh_worktree(settings, gitlab, project: str, base: str, new_branch: str, log=None) -> str | None:
     """Клон target-репо на дефолтной ветке + НОВАЯ ветка — для кросс-репо правки (task.work)."""
     live = hasattr(gitlab, "host") and hasattr(gitlab, "token")
     if not live:
@@ -539,8 +560,9 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
 
 def build_configured(settings, project: str) -> bool:
     """Есть ли build-gate для репы: config/verify/<slug>.sh или settings.builds.<project>."""
-    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "verify",
-                          project.replace("/", "__") + ".sh")
+    script = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)), "config", "verify", project.replace("/", "__") + ".sh"
+    )
     builds = settings.get("builds") or {}
     return os.path.isfile(script) or bool(isinstance(builds, dict) and builds.get(project))
 

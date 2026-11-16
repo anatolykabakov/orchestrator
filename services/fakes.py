@@ -65,8 +65,7 @@ class FakeGitlab:
         getattr(self, "notes", self.__dict__.setdefault("notes", [])).append({"mr": mr_id, "text": text})
 
     def approvals(self, mr_id: str) -> dict:
-        return dict((self.get_mr(mr_id) or {}).get("approvals", {"user_has_approved": False,
-                                                                   "user_can_approve": True}))
+        return dict((self.get_mr(mr_id) or {}).get("approvals", {"user_has_approved": False, "user_can_approve": True}))
 
     def approve(self, mr_id: str, sha: str = "") -> bool:
         m = self.get_mr(mr_id) or {}
@@ -165,8 +164,9 @@ class FakeGitlab:
         return list((self.get_mr(mr_id) or {}).get("published", []))
 
     def manual_jobs(self, mr_id: str) -> list[dict]:
-        return [j for j in (self.get_mr(mr_id) or {}).get("manual", []) if j["id"] not in
-                {jid for _, jid in self.played}]
+        return [
+            j for j in (self.get_mr(mr_id) or {}).get("manual", []) if j["id"] not in {jid for _, jid in self.played}
+        ]
 
     def play_job(self, mr_id: str, job_id):
         self.played.append((mr_id, job_id))
@@ -223,20 +223,24 @@ class FakeJira:
             self.commented.append((key, comment))
         return to_status
 
-    def create(self, project: str, issue_type: str, summary: str, description: str = "",
-               extra: dict | None = None) -> str:
+    def create(
+        self, project: str, issue_type: str, summary: str, description: str = "", extra: dict | None = None
+    ) -> str:
         key = f"{project}-{900 + len(self.tickets)}"
-        self.tickets.append({"id": key, "title": summary, "description": description, "type": issue_type,
-                             "extra": dict(extra or {})})
+        self.tickets.append(
+            {"id": key, "title": summary, "description": description, "type": issue_type, "extra": dict(extra or {})}
+        )
         return key
 
     def search(self, jql: str, limit: int = 20, desc_max: int = 2500) -> list[dict]:
         """Минимум для проверок: `key = X [AND assignee = currentUser()]`."""
         m = re.search(r"key\s*=\s*([A-Z][A-Z0-9]*-\d+)", jql)
         mine = "currentUser()" in jql
-        out = [{"key": t.get("id") or t.get("key"), "summary": t.get("title") or t.get("summary", "")}
-               for t in self.tickets if m and (t.get("id") or t.get("key")) == m.group(1)
-               and (not mine or t.get("mine", True))]
+        out = [
+            {"key": t.get("id") or t.get("key"), "summary": t.get("title") or t.get("summary", "")}
+            for t in self.tickets
+            if m and (t.get("id") or t.get("key")) == m.group(1) and (not mine or t.get("mine", True))
+        ]
         return out[:limit]
 
     def assign(self, key: str, login: str) -> None:
@@ -279,8 +283,7 @@ _DEMO_MRS = [
         "ci": {
             "status": "failed",
             "kind": "code",
-            "trace": "FAILED UsableTest.ImageFail: laneUsable returned true when "
-            "v.imageFail=1 (usable.cpp)",
+            "trace": "FAILED UsableTest.ImageFail: laneUsable returned true when " "v.imageFail=1 (usable.cpp)",
         },
         "diff": "--- a/usable.cpp\n+++ b/usable.cpp\n@@ -1,3 +1,3 @@\n",
     },

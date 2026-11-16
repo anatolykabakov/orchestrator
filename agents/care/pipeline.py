@@ -38,6 +38,7 @@ from ..taskctx import (
     resumed,
 )
 
+
 def _fix_msg(diagnosis: str) -> str:
     """Сообщение коммита из строки cause: диагноза (без AI-атрибуции)."""
     for ln in (diagnosis or "").splitlines():
@@ -72,16 +73,25 @@ def _to_play(ctx, mr) -> list[dict]:
     if not names or not getattr(gl, "manual_jobs", None):
         return []
     sha = mr.get("sha", "")[:12]
-    return [j for j in gl.manual_jobs(mr["id"])
-            if j["name"] in names and not ctx.ledger.done("fp_play", f"{mr['id']}@{sha}:{j['name']}")]
+    return [
+        j
+        for j in gl.manual_jobs(mr["id"])
+        if j["name"] in names and not ctx.ledger.done("fp_play", f"{mr['id']}@{sha}:{j['name']}")
+    ]
 
 
 def _play_manual(ctx, mr, jobs) -> list[str]:
     gl, sha = ctx.services.gitlab, mr.get("sha", "")[:12]
     played = []
     for j in jobs:
-        ctx.effect(f"play manual job «{j['name']}»", mr["id"], lambda j=j: gl.play_job(mr["id"], j["id"]),
-                   audit="fix_pipeline.play", detail=j["name"], mark=("fp_play", f"{mr['id']}@{sha}:{j['name']}"))
+        ctx.effect(
+            f"play manual job «{j['name']}»",
+            mr["id"],
+            lambda j=j: gl.play_job(mr["id"], j["id"]),
+            audit="fix_pipeline.play",
+            detail=j["name"],
+            mark=("fp_play", f"{mr['id']}@{sha}:{j['name']}"),
+        )
         if ctx.dry_run:
             ctx.ledger.audit("fix_pipeline.play", mr["id"], "dry", j["name"], run_id=ctx.run_id)
         played.append(j["name"])
@@ -113,6 +123,7 @@ def _done(mr, action, pushed=False, **kw) -> dict:
 # Отбор MR и выполнение — по одному списку: MR берём, если нужен хоть один шаг; делаем первый нужный.
 # Запросы к GitLab между «нужен» и «сделать» не дублируются — кэш в GitlabLive (CACHE_TTL).
 
+
 def _do_rebase(ctx, gl, mr, why):
     """Отстал от target и ребейз нужен (_rebase_needed). Без конфликтов — серверный (GitLab API);
     конфликт в lockfile — локально, механическое слияние; конфликт в коде — merge target в ветку,
@@ -128,8 +139,13 @@ def _do_rebase(ctx, gl, mr, why):
         # пару head уже пробовали (итог — к человеку раньше): не пишем в журнал/канал каждые 20 мин
         # (14–15.11: 78 записей «уже пробовали N мин назад» по !2841 и !254) — пропуск до нового push
         raise SkipItem(f"{mr['id']}: {note}")
-    ctx.ledger.audit("fix_pipeline.rebase", mr["id"],
-                     "ok" if done and not ctx.dry_run else ("dry" if done else "human"), note[:80], run_id=ctx.run_id)
+    ctx.ledger.audit(
+        "fix_pipeline.rebase",
+        mr["id"],
+        "ok" if done and not ctx.dry_run else ("dry" if done else "human"),
+        note[:80],
+        run_id=ctx.run_id,
+    )
     _note(ctx, mr, "rebase", f"{mr['id']}: {note}")
     if not done:
         _human(ctx, mr, f"ребейз на {mr.get('target') or 'target'} не вышел — {note}")
@@ -193,8 +209,13 @@ def _do_retry(ctx, gl, mr, job):
     sha = mr.get("sha", "")[:12]
     key = f"fp_retry.{mr['id']}@{sha}:{job['name']}"
     tries = int(ctx.ledger.get_state(key, "0") or 0) + 1
-    if ctx.effect(f"retry job «{job['name']}» ({tries})", mr["id"], lambda: gl.retry_job(mr["id"], job["id"]) or True,
-                  audit="fix_pipeline.retry_job", detail=job["name"]):
+    if ctx.effect(
+        f"retry job «{job['name']}» ({tries})",
+        mr["id"],
+        lambda: gl.retry_job(mr["id"], job["id"]) or True,
+        audit="fix_pipeline.retry_job",
+        detail=job["name"],
+    ):
         ctx.ledger.set_state(key, str(tries))
     if ctx.dry_run:
         ctx.ledger.audit("fix_pipeline.retry_job", mr["id"], "dry", job["name"], run_id=ctx.run_id)
@@ -210,8 +231,11 @@ def _need_ci(ctx, gl, mr):
 def _do_ci(ctx, gl, mr, ci):
     """Красный CI: упал lock-check → нажать lock-update; инфра → retry; lint → clang-format;
     код → кодер в сессии задачи."""
-    lock_failed = [f for f in ci.get("failed") or []
-                   if fnmatch.fnmatch(f, ctx.settings.get("fix_pipeline.lock_check_job", "*lock-check*"))]
+    lock_failed = [
+        f
+        for f in ci.get("failed") or []
+        if fnmatch.fnmatch(f, ctx.settings.get("fix_pipeline.lock_check_job", "*lock-check*"))
+    ]
     if lock_failed:
         return _lock_update(ctx, gl, mr, lock_failed)
     from .scenarios import common_failure
@@ -225,10 +249,19 @@ def _do_ci(ctx, gl, mr, ci):
         rkey = f"fp_retry_pipeline.{mr['id']}@{mr.get('sha', '')[:12]}"
         tries = int(ctx.ledger.get_state(rkey, "0") or 0)
         if tries >= int(ctx.settings.get("fix_pipeline.max_job_retries", 2)):
-            _human(ctx, mr, f"CI падает и после {tries} перезапусков ({', '.join(ci.get('failed') or [])[:120]}) — "
-                            "похоже, не инфра")
-        if ctx.effect("retry pipeline", mr["id"], lambda: gl.retry_pipeline(mr["id"]) or True,
-                      audit="fix_pipeline.retry", detail="infra flake"):
+            _human(
+                ctx,
+                mr,
+                f"CI падает и после {tries} перезапусков ({', '.join(ci.get('failed') or [])[:120]}) — "
+                "похоже, не инфра",
+            )
+        if ctx.effect(
+            "retry pipeline",
+            mr["id"],
+            lambda: gl.retry_pipeline(mr["id"]) or True,
+            audit="fix_pipeline.retry",
+            detail="infra flake",
+        ):
             ctx.ledger.set_state(rkey, str(tries + 1))
         if ctx.dry_run:
             ctx.ledger.audit("fix_pipeline.retry", mr["id"], "dry", "infra flake", run_id=ctx.run_id)
@@ -261,12 +294,21 @@ def _lock_update(ctx, gl, mr, lock_failed):
     if ctx.ledger.done("fp_lockupd", tag):
         raise SkipItem(f"{mr['id']}: {', '.join(lock_failed)} упал, lock-update на этом head уже нажимал — жду")
     pat = ctx.settings.get("fix_pipeline.lock_update_job", "*lock-update*")
-    upd = [j for j in (gl.manual_jobs(mr["id"]) if getattr(gl, "manual_jobs", None) else [])
-           if fnmatch.fnmatch(j["name"], pat)]
+    upd = [
+        j
+        for j in (gl.manual_jobs(mr["id"]) if getattr(gl, "manual_jobs", None) else [])
+        if fnmatch.fnmatch(j["name"], pat)
+    ]
     if not upd:
         _human(ctx, mr, f"{', '.join(lock_failed)} упал, а ручной джобы обновления lock нет")
-    ctx.effect(f"play manual job «{upd[0]['name']}»", mr["id"], lambda: gl.play_job(mr["id"], upd[0]["id"]),
-               audit="fix_pipeline.lock_update", detail=upd[0]["name"], mark=("fp_lockupd", tag))
+    ctx.effect(
+        f"play manual job «{upd[0]['name']}»",
+        mr["id"],
+        lambda: gl.play_job(mr["id"], upd[0]["id"]),
+        audit="fix_pipeline.lock_update",
+        detail=upd[0]["name"],
+        mark=("fp_lockupd", tag),
+    )
     _note(ctx, mr, "lock-update", f"{mr['id']}: {', '.join(lock_failed)} → {upd[0]['name']}")
     ctx.report(mr, f"{', '.join(lock_failed)} упал — нажал «{upd[0]['name']}» (CI перегенерирует lock)")
     return _done(mr, "lock-update")
@@ -286,8 +328,11 @@ def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
     targeted = bool(getattr(gl, "targets", None))  # явный --mr: чиним и чужой MR (не требуем авторства)
-    cands = [m for m in gl.open_mrs(projects or None)
-             if (targeted or m.get("mine")) and any(need(ctx, gl, m) for _, need, _ in STEPS)]
+    cands = [
+        m
+        for m in gl.open_mrs(projects or None)
+        if (targeted or m.get("mine")) and any(need(ctx, gl, m) for _, need, _ in STEPS)
+    ]
     ctx.log.info(f"MR к доводке: {len(cands)}")
     return cands
 
@@ -331,8 +376,9 @@ def _code_fix_locked(ctx, mr, actions):
     key = session_key(mr)  # свой MR → сессия задачи; чужой (--mr) → своя по MR
     eng = engine(ctx, "fix_pipeline")
     sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "pipeline-ctx", eng=eng)
-    runbook, sent = prompts.runbooks_once(ctx, sid, [
-        ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])])
+    runbook, sent = prompts.runbooks_once(
+        ctx, sid, [ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])]
+    )
     rules, sent2 = prompts.rules(ctx, sid, "fix_pipeline.fix_ci_rules", "Правила починки CI")
     coder_msg = prompts.render(
         "fix_pipeline.fix_ci",
@@ -353,7 +399,11 @@ def _code_fix_locked(ctx, mr, actions):
     locks = touched_locks(wt.path)
     if locks:  # lock — только скрипт/CI (conan-lock-update), не модель
         discard(wt.path, wt.remote_sha)
-        _human(ctx, mr, f"кодер правил lock-файл ({', '.join(locks)}) — не пушу; lock перегенерирует скрипт/conan-lock-update")
+        _human(
+            ctx,
+            mr,
+            f"кодер правил lock-файл ({', '.join(locks)}) — не пушу; lock перегенерирует скрипт/conan-lock-update",
+        )
     files = work.commit(ctx, wt, _fix_msg(diagnosis))  # opencode не коммитит — коммитим сами
     if not files:
         ctx.log.warn(f"{mr['id']}: кодер не дал правок — {final[:160]}")
@@ -391,9 +441,7 @@ def report(ctx, results):
     results = [r for r in results if r]
     acts = [a for r in results for a in r["actions"]]
     diag = sum(r["diagnose_steps"] for r in results)
-    ctx.log.info(
-        f"fix-pipeline готово: MR={len(results)} " f"actions={acts} diagnose_tool_calls={diag}"
-    )
+    ctx.log.info(f"fix-pipeline готово: MR={len(results)} " f"actions={acts} diagnose_tool_calls={diag}")
     return {"mrs": len(results), "actions": acts, "diagnose_steps": diag, "details": results}
 
 

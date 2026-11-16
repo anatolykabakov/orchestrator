@@ -28,17 +28,22 @@ def trace_errors(text: str, limit: int = 25) -> str:
     return "\n".join(body[:limit])
 
 
-
 def _is_publish(name: str, names) -> bool:
     """Джоба публикации пакета: из fix_pipeline.publish_jobs или любая `publish*` (sfs: publish_only_src,
     publish_arm8, publish_asan)."""
     return name in (names or []) or name.startswith("publish")
 
+
 class CiMixin:
     # --- CI / pipeline (fix_pipeline) ------------------------------------
     def _pipeline_jobs(self, proj: str, pipeline_id) -> list[dict]:
-        return self._cached(("jobs", proj, pipeline_id), lambda: self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pipeline_id}/jobs?per_page=100") or [])
+        return self._cached(
+            ("jobs", proj, pipeline_id),
+            lambda: self.cli.json(
+                "GET", f"/api/v4/projects/{self._enc(proj)}/pipelines/{pipeline_id}/jobs?per_page=100"
+            )
+            or [],
+        )
 
     def _latest_pipeline(self, mr_id: str) -> dict | None:
         return self._cached(("pl", mr_id), lambda: self._latest_pipeline_fetch(mr_id))
@@ -82,8 +87,10 @@ class CiMixin:
             names = " ".join(out["failed"]).lower()
             if any(k in names for k in ("lint", "clang", "format", "style", "conan-lock")):
                 out["kind"] = "lint"
-            elif any(k in names for k in ("build", "compile", "test", "coverage", "static", "tidy",
-                                          "analy", "cppcheck", "sanit")):
+            elif any(
+                k in names
+                for k in ("build", "compile", "test", "coverage", "static", "tidy", "analy", "cppcheck", "sanit")
+            ):
                 # static_analysis (clang-tidy -warnings-as-errors) — ошибка в коде, перезапуск не поможет
                 out["kind"] = "code"
             else:
@@ -114,9 +121,18 @@ class CiMixin:
 
     def commit_mrs(self, project: str, sha: str) -> list[dict]:
         """MR, в которые входил коммит: [{iid, state, merge_sha}] (сборка из temp/dev → её MR)."""
-        rows = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/commits/{sha}/merge_requests") or []
-        return [{"iid": m["iid"], "state": m.get("state", ""), "target": m.get("target_branch", ""),
-                 "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""} for m in rows]
+        rows = (
+            self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/commits/{sha}/merge_requests") or []
+        )
+        return [
+            {
+                "iid": m["iid"],
+                "state": m.get("state", ""),
+                "target": m.get("target_branch", ""),
+                "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or "",
+            }
+            for m in rows
+        ]
 
     def tag_published(self, project: str, tag: str, names) -> dict:
         """Публикация пакета пайплайном тега: {status: success|running|failed|none, refs, job_url}."""
@@ -124,9 +140,12 @@ class CiMixin:
 
         from ..bump import parse_uploads
 
-        pls = self.cli.json(
-            "GET", f"/api/v4/projects/{self._enc(project)}/pipelines?ref={quote(tag, safe='')}&per_page=5"
-        ) or []
+        pls = (
+            self.cli.json(
+                "GET", f"/api/v4/projects/{self._enc(project)}/pipelines?ref={quote(tag, safe='')}&per_page=5"
+            )
+            or []
+        )
         # у тега бывает несколько пайплайнов (push + ручной перезапуск): пакет есть, если хоть одна
         # успешная джоба публикации в любом из них его выгрузила (navigation v0.15.0: push — ок, ручной — отменён)
         refs, url, statuses = [], "", []
@@ -178,8 +197,9 @@ class CiMixin:
             return []
         proj, _ = self._parts(mr_id)
         jobs = self._pipeline_jobs(proj, pl["id"])
-        return [{"id": j["id"], "name": j["name"], "stage": j.get("stage", "")}
-                for j in jobs if j.get("status") == "manual"]
+        return [
+            {"id": j["id"], "name": j["name"], "stage": j.get("stage", "")} for j in jobs if j.get("status") == "manual"
+        ]
 
     def jobs(self, mr_id: str) -> list[dict]:
         """Джобы последнего пайплайна MR: [{id, name, status, allow_failure, stage}]."""
@@ -187,9 +207,16 @@ class CiMixin:
         if not pl:
             return []
         proj, _ = self._parts(mr_id)
-        return [{"id": j["id"], "name": j["name"], "status": j.get("status", ""),
-                 "allow_failure": bool(j.get("allow_failure")), "stage": j.get("stage", "")}
-                for j in self._pipeline_jobs(proj, pl["id"])]
+        return [
+            {
+                "id": j["id"],
+                "name": j["name"],
+                "status": j.get("status", ""),
+                "allow_failure": bool(j.get("allow_failure")),
+                "stage": j.get("stage", ""),
+            }
+            for j in self._pipeline_jobs(proj, pl["id"])
+        ]
 
     def retry_job(self, mr_id: str, job_id):
         proj, _ = self._parts(mr_id)
@@ -217,15 +244,11 @@ class CiMixin:
         if not pl:
             return ""
         proj, _ = self._parts(mr_id)
-        for j in self._failed_jobs(
-            proj, pl["id"]
-        ):  # лог упавшего job (не завязываясь на pl.status)
+        for j in self._failed_jobs(proj, pl["id"]):  # лог упавшего job (не завязываясь на pl.status)
             try:
                 # полный трейс: компиляторская ошибка тонет в хвосте, если
                 # резать («[-4000:]» = только after_script-шум). Фильтрует trace_errors.
-                return self.cli.raw(
-                    "GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace"
-                )[:4_000_000]
+                return self.cli.raw("GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace")[:4_000_000]
             except Exception:  # noqa: BLE001
                 continue
         return ""

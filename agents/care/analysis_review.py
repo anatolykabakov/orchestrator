@@ -111,8 +111,9 @@ def review_one(ctx, item: dict):
     tk = jira.issue(key) if hasattr(jira, "issue") else {}
     ticket_text = f"{tk.get('summary') or item.get('title', '')}\n\n{tk.get('description') or ''}".strip()
     cap = int(ctx.settings.get("task_review.max_comment_chars", 8000))
-    rendered = "\n\n".join(f"#{n} ({c.get('at', '')}):\n{(c.get('body') or '').strip()[:cap]}"
-                           for n, c in enumerate(comments, 1))
+    rendered = "\n\n".join(
+        f"#{n} ({c.get('at', '')}):\n{(c.get('body') or '').strip()[:cap]}" for n, c in enumerate(comments, 1)
+    )
     prompt = prompts.render("task_review.verdict", ticket=key, ticket_text=ticket_text[:20000], comments=rendered)
     data, _ = work.turn(ctx, engine(ctx, "task_review"), prompt, "", READER, "analysisreview")
     if not isinstance(data, dict) or "complete" not in data:
@@ -120,21 +121,42 @@ def review_one(ctx, item: dict):
     missing, contra = verify(data, ticket_text, len(comments))
     complete = bool(data.get("complete")) and not missing
     if not ctx.dry_run:
-        units.put(ctx.ledger, key, "analysis",
-                  {"sig": item["sig"], "complete": complete, "missing": missing, "contradictions": contra,
-                   "summary": str(data.get("summary") or "")[:1500]})
+        units.put(
+            ctx.ledger,
+            key,
+            "analysis",
+            {
+                "sig": item["sig"],
+                "complete": complete,
+                "missing": missing,
+                "contradictions": contra,
+                "summary": str(data.get("summary") or "")[:1500],
+            },
+        )
     once = f"analysis_review:{key}:{item['sig']}"
     for c in contra:
-        ctx.report(key, f"❗ к тебе: вывод в комментарии #{c['earlier']} опровергается комментарием #{c['later']}: "
-                        f"{c['what'][:300]} — поправь прошлый вывод в тикете", once=f"{once}:c{c['earlier']}-{c['later']}")
+        ctx.report(
+            key,
+            f"❗ к тебе: вывод в комментарии #{c['earlier']} опровергается комментарием #{c['later']}: "
+            f"{c['what'][:300]} — поправь прошлый вывод в тикете",
+            once=f"{once}:c{c['earlier']}-{c['later']}",
+        )
     if missing:
         what = "; ".join(f"«{m['quote'][:80]}» — {m['missing'][:120]}" for m in missing)
-        ctx.report(key, f"анализ: вывода ещё нет — {what}. Доделать — команда боту: `продолжи {key}: <что>`", once=f"{once}:m")
+        ctx.report(
+            key, f"анализ: вывода ещё нет — {what}. Доделать — команда боту: `продолжи {key}: <что>`", once=f"{once}:m"
+        )
     elif complete and not contra:
-        ctx.report(key, f"анализ: выводы по всем пунктам результата есть — перевести в In Review? "
-                        f"команда боту: `в ревью {key}`", once=f"{once}:ok")
-    ctx.log.info(f"analysis_review {key}: {'выводы полные' if complete else f'нет вывода {len(missing)}'}, "
-                 f"противоречий {len(contra)}")
+        ctx.report(
+            key,
+            f"анализ: выводы по всем пунктам результата есть — перевести в In Review? "
+            f"команда боту: `в ревью {key}`",
+            once=f"{once}:ok",
+        )
+    ctx.log.info(
+        f"analysis_review {key}: {'выводы полные' if complete else f'нет вывода {len(missing)}'}, "
+        f"противоречий {len(contra)}"
+    )
     return {"ticket": key, "complete": complete, "missing": len(missing), "contradictions": len(contra)}
 
 
@@ -147,8 +169,13 @@ def review_by_command(ctx, key: str) -> str:
         ctx.acting("jira to review", key)
         return f"{key}: dry — не перевожу"
     try:
-        got = ctx.effect("jira to review", key, lambda: ctx.services.jira.transition(key, target, comment=body),
-                         audit="jira.to_review", detail="команда в чате")
+        got = ctx.effect(
+            "jira to review",
+            key,
+            lambda: ctx.services.jira.transition(key, target, comment=body),
+            audit="jira.to_review",
+            detail="команда в чате",
+        )
     except Exception as e:  # noqa: BLE001
         return f"{key}: не перевелась — {type(e).__name__}: {str(e)[:300]}"
     return f"{key}: переведена в {got or target}"

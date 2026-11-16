@@ -52,8 +52,9 @@ class TestRebase(unittest.TestCase):
         return sha
 
     def _wt(self):
-        return Worktree(path=self.repo, branch="feature", repo=self.repo,
-                        remote_sha=g(self.repo, "rev-parse", "HEAD").strip())
+        return Worktree(
+            path=self.repo, branch="feature", repo=self.repo, remote_sha=g(self.repo, "rev-parse", "HEAD").strip()
+        )
 
     def test_lockfile_conflict_is_merged_both_sides_kept(self):
         write(self.repo, "conan/conan.lock", lock(local_map_builder="local_map_builder/0.4.13"))
@@ -84,8 +85,9 @@ class TestRebase(unittest.TestCase):
         g(self.repo, "commit", "-qm", "add b")
         self._target(**{"src/a.cpp": "int a = 5;\n"})
         clone = tempfile.mkdtemp(prefix="rbs_")
-        subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", "feature",
-                        f"file://{self.repo}", clone], check=True)
+        subprocess.run(
+            ["git", "clone", "-q", "--depth", "1", "--branch", "feature", f"file://{self.repo}", clone], check=True
+        )
         g(clone, "config", "user.email", "t@t")
         g(clone, "config", "user.name", "t")
         wt = Worktree(path=clone, branch="feature", repo=clone, remote_sha=g(clone, "rev-parse", "HEAD").strip())

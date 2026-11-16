@@ -15,21 +15,28 @@ from orchestrator.services import FakeGitlab
 
 DESC = "Шаг 2 контракта. Сделано: convert.cpp заполняет поле horizon_segment. " * 3
 
-TRIAGE = {"items": [
-    {"n": 1, "verdict": "fix", "task": "публиковать сегмент только на кадрах с замером",
-     "deferred": "перенос в позу — дизайн"},
-    {"n": 2, "verdict": "human"},
-    {"n": 3, "verdict": "answer",
-     "reply": "Верно, convert.cpp пишет только line (convert.cpp:334). Описание MR неверно — правится.",
-     "desc": "убрать «convert.cpp заполняет поле»"},
-]}
-FIX = {"addressed": [{"n": 1, "summary": "сегмент только на кадрах с замером (lane_tracking.cpp:1531)"}],
-       "skipped": []}
+TRIAGE = {
+    "items": [
+        {
+            "n": 1,
+            "verdict": "fix",
+            "task": "публиковать сегмент только на кадрах с замером",
+            "deferred": "перенос в позу — дизайн",
+        },
+        {"n": 2, "verdict": "human"},
+        {
+            "n": 3,
+            "verdict": "answer",
+            "reply": "Верно, convert.cpp пишет только line (convert.cpp:334). Описание MR неверно — правится.",
+            "desc": "убрать «convert.cpp заполняет поле»",
+        },
+    ]
+}
+FIX = {"addressed": [{"n": 1, "summary": "сегмент только на кадрах с замером (lane_tracking.cpp:1531)"}], "skipped": []}
 
 
 class DevOpencode:
-    def __init__(self, triage=TRIAGE, fix=FIX,
-                 description=DESC.replace("convert.cpp заполняет", "позже заполнит")):
+    def __init__(self, triage=TRIAGE, fix=FIX, description=DESC.replace("convert.cpp заполняет", "позже заполнит")):
         self.triage, self.fix, self.description, self.runs = triage, fix, description, []
 
     def run(self, prompt, *, cwd, agent=None, resume="", **_):
@@ -85,9 +92,15 @@ def _mr():
         "description": DESC,
         "sha": "s1",
         "threads": [
-            {"id": "t1", "text": "старая линия уезжает", "last_author": "nik", "path": "a.cpp",
-             "line": 10, "author": "nik",
-             "replies": [{"author": "me", "text": "смотрю"}, {"author": "nik", "text": "ок?"}]},
+            {
+                "id": "t1",
+                "text": "старая линия уезжает",
+                "last_author": "nik",
+                "path": "a.cpp",
+                "line": 10,
+                "author": "nik",
+                "replies": [{"author": "me", "text": "смотрю"}, {"author": "nik", "text": "ок?"}],
+            },
             {"id": "t2", "text": "не согласен с дизайном", "last_author": "dan", "path": ""},
             {"id": "t3", "text": "convert.cpp нет в диффе", "last_author": "nik", "path": ""},
         ],
@@ -98,25 +111,31 @@ class TestParse(unittest.TestCase):
     def test_extract_json_skips_braces_in_reasoning(self):
         """ldw!29: рассуждение с `x{true}` и `{}` перед JSON — вердикт не должен теряться (→ human)."""
         from orchestrator.services.opencode import _extract_json
-        d = _extract_json('поле `bool flag{true}` → `std::optional<bool> flag{}`; см. {см. node.h}\n\n'
-                          '{"items": [{"n": 1, "verdict": "fix", "task": "flag{true} → optional"}]}')
+
+        d = _extract_json(
+            "поле `bool flag{true}` → `std::optional<bool> flag{}`; см. {см. node.h}\n\n"
+            '{"items": [{"n": 1, "verdict": "fix", "task": "flag{true} → optional"}]}'
+        )
         self.assertEqual(d["items"][0]["verdict"], "fix")
 
     def test_extract_json_tolerates_missing_last_brace(self):
         from orchestrator.services.opencode import _extract_json
+
         d = _extract_json('итог:\n{"items": [{"n": 1, "verdict": "fix", "task": "a {b}"}]')
         self.assertEqual(d["items"][0]["task"], "a {b}")
 
     def test_extract_json_raw_newlines_in_string(self):
         """Тикет из треда MM: модель пишет переносы строк прямо внутри строки description."""
         from orchestrator.services.opencode import _extract_json
-        raw = '{"summary": "Доки appware", "description": "Контекст:' + chr(10) + 'h3. Шаги' + chr(10) + '* раз"}'
+
+        raw = '{"summary": "Доки appware", "description": "Контекст:' + chr(10) + "h3. Шаги" + chr(10) + '* раз"}'
         d = _extract_json(raw)
         self.assertEqual(d["summary"], "Доки appware")
         self.assertIn("h3. Шаги", d["description"])
 
     def test_drop_desc_mentions(self):
         from orchestrator.agents.inbox.gitlab import _drop_desc_mentions
+
         self.assertEqual(
             _drop_desc_mentions("Верно: line (a.cpp:1). Описание привожу в соответствие."),
             "Верно: line (a.cpp:1).",
@@ -170,7 +189,9 @@ class TestFlow(unittest.TestCase):
         self.assertTrue(replies["t1"].startswith("Поправил в 1234567890ab: сегмент"))
         self.assertIn("Остаётся (не закрыто этим MR, к обсуждению): перенос в позу", replies["t1"])
         self.assertNotIn("t2", replies)  # человеку — в GitLab молчим
-        self.assertTrue(replies["t3"].rstrip().endswith("Описание MR поправлено."))  # подпись ставит mark() в GitlabLive
+        self.assertTrue(
+            replies["t3"].rstrip().endswith("Описание MR поправлено.")
+        )  # подпись ставит mark() в GitlabLive
         self.assertNotIn("правится", replies["t3"])  # фраза модели про описание вырезана
         self.assertIn("позже заполнит", gl.descriptions["g/lmb!150"])
         desc = next(r for r in oc.runs if "=== description ===" in r["prompt"])
@@ -180,9 +201,13 @@ class TestFlow(unittest.TestCase):
     def test_fix_cap_postpones_extra_threads(self):
         """Не больше max_fixes_per_mr правок за ход: лишние — без ответа, не человеку, не в дедуп."""
         self.settings = Settings({"workspace": self.tmp, "gitlab_comments": {"max_fixes_per_mr": 1}})
-        tri = {"items": [{"n": 1, "verdict": "fix", "task": "сегмент только на кадрах с замером"},
-                         {"n": 2, "verdict": "fix", "task": "переименовать"},
-                         {"n": 3, "verdict": "fix", "task": "добавить convert.cpp"}]}
+        tri = {
+            "items": [
+                {"n": 1, "verdict": "fix", "task": "сегмент только на кадрах с замером"},
+                {"n": 2, "verdict": "fix", "task": "переименовать"},
+                {"n": 3, "verdict": "fix", "task": "добавить convert.cpp"},
+            ]
+        }
         oc = DevOpencode(triage=tri, fix={"addressed": [{"n": 1, "summary": "сегмент"}]})
         out, gl = self._run(oc, FakeGit(os.path.join(self.tmp, "lmb")))
         fix = next(r for r in oc.runs if r["agent"] == "orc-dev")
@@ -196,9 +221,11 @@ class TestFlow(unittest.TestCase):
 
     def _snapshot(self):
         q = self.ledger._q
-        return ([tuple(r) for r in q("SELECT kind, key FROM done ORDER BY kind, key")],
-                [tuple(r) for r in q("SELECT key, val FROM state ORDER BY key")],
-                [tuple(r) for r in q("SELECT kind, key, status FROM work ORDER BY id")])
+        return (
+            [tuple(r) for r in q("SELECT kind, key FROM done ORDER BY kind, key")],
+            [tuple(r) for r in q("SELECT key, val FROM state ORDER BY key")],
+            [tuple(r) for r in q("SELECT kind, key, status FROM work ORDER BY id")],
+        )
 
     def test_dry_leaves_ledger_state_untouched(self):
         """dry — только runs/audit: done, state (сессии, вердикты, pending) и work те же побайтно (ревью кода H6)."""
@@ -210,10 +237,18 @@ class TestFlow(unittest.TestCase):
     def test_pushed_but_cut_before_replies(self):
         """13.11, !248: push прошёл, ход оборвался до ответов — следующий прогон отвечает «Поправил в …»
         по сохранённому, не гоняя кодера (правка уже в ветке → «файлы не изменены» → человеку)."""
-        self.ledger.set_state("fc.pending.g/lmb!150", json.dumps(
-            {"sha": "deadbeef1234", "items": {"t1": "Поправил в deadbeef1234: сегмент только на кадрах."}}))
-        oc = DevOpencode(triage={"items": [{"n": 1, "verdict": "answer", "reply": "Верно, так и есть (a.cpp:3)."},
-                                           {"n": 2, "verdict": "human"}]})
+        self.ledger.set_state(
+            "fc.pending.g/lmb!150",
+            json.dumps({"sha": "deadbeef1234", "items": {"t1": "Поправил в deadbeef1234: сегмент только на кадрах."}}),
+        )
+        oc = DevOpencode(
+            triage={
+                "items": [
+                    {"n": 1, "verdict": "answer", "reply": "Верно, так и есть (a.cpp:3)."},
+                    {"n": 2, "verdict": "human"},
+                ]
+            }
+        )
         out, gl = self._run(oc, FakeGit("/x", dirty=False))
         replies = {r["thread"]: r["text"] for r in gl.replies}
         self.assertEqual(replies["t1"], "Поправил в deadbeef1234: сегмент только на кадрах.")
@@ -223,8 +258,12 @@ class TestFlow(unittest.TestCase):
 
     def test_pending_skipped_when_thread_moved(self):
         """После обрыва ревьюер дописал в тред — досылки нет, тред идёт в обычный триаж (аудит ponytail)."""
-        self.ledger.set_state("fc.pending.g/lmb!150", json.dumps(
-            {"sha": "deadbeef1234", "items": {"t1": "Поправил в deadbeef1234: x."}, "last": {"t1": "old-note"}}))
+        self.ledger.set_state(
+            "fc.pending.g/lmb!150",
+            json.dumps(
+                {"sha": "deadbeef1234", "items": {"t1": "Поправил в deadbeef1234: x."}, "last": {"t1": "old-note"}}
+            ),
+        )
         oc = DevOpencode(triage={"items": [{"n": 1, "verdict": "human"}, {"n": 2, "verdict": "human"}]})
         out, gl = self._run(oc, FakeGit("/x", dirty=False))
         self.assertNotIn("t1", {r["thread"] for r in gl.replies})
@@ -289,15 +328,16 @@ class TestFlow(unittest.TestCase):
         self.assertNotIn("Описание MR поправлено", json.dumps(gl.replies, ensure_ascii=False))
 
 
-
 class TestVerdictCache(unittest.TestCase):
     """Сорвавшаяся попытка (push/прокси) — повтор без триажа, пока в треде нет новых реплик."""
 
     def test_cache_hit_until_new_reply(self):
         from orchestrator.agents.inbox import gitlab as FC
+
         tmp = tempfile.mkdtemp(prefix="vc_")
-        ctx = Context(Settings({}), SimpleNamespace(), Ledger(os.path.join(tmp, "l.sqlite3")),
-                      Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({}), SimpleNamespace(), Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=False
+        )
         mr = _mr()
         threads = mr["threads"][:1]
         v = [{"verdict": "fix", "task": "t", "deferred": "", "reply": "", "desc": ""}]
@@ -308,16 +348,16 @@ class TestVerdictCache(unittest.TestCase):
         self.assertIsNone(FC._cached_verdicts(ctx, mr, newer))
 
 
-
 class TestVoices(unittest.TestCase):
     def test_answered_by_voice(self):
         from orchestrator.agents.inbox.gitlab import _answered
 
         self.assertTrue(_answered({"last_voice": "ai:fix_comments"}, "me"))
-        self.assertFalse(_answered({"last_voice": "me"}, "me"))          # мой ответ без подписи — реагируем
-        self.assertFalse(_answered({"last_voice": "ai:review"}, "me"))   # ассистент ревью — реагируем
+        self.assertFalse(_answered({"last_voice": "me"}, "me"))  # мой ответ без подписи — реагируем
+        self.assertFalse(_answered({"last_voice": "ai:review"}, "me"))  # ассистент ревью — реагируем
         self.assertFalse(_answered({"last_voice": "zein"}, "me"))
-        self.assertTrue(_answered({"last_author": "me"}, "me"))          # без разметки — как раньше
+        self.assertTrue(_answered({"last_author": "me"}, "me"))  # без разметки — как раньше
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -326,6 +366,7 @@ if __name__ == "__main__":
 class CommitMsgTest(unittest.TestCase):
     def test_lists_threads(self):
         from orchestrator.agents.inbox.gitlab import _commit_msg
+
         threads = [{"path": "a.cpp", "line": 3, "author": "zein"}, {"author": "ivan"}]
         msg = _commit_msg(threads, {1: "убрал persistent", 2: "переименовал"})
         self.assertTrue(msg.startswith("fix: review comments (2)\n\n"))

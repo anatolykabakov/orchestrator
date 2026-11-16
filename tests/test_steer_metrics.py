@@ -12,6 +12,7 @@ except ImportError:  # pragma: no cover
 class TestTransfer(unittest.TestCase):
     def test_lead_and_gain(self):
         from orchestrator.services import steer_metrics as SM
+
         t = np.arange(0, 16, 0.01)
         x = np.sin(2 * np.pi * 0.5 * t)
         y = 2.0 * np.sin(2 * np.pi * 0.5 * t + np.radians(100))  # y опережает на 100°
@@ -24,6 +25,7 @@ class TestTransfer(unittest.TestCase):
 
     def test_inverted_is_not_confused_with_shift(self):
         from orchestrator.services import steer_metrics as SM
+
         t = np.arange(0, 16, 0.01)
         x = np.sin(2 * np.pi * 0.5 * t)
         _, ph, _, _, _ = SM.transfer(x, -x)
@@ -31,6 +33,7 @@ class TestTransfer(unittest.TestCase):
 
     def test_band_rms_ignores_out_of_band(self):
         from orchestrator.services import steer_metrics as SM
+
         t = np.arange(0, 20, 0.01)
         x = np.sin(2 * np.pi * 0.5 * t) + 5 * np.sin(2 * np.pi * 3 * t)
         self.assertAlmostEqual(SM._rms(SM._bp(x)), np.sqrt(0.5), delta=0.05)
@@ -40,8 +43,10 @@ class TestTools(unittest.TestCase):
     def test_registered(self):
         import importlib.util
         import os
+
         spec = importlib.util.spec_from_file_location(
-            "mcp_bags_t", os.path.join(os.path.dirname(__file__), "..", "services", "mcp_bags.py"))
+            "mcp_bags_t", os.path.join(os.path.dirname(__file__), "..", "services", "mcp_bags.py")
+        )
         m = importlib.util.module_from_spec(spec)
         try:
             spec.loader.exec_module(m)

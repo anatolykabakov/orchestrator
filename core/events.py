@@ -20,9 +20,11 @@ _HANDLERS: dict[str, list[Callable]] = {}
 
 def on(kind: str):
     """Обработчик вида события (kind или «*» — на все). handler(ctx, event: dict) → строка-итог или ''."""
+
     def deco(fn):
         _HANDLERS.setdefault(kind, []).append(fn)
         return fn
+
     return deco
 
 
@@ -30,8 +32,9 @@ def handlers(kind: str) -> list[Callable]:
     return _HANDLERS.get(kind, []) + _HANDLERS.get("*", [])
 
 
-def emit(ctx, source: str, unit: str, kind: str, key: str, payload: dict | None = None, text: str = "",
-         link: str = "") -> int | None:
+def emit(
+    ctx, source: str, unit: str, kind: str, key: str, payload: dict | None = None, text: str = "", link: str = ""
+) -> int | None:
     """Событие → ledger (дедуп по key) и строка в журнал карточки. dry — только лог."""
     if ctx.dry_run:
         ctx.log.info(f"[dry] event {kind} {unit}: {text or key}")

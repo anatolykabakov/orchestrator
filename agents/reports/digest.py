@@ -574,15 +574,22 @@ def model_health(ctx, hours: int = 24) -> list[str]:
         js = [r for r in turns if "json_ok" in r]
         bad_js = sum(1 for r in js if not r["json_ok"])
         p90 = durs[min(len(durs) - 1, int(len(durs) * 0.9))]
-        out.append(f"  ходов {len(turns)}: без итога {no_text} ({no_text * 100 // len(turns)}%), "
-                   f"JSON не разобран {bad_js} из {len(js)}; ход в среднем {sum(durs) / len(durs) / 60:.1f} мин, "
-                   f"p90 {p90 / 60:.1f} мин, самый долгий {durs[-1] / 60:.0f} мин")
+        out.append(
+            f"  ходов {len(turns)}: без итога {no_text} ({no_text * 100 // len(turns)}%), "
+            f"JSON не разобран {bad_js} из {len(js)}; ход в среднем {sum(durs) / len(durs) / 60:.1f} мин, "
+            f"p90 {p90 / 60:.1f} мин, самый долгий {durs[-1] / 60:.0f} мин"
+        )
     try:
         rows = ctx.ledger._q("SELECT action, status FROM audit WHERE at > ?", (since,))
     except Exception:  # noqa: BLE001
         rows = []
-    done = sum(1 for r in rows if r["action"] in ("fix_comments.fix", "gitlab_comments.fix", "fix_pipeline.code_fix",
-                                                  "fix_pipeline.lint_fix", "work.done") and r["status"] == "ok")
+    done = sum(
+        1
+        for r in rows
+        if r["action"]
+        in ("fix_comments.fix", "gitlab_comments.fix", "fix_pipeline.code_fix", "fix_pipeline.lint_fix", "work.done")
+        and r["status"] == "ok"
+    )
     human = sum(1 for r in rows if r["action"].endswith(".human") or r["status"] == "human")
     if done or human:
         out.append(f"  сделано само {done}, отдано тебе {human}")
@@ -594,15 +601,20 @@ def job_problems(ctx, hours: int = 24) -> list[str]:
     import time as _t
 
     try:
-        rows = ctx.ledger._q("SELECT job, status, detail, started FROM runs WHERE started > ? AND status IN "
-                             "('partial','error') ORDER BY started DESC", (_t.time() - hours * 3600,))
+        rows = ctx.ledger._q(
+            "SELECT job, status, detail, started FROM runs WHERE started > ? AND status IN "
+            "('partial','error') ORDER BY started DESC",
+            (_t.time() - hours * 3600,),
+        )
     except Exception:  # noqa: BLE001
         return []
     by: dict = {}
     for r in rows:
         by.setdefault(r["job"], []).append(r)
-    return [f"  {job}: {len(rs)} раз(а), последний — {rs[0]['status']}: {(rs[0]['detail'] or '')[:140]}"
-            for job, rs in sorted(by.items())]
+    return [
+        f"  {job}: {len(rs)} раз(а), последний — {rs[0]['status']}: {(rs[0]['detail'] or '')[:140]}"
+        for job, rs in sorted(by.items())
+    ]
 
 
 def pending_commands(ctx) -> list[str]:
@@ -614,7 +626,10 @@ def pending_commands(ctx) -> list[str]:
     # висели в «ждут команды» после ручного закрытия). Кэша нет — не фильтруем.
     cached = _state(ctx, "my_tickets").get("tickets")
     open_ = {t.get("id") or t.get("key") for t in cached} if cached else None
-    asked = {k.split(":")[1] for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'jira_close.ask:%'")}
+    asked = {
+        k.split(":")[1]
+        for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'jira_close.ask:%'")
+    }
     for key in sorted(asked):
         if open_ is not None and key not in open_:
             continue
@@ -638,7 +653,11 @@ def pending_commands(ctx) -> list[str]:
                 from ..care.lessons import _load
 
                 at = float(_load(os.path.join(d, f)).get("at") or 0)
-                left = at + float((getattr(ctx, "settings", None) or {}).get("lessons.auto_accept_h", 24)) * 3600 - time.time()
+                left = (
+                    at
+                    + float((getattr(ctx, "settings", None) or {}).get("lessons.auto_accept_h", 24)) * 3600
+                    - time.time()
+                )
                 when = f", приму сам через {max(left, 0) / 3600:.0f} ч (вето: `отклони уроки {key}`)"
             except (OSError, ValueError, TypeError):
                 pass
@@ -653,8 +672,13 @@ def render(ctx, units):
     target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
     mm = getattr(ctx.services, "mattermost", None)
     if target and mm:
-        ctx.effect("post digest", target, lambda: mm.post(target, text), audit="digest.post",
-                   detail=text.splitlines()[0][:120] if text else "")
+        ctx.effect(
+            "post digest",
+            target,
+            lambda: mm.post(target, text),
+            audit="digest.post",
+            detail=text.splitlines()[0][:120] if text else "",
+        )
     return {"digest": text, "counts": dict(counts)}
 
 
@@ -712,10 +736,16 @@ def compose(ctx, units):
         ment = []
     if ment:
         out += ["\n📣 УПОМЯНУЛИ, ОТВЕТА НЕТ (сутки)"] + ment
-    for title, fn in (("📦 ВЫПУСТИТЬ ТЕГ (смержено, тега нет)", lambda gl: __import__("orchestrator.services.facts",
-                                                                                     fromlist=["x"]).untagged_merges(gl)),
-                      ("⏳ ЖДУТ ТОЛЬКО АПРУВА", lambda gl: __import__("orchestrator.services.facts",
-                                                                     fromlist=["x"]).review_waiting(gl))):
+    for title, fn in (
+        (
+            "📦 ВЫПУСТИТЬ ТЕГ (смержено, тега нет)",
+            lambda gl: __import__("orchestrator.services.facts", fromlist=["x"]).untagged_merges(gl),
+        ),
+        (
+            "⏳ ЖДУТ ТОЛЬКО АПРУВА",
+            lambda gl: __import__("orchestrator.services.facts", fromlist=["x"]).review_waiting(gl),
+        ),
+    ):
         try:
             lines = fn(ctx.services.gitlab) if hasattr(ctx.services.gitlab, "cli") else []
         except Exception as e:  # noqa: BLE001
@@ -728,11 +758,14 @@ def compose(ctx, units):
 
         from ...services.facts import jira_hygiene
 
-        tickets = (_json.loads(ctx.ledger.get_state("my_tickets", "") or "{}").get("tickets") or [])
+        tickets = _json.loads(ctx.ledger.get_state("my_tickets", "") or "{}").get("tickets") or []
         from ...services import units as unitstore
 
-        tm = {t.get("id") or t.get("key"): (unitstore.get(ctx.ledger, t.get("id") or t.get("key"), "mrs").get("mrs") or [])
-              for t in tickets}
+        tm = {
+            t.get("id")
+            or t.get("key"): (unitstore.get(ctx.ledger, t.get("id") or t.get("key"), "mrs").get("mrs") or [])
+            for t in tickets
+        }
         hyg = jira_hygiene(tickets, tm)
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"digest: гигиена Jira не собралась ({type(e).__name__})")

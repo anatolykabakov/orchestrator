@@ -87,7 +87,8 @@ def _render(comments) -> str:
     return "\n\n".join(
         f"#{n} {c['author'] or c.get('login', '?')}{' (это владелец, сам)' if c['mine'] else ''}, "
         f"{time.strftime('%d.%m %H:%M', time.localtime(float(c['at'])))}:\n{c['body'].strip()[:3000]}"
-        for n, c in enumerate(comments, 1))
+        for n, c in enumerate(comments, 1)
+    )
 
 
 def _new_bag_passports(ctx, comments) -> str:
@@ -167,9 +168,16 @@ def _handle_one(ctx, item):
     sid, prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
     mrs = _ticket_mrs(ctx, key)
     mrs_txt = "\n".join(f"- {m['id']} «{m.get('title', '')}» (ветка {m.get('branch', '')})" for m in mrs) or "(нет)"
-    prompt = prompts.render("jira_comments.triage", context=prefix, ticket=key, title=item.get("title", ""),
-                            url=_url(key), comments=_render(comments), mrs=mrs_txt,
-                            passports=_new_bag_passports(ctx, comments))
+    prompt = prompts.render(
+        "jira_comments.triage",
+        context=prefix,
+        ticket=key,
+        title=item.get("title", ""),
+        url=_url(key),
+        comments=_render(comments),
+        mrs=mrs_txt,
+        passports=_new_bag_passports(ctx, comments),
+    )
     data, sid = work.turn(ctx, eng, prompt, sid, READER, "jiracomments")
     if data is None or "items" not in data:
         raise SkipItem(f"{key}: ответ модели не разобран — повторю")  # не помечаем: следующий прогон
@@ -179,7 +187,7 @@ def _handle_one(ctx, item):
     # work: по MR (правка) или на чтение (None) — в очередь work, по заданию на группу; не больше max_works
     # за тикет — остальное следующим прогоном
     works = [(n, by_n[n]) for n in sorted(by_n) if by_n[n].get("verdict") == WORK and n <= len(comments)]
-    later = {n for n, _ in works[core.limit(ctx, "jira_comments", "max_works", 3):]}
+    later = {n for n, _ in works[core.limit(ctx, "jira_comments", "max_works", 3) :]}
     groups: dict = {}
     for n, v in works:
         if n in later:
@@ -208,15 +216,22 @@ def _handle_one(ctx, item):
         elif verdict == HUMAN:
             _human(ctx, key, c, v)
         counts[verdict] += 1
-        ctx.ledger.audit(f"jira_comments.{verdict}", key, "dry" if ctx.dry_run else "ok",
-                         f"#{c['id']} {str(v.get('why') or '')[:80]}", run_id=ctx.run_id)
+        ctx.ledger.audit(
+            f"jira_comments.{verdict}",
+            key,
+            "dry" if ctx.dry_run else "ok",
+            f"#{c['id']} {str(v.get('why') or '')[:80]}",
+            run_id=ctx.run_id,
+        )
         core.mark(ctx, "jc_seen", c["id"])  # work — в очереди: комментарий обработан, poll его больше не берёт
     if links:
         ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {', '.join(links)}")
     if sid and not ctx.dry_run:
         save_session(ctx, skey, sid, "jiracomments", eng)
-    ctx.log.info(f"jira {key}: answer={counts[ANSWER]} work={counts[WORK]} (в очередь) human={counts[HUMAN]} "
-                 f"ignore={counts[IGNORE]} отложено={len(later)}")
+    ctx.log.info(
+        f"jira {key}: answer={counts[ANSWER]} work={counts[WORK]} (в очередь) human={counts[HUMAN]} "
+        f"ignore={counts[IGNORE]} отложено={len(later)}"
+    )
     return {"ticket": key, **counts}
 
 
@@ -224,14 +239,26 @@ def _answer(ctx, key, c, reply) -> None:
     """Ответ комментарием в тикет: упоминание автора (кроме моих), подпись ИИ."""
     text = (f"[~{c['login']}] " if c.get("login") and not c["mine"] else "") + reply
     # раз на комментарий: повтор задачи очереди (сбой на втором ответе) не дублирует уже отправленный (аудит ponytail, M2)
-    ctx.effect("jira reply", f"{key} #{c['id']}", lambda: ctx.services.jira.add_comment(key, text, role="jira"),
-               audit="jira.reply", audit_target=key, detail=text[:120], mark=("jira_reply", f"{key}#{c['id']}"))
+    ctx.effect(
+        "jira reply",
+        f"{key} #{c['id']}",
+        lambda: ctx.services.jira.add_comment(key, text, role="jira"),
+        audit="jira.reply",
+        audit_target=key,
+        detail=text[:120],
+        mark=("jira_reply", f"{key}#{c['id']}"),
+    )
 
 
 def _human(ctx, key, c, v) -> None:
     who = c["author"] or c.get("login", "")
-    core.to_human(ctx, {"id": key, "web_url": _url(key)}, f"[коммент {who}]({_url(key)}?focusedCommentId={c['id']})",
-                  str(v.get('why') or c['body'])[:120], once=f"jc:{c['id']}")
+    core.to_human(
+        ctx,
+        {"id": key, "web_url": _url(key)},
+        f"[коммент {who}]({_url(key)}?focusedCommentId={c['id']})",
+        str(v.get("why") or c["body"])[:120],
+        once=f"jc:{c['id']}",
+    )
 
 
 _MR_KEYS = ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")
@@ -244,8 +271,14 @@ def _queue_work(ctx, key, ws, comments, mr) -> None:
         "ticket": key,
         "mr": {k: mr[k] for k in _MR_KEYS if k in mr} if mr else None,
         "tasks": [[n, v] for n, v in ws],
-        "comments": [{"n": n, **{k: comments[n - 1].get(k) for k in ("id", "author", "login", "mine")},
-                      "body": (comments[n - 1].get("body") or "")[:300]} for n in ns],
+        "comments": [
+            {
+                "n": n,
+                **{k: comments[n - 1].get(k) for k in ("id", "author", "login", "mine")},
+                "body": (comments[n - 1].get("body") or "")[:300],
+            }
+            for n in ns
+        ],
     }
     queue.enqueue(ctx, WORK_KIND, f"{key}#{','.join(str(comments[n - 1]['id']) for n in ns)}", payload)
 
@@ -281,13 +314,25 @@ def _run_queued(ctx, p) -> dict:
             links.append(f"[{c['author'] or c.get('login', '')}]({_url(key)}?focusedCommentId={c['id']})")
             verdict = ANSWER
         else:
-            v = {**v, "why": skipped.get(n) or (f"правка не легла (сборка/проверки): {v.get('task', '')}"
-                                                if n in done else v.get("why") or v.get("task", ""))}
+            v = {
+                **v,
+                "why": skipped.get(n)
+                or (
+                    f"правка не легла (сборка/проверки): {v.get('task', '')}"
+                    if n in done
+                    else v.get("why") or v.get("task", "")
+                ),
+            }
             _human(ctx, key, c, v)
             verdict = HUMAN
         counts[verdict] += 1
-        ctx.ledger.audit(f"jira_comments.{verdict}", key, "dry" if ctx.dry_run else "ok",
-                         f"#{c['id']} work {str(v.get('why') or '')[:80]}", run_id=ctx.run_id)
+        ctx.ledger.audit(
+            f"jira_comments.{verdict}",
+            key,
+            "dry" if ctx.dry_run else "ok",
+            f"#{c['id']} work {str(v.get('why') or '')[:80]}",
+            run_id=ctx.run_id,
+        )
     if links:
         ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {', '.join(links)}")
     return {"ticket": key, **counts}
@@ -296,8 +341,10 @@ def _run_queued(ctx, p) -> dict:
 @registry.agent("jira_comments.report")
 def report(ctx, results):
     results = [r for r in results if r]
-    ctx.log.info(f"jira_comments готово: тикетов={len(results)} ответов={sum(r[ANSWER] for r in results)} "
-                 f"тебе={sum(r[HUMAN] for r in results)}")
+    ctx.log.info(
+        f"jira_comments готово: тикетов={len(results)} ответов={sum(r[ANSWER] for r in results)} "
+        f"тебе={sum(r[HUMAN] for r in results)}"
+    )
     return {"tickets": len(results), "details": results}
 
 

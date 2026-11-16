@@ -100,7 +100,7 @@ def scan(led, field: str) -> dict[str, object]:
     for k, raw in led.states(head).items():
         if not raw or not k.endswith(tail):
             continue
-        name = k[len(head):len(k) - len(tail)] if tail else k[len(head):]
+        name = k[len(head) : len(k) - len(tail)] if tail else k[len(head) :]
         if "." in name:  # close.<u>.model при поиске close.<u>
             continue
         try:
@@ -150,7 +150,7 @@ def threads(led, u: str) -> list[str]:
                 d = json.loads(val or "{}") or {}
             except (ValueError, TypeError):
                 continue
-            root = skey[len(prefix):]
+            root = skey[len(prefix) :]
             if d.get(field) in keys and root not in out:
                 out.append(root)
     return out
@@ -195,8 +195,13 @@ def analysis_open(c: dict) -> bool:
 
 def can_close_by_mrs(c: dict) -> bool:
     """Все MR влиты, ничего не ждём, пробелов ревью нет и это не незакрытый анализ — тикет можно в Done."""
-    return bool(c["merged_mrs"]) and not c["open_mrs"] and not c["wait"] and not c["review"].get("gaps") \
+    return (
+        bool(c["merged_mrs"])
+        and not c["open_mrs"]
+        and not c["wait"]
+        and not c["review"].get("gaps")
         and not analysis_open(c)
+    )
 
 
 def pipeline(c: dict) -> str:
@@ -250,8 +255,10 @@ def render(led, u: str, permalink=None) -> list[str]:
     ev = events(led, u, 8)
     if ev:
         out.append("события:")
-        out += [f"  {_when(e['at'])} {e['src']}: {e['text'][:200]}" + (f" ({e['link']})" if e.get("link") else "")
-                for e in ev]
+        out += [
+            f"  {_when(e['at'])} {e['src']}: {e['text'][:200]}" + (f" ({e['link']})" if e.get("link") else "")
+            for e in ev
+        ]
     th = threads(led, u)
     if th:
         out.append("треды MM: " + ", ".join(permalink(r) if permalink else r for r in th[:8]))

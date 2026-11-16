@@ -134,33 +134,55 @@ def followup(ctx, item: dict) -> dict:
     prev = state(ctx, key)
     gaps = prev.get("gaps") or []
     prompt = prompts.render(
-        "task_review.followup", ticket=key, diff=_delta_file(ctx, key, prev, mrs),
-        gaps="\n".join(f"#{n} «{g['quote']}» — не хватало: {g['missing']}" for n, g in enumerate(gaps, 1)))
+        "task_review.followup",
+        ticket=key,
+        diff=_delta_file(ctx, key, prev, mrs),
+        gaps="\n".join(f"#{n} «{g['quote']}» — не хватало: {g['missing']}" for n, g in enumerate(gaps, 1)),
+    )
     data, _ = work.turn(ctx, engine(ctx, "task_review"), prompt, "", READER, "taskreview-fu")
     if not isinstance(data, dict) or "items" not in data:
         raise SkipItem(f"{key}: ответ проверки не разобран — повторю")
     closed = {int(i.get("n", 0)) for i in data.get("items") or [] if isinstance(i, dict) and i.get("closed") is True}
     left = [g for n, g in enumerate(gaps, 1) if n not in closed]
-    rec = {**prev, "sig": item["sig"], "done": not left, "gaps": left,
-           "heads": {m["id"]: m.get("sha") or "" for m in mrs}}
+    rec = {
+        **prev,
+        "sig": item["sig"],
+        "done": not left,
+        "gaps": left,
+        "heads": {m["id"]: m.get("sha") or "" for m in mrs},
+    }
     if not ctx.dry_run:
         units.put(ctx.ledger, key, "review", rec)
-    ctx.ledger.audit("task_review.followup", key, "done" if not left else "gaps",
-                     f"закрыто {len(gaps) - len(left)} из {len(gaps)}", run_id=ctx.run_id)
+    ctx.ledger.audit(
+        "task_review.followup",
+        key,
+        "done" if not left else "gaps",
+        f"закрыто {len(gaps) - len(left)} из {len(gaps)}",
+        run_id=ctx.run_id,
+    )
     if left:
         text = "; ".join(f"«{g['quote'][:80]}» — {g['missing'][:120]}" for g in left)
-        ctx.report(key, f"❗ к тебе: после автоправки не закрыто — {text}; больше не правлю",
-                   once=f"task_review:{key}:{item['sig']}:fu")
+        ctx.report(
+            key,
+            f"❗ к тебе: после автоправки не закрыто — {text}; больше не правлю",
+            once=f"task_review:{key}:{item['sig']}:fu",
+        )
     else:
-        ctx.report(key, f"ревью задачи: автоправка закрыла все пробелы ({len(gaps)})", once=f"task_review:{key}:{item['sig']}:fu")
+        ctx.report(
+            key,
+            f"ревью задачи: автоправка закрыла все пробелы ({len(gaps)})",
+            once=f"task_review:{key}:{item['sig']}:fu",
+        )
     ctx.log.info(f"task_review {key}: прицельная проверка — закрыто {len(gaps) - len(left)} из {len(gaps)}")
     return {"ticket": key, "done": not left, "queued": 0, "human": len(left), "followup": True}
 
 
 def _plan(ctx, key: str) -> str:
     plan = units.get(ctx.ledger, key, "plan")
-    steps = "\n".join(f"- {s.get('repo') or '—'}: {s.get('title') or s.get('do') or s.get('action') or ''}"
-                      for s in plan.get("steps") or [])
+    steps = "\n".join(
+        f"- {s.get('repo') or '—'}: {s.get('title') or s.get('do') or s.get('action') or ''}"
+        for s in plan.get("steps") or []
+    )
     return f"{plan.get('deliverable', '')}\n{steps}".strip()
 
 
@@ -173,8 +195,10 @@ def _diff_file(ctx, key: str, mrs: list[dict]) -> str:
             d = gl.diff(m["id"]) or ""
         except Exception as e:  # noqa: BLE001
             d = f"(дифф не получен: {type(e).__name__})"
-        parts.append(f"### {m['id']} — {m.get('title', '')}\nсостояние: {m.get('state')}, "
-                     f"ветка {m.get('branch', '')}, head {(m.get('sha') or '')[:9]}\n\n{d}")
+        parts.append(
+            f"### {m['id']} — {m.get('title', '')}\nсостояние: {m.get('state')}, "
+            f"ветка {m.get('branch', '')}, head {(m.get('sha') or '')[:9]}\n\n{d}"
+        )
     text = "\n\n".join(parts)
     if len(text) > cap:
         text = text[:cap] + "\n\n(дифф обрезан — остальное смотри git на чтение в workspace)"
@@ -206,13 +230,14 @@ def _agreed(ctx, mrs: list[dict]) -> str:
         except Exception:  # noqa: BLE001 — без договорённостей ревью всё равно возможно
             continue
         desc = " ".join((full.get("description") or "").split())[:1500]
-        parts.append(f"### {m['id']}\nописание: {desc or '(пусто)'}" + ("\nобсуждения:\n" + "\n".join(notes[-25:]) if notes else ""))
+        parts.append(
+            f"### {m['id']}\nописание: {desc or '(пусто)'}"
+            + ("\nобсуждения:\n" + "\n".join(notes[-25:]) if notes else "")
+        )
     text = "\n\n".join(parts)
     if not text:
         return ""
     return "Договорённости ревью MR (описания и реплики людей):\n" + (text[:cap] + ("…" if len(text) > cap else ""))
-
-
 
 
 def claims(ctx, key: str) -> str:
@@ -238,9 +263,16 @@ def unlanded(ctx, key: str, mrs: list[dict]) -> list[dict]:
         repo = str(st.get("repo") or "").strip()
         if repo:
             want[repo] = want.get(repo, 0) + 1
-    return [{"quote": "план задачи", "missing": f"по плану {n} шаг(а) в {repo}, а MR в этой репе нет — правка "
-             "не запушена (сборка красная или шаг пропущен)", "mr": ""}
-            for repo, n in want.items() if repo not in have]
+    return [
+        {
+            "quote": "план задачи",
+            "missing": f"по плану {n} шаг(а) в {repo}, а MR в этой репе нет — правка "
+            "не запушена (сборка красная или шаг пропущен)",
+            "mr": "",
+        }
+        for repo, n in want.items()
+        if repo not in have
+    ]
 
 
 def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
@@ -253,8 +285,9 @@ def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
         if len(q) < 12 or q not in body or not str(g.get("missing") or "").strip():
             continue
         mr = str(g.get("mr") or "").strip()
-        out.append({"quote": str(g["quote"]).strip(), "missing": str(g["missing"]).strip(),
-                    "mr": mr if mr in open_ids else ""})
+        out.append(
+            {"quote": str(g["quote"]).strip(), "missing": str(g["missing"]).strip(), "mr": mr if mr in open_ids else ""}
+        )
     return out
 
 
@@ -285,13 +318,16 @@ def review_one(ctx, item: dict):
     open_ids = {m["id"] for m in mine}
     said = claims(ctx, key)
     prompt = prompts.render(
-        "task_review.review", ticket=key, ticket_text=ticket_text[:20000],
+        "task_review.review",
+        ticket=key,
+        ticket_text=ticket_text[:20000],
         plan=prompts.block(prompts.render("task_review.plan", plan=_plan(ctx, key))) if _plan(ctx, key) else "",
         diff=_diff_file(ctx, key, mrs),
         mrs="\n".join(f"- {m['id']} ({m.get('state')}) «{m.get('title', '')}»" for m in mrs),
         agreed=_agreed(ctx, mrs),
         claims=prompts.render("task_review.claims", claims=said) if said else "",
-        open_mrs="\n".join(f"- {m['id']}" for m in mine) or "(нет — всё смержено)")
+        open_mrs="\n".join(f"- {m['id']}" for m in mine) or "(нет — всё смержено)",
+    )
     eng = engine(ctx, "task_review")
     data, _ = work.turn(ctx, eng, prompt, "", READER, "taskreview")
     if not isinstance(data, dict) or "done" not in data:
@@ -304,18 +340,27 @@ def review_one(ctx, item: dict):
     if code_task:
         gaps += unlanded(ctx, key, mrs)
     done = code_task and not gaps
-    rec = {"sig": item["sig"], "done": done, "code_task": code_task,
-           "summary": str(data.get("summary") or "").strip()[:1500], "gaps": gaps, "mrs": [m["id"] for m in mrs],
-           "heads": {m["id"]: m.get("sha") or "" for m in mrs}}
+    rec = {
+        "sig": item["sig"],
+        "done": done,
+        "code_task": code_task,
+        "summary": str(data.get("summary") or "").strip()[:1500],
+        "gaps": gaps,
+        "mrs": [m["id"] for m in mrs],
+        "heads": {m["id"]: m.get("sha") or "" for m in mrs},
+    }
     if not ctx.dry_run:
         units.put(ctx.ledger, key, "review", rec)
-    ctx.ledger.audit("task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}",
-                     run_id=ctx.run_id)
+    ctx.ledger.audit(
+        "task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}", run_id=ctx.run_id
+    )
     if not code_task:
         ctx.log.info(f"task_review {key}: задача на анализ — MR вспомогательные, закрытие по MR не предлагаю")
         return {"ticket": key, "done": False, "analysis": True, "queued": 0, "human": 0}
-    ctx.log.info(f"task_review {key}: {'всё по тикету' if done else f'пробелов {len(gaps)}'}"
-                 + (f" (без цитаты из тикета отброшено {dropped})" if dropped else ""))
+    ctx.log.info(
+        f"task_review {key}: {'всё по тикету' if done else f'пробелов {len(gaps)}'}"
+        + (f" (без цитаты из тикета отброшено {dropped})" if dropped else "")
+    )
     if done:
         return {"ticket": key, "done": True, "queued": 0, "human": 0}
     by_mr: dict = {}
@@ -328,25 +373,38 @@ def review_one(ctx, item: dict):
         if mr_id and rounds >= int(ctx.settings.get("task_review.max_autofix", 1)):
             # потолок автоправок на тикет (ревью кода, M4): после своей правки повторное ревью — проверка, а не
             # новый круг «ревью → правка → пуш → ревью»
-            ctx.report(key, f"❗ к тебе: после автоправки ({rounds}) ревью задачи снова видит пробел — {text}; "
-                            f"больше не правлю, посмотри {mr_id.rsplit('/', 1)[-1]}",
-                       once=f"task_review:{key}:{item['sig']}:cap")
+            ctx.report(
+                key,
+                f"❗ к тебе: после автоправки ({rounds}) ревью задачи снова видит пробел — {text}; "
+                f"больше не правлю, посмотри {mr_id.rsplit('/', 1)[-1]}",
+                once=f"task_review:{key}:{item['sig']}:cap",
+            )
             human += len(gs)
             continue
         if mr_id:
             mr = next(m for m in mine if m["id"] == mr_id)
-            payload = {"ticket": key, "mr": {k: mr.get(k) for k in ("id", "project", "branch", "target", "title",
-                                                                   "web_url", "mine", "sha")},
-                       "tasks": [[n, {"task": f"По тикету требуется: «{g['quote']}». В MR задачи этого нет: "
-                                              f"{g['missing']}"}] for n, g in enumerate(gs, 1)]}
+            payload = {
+                "ticket": key,
+                "mr": {k: mr.get(k) for k in ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")},
+                "tasks": [
+                    [n, {"task": f"По тикету требуется: «{g['quote']}». В MR задачи этого нет: " f"{g['missing']}"}]
+                    for n, g in enumerate(gs, 1)
+                ],
+            }
             if queue.enqueue(ctx, WORK_KIND, f"{key}@{item['sig']}#{mr_id}", payload) and not ctx.dry_run:
                 ctx.ledger.set_state(f"task_review.autofix.{key}", str(rounds + 1))
-            ctx.report(key, f"ревью задачи: не хватает — {text}; доделываю в {mr_id.rsplit('/', 1)[-1]}",
-                       once=f"task_review:{key}:{item['sig']}:{mr_id}")
+            ctx.report(
+                key,
+                f"ревью задачи: не хватает — {text}; доделываю в {mr_id.rsplit('/', 1)[-1]}",
+                once=f"task_review:{key}:{item['sig']}:{mr_id}",
+            )
             queued += len(gs)
         else:
-            ctx.report(key, f"❗ к тебе: ревью задачи — не хватает (открытого MR под правку нет): {text}",
-                       once=f"task_review:{key}:{item['sig']}:human")
+            ctx.report(
+                key,
+                f"❗ к тебе: ревью задачи — не хватает (открытого MR под правку нет): {text}",
+                once=f"task_review:{key}:{item['sig']}:human",
+            )
             human += len(gs)
     return {"ticket": key, "done": False, "queued": queued, "human": human}
 
@@ -371,9 +429,12 @@ def _run_queued(ctx, p) -> dict:
     busy = work.foreign_recent(ctx, mr)
     if busy:  # в ветке сейчас работает не демон — не вмешиваемся
         short = mr["id"].rsplit("/", 1)[-1]
-        ctx.report(key, f"❗ к тебе: ревью задачи, {short} — в ветке недавние чужие коммиты ({', '.join(busy[:3])}); "
-                        "автоправку не делаю: " + "; ".join(v["task"][:100] for _, v in works),
-                   once=f"task_review.work:{key}:{mr['id']}:busy:{busy[0]}")
+        ctx.report(
+            key,
+            f"❗ к тебе: ревью задачи, {short} — в ветке недавние чужие коммиты ({', '.join(busy[:3])}); "
+            "автоправку не делаю: " + "; ".join(v["task"][:100] for _, v in works),
+            once=f"task_review.work:{key}:{mr['id']}:busy:{busy[0]}",
+        )
         return {"ticket": key, "done": 0, "left": len(works), "busy": True}
     eng = engine(ctx, "jira_comments")  # движок сессии задачи — тот же, что у её work из Jira
     skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
@@ -393,9 +454,12 @@ def _run_queued(ctx, p) -> dict:
         ctx.report(key, f"ревью задачи: дописал в {link} (коммит `{sha}`) — {what}")
     left = {n: skipped.get(n) or "правка не легла (сборка/проверки)" for n, _ in works if n not in done or not pushed}
     if left:
-        ctx.report(key, f"❗ к тебе: ревью задачи, {link} — не доделано: "
-                        + "; ".join(f"{dict(works)[n]['task'][:100]} ({why})" for n, why in left.items()),
-                   once=f"task_review.work:{key}:{mr['id']}:{mr.get('sha', '')}")
+        ctx.report(
+            key,
+            f"❗ к тебе: ревью задачи, {link} — не доделано: "
+            + "; ".join(f"{dict(works)[n]['task'][:100]} ({why})" for n, why in left.items()),
+            once=f"task_review.work:{key}:{mr['id']}:{mr.get('sha', '')}",
+        )
     return {"ticket": key, "done": len(done), "left": len(left)}
 
 
@@ -403,8 +467,10 @@ def _run_queued(ctx, p) -> dict:
 def report(ctx, results):
     results = [r for r in results if r]
     ok = sum(1 for r in results if r.get("done"))
-    ctx.log.info(f"task_review готово: тикетов={len(results)} чисто={ok} "
-                 f"в работу={sum(r.get('queued', 0) for r in results)} тебе={sum(r.get('human', 0) for r in results)}")
+    ctx.log.info(
+        f"task_review готово: тикетов={len(results)} чисто={ok} "
+        f"в работу={sum(r.get('queued', 0) for r in results)} тебе={sum(r.get('human', 0) for r in results)}"
+    )
     return {"tickets": len(results), "clean": ok, "details": results}
 
 

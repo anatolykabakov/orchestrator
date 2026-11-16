@@ -12,8 +12,12 @@ from orchestrator.services import replay_tool as R
 
 class TestPure(unittest.TestCase):
     def test_pick_masks(self):
-        h = ["timestamp", "sim/lmb/probe/host_left_range_m/value", "sim/lmb/probe/j3_left_range_m/value",
-             "sim/navigation/ACCPlannerState/cipv_id"]
+        h = [
+            "timestamp",
+            "sim/lmb/probe/host_left_range_m/value",
+            "sim/lmb/probe/j3_left_range_m/value",
+            "sim/navigation/ACCPlannerState/cipv_id",
+        ]
         self.assertEqual(R._pick(h, "host_*_range_m"), [1])
         self.assertEqual(R._pick(h, "range_m"), [1, 2])
         self.assertEqual(R._pick(h, "cipv_id,host_left_range_m"), [3, 1])
@@ -36,14 +40,18 @@ class TestPure(unittest.TestCase):
         self.assertTrue(R._same({"n": 3, "cat": True, "mode": 39568}, {"n": 5, "cat": True, "mode": 39568}))
 
     def test_abs0_from_log_local_time(self):
-        log = ("[2026-11-15 19:24:32.505] [bag_common_cpp] [info] init\n"
-               "[P:1] [#76] [2026-09-29 12:20:55.410] [replay] [debug] x\n")
+        log = (
+            "[2026-11-15 19:24:32.505] [bag_common_cpp] [info] init\n"
+            "[P:1] [#76] [2026-09-29 12:20:55.410] [replay] [debug] x\n"
+        )
         t = R._abs0(log, "2026-09-29", 3 * 3600)
         self.assertEqual(R.fmt_ms(int(t * 1000)), "09:20:55.410")
 
     def test_bag_pins_from_passport(self):
-        text = ("пакеты (conan.lock коммита): navigation 0.11.5-30-g42561c1@atom/temp, appware 2.6.3@atom/stable, "
-                "local_map_builder 0.4.9@atom/stable\n")
+        text = (
+            "пакеты (conan.lock коммита): navigation 0.11.5-30-g42561c1@atom/temp, appware 2.6.3@atom/stable, "
+            "local_map_builder 0.4.9@atom/stable\n"
+        )
         with mock.patch("orchestrator.services.bags.passport", return_value=text):
             pins = R._bag_pins(None, "BAG_X")
         self.assertEqual(pins["local_map_builder"], "local_map_builder/0.4.9@atom/stable")
@@ -51,7 +59,10 @@ class TestPure(unittest.TestCase):
 
     def test_player_start_only_played_topics(self):
         with tempfile.TemporaryDirectory() as d:
-            for name, seg in (("__a__played", "2026_09_29_12_20_55.bin"), ("__b__not_played", "2026_09_29_12_20_42.bin")):
+            for name, seg in (
+                ("__a__played", "2026_09_29_12_20_55.bin"),
+                ("__b__not_played", "2026_09_29_12_20_42.bin"),
+            ):
                 (Path(d) / name).mkdir()
                 (Path(d) / name / seg).write_bytes(b"")
             with mock.patch("orchestrator.services.bags.topic_dir", side_effect=lambda t: "__a__played"):
@@ -66,8 +77,9 @@ class TestRead(unittest.TestCase):
             out = runs / "r1"
             out.mkdir()
             abs0 = 1790673667.0
-            (out / "run.json").write_text(json.dumps({"bag": "BAG_2026_09_29_09_10_34", "abs0": abs0,
-                                                      "t0": abs0 + 1, "t1": abs0 + 3}))
+            (out / "run.json").write_text(
+                json.dumps({"bag": "BAG_2026_09_29_09_10_34", "abs0": abs0, "t0": abs0 + 1, "t1": abs0 + 3})
+            )
             with open(out / "out.csv", "w", newline="") as f:
                 w = csv.writer(f)
                 w.writerow(["timestamp", "sim/lmb/probe/host_left_range_m/value", "sim/x/cipv_id"])
@@ -86,8 +98,9 @@ class TestDiff(unittest.TestCase):
         out = runs / name
         out.mkdir()
         abs0 = 1790673667.0
-        (out / "run.json").write_text(json.dumps({"bag": "BAG_2026_09_29_09_10_34", "abs0": abs0,
-                                                  "t0": abs0, "t1": abs0 + 10}))
+        (out / "run.json").write_text(
+            json.dumps({"bag": "BAG_2026_09_29_09_10_34", "abs0": abs0, "t0": abs0, "t1": abs0 + 10})
+        )
         with open(out / "out.csv", "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["timestamp", "sim/n/ChassisCommand/acceleration", "sim/n/DaDebug/da_status/value"])

@@ -92,9 +92,7 @@ class GitService:
     def dirty(self, wt) -> bool:
         return bool(self._git(wt, "status", "--porcelain").stdout.strip())
 
-    def worktree_at_branch(
-        self, project: str, source_branch: str, target_branch: str, name: str
-    ) -> "Worktree | None":
+    def worktree_at_branch(self, project: str, source_branch: str, target_branch: str, name: str) -> "Worktree | None":
         """Свежий worktree на ветке MR (fetch source+target), object store — от базового чекаута."""
         base = ensure_repo(self.settings, self.gitlab, project, source_branch, self.log)
         if not base:
@@ -111,7 +109,8 @@ class GitService:
                 f"+refs/heads/{source_branch}:refs/heads/{wbranch}",
                 f"+refs/heads/{target_branch}:refs/remotes/origin/{target_branch}",
             ],
-            log=self.log, what=f"fetch {project}",
+            log=self.log,
+            what=f"fetch {project}",
         )
         if fetch.returncode != 0:
             if self.log:
@@ -192,9 +191,14 @@ class GitService:
                 code = [f for f in bad if not _is_lockfile(f, lockfiles)]
                 locks = [f for f in bad if _is_lockfile(f, lockfiles)]
                 # тест на реальном git (15.11): lockfile с правками соседних строк звался «конфликт не в lockfile»
-                return False, "; ".join(x for x in (
-                    "конфликт не в lockfile: " + ", ".join(code) if code else "",
-                    "lockfile не сливается построчно (перегенерировать): " + ", ".join(locks) if locks else "") if x)
+                return False, "; ".join(
+                    x
+                    for x in (
+                        "конфликт не в lockfile: " + ", ".join(code) if code else "",
+                        "lockfile не сливается построчно (перегенерировать): " + ", ".join(locks) if locks else "",
+                    )
+                    if x
+                )
             _run([*git, "add", *conflicted])
             r = _run([*git, "-c", "core.editor=true", "rebase", "--continue"])
         _run([*git, "rebase", "--abort"])
@@ -217,9 +221,16 @@ class GitService:
                 pick = self._resolve_gitlink(wt, f, stages)
                 if not pick:
                     _run([*git, "merge", "--abort"])
-                    return False, [], [], [], (
-                        f"сабмодуль {f}: стороны разошлись ({stages.get('2', '')[:8]} в MR, "
-                        f"{stages.get('3', '')[:8]} в target), ни одна не содержит другую")
+                    return (
+                        False,
+                        [],
+                        [],
+                        [],
+                        (
+                            f"сабмодуль {f}: стороны разошлись ({stages.get('2', '')[:8]} в MR, "
+                            f"{stages.get('3', '')[:8]} в target), ни одна не содержит другую"
+                        ),
+                    )
                 continue
             if _merge_lockfile(wt.path, f, lockfiles):
                 _run([*git, "add", f])
@@ -248,8 +259,14 @@ class GitService:
         from .gitlab_api.files import submodule_project
 
         r = self._git(wt.path, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$")
-        name = next((ln.split(" ", 1)[0][len("submodule."):-len(".path")]
-                     for ln in r.stdout.splitlines() if ln.split(" ", 1)[-1] == path), "")
+        name = next(
+            (
+                ln.split(" ", 1)[0][len("submodule.") : -len(".path")]
+                for ln in r.stdout.splitlines()
+                if ln.split(" ", 1)[-1] == path
+            ),
+            "",
+        )
         url = self._git(wt.path, "config", "-f", ".gitmodules", f"submodule.{name}.url").stdout.strip() if name else ""
         return submodule_project(url, getattr(wt, "project", ""))
 
@@ -272,8 +289,10 @@ class GitService:
         self._git(wt.path, "update-index", "--cacheinfo", f"160000,{pick},{path}")
         self._checkout_submodule(wt, path, proj, pick)
         if self.log:
-            self.log.info(f"{path}: конфликт ссылки сабмодуля снят — {pick[:8]} "
-                          f"({'из target' if pick == theirs else 'из MR'}, содержит обе стороны)")
+            self.log.info(
+                f"{path}: конфликт ссылки сабмодуля снят — {pick[:8]} "
+                f"({'из target' if pick == theirs else 'из MR'}, содержит обе стороны)"
+            )
         return pick
 
     def _successor(self, proj: str, ours: str, theirs: str) -> str:
@@ -290,16 +309,24 @@ class GitService:
             key = re.search(r"[A-Z][A-Z0-9]+-\d+", title or "")
             if not key:
                 return ""
-            heads = gl.cli.json("GET", f"/api/v4/projects/{enc}/repository/branches?search={quote(key.group(0))}"
-                                       f"&per_page=20") or []
+            heads = (
+                gl.cli.json(
+                    "GET", f"/api/v4/projects/{enc}/repository/branches?search={quote(key.group(0))}" f"&per_page=20"
+                )
+                or []
+            )
         except Exception:  # noqa: BLE001 — нет API — решает человек
             return ""
-        cands = [b["commit"]["id"] for b in heads if b.get("commit") and gl.is_ancestor(proj, theirs, b["commit"]["id"])]
+        cands = [
+            b["commit"]["id"] for b in heads if b.get("commit") and gl.is_ancestor(proj, theirs, b["commit"]["id"])
+        ]
         if len(cands) != 1:  # нет или неоднозначно — к человеку
             return ""
         if self.log:
-            self.log.info(f"сабмодуль {proj}: {ours[:8]} не на ветках (ветку перестроили) — беру голову ветки "
-                          f"{key.group(0)} {cands[0][:8]}: в ней правка MR поверх {theirs[:8]} из target")
+            self.log.info(
+                f"сабмодуль {proj}: {ours[:8]} не на ветках (ветку перестроили) — беру голову ветки "
+                f"{key.group(0)} {cands[0][:8]}: в ней правка MR поверх {theirs[:8]} из target"
+            )
         return cands[0]
 
     def _checkout_submodule(self, wt: "Worktree", path: str, project: str, sha: str, branch: str = "") -> bool:

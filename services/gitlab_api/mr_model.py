@@ -22,8 +22,11 @@ _BOT_BODY = re.compile(r"<!--\s*(policy_violation_comment|security_bot|codequali
 
 def _is_bot(note: dict) -> bool:
     a = note.get("author") or {}
-    return bool(a.get("bot")) or bool(_BOT.search(a.get("username") or "")) \
+    return (
+        bool(a.get("bot"))
+        or bool(_BOT.search(a.get("username") or ""))
         or bool(_BOT_BODY.search(note.get("body") or ""))
+    )
 
 
 class MrModelMixin:
@@ -48,29 +51,42 @@ class MrModelMixin:
             if first.get("resolvable") and (v_first == "ai:review" or (v_first == "me" and not mine)):
                 # мои треды ревью (ассистент ревью; в чужом MR — и мои ручные замечания) — сопровождение
                 pos = first.get("position") or {}
-                my_threads.append({
-                    "id": d["id"], "note_id": first.get("id", ""), "resolved": any(n.get("resolved") for n in ns),
-                    "path": pos.get("new_path") or pos.get("old_path", ""),
-                    "line": pos.get("new_line") or pos.get("old_line") or 0,
-                    "last_author": human_all[-1]["author"]["username"],
-                    "last_voice": voice(human_all[-1]["author"]["username"], human_all[-1].get("body") or "", me),
-                    "notes": [{"author": n["author"]["username"], "body": (n.get("body") or "").strip(),
-                               "voice": voice(n["author"]["username"], n.get("body") or "", me)}
-                              for n in human_all],
-                })
+                my_threads.append(
+                    {
+                        "id": d["id"],
+                        "note_id": first.get("id", ""),
+                        "resolved": any(n.get("resolved") for n in ns),
+                        "path": pos.get("new_path") or pos.get("old_path", ""),
+                        "line": pos.get("new_line") or pos.get("old_line") or 0,
+                        "last_author": human_all[-1]["author"]["username"],
+                        "last_voice": voice(human_all[-1]["author"]["username"], human_all[-1].get("body") or "", me),
+                        "notes": [
+                            {
+                                "author": n["author"]["username"],
+                                "body": (n.get("body") or "").strip(),
+                                "voice": voice(n["author"]["username"], n.get("body") or "", me),
+                            }
+                            for n in human_all
+                        ],
+                    }
+                )
             # для gitlab_comments: реплики людей, мои без подписи ИИ (кроме команд чату) и ассистента ревью;
             # треды других ассистентов (свои ответы правок, чат, задача) — мимо
             if first.get("resolvable") and any(n.get("resolved") for n in ns):
                 # журнал решений MR: решённый тред одной записью (что просили → чем кончилось) —
                 # чтобы правка по новому треду не откатила уже решённое (!254: persistent)
                 pos0 = first.get("position") or {}
-                resolved_log.append({
-                    "id": d["id"], "path": pos0.get("new_path") or pos0.get("old_path", ""),
-                    "line": pos0.get("new_line") or pos0.get("old_line") or 0,
-                    "who": first["author"]["username"], "ask": _plain(first.get("body") or ""),
-                    "outcome": _plain(human_all[-1].get("body") or "") if len(human_all) > 1 else "",
-                    "by": human_all[-1]["author"]["username"],
-                })
+                resolved_log.append(
+                    {
+                        "id": d["id"],
+                        "path": pos0.get("new_path") or pos0.get("old_path", ""),
+                        "line": pos0.get("new_line") or pos0.get("old_line") or 0,
+                        "who": first["author"]["username"],
+                        "ask": _plain(first.get("body") or ""),
+                        "outcome": _plain(human_all[-1].get("body") or "") if len(human_all) > 1 else "",
+                        "by": human_all[-1]["author"]["username"],
+                    }
+                )
             if v_first.startswith("ai:") and v_first != "ai:review":
                 continue
             if v_first == "me" and (not mine or "@qwen" in (first.get("body") or "").lower()):
@@ -92,13 +108,12 @@ class MrModelMixin:
                     "text": first.get("body", "").strip(),
                     "resolved": resolved,
                     "resolvable": resolvable,
-                    "individual": bool(
-                        d.get("individual_note")
-                    ),  # общий коммент: нельзя thread-reply
+                    "individual": bool(d.get("individual_note")),  # общий коммент: нельзя thread-reply
                     "author": first["author"]["username"],
                     "last_author": (human or ns)[-1]["author"]["username"],
-                    "last_voice": voice((human or ns)[-1]["author"]["username"],
-                                        (human or ns)[-1].get("body") or "", me),
+                    "last_voice": voice(
+                        (human or ns)[-1]["author"]["username"], (human or ns)[-1].get("body") or "", me
+                    ),
                     "voice": v_first,
                     # id последней человеческой ноты — состояние треда для дедупа
                     # вердиктов без ответа (fc_seen): новый ответ ревьюера меняет его
@@ -106,8 +121,7 @@ class MrModelMixin:
                     "path": pos.get("new_path") or pos.get("old_path", ""),
                     # реплики после первой (люди и агент) — тред целиком для gitlab_comments
                     "replies": [
-                        {"author": n["author"]["username"], "text": (n.get("body") or "").strip()}
-                        for n in human[1:]
+                        {"author": n["author"]["username"], "text": (n.get("body") or "").strip()} for n in human[1:]
                     ],
                 }
             )
@@ -131,8 +145,10 @@ class MrModelMixin:
             "my_threads": my_threads,
             "resolved_log": resolved_log,
             "blocking_resolved": mr.get("blocking_discussions_resolved", True) is not False,
-            "pipeline": {"status": (mr.get("head_pipeline") or {}).get("status", ""),
-                         "sha": (mr.get("head_pipeline") or {}).get("sha", "")},
+            "pipeline": {
+                "status": (mr.get("head_pipeline") or {}).get("status", ""),
+                "sha": (mr.get("head_pipeline") or {}).get("sha", ""),
+            },
             "merge_status": mr.get("detailed_merge_status", ""),
             "reviewers": [r.get("username") for r in (mr.get("reviewers") or [])],
         }
@@ -149,8 +165,12 @@ class MrModelMixin:
         """Состояние MR (без тредов): {state, sha, merge_sha, web_url}. sha — head, merge_sha — мерж-
         или squash-коммит."""
         m = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/merge_requests/{iid}") or {}
-        return {"state": m.get("state", ""), "web_url": m.get("web_url", ""), "sha": m.get("sha") or "",
-                "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or ""}
+        return {
+            "state": m.get("state", ""),
+            "web_url": m.get("web_url", ""),
+            "sha": m.get("sha") or "",
+            "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or "",
+        }
 
     def mr_base_sha(self, mr_id: str) -> str:
         """Точка ответвления MR от target (diff_refs.base_sha) — то, с чем сравнивает дифф MR GitLab."""
@@ -162,12 +182,7 @@ class MrModelMixin:
         """Сигналы для digest-классификатора (approvals/треды/конфликт/застой/CI)."""
         mid = mr["id"]
         proj, iid = self._parts(mid)
-        appr = (
-            self.cli.json(
-                "GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approvals"
-            )
-            or {}
-        )
+        appr = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approvals") or {}
         me = self.me()
         unresolved = 0
         last_by_me = True

@@ -19,13 +19,14 @@ class TestInboxCore(unittest.TestCase):
         # тикет → сессия задачи (Jira, мой MR); ключи — прежние, они уже в ledger
         self.assertEqual(core.session_for(R("jira", ticket="ADAS-1"), "t"), ("opencode.session.ADAS-1", True))
         mine = {"id": "g/p!1", "mine": True}
-        self.assertEqual(core.session_for(R("gitlab", ticket="ADAS-1", mr=mine), "t"),
-                         ("opencode.session.ADAS-1", True))
+        self.assertEqual(
+            core.session_for(R("gitlab", ticket="ADAS-1", mr=mine), "t"), ("opencode.session.ADAS-1", True)
+        )
         # чужой MR / нет тикета → сессия треда, которую строит адаптер
-        self.assertEqual(core.session_for(R("gitlab_chat", ticket="ADAS-1", mr={"id": "x", "mine": False}), "t"),
-                         ("t", False))
-        self.assertEqual(core.session_for(R("mm"), "opencode.session.thread-p1"),
-                         ("opencode.session.thread-p1", False))
+        self.assertEqual(
+            core.session_for(R("gitlab_chat", ticket="ADAS-1", mr={"id": "x", "mine": False}), "t"), ("t", False)
+        )
+        self.assertEqual(core.session_for(R("mm"), "opencode.session.thread-p1"), ("opencode.session.thread-p1", False))
 
     def test_by_n(self):
         data = {"items": [{"n": "#2", "v": "a"}, {"n": "x"}, {"n": 1, "v": "b"}]}
@@ -72,11 +73,20 @@ class TestGitlabChatAdapter(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         os.makedirs(os.path.join(tmp, "traces"))
         replies = []
-        gl = SimpleNamespace(qwen_threads=lambda trigger, limit: threads, AGENT_MARK="<!-- a -->",
-                             reply_thread=lambda mr, tid, text, role: replies.append((mr, tid, role)))
+        gl = SimpleNamespace(
+            qwen_threads=lambda trigger, limit: threads,
+            AGENT_MARK="<!-- a -->",
+            reply_thread=lambda mr, tid, text, role: replies.append((mr, tid, role)),
+        )
         oc = SimpleNamespace(run=lambda prompt, **kw: ("ответ", "ses_g"))
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(gitlab=gl, opencode=oc),
-                      Ledger(os.path.join(tmp, "l.sqlite3")), Logger(quiet=True), dry_run=dry, run_id="r1")
+        ctx = Context(
+            Settings({"workspace": tmp}),
+            SimpleNamespace(gitlab=gl, opencode=oc),
+            Ledger(os.path.join(tmp, "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=dry,
+            run_id="r1",
+        )
         return ctx, replies
 
     def test_old_glc_marks_respected_and_new_answered(self):

@@ -22,21 +22,36 @@ class TestInterventions(unittest.TestCase):
         led = Ledger(os.path.join(tmp, "l.sqlite3"))
         now = dt.datetime.now(dt.timezone.utc).isoformat()
         old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=9)).isoformat()
-        commits = [{"id": "a" * 40, "committed_date": now, "author_name": "Anatoly", "title": "Restore fusa pin"},
-                   {"id": "b" * 40, "committed_date": now, "author_name": "Anatoly", "title": "daemon fix"},
-                   {"id": "c" * 40, "committed_date": now, "author_name": "CI Robot", "title": "lint"},
-                   {"id": "d" * 40, "committed_date": old, "author_name": "Anatoly", "title": "old"}]
+        commits = [
+            {"id": "a" * 40, "committed_date": now, "author_name": "Anatoly", "title": "Restore fusa pin"},
+            {"id": "b" * 40, "committed_date": now, "author_name": "Anatoly", "title": "daemon fix"},
+            {"id": "c" * 40, "committed_date": now, "author_name": "CI Robot", "title": "lint"},
+            {"id": "d" * 40, "committed_date": old, "author_name": "Anatoly", "title": "old"},
+        ]
         led.set_state("pushed." + "b" * 40, "1")
-        gl = SimpleNamespace(cli=SimpleNamespace(json=lambda m, p: commits),
-                             open_mrs=lambda: [{"id": "g/adcu!2830", "mine": True}])
-        jira = SimpleNamespace(search=lambda jql, limit=30: [{"key": "ADAS-1"}],
-                               comments_full=lambda k: [{"login": "me", "at": time.time(), "body": "проверил на стенде"},
-                                                        {"login": "me", "at": time.time(), "body": mark("ответ", "jira", where="jira")},
-                                                        {"login": "ivan", "at": time.time(), "body": "чужой"}])
+        gl = SimpleNamespace(
+            cli=SimpleNamespace(json=lambda m, p: commits), open_mrs=lambda: [{"id": "g/adcu!2830", "mine": True}]
+        )
+        jira = SimpleNamespace(
+            search=lambda jql, limit=30: [{"key": "ADAS-1"}],
+            comments_full=lambda k: [
+                {"login": "me", "at": time.time(), "body": "проверил на стенде"},
+                {"login": "me", "at": time.time(), "body": mark("ответ", "jira", where="jira")},
+                {"login": "ivan", "at": time.time(), "body": "чужой"},
+            ],
+        )
         led.audit("chat.reply", "p1", "ok", "что пишет демон")
-        oc = SimpleNamespace(run_json=lambda prompt, **kw: ({"ideas": [{"what": "вернуть пин (1)", "how": "scenarios"}]}, "s"))
-        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(gitlab=gl, jira=jira, opencode=oc), led,
-                      Logger(quiet=True), dry_run=False, run_id="r1")
+        oc = SimpleNamespace(
+            run_json=lambda prompt, **kw: ({"ideas": [{"what": "вернуть пин (1)", "how": "scenarios"}]}, "s")
+        )
+        ctx = Context(
+            Settings({"workspace": tmp}),
+            SimpleNamespace(gitlab=gl, jira=jira, opencode=oc),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
         with mock.patch("orchestrator.services.identity.login", return_value="me"):
             data = IV.collect(ctx, None)
         self.assertEqual(data["commits"], ["adcu!2830: aaaaaaaaa Restore fusa pin"])

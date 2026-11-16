@@ -101,8 +101,7 @@ class TestParallelScheduler(unittest.TestCase):
 
     def test_background_cap_but_chat_exempt(self):
         r = GateRunner(block=["a", "b", "chat"])
-        sched = L.Scheduler(_jobs("a", "b", "chat"), r, _Log(), max_concurrency=1,
-                            priority_jobs=["chat"])
+        sched = L.Scheduler(_jobs("a", "b", "chat"), r, _Log(), max_concurrency=1, priority_jobs=["chat"])
         started, _ = sched.launch(0.0)
         self.assertEqual(sorted(started), ["a", "chat"])  # b ждёт места, чат — вне лимита
         r.gates["a"].set()

@@ -36,8 +36,7 @@ def poll(ctx) -> list[dict]:
     if mode(ctx) == "off" or not hasattr(mm, "poll_mentions_of_me"):
         return []
     try:
-        msgs = mm.poll_mentions_of_me(limit=20,
-                                      max_age_s=int(ctx.settings.get("chat.mentions_max_age_h", 6)) * 3600)
+        msgs = mm.poll_mentions_of_me(limit=20, max_age_s=int(ctx.settings.get("chat.mentions_max_age_h", 6)) * 3600)
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"chat: упоминания не прочитаны ({type(e).__name__})")
         return []
@@ -75,9 +74,14 @@ def session_turn(ctx, eng, tgt: dict, prompt_fn, tag: str):
     if not sid and (mr or ticket) and not session_busy(skey, lockdir(ctx)):
         with session_chain(skey, lockdir(ctx)):
             sid, prefix = act.open_session(ctx, eng, skey, ticket, mr)
-    data, fsid = eng.run_json(prompt_fn(prefix), cwd=workspace(ctx), resume=sid, agent=READER,
-                              stream_path=os.path.join(tracedir, f"oc-{tag}-{ctx.run_id}.jsonl"),
-                              **({"fork": True} if sid else {}))
+    data, fsid = eng.run_json(
+        prompt_fn(prefix),
+        cwd=workspace(ctx),
+        resume=sid,
+        agent=READER,
+        stream_path=os.path.join(tracedir, f"oc-{tag}-{ctx.run_id}.jsonl"),
+        **({"fork": True} if sid else {}),
+    )
     return (data if isinstance(data, dict) else None), fsid
 
 
@@ -101,12 +105,27 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     key = sessions.resolve(ctx, msg, posts, index) or str(route.get("session") or "").strip()
     tgt = sessions.target(index, key, msg)
     mr, ticket = tgt["mr"], tgt["ticket"]
-    where = f"MR {mr['id']} «{mr.get('title', '')}» (ветка {mr.get('branch', '')})" if mr else \
-        (f"задача {ticket}" if ticket else "без сессии задачи")
+    where = (
+        f"MR {mr['id']} «{mr.get('title', '')}» (ветка {mr.get('branch', '')})"
+        if mr
+        else (f"задача {ticket}" if ticket else "без сессии задачи")
+    )
     can_work = mode(ctx) == "all"
-    data, _ = session_turn(ctx, eng, tgt, lambda prefix: prompts.render(
-        "chat.mention_triage", context=prefix, who=msg.get("author", "?"), where=where, thread=thread, query=query,
-        can_work="" if can_work else prompts.text("chat.mention_no_work").strip() + "\n"), "mention")
+    data, _ = session_turn(
+        ctx,
+        eng,
+        tgt,
+        lambda prefix: prompts.render(
+            "chat.mention_triage",
+            context=prefix,
+            who=msg.get("author", "?"),
+            where=where,
+            thread=thread,
+            query=query,
+            can_work="" if can_work else prompts.text("chat.mention_no_work").strip() + "\n",
+        ),
+        "mention",
+    )
     d = act.normalize(data or {})
     if not d["verdict"]:
         raise RuntimeError("решение по упоминанию не разобрано")
@@ -117,8 +136,9 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         _send(ctx, msg, d["reply"])
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v in ("fix", "read"):
-        act.queue_work(ctx, msg["post_id"], task=d["task"], skey=tgt["skey"], ticket=ticket,
-                       mr=mr if v == "fix" else None, msg=msg)
+        act.queue_work(
+            ctx, msg["post_id"], task=d["task"], skey=tgt["skey"], ticket=ticket, mr=mr if v == "fix" else None, msg=msg
+        )
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "task":
         request = f"{act.thread_link(ctx, msg)} просит: {d['task']}"
@@ -126,18 +146,32 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
             _send(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "human":
-        core.to_human(ctx, "упоминание", act.thread_link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}")
+        core.to_human(
+            ctx, "упоминание", act.thread_link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}"
+        )
     if d.get("notify") and v in ("fix", "read", "task"):  # рамки автономии: сделал сам — строка мне
-        ctx.report("упоминание", f"по просьбе {msg.get('author', '?')} ({act.thread_link(ctx, msg)}): {v} — {d['task'][:120]}")
-    ctx.ledger.audit(f"chat.mention.{v}", msg["post_id"], "dry" if ctx.dry_run else "ok",
-                     f"{tgt['skey']} {d['why'][:60]}", run_id=ctx.run_id)
+        ctx.report(
+            "упоминание", f"по просьбе {msg.get('author', '?')} ({act.thread_link(ctx, msg)}): {v} — {d['task'][:120]}"
+        )
+    ctx.ledger.audit(
+        f"chat.mention.{v}",
+        msg["post_id"],
+        "dry" if ctx.dry_run else "ok",
+        f"{tgt['skey']} {d['why'][:60]}",
+        run_id=ctx.run_id,
+    )
     if v != "ignore":  # тред по моей работе — дальше слежу за ним (inbox/follow)
         from . import follow
 
         follow.follow(ctx, root, units.unit(mr, ticket), msg.get("channel_id", ""))
-    units.event(ctx.ledger, units.unit(mr, ticket), "MM", f"{msg.get('author', '?')}: {query[:160]} → {v}"
-                + (f": {d['task'][:80]}" if d["task"] and v != "answer" else ""),
-                ctx.services.mattermost.permalink(msg["post_id"]) if hasattr(ctx.services.mattermost, "permalink")
-                else "", dry=ctx.dry_run)
+    units.event(
+        ctx.ledger,
+        units.unit(mr, ticket),
+        "MM",
+        f"{msg.get('author', '?')}: {query[:160]} → {v}"
+        + (f": {d['task'][:80]}" if d["task"] and v != "answer" else ""),
+        ctx.services.mattermost.permalink(msg["post_id"]) if hasattr(ctx.services.mattermost, "permalink") else "",
+        dry=ctx.dry_run,
+    )
     core.mark(ctx, "chat", msg["post_id"])
     return {"post": msg["post_id"], "mention": v, "session": tgt["skey"]}

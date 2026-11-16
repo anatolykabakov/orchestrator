@@ -100,7 +100,9 @@ def catalog(api: str, since: dt.date, until: dt.date, vehicle: str = "", limit: 
                 },
             )
         )
-        out += [r for r in chunk if not vehicle or vehicle.replace("-", "") in str(r.get("vehicle", "")).replace("-", "")]
+        out += [
+            r for r in chunk if not vehicle or vehicle.replace("-", "") in str(r.get("vehicle", "")).replace("-", "")
+        ]
         if len(chunk) < API_PAGE_SIZE:
             break
         page += 1
@@ -193,9 +195,25 @@ def _curl(url: str, dest: Path, start: int, end: int) -> None:
             return
         with open(dest, "ab") as fh:
             rc = subprocess.run(
-                ["curl", "-sS", "--fail", "--http1.1", "--connect-timeout", "30", "--speed-limit",
-                 "10240", "--speed-time", "60", "-r", f"{start + have}-{end}", "-o", "-", url],
-                check=False, stdout=fh,
+                [
+                    "curl",
+                    "-sS",
+                    "--fail",
+                    "--http1.1",
+                    "--connect-timeout",
+                    "30",
+                    "--speed-limit",
+                    "10240",
+                    "--speed-time",
+                    "60",
+                    "-r",
+                    f"{start + have}-{end}",
+                    "-o",
+                    "-",
+                    url,
+                ],
+                check=False,
+                stdout=fh,
             ).returncode
         if rc == 0 and dest.stat().st_size >= want:
             return
@@ -331,8 +349,14 @@ class BagStore:
                 first = st[0] if first is None else min(first, st[0])
         return first // 1_000_000 if first is not None else None
 
-    def fetch(self, bag: str, topics: list[str], window: tuple[str, str] | None = None,
-              pad_s: float = 10.0, max_bytes: int = 4 << 30) -> dict:
+    def fetch(
+        self,
+        bag: str,
+        topics: list[str],
+        window: tuple[str, str] | None = None,
+        pad_s: float = 10.0,
+        max_bytes: int = 4 << 30,
+    ) -> dict:
         """Скачать params.json, meta/ и сегменты топиков, пересекающие окно (+pad до/после).
         Без окна — топики целиком. Уже скачанное не тянем. → сводка."""
         with self._lock(bag):
@@ -420,8 +444,13 @@ class BagStore:
 
 
 # --- сборка бэга -------------------------------------------------------------------------------
-_KEY_TOPICS = ("navigation_api/PlanningMode", "navigation_api/VehicleControlsStatus", "node_health/NodeHealth",
-               "LinuxStats", "PerfStats")
+_KEY_TOPICS = (
+    "navigation_api/PlanningMode",
+    "navigation_api/VehicleControlsStatus",
+    "node_health/NodeHealth",
+    "LinuxStats",
+    "PerfStats",
+)
 
 
 def _utc(ts: str, zone_h: float = 0.0) -> dt.datetime | None:
@@ -484,14 +513,17 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
     bev = sorted(starts.get("bev", set()))
     session = max((t for t in bev if not t0 or t <= t0), default=None)
     restart = [t for t in bev if t0 and t1 and t0 < t <= t1]
-    lines.append(f"сеанс ПО: bev стартовал {hm(session)} UTC"
-                 + (f"; перезапуск во время записи: {', '.join(map(hm, restart))}" if restart else "; без перезапусков")
-                 if session else "сеанс ПО: логов старта bev нет")
+    lines.append(
+        f"сеанс ПО: bev стартовал {hm(session)} UTC"
+        + (f"; перезапуск во время записи: {', '.join(map(hm, restart))}" if restart else "; без перезапусков")
+        if session
+        else "сеанс ПО: логов старта bev нет"
+    )
 
     vers = []
     for f in sorted(root.glob("meta/versions_adas/*.json")):
         try:
-            c = (json.loads(f.read_text()).get("root") or {})
+            c = json.loads(f.read_text()).get("root") or {}
         except (OSError, json.JSONDecodeError):
             continue
         vers.append((_utc(f.stem), c.get("commit", ""), c.get("date", ""), c.get("message", "")))
@@ -505,10 +537,18 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
     for t, commit, date, msg in vers:
         before = bool(t and (not t0 or t <= t0))
         in_session = bool(t and session and t >= session - dt.timedelta(minutes=5))
-        lines.append(f"  versions_adas {hm(t)} UTC: {commit[:10]} ({date}) «{msg[:60]}»"
-                     + ("  ← до начала бэга, в текущем сеансе" if before and (in_session or not session)
-                        else "  — до старта сеанса (ПО могло смениться при перезапуске)" if before
-                        else "  — после начала бэга (от следующей установки)"))
+        lines.append(
+            f"  versions_adas {hm(t)} UTC: {commit[:10]} ({date}) «{msg[:60]}»"
+            + (
+                "  ← до начала бэга, в текущем сеансе"
+                if before and (in_session or not session)
+                else (
+                    "  — до старта сеанса (ПО могло смениться при перезапуске)"
+                    if before
+                    else "  — после начала бэга (от следующей установки)"
+                )
+            )
+        )
         if before and (in_session or not session):
             pick = (t, commit)
         elif before:
@@ -520,20 +560,25 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
         # выгрузки, бывают от следующей установки (BAG_2026_11_13_10_09_24: 12:09 после бэга 10:09)
         other = pick[1] if pick and pick[1] != gi else (weak[1] if not pick and weak and weak[1] != gi else "")
         pick = (_utc(src), gi)
-        lines.append(f"СБОРКА: adcu_soc_sw {gi} (git_info.json на момент записи — params.json, снимок {src})"
-                     + (f"; meta/versions_adas до бэга называет {other[:10]} — верь git_info" if other else ""))
+        lines.append(
+            f"СБОРКА: adcu_soc_sw {gi} (git_info.json на момент записи — params.json, снимок {src})"
+            + (f"; meta/versions_adas до бэга называет {other[:10]} — верь git_info" if other else "")
+        )
     elif pick:
         lines.append(f"СБОРКА: adcu_soc_sw {pick[1]} (versions_adas {hm(pick[0])} — до начала бэга, после старта bev)")
     elif weak:
         pick = weak
-        lines.append(f"СБОРКА (не точно): adcu_soc_sw {weak[1]} — снимок {hm(weak[0])} до старта сеанса {hm(session)}; "
-                     "подтверди набором топиков и строками логов")
+        lines.append(
+            f"СБОРКА (не точно): adcu_soc_sw {weak[1]} — снимок {hm(weak[0])} до старта сеанса {hm(session)}; "
+            "подтверди набором топиков и строками логов"
+        )
     else:
         lines.append("СБОРКА: не определить по meta — снимков до начала бэга нет; сверяй набор топиков и строки логов")
 
     have = {t["topic"] for t in store.topics(bag)}
-    lines.append("топики: " + ", ".join(f"{k} {'есть' if any(h.endswith(k) for h in have) else 'нет'}"
-                                        for k in _KEY_TOPICS))
+    lines.append(
+        "топики: " + ", ".join(f"{k} {'есть' if any(h.endswith(k) for h in have) else 'нет'}" for k in _KEY_TOPICS)
+    )
     rnc = (p.get("run_node_config_history") or [{}])[-1].get("config", {}).get("etc", {}).get("config", {})
     if rnc:
         on = sorted(k for k, v in rnc.items() if v is True)
@@ -544,7 +589,9 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
     if pick and repo and Path(repo, ".git").exists():
         import subprocess
 
-        g = lambda *a: subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True).stdout.strip()  # noqa: E731
+        g = lambda *a: subprocess.run(
+            ["git", "-C", repo, *a], capture_output=True, text=True
+        ).stdout.strip()  # noqa: E731
         info = g("show", "-s", "--format=%cI %s", pick[1])
         if info:
             br = [b.strip() for b in g("branch", "-r", "--contains", pick[1]).splitlines()][:4]
@@ -561,15 +608,26 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
             if cfg:
                 lines.append("конфиги DA/навигации в adcu: " + ", ".join(f"{path} @{blob}" for path, blob in cfg))
             subs = av.get("submodules") if gi else None
-            addon = next((x.get("commit", "") for x in subs or [] if isinstance(x, dict)
-                          and x.get("path") == "depend/atom_addon"), "")
+            addon = next(
+                (
+                    x.get("commit", "")
+                    for x in subs or []
+                    if isinstance(x, dict) and x.get("path") == "depend/atom_addon"
+                ),
+                "",
+            )
             if addon and Path(repo, "depend/atom_addon").exists():
                 ga = lambda *a: g("-C", "depend/atom_addon", *a)  # noqa: E731
                 etc = [ln.split(None, 3) for ln in ga("ls-tree", "-r", addon, "addon/atom/etc").splitlines()]
-                etc = [(c[3].removeprefix("addon/atom/etc/"), c[2][:8]) for c in etc
-                       if len(c) == 4 and re.search(r"\.(json|cfg|ya?ml)$", c[3])]
-                lines.append(f"atom_addon {addon[:10]}: " + (", ".join(f"{n} @{b}" for n, b in etc)
-                                                            or "коммита нет в локальном сабмодуле (git fetch)"))
+                etc = [
+                    (c[3].removeprefix("addon/atom/etc/"), c[2][:8])
+                    for c in etc
+                    if len(c) == 4 and re.search(r"\.(json|cfg|ya?ml)$", c[3])
+                ]
+                lines.append(
+                    f"atom_addon {addon[:10]}: "
+                    + (", ".join(f"{n} @{b}" for n, b in etc) or "коммита нет в локальном сабмодуле (git fetch)")
+                )
         else:
             lines.append(f"коммит {pick[1][:10]} в локальной репе не найден (git_read подтянет)")
     return "\n".join(lines)

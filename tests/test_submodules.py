@@ -19,24 +19,42 @@ SUB = "g/addon"
 
 def _ctx(gl, subs=(SUB,)):
     tmp = tempfile.mkdtemp()
-    return Context(Settings({"workspace": tmp, "fix_pipeline": {"submodules": list(subs)}}),
-                   SimpleNamespace(gitlab=gl, git=None), Ledger(os.path.join(tmp, "l.sqlite3")),
-                   Logger(quiet=True), dry_run=False, run_id="r1")
+    return Context(
+        Settings({"workspace": tmp, "fix_pipeline": {"submodules": list(subs)}}),
+        SimpleNamespace(gitlab=gl, git=None),
+        Ledger(os.path.join(tmp, "l.sqlite3")),
+        Logger(quiet=True),
+        dry_run=False,
+        run_id="r1",
+    )
 
 
 class TestSubmodulePlan(unittest.TestCase):
     def setUp(self):
         self.gl = FakeGitlab([MR])
         self.gl.subs = {("g/soc", "mig"): [{"path": "depend/atom_addon", "project": SUB, "sha": "aaaa1111"}]}
-        self.gl.sub_mrs = {SUB: [{"iid": 334, "ref": f"{SUB}!334", "sha": "bbbb2222", "branch": "pool",
-                                  "target": "mig", "author": "me", "merged_sha": ""}]}
+        self.gl.sub_mrs = {
+            SUB: [
+                {
+                    "iid": 334,
+                    "ref": f"{SUB}!334",
+                    "sha": "bbbb2222",
+                    "branch": "pool",
+                    "target": "mig",
+                    "author": "me",
+                    "merged_sha": "",
+                }
+            ]
+        }
         self.gl.ancestry = {(SUB, "aaaa1111", "bbbb2222"): True}
         BD._PLAN_CACHE.clear()
 
     def test_branch_moved_bumps_pointer(self):
         b = BD.plan(_ctx(self.gl), MR)
-        self.assertEqual([(x["kind"], x["name"], x["old_ver"], x["new_ver"], x["branch"]) for x in b],
-                         [("submodule", "depend/atom_addon", "aaaa1111", "bbbb2222", "pool")])
+        self.assertEqual(
+            [(x["kind"], x["name"], x["old_ver"], x["new_ver"], x["branch"]) for x in b],
+            [("submodule", "depend/atom_addon", "aaaa1111", "bbbb2222", "pool")],
+        )
 
     def test_pointer_on_target_branch_is_left(self):
         self.gl.ancestry[(SUB, "aaaa1111", "mig")] = True  # коммит уже в target сабмодуля
@@ -45,11 +63,19 @@ class TestSubmodulePlan(unittest.TestCase):
     def test_not_allowed_or_ambiguous_is_left(self):
         self.assertEqual(BD.plan(_ctx(self.gl, subs=()), MR), [])
         BD._PLAN_CACHE.clear()
-        self.gl.sub_mrs[SUB].append({"iid": 335, "ref": f"{SUB}!335", "sha": "cccc3333", "branch": "x",
-                                     "target": "mig", "author": "me", "merged_sha": ""})
+        self.gl.sub_mrs[SUB].append(
+            {
+                "iid": 335,
+                "ref": f"{SUB}!335",
+                "sha": "cccc3333",
+                "branch": "x",
+                "target": "mig",
+                "author": "me",
+                "merged_sha": "",
+            }
+        )
         self.gl.ancestry[(SUB, "aaaa1111", "cccc3333")] = True
         self.assertEqual(BD.plan(_ctx(self.gl), MR), [])
-
 
     def test_same_name_branch_tip_wins(self):
         """Ветка сабмодуля с именем ветки MR — указатель на её вершину (после ребейза тоже)."""
@@ -73,8 +99,9 @@ class TestSubmodulePlan(unittest.TestCase):
     def test_merged_mr_goes_to_its_merge_commit_not_stacked_mr(self):
         """atom_addon!328 влит, ветку удалили: указатель — на merge-коммит в master, а не на !334,
         нацеленный в удалённую ветку (был потомком по старому поиску)."""
-        self.gl.commit_mr = {(SUB, "aaaa1111"): [{"iid": 328, "state": "merged", "merge_sha": "mmmm9999",
-                                                  "target": "master"}]}
+        self.gl.commit_mr = {
+            (SUB, "aaaa1111"): [{"iid": 328, "state": "merged", "merge_sha": "mmmm9999", "target": "master"}]
+        }
         b = BD.plan(_ctx(self.gl), MR)
         self.assertEqual([(x["new_ver"], x["branch"]) for x in b], [("mmmm9999", "master")])
 
@@ -85,12 +112,15 @@ class TestSubmodulePlan(unittest.TestCase):
         self.gl.sub_mrs[SUB][0].update(iid=328, ref=f"{SUB}!328", sha="dddd4444", branch="mig-addon")
         self.gl.commit_mr = {(SUB, "aaaa1111"): [{"iid": 328, "state": "opened", "merge_sha": ""}]}
         b = BD.plan(_ctx(self.gl), MR)
-        self.assertEqual([(x["old_ver"], x["new_ver"], x["branch"]) for x in b], [("aaaa1111", "dddd4444", "mig-addon")])
+        self.assertEqual(
+            [(x["old_ver"], x["new_ver"], x["branch"]) for x in b], [("aaaa1111", "dddd4444", "mig-addon")]
+        )
 
 
 def _git(cwd, *a):
-    return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", *a],
-                          capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", *a], capture_output=True, text=True, check=True
+    ).stdout.strip()
 
 
 class TestGitlinkMerge(unittest.TestCase):
@@ -128,8 +158,9 @@ class TestGitlinkMerge(unittest.TestCase):
         _git(self.wt, "checkout", "-q", "mig")
         self._link(ours, "mr moved")
         gl = FakeGitlab([])
-        gl.ancestry = lambda p, a, b: subprocess.run(
-            ["git", "-C", self.sub, "merge-base", "--is-ancestor", a, b]).returncode == 0
+        gl.ancestry = (
+            lambda p, a, b: subprocess.run(["git", "-C", self.sub, "merge-base", "--is-ancestor", a, b]).returncode == 0
+        )
         svc = GitService(Settings({}), gl)
         return svc.merge_start(SimpleNamespace(path=self.wt, project="g/soc"), "target")
 

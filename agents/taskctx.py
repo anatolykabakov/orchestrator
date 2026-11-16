@@ -60,6 +60,7 @@ DEV = "orc-dev"  # правки (gitlab_comments, task, fix_pipeline): чита�
 
 _FRESHENED: set = set()  # (run_id, key): --fresh срабатывает один раз на ключ за прогон
 
+
 def workspace(ctx) -> str:
     """Общий каталог реп — cwd всех сессий задач."""
     return os.path.realpath(os.path.expanduser(ctx.settings.get("workspace", "~/atom")))
@@ -163,9 +164,7 @@ def delta_note(ctx, key: str, mr: dict) -> str:
     if not (seen and sha and seen != sha):
         return ""
     return prompts.block(
-        prompts.render(
-            "session.delta", branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8]
-        )
+        prompts.render("session.delta", branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8])
     )
 
 
@@ -207,9 +206,7 @@ def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
         )
         or "(нет)",
         description=(mr or {}).get("description", "")[:3000] or "(нет)",
-        resolved="\n".join(
-            f"- {t.get('path', '')}:{t.get('line', 0)} «{t.get('text', '')[:200]}»" for t in done[:20]
-        )
+        resolved="\n".join(f"- {t.get('path', '')}:{t.get('line', 0)} «{t.get('text', '')[:200]}»" for t in done[:20])
         or "(нет)",
         ws=workspace(ctx),
     )
@@ -255,7 +252,9 @@ def open_task_session(
         from ..services import units
 
         u = _tk(key)
-        units.put(ctx.ledger, f"mr:{mr['id']}" if u.startswith("mr-") and mr else u, "context", m.group(1).strip()[:4000])
+        units.put(
+            ctx.ledger, f"mr:{mr['id']}" if u.startswith("mr-") and mr else u, "context", m.group(1).strip()[:4000]
+        )
     if mr:
         mark_seen(ctx, key, mr["id"], mr.get("sha", ""))
     return sid, ""
@@ -281,14 +280,19 @@ def protected_snapshot(ctx) -> dict:
         path = os.path.join(ws, d)
         if d.startswith(".") or not os.path.isdir(os.path.join(path, ".git")):
             continue
-        r = subprocess.run(["git", "-C", path, "status", "--porcelain", "--ignore-submodules=all"],
-                           capture_output=True, text=True, timeout=60)
+        r = subprocess.run(
+            ["git", "-C", path, "status", "--porcelain", "--ignore-submodules=all"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         if os.path.realpath(path) == _ORC_ROOT:
             # сам оркестратор правят и люди (разработка идёт параллельно с ходами демона) — ложное срабатывание
             # сорвало слияние adcu!2841 после 40 мин хода. Сторожим то, что демон потом ИСПОЛНЯЕТ: verify/lock
             # скрипты и deploy
-            out[path] = "\n".join(ln for ln in r.stdout.splitlines()
-                                  if ln[3:].startswith(("config/verify/", "config/lock/", "deploy/")))
+            out[path] = "\n".join(
+                ln for ln in r.stdout.splitlines() if ln[3:].startswith(("config/verify/", "config/lock/", "deploy/"))
+            )
         else:
             out[path] = r.stdout
     return out
@@ -303,8 +307,12 @@ def protected_check(ctx, before: dict, what: str, allow: str = "") -> None:
     changed = [p for p in before if after.get(p) != before[p] and os.path.realpath(p) != own]
     if changed:
         names = ", ".join(os.path.basename(p) for p in changed)
-        ctx.report(what, f"❗ к тебе: кодер изменил файлы вне своего клона ({names}) — не пушу; проверь "
-                         f"git status (если правил ты сам в это время — игнорируй)", once=f"s1:{what}:{names}")
+        ctx.report(
+            what,
+            f"❗ к тебе: кодер изменил файлы вне своего клона ({names}) — не пушу; проверь "
+            f"git status (если правил ты сам в это время — игнорируй)",
+            once=f"s1:{what}:{names}",
+        )
         raise SkipItem(f"{what}: кодер тронул {names} — вне своего клона")
 
 

@@ -46,8 +46,9 @@ def snapshot_sha() -> str:
     from orchestrator.services.identity import git_author
 
     name, email = git_author()
-    return _git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit-tree", tree,
-                "-p", "HEAD", "-m", "orc verify").stdout.strip()
+    return _git(
+        "-c", f"user.name={name}", "-c", f"user.email={email}", "commit-tree", tree, "-p", "HEAD", "-m", "orc verify"
+    ).stdout.strip()
 
 
 def main(argv=None) -> int:
