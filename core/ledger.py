@@ -54,6 +54,17 @@ CREATE TABLE IF NOT EXISTS work (
     detail   TEXT,
     UNIQUE (kind, key)
 );
+CREATE TABLE IF NOT EXISTS events (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       REAL,
+    source   TEXT,
+    unit     TEXT,
+    kind     TEXT NOT NULL,
+    key      TEXT NOT NULL UNIQUE,
+    payload  TEXT,
+    handled  REAL,
+    detail   TEXT
+);
 """
 WORK_STATUSES = ("queued", "running", "done", "failed", "interrupted")
 
@@ -181,6 +192,24 @@ class Ledger:
         else:
             rows = self._q("SELECT * FROM work ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]
+
+    # --- события по работе (core/events) ---------------------------------
+    def event_add(self, source: str, unit: str, kind: str, key: str, payload: str = "") -> int | None:
+        """Событие (дедуп по key — то же событие второй раз не встаёт). → id или None (уже было)."""
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO events(at, source, unit, kind, key, payload) VALUES (?,?,?,?,?,?)",
+                (self._clock(), source, unit, kind, key, payload))
+            return cur.lastrowid if cur.rowcount else None
+
+    def events_pending(self, limit: int = 50) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM events WHERE handled IS NULL ORDER BY id LIMIT ?", (limit,))]
+
+    def event_done(self, eid: int, detail: str = "") -> None:
+        self._w("UPDATE events SET handled=?, detail=? WHERE id=?", (self._clock(), detail[:500], eid))
+
+    def events_for(self, unit: str, limit: int = 20) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM events WHERE unit=? ORDER BY id DESC LIMIT ?", (unit, limit))]
 
     # --- scratch state ---------------------------------------------------
     def set_state(self, key: str, val: str):

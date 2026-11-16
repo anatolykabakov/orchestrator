@@ -72,11 +72,18 @@ jobs:
       daily: "08:40"
     dry_run: false
 
-  # сценарии рутины по моим MR с новым head: откат пина сабмодуля (report / fix — scenarios.pin_rollback)
-  scenarios:
-    pipeline: scenarios
+  # опросчик моей работы: снимок моих MR и тикетов → события (новый head, CI, мерж, статус тикета) — core/events
+  watch:
+    pipeline: watch
     trigger:
-      interval: 20m
+      interval: 10m
+    dry_run: false
+
+  # диспетчер событий → обработчики (откат пина по mr.head, продолжение задач по mr.merged, шаги «до закрытия»)
+  events:
+    pipeline: events
+    trigger:
+      interval: 1m
     dry_run: false
 
   # сессии влитых MR и закрытых тикетов → opencode.session.archive.* (карточка остаётся)
