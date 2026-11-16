@@ -10,7 +10,7 @@ from orchestrator.agents.care import close_plan as CP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import orc_state
+from orchestrator.services import orc_state, units
 
 MR = {"id": "g/lmb!182", "project": "g/lmb", "web_url": "https://gl/lmb/182"}
 
@@ -119,3 +119,53 @@ class TestClosePlan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDigestSection(unittest.TestCase):
+    def test_epic_with_open_mr_not_closed_and_dedupe(self):
+        tmp = tempfile.mkdtemp()
+        led = Ledger(os.path.join(tmp, "l.sqlite3"))
+        gl = _Gl({"ci": "success", "reviewers": 2, "approved": 2, "approvals_required": 1, "unresolved": 0})
+        gl.mrs_for_ticket = lambda key: [MR] if key == "ADAS-9" else []  # MR у самого эпика
+        kids = [{"key": "ADAS-8", "status": "Готово", "status_category": "done"}]
+        ctx = Context(
+            Settings({}),
+            SimpleNamespace(gitlab=gl, jira=_Jira([], kids), opencode=None),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
+        ep = CP.epic(ctx, {"key": "ADAS-9", "summary": "эпик", "mine": True})
+        self.assertEqual(ep["steps"], [{"who": "я", "what": "[lmb!182](https://gl/lmb/182): готов — влить"}])
+        long = "Проверить, что ADAS-52713 влита и adas-spec зарелижен — без этого задача не стартует, потом написать техплан по трём сложным деталям: сброс горизонта, перенос позы и выбор сегмента"
+        units.put(
+            led,
+            "ADAS-1",
+            "close",
+            {"key": "ADAS-1", "kind": "task", "title": "t", "steps": [{"who": "я", "what": long}]},
+        )
+        units.put(
+            led,
+            "ADAS-2",
+            "close",
+            {"key": "ADAS-2", "kind": "task", "title": "t2", "steps": [{"who": "я", "what": "x"}]},
+        )
+        lines = CP.digest_lines(led, shown={"ADAS-2"})
+        self.assertEqual(len([ln for ln in lines if "ADAS-2]" in ln]), 0)  # уже в «ждут тебя»
+        task = next(ln for ln in lines if "ADAS-1]" in ln)
+        self.assertTrue(task.endswith("…") and "  " not in task)
+        self.assertIn(
+            "эпик [ADAS-9](https://jira.e-kama.com/browse/ADAS-9) эпик — закрыто 1/1; от тебя шагов: 1", lines[0]
+        )
+        self.assertEqual(CP._clip("слово " * 40, 30), "слово слово слово слово слово…")
+
+    def test_journal_feeds_narrator(self):
+        from orchestrator.agents.reports import digest as D
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        units.event(led, "mr:g/adcu!2830", "демон", "падает у всех — не код этого MR: «test-status::neo 6/6»")
+        ctx = SimpleNamespace(ledger=led)
+        u = {"kind": "mr", "key": "", "mrs": [{"id": "g/adcu!2830", "title": "appware 2.7"}]}
+        self.assertIn("падает у всех", D._journal(ctx, u))
+        self.assertEqual(D._journal(ctx, {"kind": "ticket", "key": "ADAS-1", "mrs": []}), "")

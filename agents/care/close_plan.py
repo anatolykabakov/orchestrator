@@ -255,7 +255,8 @@ def epic(ctx, e: dict) -> dict:
         "mine": bool(e.get("mine")),
     }
     if kids and len(done) == len(kids) and e.get("mine"):
-        out["steps"] = [{"who": ME, "what": "все задачи эпика закрыты — закрыть эпик"}]
+        own, n_own = mr_steps(ctx, e["key"])  # у самого эпика могут быть MR (ADAS-52380: adcu!2841 ещё открыт)
+        out["steps"] = own or ([] if n_own else [{"who": ME, "what": "все задачи эпика закрыты — закрыть эпик"}])
     units.put(ctx.ledger, e["key"], "close", out, dry=ctx.dry_run)
     return out
 
@@ -294,21 +295,38 @@ def lines(led, key: str) -> list[str]:
     )
 
 
-def digest_lines(led) -> list[str]:
-    """Раздел дайджеста: мои шаги до закрытия по задачам и прогресс эпиков (из state, без запросов)."""
-    out = []
+def _clip(text: str, n: int = 160) -> str:
+    """Обрезка по границе слова с многоточием."""
+    t = " ".join(str(text).split())
+    if len(t) <= n:
+        return t
+    cut = t[:n].rsplit(" ", 1)[0].rstrip(",;:—-")
+    return cut + "…"
+
+
+def digest_lines(led, shown: set | None = None) -> list[str]:
+    """Раздел дайджеста «чтобы закрыть»: эпики — прогресс и сколько шагов от меня; задачи — первый мой шаг.
+    Задачи, уже показанные в «ждут тебя» (shown), не повторяем. Из state, без запросов."""
+    shown = shown or set()
     rows = [d for d in units.scan(led, "close").values() if isinstance(d, dict) and d]
-    for d in sorted(rows, key=lambda d: (d.get("kind") != "epic", d.get("key", ""))):
+    epics = sorted((d for d in rows if d.get("kind") == "epic"), key=lambda d: d.get("key", ""))
+    tasks = sorted((d for d in rows if d.get("kind") != "epic"), key=lambda d: d.get("key", ""))
+    out = []
+    for d in epics:
+        p = d.get("progress") or [0, 0]
         mine = [s for s in d.get("steps") or [] if s.get("who") == ME]
-        if d.get("kind") == "epic":
-            p = d.get("progress") or [0, 0]
-            out.append(
-                f"- эпик [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {d.get('title', '')[:50]} — "
-                f"закрыто {p[0]}/{p[1]}" + (f"; от тебя: {mine[0]['what'][:100]}" if mine else "")
-            )
-        elif mine:
-            out.append(
-                f"- [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {d.get('title', '')[:50]}: "
-                + "; ".join(s["what"][:110] for s in mine[:2])
-            )
+        close = next((s["what"] for s in mine if "закрыть эпик" in s["what"]), "")
+        tail = f"; {close}" if close else (f"; от тебя шагов: {len(mine)}" if mine else "")
+        out.append(
+            f"- эпик [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {_clip(d.get('title', ''), 50)} — "
+            f"закрыто {p[0]}/{p[1]}{tail}"
+        )
+    for d in tasks:
+        mine = [s for s in d.get("steps") or [] if s.get("who") == ME]
+        if not mine or d["key"] in shown:
+            continue
+        out.append(
+            f"- [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {_clip(d.get('title', ''), 50)}: "
+            f"{_clip(mine[0]['what'])}"
+        )
     return out

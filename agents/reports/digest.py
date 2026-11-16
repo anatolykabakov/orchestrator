@@ -235,6 +235,26 @@ def unit_facts(u: dict) -> str:
     return "\n".join(out)
 
 
+def _journal(ctx, u: dict) -> str:
+    """Свежий журнал работы (services/units: что демон заметил и сделал — «падает у всех», откат пина, факты из
+    тредов) — в факты статус-хода: модель не советует того, что демон уже выяснил (перезапуск CI, который падает
+    у всех)."""
+    from ...services import units as unitstore
+
+    keys = [u["key"]] if u.get("kind") == "ticket" else []
+    keys += [
+        unitstore.unit({"id": r["id"], "title": r.get("title", ""), "branch": r.get("branch", "")}) for r in u["mrs"]
+    ]
+    since = time.time() - 2 * 86400
+    seen, lines = set(), []
+    for k in dict.fromkeys(keys):
+        for e in unitstore.events(ctx.ledger, k, 6):
+            if e.get("at", 0) >= since and e["text"] not in seen:
+                seen.add(e["text"])
+                lines.append(f"- {e['src']}: {e['text'][:200]}")
+    return ("\nЖурнал работы (демон, 2 суток):\n" + "\n".join(lines[-6:])) if lines else ""
+
+
 def classify_mr(s: dict) -> str:
     if s.get("draft"):
         return "draft"
@@ -379,7 +399,7 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
         who=ticket or first["id"],
         since=_when(u.get("events_since", 0)),
         events="\n".join(u.get("events") or []) or "(новых событий нет)",
-        facts=unit_facts(u),
+        facts=unit_facts(u) + _journal(ctx, u),
     )
     final, fork_sid = oc.run(
         prompt,
@@ -775,7 +795,8 @@ def compose(ctx, units):
     try:  # шаги до закрытия моих задач и эпиков (care/close_plan, утром до дайджеста)
         from ..care.close_plan import digest_lines
 
-        close = digest_lines(ctx.ledger)
+        shown = {u["key"] for u in units if _SECTION[u["bucket"]][0] == "you"}  # уже в «ждут тебя» — не повторяем
+        close = digest_lines(ctx.ledger, shown)
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"digest: «чтобы закрыть» не собралось ({type(e).__name__})")
         close = []
