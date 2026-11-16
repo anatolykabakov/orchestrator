@@ -435,3 +435,20 @@ class TestAutonomy(_Base):
                           {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen в !33 поправь"})
         self.assertIn("по рамкам автономии (fix_my_mr) это решаешь ты", self.sent[0][1])
         self.assertEqual(self.ledger.work_items("queued"), [])
+
+
+class TestGitlabCommentsPolicy(_Base):
+    def test_default_table_keeps_verdicts_ask_sends_to_me(self):
+        from orchestrator.agents.inbox import gitlab as GC
+
+        fix = {"verdict": "fix", "task": "вынеси константу", "reply": "", "deferred": "", "desc": ""}
+        ans = {"verdict": "answer", "task": "", "reply": "порог из ТЗ", "deferred": "", "desc": ""}
+        t = {"id": "t1", "last_voice": "zein"}
+        self.assertEqual(GC._policy(self.ctx(), MR33, t, fix)["verdict"], "fix")  # эталонный прогон не меняется
+        self.assertEqual(GC._policy(self.ctx(), MR33, t, ans)["verdict"], "answer")
+        ctx = self.ctx(settings={"autonomy": {"fix_my_mr": {"other": "ask"}}})
+        v = GC._policy(ctx, MR33, t, fix)
+        self.assertEqual(v["verdict"], "human")
+        self.assertIn("рамкам автономии", v["why"])
+        self.assertEqual(GC._policy(ctx, MR33, {"id": "t2", "last_voice": "me"}, fix)["verdict"], "fix")  # моя просьба
+        self.assertEqual(GC._policy(self.ctx(), {**MR33, "mine": False}, t, fix)["verdict"], "human")

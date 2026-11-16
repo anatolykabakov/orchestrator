@@ -123,6 +123,20 @@ def _norm(item: dict) -> dict:
     return {"verdict": verdict, **out}
 
 
+def _policy(ctx, mr, t, v: dict) -> dict:
+    """Вердикт триажа треда → общая политика (inbox/act: мой MR, рамки автономии core/autonomy). Чья просьба —
+    по последней реплике треда (я / другие). Таблица по умолчанию вердикты не меняет (правка в моём MR и ответ —
+    сами); «ask» в рамках — тред уходит ко мне с причиной, «off» — пропуск."""
+    from . import act
+
+    if v["verdict"] not in (FIX, ANSWER):
+        return v
+    d = act.normalize({"verdict": v["verdict"], "reply": v["reply"], "task": v["task"]})
+    d = act.policy(ctx, d, owner=t.get("last_voice") == "me", mr=mr, ticket="")
+    verdict = {"fix": FIX, "answer": ANSWER, "ignore": IGNORE}.get(d["verdict"], HUMAN)
+    return {**v, "verdict": verdict, "why": d.get("why", "") if verdict == HUMAN else ""}
+
+
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
     data, sid = work.turn(ctx, eng, prompt, sid, agent, tag)
     return (data if data is not None else {}), sid
@@ -322,6 +336,7 @@ def _gitlab_comments_one(ctx, mr):
         else:
             verdicts, sid = triage_turn(ctx, mr, threads, repo, sid0, eng)
             _store_verdicts(ctx, mr, threads, verdicts)
+        verdicts = [_policy(ctx, mr, t, v) for t, v in zip(threads, verdicts)]  # рамки автономии (inbox/act)
         if wt and git.dirty(wt.path):  # триаж только читает: что-то изменил — не в коммит
             ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
             discard(wt.path, "HEAD")
@@ -409,7 +424,8 @@ def _gitlab_comments_one(ctx, mr):
             n_ans += verdict == ANSWER
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("gitlab_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
-            why = skipped.get(n) or (v["task"] and f"правка не легла: {v['task']}") or v["reply"] or "триаж: решать тебе"
+            why = skipped.get(n) or v.get("why") or (v["task"] and f"правка не легла: {v['task']}") or v["reply"] \
+                or "триаж: решать тебе"
             core.to_human(ctx, mr, _thread_link(mr, t), _short(why, 100),
                           once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}")
             n_human += 1
