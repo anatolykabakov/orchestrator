@@ -399,5 +399,16 @@ class TestDropFromLock(unittest.TestCase):
         self.assertEqual(drop_from_lock("не json", "adas-spec", "1.25.1"), "не json")
 
 
+class TestFromHead(unittest.TestCase):
+    def test_squash_build_of_current_head(self):
+        from orchestrator.agents.care.bump_deps import from_head
+        from orchestrator.services.bump import is_forward
+        old, new = "0.15.0-22-gacea22ec", "0.15.0-3-g9812325e"
+        self.assertFalse(is_forward(old, new))  # по номеру — «назад»
+        self.assertTrue(from_head(new, "9812325ebfbd1234"))  # но собрана с текущего head
+        self.assertFalse(from_head(old, "9812325ebfbd1234"))  # старая сборка того же канала — нет
+        self.assertFalse(from_head("0.15.0", "9812325e"))  # стабильная — без хеша
+
+
 if __name__ == "__main__":
     unittest.main()

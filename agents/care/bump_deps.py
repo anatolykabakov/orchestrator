@@ -92,6 +92,27 @@ def _source_pubs(ctx, src: str, sha: str, names) -> list[dict]:
     return pubs
 
 
+def from_head(ver: str, head_sha: str) -> bool:
+    """Сборка `…-g<hash>` собрана с этого head MR. Внутри одного канала @atom/mr-N только она и актуальна:
+    число коммитов после тега после сквоша/ребейза уменьшается (navigation!254: 31 коммит → 1,
+    0.15.0-22-gacea22ec → 0.15.0-3-g9812325e), и сравнение версий считало свежую сборку «не вперёд»."""
+    m = re.search(r"-g([0-9a-f]{7,40})$", ver or "")
+    return bool(m and head_sha and head_sha.startswith(m.group(1)))
+
+
+def _head_build(ctx, p: dict, ver: str) -> bool:
+    """Публикация p — с текущего head открытого MR-производителя (тогда она актуальна, что бы ни говорил номер)."""
+    gl = ctx.services.gitlab
+    proj, _, iid = str((p.get("producer") or {}).get("id", "")).rpartition("!")
+    if not proj or not iid.isdigit() or not getattr(gl, "mr_state", None):
+        return False
+    try:
+        st = gl.mr_state(proj, int(iid)) or {}
+    except Exception:  # noqa: BLE001
+        return False
+    return st.get("state") == "opened" and from_head(ver, st.get("sha", ""))
+
+
 def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
     """Пины на сборку MR (`@atom/mr-N`) — по MR-источнику, любой автор. Открыт: его свежая публикация
     (новее пина, тот же канал) → поднять. Влит: стабильный пакет из тега, если вышел; тег ставит и
@@ -123,7 +144,7 @@ def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
                 _, new_ver, new_chan = split_ref(pub["ref"])
                 if (new_ver, new_chan) == (old_ver, old_chan):
                     continue  # уже стоит
-                if not is_forward(old_ver, new_ver):
+                if not is_forward(old_ver, new_ver) and not from_head(new_ver, st.get("sha", "")):
                     ctx.log.info(f"{mr['id']}: {name} {old_ver}@{old_chan} → {pub['ref']} не вперёд — не трогаю")
                     continue
                 if _tried(ctx, f"{mr['id']}:{pub['ref']}"):
@@ -462,7 +483,7 @@ def _plan(ctx, mr) -> list[dict]:
                 why = f"тикет {ticket}"
             else:
                 continue
-            if not is_forward(old_ver, new_ver):
+            if not is_forward(old_ver, new_ver) and not (why == "пин на этот MR" and _head_build(ctx, p, new_ver)):
                 ctx.log.info(f"{mr['id']}: {name} {old_ver}@{old_chan} → {p['ref']} не вперёд — не трогаю")
                 continue
             if _tried(ctx, f"{mr['id']}:{p['ref']}"):
