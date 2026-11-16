@@ -6,7 +6,7 @@
   открытый MR или тикет в работе (поиск MM по ключу тикета / merge_requests/N, раз в chat.follow_discover_min);
   state mm.follow.<root> = {unit, channel, since, last_at, checked};
 - новое сообщение в треде (не моё, не бот, не ответ ассистента, без @меня/@qwen — те идут своим путём) — короткий
-  ход без инструментов: info — факт по работе → журнал карточки (services/cards), меняет план → «❗ к тебе»;
+  ход без инструментов: info — факт по работе → журнал карточки (services/units), меняет план → «❗ к тебе»;
   ask — вопрос/просьба ко мне без @ → как упоминание (inbox/mention: помогу ли, ответ / правка / к тебе);
   noise — ничего. В тред по info ничего не пишем: слежение даёт прежде всего память;
 - снимаю слежение: 7 дней без новых сообщений, работа закрыта (единицы нет в каталоге).
@@ -22,7 +22,7 @@ import re
 import time
 
 from ...core import ForEach, Produce, registry
-from ...services import cards
+from ...services import units
 from .. import prompts
 from ..taskctx import READER, engine, workspace
 from . import core, sessions
@@ -82,7 +82,7 @@ def discover(ctx, index: dict) -> int:
             unit, term, need = key[5:], f'"{key[5:]}"', key[5:]
         elif key.startswith("mr:"):
             mr = t["mr"]
-            unit, term = cards.unit(mr, t.get("ticket", "")), f'"merge_requests/{mr["id"].rsplit("!", 1)[-1]}"'
+            unit, term = units.unit(mr, t.get("ticket", "")), f'"merge_requests/{mr["id"].rsplit("!", 1)[-1]}"'
             need = f"{mr['project']}/-/merge_requests/{mr['id'].rsplit('!', 1)[-1]}"
         else:
             continue
@@ -109,7 +109,7 @@ def select(ctx, _p):
         return []
     _, index = sessions.catalog(ctx)
     found = discover(ctx, index)
-    units = {cards.unit_of_key(k) or k for k in index} | {v.get("ticket") for v in index.values() if v.get("ticket")}
+    live = {units.unit_of_key(k) or k for k in index} | {v.get("ticket") for v in index.values() if v.get("ticket")}
     rows = []
     for skey, val in ctx.ledger.states(PREFIX).items():
         try:
@@ -119,7 +119,7 @@ def select(ctx, _p):
         if not d:
             continue
         root = skey[len(PREFIX):]
-        if d.get("unit") not in units or time.time() - d.get("last_at", 0) > QUIET_DAYS * 86400:
+        if d.get("unit") not in live or time.time() - d.get("last_at", 0) > QUIET_DAYS * 86400:
             _set(ctx, root, {})  # работа закрыта или тред затих — не следим
             continue
         rows.append({"root": root, **d})
@@ -197,7 +197,7 @@ def check(ctx, item: dict) -> dict:
                            for p in posts if p not in todo)[-3000:]
     new_txt = "\n".join(f"#{i} {p.get('author', '?')}: {' '.join(p['text'].split())[:800]}" for i, p in enumerate(todo, 1))
     data, _ = engine(ctx, "chat").run_json(
-        prompts.render("chat.follow", owner=_owner(ctx, me), unit=unit, card=cards.hint(ctx.ledger, unit) or "(пусто)",
+        prompts.render("chat.follow", owner=_owner(ctx, me), unit=unit, card=units.hint(ctx.ledger, unit) or "(пусто)",
                        thread=thread_txt, new=new_txt),
         cwd=workspace(ctx), agent=READER, stream_path=os.path.join(tracedir, f"oc-follow-{ctx.run_id}.jsonl"))
     if not isinstance(data, dict) or "items" not in data:
@@ -211,7 +211,7 @@ def check(ctx, item: dict) -> dict:
         link = mm.permalink(p["post_id"]) if hasattr(mm, "permalink") else ""
         if kind == "info" and str(v.get("fact") or "").strip():
             fact = " ".join(str(v["fact"]).split())[:240]
-            cards.event(ctx.ledger, unit, "MM", f"{p.get('author', '?')}: {fact}", link, dry=ctx.dry_run)
+            units.event(ctx.ledger, unit, "MM", f"{p.get('author', '?')}: {fact}", link, dry=ctx.dry_run)
             if v.get("change"):
                 core.to_human(ctx, unit, f"[тред]({link})" if link else "тред", f"новое по работе: {fact}",
                               once=f"follow:{p['post_id']}")

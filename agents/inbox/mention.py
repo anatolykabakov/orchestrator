@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 
 from ...core.slots import session_busy, session_chain
-from ...services import cards
+from ...services import units
 from .. import prompts, work
 from ..taskctx import READER, engine, lockdir, open_task_session, save_session, workspace
 from . import act, core, queue, sessions
@@ -141,8 +141,8 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     if v != "ignore":  # тред по моей работе — дальше слежу за ним (inbox/follow)
         from . import follow
 
-        follow.follow(ctx, root, cards.unit(mr, ticket), msg.get("channel_id", ""))
-    cards.event(ctx.ledger, cards.unit(mr, ticket), "MM", f"{msg.get('author', '?')}: {query[:160]} → {v}"
+        follow.follow(ctx, root, units.unit(mr, ticket), msg.get("channel_id", ""))
+    units.event(ctx.ledger, units.unit(mr, ticket), "MM", f"{msg.get('author', '?')}: {query[:160]} → {v}"
                 + (f": {d['task'][:80]}" if d["task"] and v != "answer" else ""),
                 ctx.services.mattermost.permalink(msg["post_id"]) if hasattr(ctx.services.mattermost, "permalink")
                 else "", dry=ctx.dry_run)
@@ -193,7 +193,7 @@ def run_work(ctx, p) -> dict:
     tag = msg.get("post_id") or f"{gl_to['mr']}#{gl_to['thread']}"
     if 1 in done and (not mr or pushed):
         reply(act.done_text(done[1], mr, sha, act.md_link))
-        cards.event(ctx.ledger, cards.unit(mr, ticket), "правка" if mr else "разбор",
+        units.event(ctx.ledger, units.unit(mr, ticket), "правка" if mr else "разбор",
                     f"по просьбе {msg.get('author') or 'владельца'}: {done[1]['summary'][:120]}"
                     + (f" (коммит {sha[:9]})" if sha else ""), (mr or {}).get("web_url", ""), dry=ctx.dry_run)
         return {"post": tag, "done": True, "sha": sha}

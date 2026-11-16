@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 
+from ...services import units
 from ...core import ForEach, Produce, registry
 from .. import prompts
 from . import task_review
@@ -28,13 +29,7 @@ TICKET_RE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
 
 def expected_repos(ctx, key: str) -> list[str]:
     """Репы шагов правки из плана задачи демона ([] — плана нет или задача-анализ)."""
-    try:
-        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
-    except ValueError:
-        return []
-    if plan.get("type") == "analysis":
-        return []
-    return sorted({s["repo"] for s in plan.get("steps") or [] if s.get("repo")})
+    return units.load(ctx.ledger, key)["expected_repos"]
 
 
 def progress(ctx, key: str, cached: bool = True) -> dict:
@@ -67,10 +62,7 @@ def _md_link(m: dict) -> str:
 
 def close_comment(ctx, key: str, st: dict) -> str:
     """«Что сделано» — по заголовкам MR (и итогу плана задачи демона), MR смержены, закрываю."""
-    try:
-        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
-    except ValueError:
-        plan = {}
+    plan = units.get(ctx.ledger, key, "plan")
     rv = _review(ctx, key, st)  # «что сделано» — summary чистого ревью задачи этого набора MR, иначе итог плана
     head = ((rv or {}).get("summary") or plan.get("deliverable") or "").strip()
     lead = re.compile(rf"^{re.escape(key)}\s*[:—-]\s*")  # ключ в заголовке MR — в тикете лишний

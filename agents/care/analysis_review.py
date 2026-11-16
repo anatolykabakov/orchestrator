@@ -21,6 +21,7 @@ import hashlib
 import json
 import re
 
+from ...services import units
 from ...core.errors import SkipItem
 from ...services import identity
 from .. import prompts, work
@@ -29,10 +30,7 @@ from . import task_review
 
 
 def _state(ctx, key: str) -> dict:
-    try:
-        return json.loads(ctx.ledger.get_state(f"analysis_review.{key}", "") or "{}")
-    except ValueError:
-        return {}
+    return units.get(ctx.ledger, key, "analysis")
 
 
 _ANALYSIS_TITLE = re.compile(r"(?i)^\s*(анализ|разбор|расследование|исследование|проверить по бэгам)\b")
@@ -43,10 +41,7 @@ def is_analysis(ctx, key: str, ticket: dict | None = None) -> bool:
     """Задача на анализ: план демона type=analysis, ревью задачи code_task=false — или, для задачи руками без
     плана и MR, по тексту тикета: заголовок «Анализ/Разбор/Расследование…» или раздел «Результат»/«Вердикт»
     в описании (ADAS-54609: «Анализ осцилляций DA…», «Результат — Вердикт по А…»)."""
-    try:
-        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
-    except ValueError:
-        plan = {}
+    plan = units.get(ctx.ledger, key, "plan")
     if plan.get("type") == "analysis" or task_review.state(ctx, key).get("code_task") is False:
         return True
     if plan.get("type") or task_review.state(ctx, key).get("code_task") is True:
@@ -62,10 +57,7 @@ def awaiting_owner(ctx, key: str) -> bool:
     """План задачи без шагов, но с «нужно от владельца» — задача ждёт уточнений, а не выводов: проверять
     «есть ли вывод по пунктам результата» рано (ADAS-52487 — шум «вывода ещё нет» до ответа владельца).
     Ответ владельца в тикете → jira-comments продолжит задачу → новый план без needs."""
-    try:
-        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
-    except ValueError:
-        return False
+    plan = units.get(ctx.ledger, key, "plan")
     return bool(plan.get("needs")) and not plan.get("steps")
 
 
@@ -129,9 +121,9 @@ def review_one(ctx, item: dict):
     missing, contra = verify(data, ticket_text, len(comments))
     complete = bool(data.get("complete")) and not missing
     if not ctx.dry_run:
-        ctx.ledger.set_state(f"analysis_review.{key}", json.dumps(
-            {"sig": item["sig"], "complete": complete, "missing": missing, "contradictions": contra,
-             "summary": str(data.get("summary") or "")[:1500]}, ensure_ascii=False))
+        units.put(ctx.ledger, key, "analysis",
+                  {"sig": item["sig"], "complete": complete, "missing": missing, "contradictions": contra,
+                   "summary": str(data.get("summary") or "")[:1500]})
     once = f"analysis_review:{key}:{item['sig']}"
     for c in contra:
         ctx.report(key, f"❗ к тебе: вывод в комментарии #{c['earlier']} опровергается комментарием #{c['later']}: "

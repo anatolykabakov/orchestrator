@@ -29,6 +29,7 @@ import subprocess
 from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
+from ..services import units
 from ..services.disclosure import plain, role_of
 from ..services.repo import discard, dry_patch, land_check, last_build_log
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
@@ -788,9 +789,8 @@ def _task_one(ctx, ticket):
             ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
         else:
             save_session(ctx, skey, sid, "task", eng)
-            ctx.ledger.set_state(f"task.{key}.plan", json.dumps(
-                {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")},
-                ensure_ascii=False)[:8000])
+            units.put(ctx.ledger, key, "plan",
+                      {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")})
     plan["jira_comment"] = recap(ctx, key, plan, results, sid, eng)
     comment = jira_comment(plan, results)
     commented = False

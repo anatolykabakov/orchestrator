@@ -26,6 +26,7 @@ import json
 import os
 import re
 
+from ...services import units
 from ...services.disclosure import plain, role_of
 from ...core import ForEach, Limit, Produce, registry
 from ...core.errors import SkipItem
@@ -51,10 +52,7 @@ def signature(mrs: list[dict]) -> str:
 
 def state(ctx, key: str) -> dict:
     """Последнее ревью задачи: {sig, done, summary, gaps} ({} — не было)."""
-    try:
-        return json.loads(ctx.ledger.get_state(f"task_review.{key}", "") or "{}")
-    except ValueError:
-        return {}
+    return units.get(ctx.ledger, key, "review")
 
 
 def enabled(ctx) -> bool:
@@ -146,7 +144,7 @@ def followup(ctx, item: dict) -> dict:
     rec = {**prev, "sig": item["sig"], "done": not left, "gaps": left,
            "heads": {m["id"]: m.get("sha") or "" for m in mrs}}
     if not ctx.dry_run:
-        ctx.ledger.set_state(f"task_review.{key}", json.dumps(rec, ensure_ascii=False))
+        units.put(ctx.ledger, key, "review", rec)
     ctx.ledger.audit("task_review.followup", key, "done" if not left else "gaps",
                      f"закрыто {len(gaps) - len(left)} из {len(gaps)}", run_id=ctx.run_id)
     if left:
@@ -160,10 +158,7 @@ def followup(ctx, item: dict) -> dict:
 
 
 def _plan(ctx, key: str) -> str:
-    try:
-        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
-    except ValueError:
-        return ""
+    plan = units.get(ctx.ledger, key, "plan")
     steps = "\n".join(f"- {s.get('repo') or '—'}: {s.get('title') or s.get('do') or s.get('action') or ''}"
                       for s in plan.get("steps") or [])
     return f"{plan.get('deliverable', '')}\n{steps}".strip()
@@ -236,10 +231,7 @@ def unlanded(ctx, key: str, mrs: list[dict]) -> list[dict]:
     """Репы из плана задачи, в которых у неё нет ни одного MR: правка там не запушена (красная сборка,
     пропуск) — пробел по факту, без модели. ADAS-52713: navigation собрался красным и не запушен, а ревьюер
     по диффам LMB и adas-spec ответил «всё по тикету»."""
-    try:
-        plan = json.loads(ctx.ledger.get_state(f"task.{key}.plan", "") or "{}")
-    except ValueError:
-        return []
+    plan = units.get(ctx.ledger, key, "plan")
     have = {str(m.get("id", "")).split("!")[0] for m in mrs}
     want: dict[str, int] = {}
     for st in plan.get("steps") or []:
@@ -316,7 +308,7 @@ def review_one(ctx, item: dict):
            "summary": str(data.get("summary") or "").strip()[:1500], "gaps": gaps, "mrs": [m["id"] for m in mrs],
            "heads": {m["id"]: m.get("sha") or "" for m in mrs}}
     if not ctx.dry_run:
-        ctx.ledger.set_state(f"task_review.{key}", json.dumps(rec, ensure_ascii=False))
+        units.put(ctx.ledger, key, "review", rec)
     ctx.ledger.audit("task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}",
                      run_id=ctx.run_id)
     if not code_task:

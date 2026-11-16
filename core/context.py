@@ -105,21 +105,21 @@ class Context:
         self._card_event(mr, text)
 
     def _card_event(self, mr, text: str) -> None:
-        """Каждое «что сделал» по MR / тикету — и в журнал карточки единицы работы (services/cards): так трекается
+        """Каждое «что сделал» по MR / тикету — и в журнал карточки единицы работы (services/units): так трекается
         вся работа (CI, ревью, комментарии, задачи, сценарии), а не только то, что прошло через чат."""
         if self.dry_run:
             return
         try:
-            from ..services import cards
+            from ..services import units
 
             if isinstance(mr, dict) and mr.get("id"):
-                unit, link = cards.unit(mr), mr.get("web_url", "")
+                unit, link = units.unit(mr), mr.get("web_url", "")
             elif isinstance(mr, str) and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", mr):
                 unit, link = mr, ""
             else:
                 return
             src = (self.agent or "-").split(".", 1)[0]
-            cards.event(self.ledger, unit, src if src != "-" else "демон", text, link)
+            units.event(self.ledger, unit, src if src != "-" else "демон", text, link)
         except Exception:  # noqa: BLE001 — журнал вторичен, отчёт не ломаем
             pass
 

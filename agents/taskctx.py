@@ -252,7 +252,10 @@ def open_task_session(
     ctx.ledger.audit("session.bootstrap", key, "ok", sid, run_id=ctx.run_id)
     m = re.search(r"===\s*context\s*===\s*(.+)", final or "", re.S)
     if m:
-        ctx.ledger.set_state(f"task.{_tk(key)}.context", m.group(1).strip()[:4000])
+        from ..services import units
+
+        u = _tk(key)
+        units.put(ctx.ledger, f"mr:{mr['id']}" if u.startswith("mr-") and mr else u, "context", m.group(1).strip()[:4000])
     if mr:
         mark_seen(ctx, key, mr["id"], mr.get("sha", ""))
     return sid, ""

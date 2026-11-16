@@ -9,15 +9,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 import time
 
 from ...core import ForEach, Produce, registry
+from ...services import units
 from ..inbox import queue
 
-PREFIX = "task."
-SUFFIX = ".wait"
 RESUME_KIND = "task.resume"
 _MR = re.compile(r"\b([\w.-]+(?:/[\w.-]+)+)!(\d+)\b")
 
@@ -32,24 +30,15 @@ def remember(ctx, key: str, needs: str) -> list[str]:
     if ctx.dry_run:
         return []
     want = refs(needs)
-    skey = f"{PREFIX}{key}{SUFFIX}"
     if want:
-        ctx.ledger.set_state(skey, json.dumps({"mrs": want, "needs": needs[:500], "since": time.time()},
-                                              ensure_ascii=False))
-    elif ctx.ledger.get_state(skey, ""):
-        ctx.ledger.set_state(skey, "")
+        units.put(ctx.ledger, key, "wait", {"mrs": want, "needs": needs[:500], "since": time.time()})
+    elif units.get(ctx.ledger, key, "wait"):
+        units.put(ctx.ledger, key, "wait", None)
     return want
 
 
 def select(ctx, _p):
-    out = []
-    for skey, val in ctx.ledger.states(PREFIX).items():
-        if not skey.endswith(SUFFIX) or not val:
-            continue
-        try:
-            out.append({"key": skey[len(PREFIX):-len(SUFFIX)], **json.loads(val)})
-        except ValueError:
-            continue
+    out = [{"key": k, **v} for k, v in units.scan(ctx.ledger, "wait").items() if isinstance(v, dict) and v]
     ctx.log.info(f"task_wait: задач ждут мержа — {len(out)}")
     return out
 
@@ -66,18 +55,15 @@ def check(ctx, item: dict) -> dict:
         except Exception:  # noqa: BLE001 — не узнали — подождём следующего раза
             states[ref] = ""
     closed = [r for r, st in states.items() if st == "closed"]
-    skey = f"{PREFIX}{key}{SUFFIX}"
     if closed:
         ctx.report(key, f"❗ к тебе: задача ждала мержа {', '.join(closed)}, а он закрыт без мержа — продолжать "
                         f"не по чему; ждали: {item.get('needs', '')[:200]}", once=f"task_wait:{key}:closed:{','.join(closed)}")
-        if not ctx.dry_run:
-            ctx.ledger.set_state(skey, "")
+        units.put(ctx.ledger, key, "wait", None, dry=ctx.dry_run)
         return {"ticket": key, "closed": closed}
     if mrs and all(st == "merged" for st in states.values()):
         why = f"дождались мержа {', '.join(mrs)} (было в needs: {item.get('needs', '')[:300]}) — продолжай отложенные шаги"
         wid = queue.enqueue(ctx, RESUME_KIND, f"{key}@{'+'.join(mrs)}", {"ticket": key, "request": why})
-        if not ctx.dry_run:
-            ctx.ledger.set_state(skey, "")
+        units.put(ctx.ledger, key, "wait", None, dry=ctx.dry_run)
         ctx.report(key, f"влиты {', '.join(mrs)} — продолжение задачи в очереди", once=f"task_wait:{key}:{'+'.join(mrs)}")
         return {"ticket": key, "resumed": bool(wid)}
     return {"ticket": key, "waiting": [r for r, st in states.items() if st != "merged"]}

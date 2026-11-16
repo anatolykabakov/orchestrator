@@ -140,7 +140,7 @@ def describe(ctx, ref: str) -> str:
 def _head_event(ctx, mr: dict) -> None:
     """Новый head моего MR: коммиты не от демона (человек или CI-робот пушил в ветку) — в журнал карточки работы
     (16.11: линт-коммит CI Robot в !2830 откатил fusa — заметили только на ревью)."""
-    from ...services import cards
+    from ...services import units
     from .. import work
 
     try:
@@ -148,7 +148,7 @@ def _head_event(ctx, mr: dict) -> None:
     except Exception:  # noqa: BLE001
         return
     if foreign:
-        cards.event(ctx.ledger, cards.unit(mr), "MR", f"{mr['id'].rsplit('/', 1)[-1]}: новые коммиты не от демона — "
+        units.event(ctx.ledger, units.unit(mr), "MR", f"{mr['id'].rsplit('/', 1)[-1]}: новые коммиты не от демона — "
                     + "; ".join(foreign[:3]), mr.get("web_url", ""), dry=ctx.dry_run)
 
 

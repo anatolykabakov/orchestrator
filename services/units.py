@@ -1,46 +1,178 @@
-"""Единица работы — одно место, где собрано состояние тикета / MR (docs/assistant_plan.md, «Структура», шаг 1).
+"""Единица работы — тикет «ADAS-N» или MR без тикета «mr:<group/proj!N>»: всё её состояние в одном месте.
 
-Раньше картину работы каждый читатель (orc_status, дайджест, close_plan, каталог сессий) собирал сам из десятка
-групп ключей ledger — и они расходились (ADAS-54609: «нет выводов анализа» и «MR влиты — в Done» одновременно).
-Теперь читатели берут load(): те же ключи, но решения «это анализ?», «сколько MR влито из плана?», «что ждём» —
-в одном месте. Писатели пока пишут в прежние ключи (переезд — по мере правок): этот модуль их знает.
+Единственный модуль, который знает, где в ledger лежит состояние работы. Остальные — через get / put / scan и
+функции ниже (раньше каждая джоба читала и писала свои ключи, и картины расходились: ADAS-54609 «нет выводов
+анализа» и «MR влиты — в Done» одновременно).
 
-Ключи (источники): task.<KEY>.plan / .context / .wait, ticket_mrs.<KEY>, task_review.<KEY>, analysis_review.<KEY>,
-close.<KEY>, card.<unit>.events, mm.thread.* / mm.follow.* (треды), opencode.session.<KEY>.
-Только ledger (get_state / states / _q) — годится и демону, и MCP (только чтение).
+Поля (хранилище — state ledger, формат прежний):
+- plan — план задачи демона (task.<u>.plan); context — чекпоинт контекста сессии (task.<u>.context, строка);
+- wait — чего ждём: {mrs, needs, since} (task.<u>.wait); mrs — кэш MR тикета {at, mrs} (ticket_mrs.<u>);
+- review — ревью задачи (task_review.<u>); analysis — проверка выводов анализа (analysis_review.<u>);
+- close — шаги до закрытия (close.<u>); close_model — кеш хода модели для них (close.<u>.model);
+- events — журнал карточки: [{at, src, text, link}] (card.<u>.events).
+Треды MM (mm.thread.* / mm.follow.*) — не поля единицы, а привязки треда к ней: threads() их собирает.
+
+Карточка = load(): долгая память, которую пишет код, а не модель (сессия на qwen короткая, сжатие теряет детали).
+Годится и демону (Ledger), и MCP (только чтение: get_state / states / _q).
 """
 
 from __future__ import annotations
 
 import json
+import re
+import time
 
-from . import cards
+MAX_EVENTS = 30
+
+_KEYS = {
+    "plan": "task.{u}.plan",
+    "context": "task.{u}.context",
+    "wait": "task.{u}.wait",
+    "review": "task_review.{u}",
+    "analysis": "analysis_review.{u}",
+    "mrs": "ticket_mrs.{u}",
+    "close": "close.{u}",
+    "close_model": "close.{u}.model",
+    "events": "card.{u}.events",
+}
+_TEXT = {"context"}
+_LIST = {"events"}
 
 
-def _j(led, key: str) -> dict:
+# --- имена ---------------------------------------------------------------------------------------------------
+def unit(mr: dict | None = None, ticket: str = "") -> str:
+    """Единица работы: тикет; MR — тикет из ветки/заголовка, иначе «mr:<id>»."""
+    if ticket:
+        return ticket
+    if mr:
+        m = re.search(r"\b[A-Z][A-Z0-9]+-\d+\b", f"{mr.get('branch', '')} {mr.get('title', '')}")
+        return m.group(0) if m else f"mr:{mr['id']}"
+    return ""
+
+
+def unit_of_key(key: str) -> str:
+    """Ключ каталога сессий (task:ADAS-N / mr:<id> / thread:<root>) → единица работы ('' — тред без работы)."""
+    if key.startswith("task:"):
+        return key[5:]
+    return key if key.startswith("mr:") else ""
+
+
+def _store(u: str) -> str:
+    """Имя единицы в ключах ledger: MR без тикета — как суффикс его сессии (mr-<slug>), иначе — как есть."""
+    return "mr-" + re.sub(r"[^\w.-]+", "-", u[3:]) if u.startswith("mr:") else u
+
+
+def key_of(u: str, field: str) -> str:
+    return _KEYS[field].format(u=_store(u))
+
+
+# --- чтение / запись -----------------------------------------------------------------------------------------
+def get(led, u: str, field: str):
+    """Поле единицы: dict (по умолчанию {}), list для events, str для context."""
+    raw = led.get_state(key_of(u, field), "") or ""
+    if field in _TEXT:
+        return raw
     try:
-        v = json.loads(led.get_state(key, "") or "{}")
-        return v if isinstance(v, dict) else {}
+        v = json.loads(raw or "null")
     except (ValueError, TypeError):
-        return {}
+        v = None
+    if field in _LIST:
+        return v if isinstance(v, list) else []
+    return v if isinstance(v, dict) else {}
 
 
-def load(led, key: str) -> dict:
-    """Состояние единицы работы key («ADAS-N» или «mr:<group/proj!N>»)."""
-    ticket = "" if key.startswith("mr:") else key
-    plan = _j(led, f"task.{key}.plan") if ticket else {}
-    review = _j(led, f"task_review.{key}") if ticket else {}
-    analysis = _j(led, f"analysis_review.{key}") if ticket else {}
-    mrs = (_j(led, f"ticket_mrs.{key}").get("mrs") or []) if ticket else []
+def put(led, u: str, field: str, value, *, dry: bool = False) -> None:
+    """Записать поле (dry — не пишем). Пустое значение — стереть."""
+    if dry or not u:
+        return
+    if field in _TEXT:
+        val = str(value or "")
+    else:
+        val = json.dumps(value, ensure_ascii=False) if value else ""
+    led.set_state(key_of(u, field), val)
+
+
+def scan(led, field: str) -> dict[str, object]:
+    """Все единицы с непустым полем → {единица: значение} (ожидания мержа, шаги до закрытия)."""
+    pat = _KEYS[field]
+    head, tail = pat.split("{u}")
+    out = {}
+    for k, raw in led.states(head).items():
+        if not raw or not k.endswith(tail):
+            continue
+        name = k[len(head):len(k) - len(tail)] if tail else k[len(head):]
+        if "." in name:  # close.<u>.model при поиске close.<u>
+            continue
+        try:
+            out[name] = raw if field in _TEXT else json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def known(led) -> list[str]:
+    """Тикеты, о которых демон что-то знает (план, ревью, анализ, кэш MR)."""
+    keys = set()
+    for field in ("plan", "review", "analysis", "mrs"):
+        keys |= {k for k in scan(led, field) if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", k)}
+    return sorted(keys)
+
+
+# --- журнал карточки -----------------------------------------------------------------------------------------
+def event(led, u: str, source: str, text: str, link: str = "", *, dry: bool = False) -> None:
+    """Событие в журнал единицы (новыми в конце, не больше MAX_EVENTS)."""
+    if dry or not u or not text:
+        return
+    ev = get(led, u, "events")
+    ev.append({"at": time.time(), "src": source, "text": " ".join(text.split())[:300], "link": link})
+    put(led, u, "events", ev[-MAX_EVENTS:])
+
+
+def events(led, u: str, n: int = 5) -> list[dict]:
+    return get(led, u, "events")[-n:]
+
+
+def context(led, u: str) -> str:
+    return " ".join((get(led, u, "context") or "").split())
+
+
+def wait(led, u: str) -> str:
+    return str(get(led, u, "wait").get("needs") or "")
+
+
+def threads(led, u: str) -> list[str]:
+    """Треды MM работы: привязанные чатом (mm.thread.<root>.session) и отслеживаемые (mm.follow.<root>.unit)."""
+    keys = {u} if u.startswith("mr:") else {f"task:{u}", u}
+    out = []
+    for prefix, field in (("mm.thread.", "session"), ("mm.follow.", "unit")):
+        for skey, val in led.states(prefix).items():
+            try:
+                d = json.loads(val or "{}") or {}
+            except (ValueError, TypeError):
+                continue
+            root = skey[len(prefix):]
+            if d.get(field) in keys and root not in out:
+                out.append(root)
+    return out
+
+
+# --- состояние целиком и решения по нему ---------------------------------------------------------------------
+def load(led, u: str) -> dict:
+    """Состояние единицы работы целиком (карточка)."""
+    is_ticket = not u.startswith("mr:")
+    plan = get(led, u, "plan") if is_ticket else {}
+    review = get(led, u, "review") if is_ticket else {}
+    analysis = get(led, u, "analysis") if is_ticket else {}
+    mrs = (get(led, u, "mrs").get("mrs") or []) if is_ticket else []
     is_analysis = plan.get("type") == "analysis" or review.get("code_task") is False or bool(analysis)
     expected = sorted({s["repo"] for s in plan.get("steps") or [] if s.get("repo")}) if not is_analysis else []
     merged = {m.get("project") for m in mrs if m.get("state") == "merged"}
     return {
-        "key": key,
-        "ticket": ticket,
+        "key": u,
+        "ticket": u if is_ticket else "",
         "plan": plan,
-        "context": cards.context(led, key),
-        "wait": cards.wait(led, key),
+        "context": context(led, u),
+        "wait": wait(led, u),
         "review": review,
         "analysis": analysis,
         "mrs": mrs,
@@ -49,30 +181,30 @@ def load(led, key: str) -> dict:
         "is_analysis": is_analysis,
         "expected_repos": expected,
         "merged_repos": sorted(r for r in expected if r in merged),
-        "close": _j(led, f"close.{key}"),
-        "events": cards.events(led, key, 8),
-        "threads": cards.threads(led, key),
-        "session": led.get_state(f"opencode.session.{key}", "") or "" if ticket else "",
+        "close": get(led, u, "close"),
+        "events": events(led, u, 8),
+        "threads": threads(led, u),
+        "session": (led.get_state(f"opencode.session.{_store(u)}", "") or ""),
     }
 
 
-def analysis_open(u: dict) -> bool:
+def analysis_open(c: dict) -> bool:
     """Задача на анализ, выводы которой не полные — закрывают выводы, а не MR."""
-    return u["is_analysis"] and not (u["analysis"].get("complete") and not u["analysis"].get("missing"))
+    return c["is_analysis"] and not (c["analysis"].get("complete") and not c["analysis"].get("missing"))
 
 
-def can_close_by_mrs(u: dict) -> bool:
-    """Все MR влиты, ничего не ждём, пробелов ревью нет и это не незакрытый анализ — тикет можно переводить в Done."""
-    return bool(u["merged_mrs"]) and not u["open_mrs"] and not u["wait"] and not u["review"].get("gaps") \
-        and not analysis_open(u)
+def can_close_by_mrs(c: dict) -> bool:
+    """Все MR влиты, ничего не ждём, пробелов ревью нет и это не незакрытый анализ — тикет можно в Done."""
+    return bool(c["merged_mrs"]) and not c["open_mrs"] and not c["wait"] and not c["review"].get("gaps") \
+        and not analysis_open(c)
 
 
-def pipeline(u: dict) -> str:
+def pipeline(c: dict) -> str:
     """Где задача в конвейере одной строкой: MR k из n по плану, ревью задачи, выводы анализа."""
     parts = []
-    if u["expected_repos"]:
-        parts.append(f"MR смержено {len(u['merged_repos'])} из {len(u['expected_repos'])}")
-    rv, ar = u["review"], u["analysis"]
+    if c["expected_repos"]:
+        parts.append(f"MR смержено {len(c['merged_repos'])} из {len(c['expected_repos'])}")
+    rv, ar = c["review"], c["analysis"]
     if rv.get("code_task") is False:
         parts.append("задача на анализ")
     elif rv:
@@ -82,3 +214,45 @@ def pipeline(u: dict) -> str:
         if ar.get("contradictions"):
             parts.append(f"❗ противоречий в выводах {len(ar['contradictions'])}")
     return "; ".join(parts)
+
+
+def _when(ts) -> str:
+    try:
+        return time.strftime("%d.%m %H:%M", time.localtime(float(ts)))
+    except (TypeError, ValueError):
+        return "?"
+
+
+def hint(led, u: str) -> str:
+    """Строка «о чём сейчас» для каталога сессий: контекст, ждём, последнее событие."""
+    parts = []
+    c = context(led, u)
+    if c:
+        parts.append(c[:120])
+    w = wait(led, u)
+    if w:
+        parts.append(f"ждём: {w[:80]}")
+    ev = events(led, u, 1)
+    if ev:
+        parts.append(f"{_when(ev[-1]['at'])} {ev[-1]['src']}: {ev[-1]['text'][:80]}")
+    return "; ".join(parts)
+
+
+def render(led, u: str, permalink=None) -> list[str]:
+    """Строки карточки для orc_status: контекст, ждём, события, треды."""
+    out = []
+    c = context(led, u)
+    if c:
+        out.append(f"контекст: {c[:400]}")
+    w = wait(led, u)
+    if w:
+        out.append(f"ждём: {w[:200]}")
+    ev = events(led, u, 8)
+    if ev:
+        out.append("события:")
+        out += [f"  {_when(e['at'])} {e['src']}: {e['text'][:200]}" + (f" ({e['link']})" if e.get("link") else "")
+                for e in ev]
+    th = threads(led, u)
+    if th:
+        out.append("треды MM: " + ", ".join(permalink(r) if permalink else r for r in th[:8]))
+    return out

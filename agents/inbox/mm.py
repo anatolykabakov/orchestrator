@@ -414,10 +414,10 @@ def _target(ctx, msg, query: str) -> dict:
         tgt["where"] = ""
     sessions.remember_thread(ctx, root, text=_query(ctx, msg), session=tgt["key"] or f"thread:{root}")
     if mr or ticket:  # тред по моей работе — слежу за ним (inbox/follow): что пишут без @ — в карточку
-        from ...services import cards
+        from ...services import units
         from . import follow
 
-        follow.follow(ctx, root, cards.unit(mr, ticket), msg.get("channel_id", ""))
+        follow.follow(ctx, root, units.unit(mr, ticket), msg.get("channel_id", ""))
     return tgt
 
 

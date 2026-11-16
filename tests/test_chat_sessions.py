@@ -300,27 +300,27 @@ class TestGitlabChatFix(_Base):
 
 class TestCards(_Base):
     def test_events_hint_render_and_status(self):
-        from orchestrator.services import cards, orc_state
+        from orchestrator.services import orc_state, units
 
         self.ledger.set_state("task.ADAS-7.context", "LMB публикует пустую полосу")
-        cards.event(self.ledger, "ADAS-7", "MM", "daniil: sync помогает, проверка падает ложно", "https://mm/pl/x")
-        cards.event(self.ledger, "ADAS-7", "MM", "x", dry=True)  # dry — не пишем
+        units.event(self.ledger, "ADAS-7", "MM", "daniil: sync помогает, проверка падает ложно", "https://mm/pl/x")
+        units.event(self.ledger, "ADAS-7", "MM", "x", dry=True)  # dry — не пишем
         self.ledger.set_state("mm.thread.r5", json.dumps({"session": "task:ADAS-7"}))
         self.ledger.set_state("mm.follow.r6", json.dumps({"unit": "ADAS-7"}))
-        self.assertEqual(len(cards.events(self.ledger, "ADAS-7")), 1)
-        self.assertIn("MM: daniil: sync помогает", cards.hint(self.ledger, "ADAS-7"))
-        self.assertEqual(cards.threads(self.ledger, "ADAS-7"), ["r5", "r6"])
+        self.assertEqual(len(units.events(self.ledger, "ADAS-7")), 1)
+        self.assertIn("MM: daniil: sync помогает", units.hint(self.ledger, "ADAS-7"))
+        self.assertEqual(units.threads(self.ledger, "ADAS-7"), ["r5", "r6"])
         out = orc_state.status("ADAS-7", self.ledger)
         self.assertIn("контекст: LMB публикует пустую полосу", out)
         self.assertIn("daniil: sync помогает, проверка падает ложно (https://mm/pl/x)", out)
         self.assertIn("треды MM: [тред](https://time.e-kama.com/atom/pl/r5)", out)
-        cards.event(self.ledger, "mr:g/p!3", "правка", "по просьбе daniil: x (коммит abc)")
+        units.event(self.ledger, "mr:g/p!3", "правка", "по просьбе daniil: x (коммит abc)")
         self.assertIn("по просьбе daniil", orc_state.status("g/p!3", self.ledger))
-        self.assertEqual(cards.unit({"id": "g/p!3", "branch": "fix/ADAS-9-x", "title": ""}), "ADAS-9")
-        self.assertEqual(cards.unit({"id": "g/p!3", "branch": "x", "title": ""}), "mr:g/p!3")
+        self.assertEqual(units.unit({"id": "g/p!3", "branch": "fix/ADAS-9-x", "title": ""}), "ADAS-9")
+        self.assertEqual(units.unit({"id": "g/p!3", "branch": "x", "title": ""}), "mr:g/p!3")
 
     def test_mention_writes_event(self):
-        from orchestrator.services import cards
+        from orchestrator.services import units
 
         answers = [{"help": True, "session": "mr:adas/infra/smoke!33"}, {"verdict": "answer", "reply": "уже в 33e3dc8"}]
         oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
@@ -328,7 +328,7 @@ class TestCards(_Base):
                "text": "@anatoly.kabakov сравнивай последнюю строку"}
         with mock.patch.object(MN, "open_task_session", return_value=("s0", "")), mock.patch.object(MN, "save_session"):
             MM.handle_one(self.ctx(oc), msg)
-        ev = cards.events(self.ledger, "mr:adas/infra/smoke!33")
+        ev = units.events(self.ledger, "mr:adas/infra/smoke!33")
         self.assertIn("daniil: @anatoly.kabakov сравнивай последнюю строку → answer", ev[-1]["text"])
 
 
@@ -365,7 +365,7 @@ class TestFollow(_Base):
 
     def test_discover_follow_and_check(self):
         from orchestrator.agents.inbox import follow as F
-        from orchestrator.services import cards
+        from orchestrator.services import units
 
         self.mm.search = lambda q, limit=20: [
             {"post_id": "r1", "root_id": "r1", "channel_id": "c1", "text": self._posts()[0]["text"]},
@@ -383,7 +383,7 @@ class TestFollow(_Base):
         F._set(ctx, "r1", {**F._get(ctx, "r1"), "last_at": 250})
         out = F.check(ctx, {**items[0], "last_at": 250})
         self.assertEqual((out["info"], out["ask"]), (1, 1))  # бот и @меня — мимо
-        ev = cards.events(self.ledger, "mr:adas/infra/smoke!33")
+        ev = units.events(self.ledger, "mr:adas/infra/smoke!33")
         self.assertIn("daniil: sync помогает, проверка падает ложно", ev[-1]["text"])
         self.assertTrue(any("❗ к тебе" in r and "новое по работе" in r for r in self.reports))
         self.assertTrue(self.ledger.done("chat", "n2"))  # ask прошёл путь упоминания (помогу ли → нет)

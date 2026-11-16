@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 
 from ...core import Produce, events, registry
-from ...services import cards
+from ...services import units
 
 MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
 
@@ -63,7 +63,7 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
     seen = set()
     for m in mrs:
         seen.add(m["id"])
-        unit = cards.unit(m)
+        unit = units.unit(m)
         now = {"sha": m.get("sha", ""), "pipeline": (m.get("pipeline") or {}).get("status", ""),
                "merge": m.get("merge_status", ""), "title": m.get("title", ""), "unit": unit}
         key = f"watch.mr.{m['id']}"

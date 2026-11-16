@@ -44,3 +44,30 @@ class TestUnits(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUnitStore(unittest.TestCase):
+    def test_get_put_scan_known(self):
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        units.put(led, "ADAS-1", "wait", {"mrs": ["a/b!1"], "needs": "ждём"})
+        units.put(led, "ADAS-2", "plan", {"type": "code"})
+        units.put(led, "ADAS-2", "close", {"steps": [1]})
+        units.put(led, "ADAS-2", "close_model", {"sig": "x"})
+        units.put(led, "ADAS-3", "context", "LMB публикует")
+        units.put(led, "ADAS-9", "wait", {"mrs": ["x"]}, dry=True)  # dry — не пишем
+        self.assertEqual(units.get(led, "ADAS-1", "wait")["needs"], "ждём")
+        self.assertEqual(units.get(led, "ADAS-3", "context"), "LMB публикует")
+        self.assertEqual(units.get(led, "ADAS-4", "events"), [])
+        self.assertEqual(list(units.scan(led, "wait")), ["ADAS-1"])
+        self.assertEqual(list(units.scan(led, "close")), ["ADAS-2"])  # close.<u>.model — не единица
+        self.assertEqual(units.known(led), ["ADAS-2"])
+        units.put(led, "ADAS-1", "wait", None)
+        self.assertEqual(units.scan(led, "wait"), {})
+
+    def test_mr_unit_store_matches_session_key(self):
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        self.assertEqual(units.key_of("mr:adas/infra/smoke!33", "context"), "task.mr-adas-infra-smoke-33.context")
+        led.set_state("opencode.session.mr-adas-infra-smoke-33", "ses1")
+        units.event(led, "mr:adas/infra/smoke!33", "MM", "проверка зелёная")
+        u = units.load(led, "mr:adas/infra/smoke!33")
+        self.assertEqual((u["session"], u["events"][-1]["text"]), ("ses1", "проверка зелёная"))

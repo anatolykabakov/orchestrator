@@ -18,7 +18,7 @@ import os
 import re
 import time
 
-from ...services import cards
+from ...services import units
 from .. import prompts
 from ..taskctx import READER, parent_ticket, session_key, workspace
 
@@ -106,7 +106,7 @@ def catalog(ctx) -> tuple[str, dict]:
         t = parent_ticket(m)
         index[f"mr:{m['id']}"] = {"mr": {k: m[k] for k in _MR_KEYS if k in m}, "ticket": t, "thread": ""}
         hint = [x for x in (_PIPE.get((m.get("pipeline") or {}).get("status", ""), ""),
-                            f"тикет {t}" if t else "", cards.hint(ctx.ledger, cards.unit(m)) if not t else "",
+                            f"тикет {t}" if t else "", units.hint(ctx.ledger, units.unit(m)) if not t else "",
                             last.get(m["id"], "")) if x]
         lines.append(f"- mr:{m['id']} — {m.get('title', '')[:80]} (ветка {m.get('branch', '')})"
                      + (f"; {'; '.join(hint)}" if hint else ""))
@@ -115,7 +115,7 @@ def catalog(ctx) -> tuple[str, dict]:
         if not key or f"task:{key}" in index:
             continue
         index[f"task:{key}"] = {"mr": None, "ticket": key, "thread": ""}
-        hint = [x for x in (f"[{r.get('status', '')}]" if r.get("status") else "", cards.hint(ctx.ledger, key),
+        hint = [x for x in (f"[{r.get('status', '')}]" if r.get("status") else "", units.hint(ctx.ledger, key),
                             last.get(key, "")) if x]
         lines.append(f"- task:{key} — {str(r.get('summary') or r.get('title') or '')[:80]}"
                      + (f"; {'; '.join(hint)}" if hint else ""))

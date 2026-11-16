@@ -13,24 +13,16 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import time
 
 from ...core import ForEach, Produce, registry
-from ...services import cards, units
+from ...services import units
 from .. import prompts
 from ..taskctx import READER, engine, workspace
 
 ME, DAEMON, OTHERS = "я", "демон", "другие"
 MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
-
-
-def _j(ctx, key: str) -> dict:
-    try:
-        return json.loads(ctx.ledger.get_state(key, "") or "{}") or {}
-    except ValueError:
-        return {}
 
 
 @registry.agent("close_plan.select")
@@ -118,7 +110,7 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
     steps = []
     if "need info" in st:
         steps.append({"who": ME, "what": "Need Info — ответить на вопрос в тикете или вернуть в работу"})
-    wait = cards.wait(ctx.ledger, key)
+    wait = units.wait(ctx.ledger, key)
     if wait:
         steps.append({"who": OTHERS, "what": f"ждём: {wait[:150]}"})
     u = units.load(ctx.ledger, key)
@@ -138,7 +130,7 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
 def model_step(ctx, t: dict) -> list[dict]:
     """Задача без MR и без плана: следующий конкретный шаг — ход модели по описанию и карточке (кеш до правки тикета)."""
     sig = hashlib.sha1(f"{t.get('status')}|{t.get('updated')}|{t.get('summary')}".encode()).hexdigest()[:12]
-    cache = _j(ctx, f"close.{t['key']}.model")
+    cache = units.get(ctx.ledger, t["key"], "close_model")
     if cache.get("sig") == sig:
         return cache.get("steps") or []
     budget_key = f"close_plan.model_calls.{ctx.run_id}"
@@ -150,7 +142,7 @@ def model_step(ctx, t: dict) -> list[dict]:
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     data, _ = engine(ctx, "close_plan").run_json(
         prompts.render("close_plan.next", key=t["key"], title=t.get("summary", ""), status=t.get("status", ""),
-                       desc=(t.get("description") or "(пусто)")[:3000], card=cards.hint(ctx.ledger, t["key"]) or "(пусто)"),
+                       desc=(t.get("description") or "(пусто)")[:3000], card=units.hint(ctx.ledger, t["key"]) or "(пусто)"),
         cwd=workspace(ctx), agent=READER, stream_path=os.path.join(tracedir, f"oc-close-{ctx.run_id}.jsonl"))
     steps = []
     for s in (data or {}).get("steps") or [] if isinstance(data, dict) else []:
@@ -158,8 +150,7 @@ def model_step(ctx, t: dict) -> list[dict]:
         if str(s.get("what") or "").strip():
             steps.append({"who": who, "what": " ".join(str(s["what"]).split())[:200]})
     steps = steps[:3]
-    if not ctx.dry_run:
-        ctx.ledger.set_state(f"close.{t['key']}.model", json.dumps({"sig": sig, "steps": steps}, ensure_ascii=False))
+    units.put(ctx.ledger, t["key"], "close_model", {"sig": sig, "steps": steps}, dry=ctx.dry_run)
     return steps
 
 
@@ -173,8 +164,7 @@ def one(ctx, t: dict) -> dict:
         steps = model_step(ctx, t)
     out = {"key": t["key"], "kind": "task", "title": t.get("summary", ""), "status": t.get("status", ""),
            "epic": t.get("epic", ""), "steps": steps, "at": time.time()}
-    if not ctx.dry_run:
-        ctx.ledger.set_state(f"close.{t['key']}", json.dumps(out, ensure_ascii=False))
+    units.put(ctx.ledger, t["key"], "close", out, dry=ctx.dry_run)
     return out
 
 
@@ -189,9 +179,9 @@ def epic(ctx, e: dict) -> dict:
     open_ = [k for k in kids if k.get("status_category") != "done"]
     steps = []
     if not e.get("mine"):  # эпик моих задач, не мой: прогресс и мои задачи, чужие — не мои шаги
-        open_ = [k for k in open_ if _j(ctx, f"close.{k['key']}")]
+        open_ = [k for k in open_ if units.get(ctx.ledger, k["key"], "close")]
     for k in open_:
-        mine = _j(ctx, f"close.{k['key']}")
+        mine = units.get(ctx.ledger, k["key"], "close")
         first = (mine.get("steps") or [{}])[0] if mine else {}
         if first:
             steps.append({"who": first.get("who", ME), "what": f"{k['key']} [{k.get('status', '')}]: {first.get('what', '')}"[:220]})
@@ -203,8 +193,7 @@ def epic(ctx, e: dict) -> dict:
            "progress": [len(done), len(kids)], "steps": steps, "at": time.time(), "mine": bool(e.get("mine"))}
     if kids and len(done) == len(kids) and e.get("mine"):
         out["steps"] = [{"who": ME, "what": "все задачи эпика закрыты — закрыть эпик"}]
-    if not ctx.dry_run:
-        ctx.ledger.set_state(f"close.{e['key']}", json.dumps(out, ensure_ascii=False))
+    units.put(ctx.ledger, e["key"], "close", out, dry=ctx.dry_run)
     return out
 
 
@@ -229,10 +218,7 @@ close_plan = registry.pipeline(
 
 def lines(led, key: str) -> list[str]:
     """Для orc_status: «до закрытия» по close.<KEY>."""
-    try:
-        d = json.loads(led.get_state(f"close.{key}", "") or "{}") or {}
-    except (ValueError, TypeError):
-        return []
+    d = units.get(led, key, "close")
     if not d:
         return []
     head = "до закрытия" + (f" (эпик: закрыто {d['progress'][0]}/{d['progress'][1]})" if d.get("progress") else "") + ":"
@@ -243,14 +229,7 @@ def lines(led, key: str) -> list[str]:
 def digest_lines(led) -> list[str]:
     """Раздел дайджеста: мои шаги до закрытия по задачам и прогресс эпиков (из state, без запросов)."""
     out = []
-    rows = []
-    for key, val in (led.states("close.") if hasattr(led, "states") else {}).items():
-        if key.count(".") != 1:
-            continue
-        try:
-            rows.append(json.loads(val or "{}"))
-        except ValueError:
-            continue
+    rows = [d for d in units.scan(led, "close").values() if isinstance(d, dict) and d]
     for d in sorted(rows, key=lambda d: (d.get("kind") != "epic", d.get("key", ""))):
         mine = [s for s in d.get("steps") or [] if s.get("who") == ME]
         if d.get("kind") == "epic":

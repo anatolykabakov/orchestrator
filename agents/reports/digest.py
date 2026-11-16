@@ -540,9 +540,9 @@ def mlink(r: dict) -> str:
 
 def pipeline_line(ctx, key: str) -> str:
     """Где задача в конвейере (из ledger, без запросов): MR k из n по плану, ревью задачи, выводы анализа."""
-    from ...services import units
+    from ...services import units as unitstore
 
-    line = units.pipeline(units.load(ctx.ledger, key))
+    line = unitstore.pipeline(unitstore.load(ctx.ledger, key))
     return "     ⚙ " + line if line else ""
 
 
@@ -607,7 +607,7 @@ def job_problems(ctx, hours: int = 24) -> list[str]:
 
 def pending_commands(ctx) -> list[str]:
     """Вопросы демона, ждущие команды в чате: закрыть, перевести в ревью, принять уроки."""
-    from ...services import units
+    from ...services import units as unitstore
 
     out = []
     # мои незакрытые тикеты (кэш jira-close, my_tickets): закрыл руками — вопрос снят (15.11: ADAS-53560, 52766
@@ -618,7 +618,7 @@ def pending_commands(ctx) -> list[str]:
     for key in sorted(asked):
         if open_ is not None and key not in open_:
             continue
-        if units.load(ctx.ledger, key)["is_analysis"]:
+        if unitstore.load(ctx.ledger, key)["is_analysis"]:
             continue  # вопрос задан до того, как задачу признали анализом (ADAS-54609) — снят
         if not ctx.ledger.done("jira_close", key):
             out.append(f"  `закрой {key}` — {tlink(key)}: все MR смержены")
@@ -729,7 +729,9 @@ def compose(ctx, units):
         from ...services.facts import jira_hygiene
 
         tickets = (_json.loads(ctx.ledger.get_state("my_tickets", "") or "{}").get("tickets") or [])
-        tm = {t.get("id") or t.get("key"): (_state(ctx, f"ticket_mrs.{t.get('id') or t.get('key')}").get("mrs") or [])
+        from ...services import units as unitstore
+
+        tm = {t.get("id") or t.get("key"): (unitstore.get(ctx.ledger, t.get("id") or t.get("key"), "mrs").get("mrs") or [])
               for t in tickets}
         hyg = jira_hygiene(tickets, tm)
     except Exception as e:  # noqa: BLE001

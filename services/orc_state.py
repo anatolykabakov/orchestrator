@@ -69,9 +69,9 @@ def status(ticket: str = "", led=None) -> str:
     if not ticket:
         tickets = _j(led, "my_tickets").get("tickets") or []
         if not tickets:  # кэша ещё нет (после старта) — тикеты, о которых демон что-то знает
-            keys = sorted({r["key"].split(".")[1] for r in led._q(
-                "SELECT key FROM state WHERE key LIKE 'task.%.plan' OR key LIKE 'task_review.%' "
-                "OR key LIKE 'analysis_review.%' OR key LIKE 'ticket_mrs.%'")})
+            from . import units
+
+            keys = units.known(led)
             tickets = [{"id": k, "status": "?", "title": ""} for k in keys]
         out = [f"Мои тикеты ({len(tickets)}, кэш {_t(_j(led, 'my_tickets').get('at'))}):"]
         for t in tickets:
@@ -99,11 +99,11 @@ def status(ticket: str = "", led=None) -> str:
                                                    for r in bad]
         return "\n".join(out)
 
-    from . import cards
+    from . import units
 
     if "!" in ticket:  # MR без тикета — единица работы «mr:<id>»: карточка и действия демона
         mid = ticket.strip().removeprefix("mr:")
-        out = [f"{mid}:"] + cards.render(led, f"mr:{mid}", _mm_link)
+        out = [f"{mid}:"] + units.render(led, f"mr:{mid}", _mm_link)
         aud = led._q("SELECT at, action, status, detail FROM audit WHERE target = ? ORDER BY at DESC LIMIT 8", (mid,))
         if aud:
             out.append("последние действия демона:")
@@ -114,7 +114,7 @@ def status(ticket: str = "", led=None) -> str:
     from . import units
 
     u = units.load(led, key)
-    out = [f"{tlink(key)}:"] + close_lines(led, key) + cards.render(led, key, _mm_link)
+    out = [f"{tlink(key)}:"] + close_lines(led, key) + units.render(led, key, _mm_link)
     plan = u["plan"]
     if plan:
         out.append(f"план демона: тип {plan.get('type')}; {(plan.get('deliverable') or '')[:200]}")
@@ -123,7 +123,7 @@ def status(ticket: str = "", led=None) -> str:
         if plan.get("needs"):
             out.append(f"  ждём: {plan['needs'][:200]}")
     if u["mrs"]:
-        out.append(f"MR (кэш {_t(_j(led, f'ticket_mrs.{key}').get('at'))}): "
+        out.append(f"MR (кэш {_t(units.get(led, key, 'mrs').get('at'))}): "
                    + ", ".join(f"{mlink(m)} {m.get('state')}" for m in u["mrs"]))
     pl = units.pipeline(u)
     if pl:

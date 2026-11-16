@@ -12,7 +12,7 @@ from orchestrator.core import events
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import cards
+from orchestrator.services import units
 
 
 def _mr(sha="a1", pipe="running", merge="checking"):
@@ -42,7 +42,7 @@ class TestEvents(unittest.TestCase):
         self.assertEqual(W.poll(self.ctx, None)["events"], 4)
         self.assertEqual(sorted(self.kinds()), ["mr.head", "mr.merge_status", "mr.pipeline", "ticket.status"])
         self.assertEqual(W.poll(self.ctx, None)["events"], 0)  # без изменений — тишина
-        ev = cards.events(self.led, "ADAS-7", 10)
+        ev = units.events(self.led, "ADAS-7", 10)
         self.assertIn("lmb!182: CI running → failed", [e["text"] for e in ev])
         self.assertIn("статус В работе → In Review", [e["text"] for e in ev])
 
@@ -90,7 +90,7 @@ class TestEvents(unittest.TestCase):
         out = events.dispatch(self.ctx)
         self.assertEqual(calls, ["ADAS-1"])
         self.assertIn("RuntimeError: boom", out[0]["notes"][0])
-        self.assertEqual(json.loads(json.dumps(cards.events(self.led, "ADAS-1")))[-1]["text"], "тест")
+        self.assertEqual(json.loads(json.dumps(units.events(self.led, "ADAS-1")))[-1]["text"], "тест")
 
 
 if __name__ == "__main__":
