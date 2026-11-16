@@ -131,6 +131,25 @@ def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None,
     return work.execute(ctx, eng, sid, mr, prompt_for, "jirawork", message_for, ns=[n for n, _ in works])
 
 
+def _decide(ctx, v: dict, c: dict, by_mr: dict) -> dict:
+    """Вердикт триажа → общая схема inbox/act (normalize + policy: мой MR, рамки автономии) → обратно в вердикты
+    jira_comments (answer / work / human / ignore). Тот же разбор, что у упоминаний в MM."""
+    d = act.normalize(v)
+    if not d["verdict"]:
+        return {**v, "verdict": HUMAN, "why": v.get("why") or "триаж не ответил"}
+    mr = by_mr.get(d["mr"]) if d["verdict"] == "fix" else None
+    if d["verdict"] == "fix" and not mr:
+        d["verdict"] = "read" if not d["mr"] else "fix"  # «work» без MR задачи — работа на чтение, как раньше
+    d = act.policy(ctx, d, owner=bool(c.get("mine")), mr=mr, ticket="")
+    verdict = {"answer": ANSWER, "fix": WORK, "read": WORK, "human": HUMAN, "ignore": IGNORE}.get(d["verdict"], HUMAN)
+    out = {**v, "verdict": verdict, "why": d.get("why") or v.get("why", "")}
+    if d["verdict"] == "read":
+        out["mr"] = ""
+    if d.get("notify") and verdict == WORK:
+        out["notify"] = True
+    return out
+
+
 @registry.agent("jira_comments.handle_one")
 def handle_one(ctx, item):
     """Под локом сессии задачи: триаж комментариев не вклинивается в чужую цепочку ходов (аудит ponytail)."""
@@ -154,11 +173,11 @@ def _handle_one(ctx, item):
     data, sid = work.turn(ctx, eng, prompt, sid, READER, "jiracomments")
     if data is None or "items" not in data:
         raise SkipItem(f"{key}: ответ модели не разобран — повторю")  # не помечаем: следующий прогон
-    by_n = core.by_n(data)
+    by_mr = {m["id"]: m for m in mrs}
+    by_n = {n: _decide(ctx, v, comments[n - 1], by_mr) for n, v in core.by_n(data).items() if 1 <= n <= len(comments)}
     counts = {ANSWER: 0, WORK: 0, HUMAN: 0, IGNORE: 0}
     # work: по MR (правка) или на чтение (None) — в очередь work, по заданию на группу; не больше max_works
     # за тикет — остальное следующим прогоном
-    by_mr = {m["id"]: m for m in mrs}
     works = [(n, by_n[n]) for n in sorted(by_n) if by_n[n].get("verdict") == WORK and n <= len(comments)]
     later = {n for n, _ in works[core.limit(ctx, "jira_comments", "max_works", 3):]}
     groups: dict = {}
@@ -169,6 +188,9 @@ def _handle_one(ctx, item):
         groups.setdefault(target if target in by_mr else "", []).append((n, v))
     for target, ws in groups.items():
         _queue_work(ctx, key, ws, comments, by_mr.get(target))
+    told = [comments[n - 1].get("author") or comments[n - 1].get("login", "") for n, v in works if v.get("notify")]
+    if told:  # рамки автономии notify: работу по чужим комментариям беру сам — строкой мне
+        ctx.report({"id": key, "web_url": _url(key)}, f"взял в работу по комментариям: {', '.join(told)}")
     links = []
     for n, c in enumerate(comments, 1):
         v = by_n.get(n) or {"verdict": HUMAN, "why": "триаж не ответил"}

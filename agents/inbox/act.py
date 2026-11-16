@@ -3,7 +3,7 @@
 Решения: answer (ответ сейчас) / fix (правка в моём MR — work.execute: сборка, push) / read (работа на чтение —
 беги, CI, код: фоновый ход) / task (задача по моему тикету — пайплайн task) / ticket (новый тикет) / human (к тебе) /
 ignore. Модель решает в сессии работы; что разрешено — решает код по автору (policy):
-- я (owner): всё; молчать нельзя — на @qwen ответ есть всегда;
+- я (owner): всё (на @qwen ответ есть всегда — это решает сам чат, не политика);
 - другой: молчать можно; fix — только MR из выбранной сессии и только мой; task — только мой тикет и одна задача
   из упоминаний на тикет; ticket — к тебе (обязательство от моего имени решаю я).
 Адаптеры (mm / mention / jira) — откуда событие и куда ответ; сессию открывают они (их тесты подменяют открытие).
@@ -54,9 +54,6 @@ def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work:
             return to_human("задача не по моему тикету")
         if not owner and task_busy(ctx, ticket):
             return to_human(f"по {ticket} уже стоит задача из упоминания")
-    if v == "ignore" and owner:
-        d.update(verdict="answer", reply=d["reply"] or "ок")
-        v = "answer"
     if v in ACTION:
         m = autonomy.mode(ctx, ACTION[v], owner)
         if m == "off":

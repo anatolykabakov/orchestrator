@@ -117,7 +117,7 @@ class TestPolicy(_Base):
         self.assertEqual(v("task", ticket="ADAS-8"), "human")  # чужой тикет
         self.assertEqual(v("ticket"), "human")
         self.assertEqual(v("ticket", owner=True), "ticket")
-        self.assertEqual(v("ignore", owner=True), "answer")
+        self.assertEqual(v("ignore", owner=True), "ignore")  # моя заметка в тикете — без «ок» в ответ
         self.assertEqual(v("answer", reply=""), "human")
         self.assertEqual(act.policy(ctx, act.normalize({"verdict": "read", "task": "x"}), owner=False, mr=None,
                                     ticket="", can_work=False)["verdict"], "human")

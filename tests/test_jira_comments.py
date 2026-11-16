@@ -66,9 +66,10 @@ class TestJiraComments(unittest.TestCase):
         ]
         self.jira = FakeJira([{"id": "ADAS-1", "title": "Порог", "comments_full": comments}])
 
-    def _ctx(self, eng):
+    def _ctx(self, eng, settings=None):
         services = SimpleNamespace(jira=self.jira, opencode=eng, gitlab=None)
-        return Context(Settings({"workspace": self.tmp}), services, self.ledger, Logger(quiet=True), dry_run=False, run_id="r1")
+        return Context(Settings({"workspace": self.tmp, **(settings or {})}), services, self.ledger, Logger(quiet=True),
+                       dry_run=False, run_id="r1")
 
     def test_pending_after_last_ai_reply_skips_robots_and_old(self):
         with mock.patch.object(JC.identity, "login", return_value="me"):
@@ -176,6 +177,17 @@ class TestJiraComments(unittest.TestCase):
         self.assertIsNone(json.loads(rows[0]["payload"])["mr"])
         self.assertEqual(out["work"], 2)
         self.assertEqual(eng.agents, ["orc-reader"])  # в триаже — только ход триажа
+
+    def test_autonomy_table_applies_to_jira(self):
+        """Общая политика (inbox/act): анализ по чужому комментарию — по рамкам «спросить» → к тебе, не в очередь."""
+        eng = Eng([{"n": 1, "verdict": "work", "task": "беги"}, {"n": 2, "verdict": "ignore"}, {"n": 3, "verdict": "ignore"}])
+        ctx = self._ctx(eng, {"autonomy": {"read": {"other": "ask"}}})
+        with mock.patch.object(JC.identity, "login", return_value="me"), \
+             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")):
+            out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
+        self.assertEqual((out["work"], out["human"]), (0, 1))
+        self.assertEqual(self.ledger.work_items("queued"), [])
+        self.assertTrue(any("рамкам автономии" in r for r in ctx.reports))
 
     def test_unparsed_model_answer_is_retried_later(self):
         class Bad(Eng):
