@@ -50,7 +50,7 @@ from ..taskctx import (
     tracedir,
     workspace,
 )
-from . import core
+from . import core, queue
 
 FIX = "fix"
 ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
@@ -524,9 +524,12 @@ def _chat(ctx, item, stack):
                        dedup_key=_chat_key(item), raw=item)
     skey, task_chat = core.session_for(
         req, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}"))
-    if task_chat:  # мой MR задачи → сессия задачи, под её локом (не вклиниваться в чужую цепочку ходов)
-        from ...core.slots import session_chain
+    from ...core.slots import session_busy, session_chain
 
+    busy = task_chat and session_busy(skey, lockdir(ctx))
+    if busy:  # в сессии задачи идёт цепочка (задача — часами): ход в форке — видит историю, не вклинивается
+        resume, prefix, wt, agent = ctx.ledger.get_state(skey, "") or "", "", workspace(ctx), READER
+    elif task_chat:  # мой MR задачи → сессия задачи, под её локом (не вклиниваться в чужую цепочку ходов)
         stack.enter_context(session_chain(skey, lockdir(ctx)))
         resume, prefix = open_task_session(ctx, skey, ticket, mr, "glchat-ctx")
         wt, agent = workspace(ctx), READER
@@ -561,7 +564,8 @@ def _chat(ctx, item, stack):
             resume=resume,
             agent=agent,
             stream_path=os.path.join(tracedir(ctx), f"oc-glchat-{ctx.run_id}.jsonl"),
-            **({"fork": True} if ctx.dry_run and resume else {}),  # dry — ход в форке: живая сессия не меняется
+            # сессия задачи — всегда форк: ответ в треде видит историю работы, основную (для действий) не засоряет
+            **({"fork": True} if (ctx.dry_run or task_chat) and resume else {}),
         )
     except Exception as e:  # noqa: BLE001 — команда не потеряна: glc не помечен, тик повторит
         ctx.ledger.audit(
@@ -585,8 +589,9 @@ def _chat(ctx, item, stack):
         ctx.log.warn(f"{mr['id']}: шаблонный артефакт вместо ответа")
         answer = "(модель сбойнула формат ответа — переспроси, я на месте)"
     answer = answer[: ctx.settings.get("gitlab_chat.max_reply_chars", 8000)]
-    if sid and task_chat:
-        save_session(ctx, skey, sid, "glchat")  # save_session сам не пишет в dry
+    answer = _chat_actions(ctx, mr, item, skey, ticket, answer)  # «fix» — правка в этом MR через очередь work
+    if task_chat:
+        pass  # форк — основную сессию задачи не трогаем (контекст, восстановленный open_task_session, в ней уже)
     elif sid and not ctx.dry_run:
         ctx.ledger.set_state(skey, sid)
     out = (
@@ -599,6 +604,25 @@ def _chat(ctx, item, stack):
         ctx.ledger.audit("gitlab_chat.reply", where, "dry", query[:60], run_id=ctx.run_id)
     core.mark(ctx, "glc", req.dedup_key)
     return {"mr": mr["id"], "thread": item["id"], "chars": len(answer)}
+
+
+def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
+    """Блок действий в ответе (inbox/mm.actions): fix — правка в этом моём MR (очередь work — сборка, push), итог
+    ответом в этот тред GitLab. Прочие действия в треде MR не выполняем — остаётся текст."""
+    from . import mention
+    from .mm import actions
+
+    text, acts, _ = actions(answer)
+    fixes = [a["fix"] for a in acts if "fix" in a]
+    if not fixes:
+        return text or answer
+    if not mr.get("mine", True):
+        return (text + "\n\n" if text else "") + "правку в чужом MR не беру — это решает автор"
+    queue.enqueue(ctx, mention.WORK_KIND, f"gl:{_chat_key(item)}", {
+        "msg": None, "gl": {"mr": mr["id"], "thread": item["id"]}, "skey": skey, "ticket": ticket,
+        "mr": {k: mr[k] for k in ("id", "project", "branch", "target", "title", "web_url", "mine", "sha") if k in mr},
+        "task": "; ".join(fixes)})
+    return (text + "\n\n" if text else "") + "взял правку — коммит пришлю ответом в этот тред"
 
 
 @registry.agent("gitlab_chat.report")

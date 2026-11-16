@@ -21,13 +21,12 @@ import re
 import time
 
 from ...core import ForEach, Limit, Produce, registry
-from ...core.context import mr_short
 from ...core.errors import SkipItem
 from ...services import identity
 from ...services.disclosure import role_of
 from .. import prompts, work
 from ..taskctx import READER, engine, lockdir, open_task_session, save_session, session_key
-from . import core, queue
+from . import act, core, queue
 from .core import ANSWER, HUMAN, IGNORE, WORK
 from ..care.ticket_mrs import my_tickets
 
@@ -122,12 +121,9 @@ def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None,
     tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)
 
     def prompt_for(repo):
-        where = (prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo,
-                                rules=prompts.text("gitlab_comments.fix_rules"))
-                 if repo is not None else prompts.text("jira_comments.work_read"))
         # prefix — дельта тёплой сессии или бриф, если восстановление контекста не вышло (задание из очереди
         # идёт отдельным прогоном — контекст триажа в этом ходе не подразумевается)
-        return prefix + prompts.render("jira_comments.work", ticket=key, where=where, tasks=tasks)
+        return act.work_prompt(prefix, key, mr, tasks, repo)
 
     def message_for(done):
         return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" ({key})"
@@ -259,13 +255,7 @@ def _run_queued(ctx, p) -> dict:
     for c in p["comments"]:
         n, v = int(c["n"]), tasks[int(c["n"])]
         if n in done and (not mr or pushed):
-            d = done[n]
-            reply = f"Сделал: {d['summary'].rstrip('.')}."
-            if mr and sha:
-                reply += f" Коммит `{sha}` в [{mr_short(mr['id'])}|{mr.get('web_url', '')}]."
-            if d["result"]:
-                reply += "\n\n" + d["result"].strip()
-            _answer(ctx, key, c, reply)
+            _answer(ctx, key, c, act.done_text(done[n], mr, sha, act.jira_link))
             links.append(f"[{c['author'] or c.get('login', '')}]({_url(key)}?focusedCommentId={c['id']})")
             verdict = ANSWER
         else:

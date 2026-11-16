@@ -88,25 +88,39 @@ TASK_MARK = "СДЕЛАТЬ:"
 TASK_KIND = "task.run"
 
 
-def _turn(ctx, msg, prompt: str) -> str:
-    """Свободный ход в сессии треда → текст ответа (как есть, без отправки)."""
-    root = os.path.expanduser(ctx.settings.get("chat.root", "~") or "~")
+def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
+    """Свободный ход → текст ответа (как есть, без отправки). С целью (MR / задача из inbox/sessions) — ход в
+    ФОРКЕ её сессии: видит историю работы, а основная сессия остаётся для действий (чат её не засоряет). Форк —
+    свой у треда: следующие сообщения треда продолжают его (беседа не теряется). Без цели — сессия треда."""
+    from . import sessions
+    from ..taskctx import workspace
+
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    # беседа = сессия opencode по треду; резюмим между сообщениями (и для ручного подключения)
-    skey, _ = core.session_for(core.Request("mm", text=_query(ctx, msg), reply_to=msg.get("root_id", "")),
-                               thread_key(msg))
-    resume = ctx.ledger.get_state(skey, "") or ""
+    root = msg.get("root_id") or msg["post_id"]
+    skey = (tgt or {}).get("skey") or thread_key(msg)
+    if skey != thread_key(msg):
+        fork = sessions.thread_fork(ctx, root)
+        own = fork.get("of") == skey and fork.get("sid")  # форк этого треда от этой сессии уже есть — продолжаем
+        resume = own or (ctx.ledger.get_state(skey, "") or "")
+        fork_flag, cwd = bool(resume) and (not own or ctx.dry_run), workspace(ctx)
+    else:
+        resume = ctx.ledger.get_state(skey, "") or ""
+        fork_flag = bool(resume) and ctx.dry_run  # dry — форк: живая сессия не меняется
+        cwd = os.path.expanduser(ctx.settings.get("chat.root", "~") or "~")
     # orc-chat: bash по белому списку, без правок и push — не дефолтный агент с полным bash (ревью кода, S2)
     final, sid = ctx.services.opencode.run(
         prompt,
-        cwd=root,
+        cwd=cwd,
         agent=CHAT_AGENT,
         resume=resume,
         stream_path=os.path.join(tracedir, f"oc-chat-{ctx.run_id}.jsonl"),
-        **({"fork": True} if ctx.dry_run and resume else {}),  # dry — ход в форке: живая сессия не меняется
+        **({"fork": True} if fork_flag else {}),
     )
     if sid and not ctx.dry_run:
-        ctx.ledger.set_state(skey, sid)
+        if skey != thread_key(msg):
+            sessions.thread_fork(ctx, root, of=skey, sid=sid)  # основную сессию задачи не трогаем
+        else:
+            ctx.ledger.set_state(skey, sid)
     text = (final or "").strip()
     if not text:  # модель не ответила (таймаут/сбой) — не заглушка в тред, а повтор (_give_up_after / очередь)
         raise RuntimeError("модель не ответила")
@@ -156,7 +170,7 @@ def background_task(text: str) -> str:
 
 
 _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-ACTION_KEYS = ("ticket", "do", "background")
+ACTION_KEYS = ("ticket", "do", "fix", "background")
 MAX_ACTIONS = 3
 
 
@@ -189,7 +203,7 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
     return text, [], False
 
 
-def _run_actions(ctx, msg, query: str, text: str, acts: list[dict]) -> dict:
+def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | None = None) -> dict:
     """Действия по порядку теми же функциями, что и маркеры (проверки — в коде), потом текст в тред.
     «do: new» — ключ тикета, заведённого этим же ходом. Сбой до первого сделанного — исключение (повтор хода
     через chat_attempts); после — ошибка в тред, сделанное не повторяется."""
@@ -211,6 +225,8 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict]) -> dict:
                 else:
                     _send(ctx, msg, "не беру: тикет этим ходом не заведён — не знаю, какую задачу")
                     r = {"refused": v}
+            elif k == "fix":
+                r = _take_fix(ctx, msg, v, tgt or {})
             else:
                 r = _take_work(ctx, msg, v)
         except Exception as e:
@@ -291,18 +307,20 @@ def answer(ctx, msg, query: str) -> dict:
         from ..care.close import close_by_command
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, close_by_command(ctx, close.group(1).upper()))}
-    ticket = resolve_ticket(ctx, query)  # распознан тикет → подсказать контекст задачи
+    tgt = _target(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу
+    ticket = resolve_ticket(ctx, query) or tgt.get("ticket", "")  # тикет → подсказать контекст задачи
     prompt = prompts.render(
         "chat.mm",
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
         thread=_thread_block(ctx, msg),
+        where=prompts.block(tgt.get("where", "")),
         query=query,
     )
-    text, acts, broken = actions(_turn(ctx, msg, prompt))
+    text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if tgt.get("warm") else None))
     if broken:
         ctx.log.warn(f"chat {msg['post_id']}: блок действий не разобран (битый JSON) — только текст")
-    if acts:  # модель просит действий оркестратора: тикет / задача в работу / фон — по порядку
-        return _run_actions(ctx, msg, query, text, acts)
+    if acts:  # модель просит действий оркестратора: тикет / задача в работу / правка / фон — по порядку
+        return _run_actions(ctx, msg, query, text, acts, tgt)
     return {"post": msg["post_id"], "chars": _reply(ctx, msg, text or "(пустой ответ — переспроси)")}
 
 
@@ -359,6 +377,60 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     text = f"Завёл задачу [{key}]({url}) {assigned or '(назначь на себя — не назначилась)'}: {summary}"
     _send(ctx, msg, text)
     return {"post": msg["post_id"], "ticket": key}
+
+
+def _target(ctx, msg, query: str) -> dict:
+    """Сессия для @qwen: ссылка в сообщении/треде → привязка треда → ход по каталогу (chat.route, по умолч. вкл).
+    → {key, skey, mr, ticket, label, where, warm}. Холодная сессия задачи (ещё не открыта) — ход в треде с
+    подсказкой «связано с …»: восстановление контекста — минуты, чат так долго не ждёт."""
+    from . import mention, sessions
+
+    root = msg.get("root_id") or msg["post_id"]
+    try:
+        cat, index = sessions.catalog(ctx)
+        key = sessions.resolve(ctx, msg, mention.thread_posts(ctx, msg), index)
+        if not key and index and ctx.settings.get("chat.route", True):
+            key = str(sessions.route(ctx, ctx.services.opencode, who="владелец", thread=_thread_block(ctx, msg),
+                                     query=query, cat=cat, owner=True).get("session") or "").strip()
+    except Exception as e:  # noqa: BLE001 — без выбора сессии отвечаем в треде, как раньше
+        ctx.log.info(f"chat: сессия не выбрана ({type(e).__name__}: {e})"[:200])
+        index, key = {}, ""
+    tgt = sessions.target(index, key, msg)
+    mr, ticket = tgt["mr"], tgt["ticket"]
+    tgt["warm"] = bool(tgt["key"]) and bool(ctx.ledger.get_state(tgt["skey"], ""))
+    if mr or ticket:
+        tgt["where"] = prompts.render("chat.where", what=(f"MR {mr['id']} «{mr.get('title', '')}» (ветка "
+                                      f"{mr.get('branch', '')})" if mr else f"задача {ticket}")
+                                      + (f", тикет {ticket}" if mr and ticket else ""),
+                                      warm="" if tgt["warm"] else " " + prompts.text("chat.where_cold").strip())
+    else:
+        tgt["where"] = ""
+    sessions.remember_thread(ctx, root, text=_query(ctx, msg), session=tgt["key"] or f"thread:{root}")
+    return tgt
+
+
+def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
+    """«fix»: правка в моём MR этого разговора — очередь work (сборка, push), итог «Сделал: … коммит» в тред."""
+    from . import mention
+
+    mr = tgt.get("mr")
+    if not (mr and mr.get("mine", True)):
+        _send(ctx, msg, "не беру правку: не понял, в каком моём MR — назови его (!N или ссылку)")
+        return {"refused": what}
+    wid = queue.enqueue(ctx, mention.WORK_KIND, msg["post_id"], {
+        "msg": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")},
+        "skey": tgt["skey"], "ticket": tgt.get("ticket", ""), "mr": mr, "task": what})
+    if wid:
+        _send(ctx, msg, f"взял правку в {mr['id'].rsplit('/', 1)[-1]}: {_short(what)} — коммит пришлю сюда")
+    core.mark(ctx, "chat", msg["post_id"])
+    return {"post": msg["post_id"], "fix": mr["id"], "queued": wid}
+
+
+def queue_task(ctx, msg, key: str, request: str):
+    """Задание task.run по тикету с готовым запросом (упоминание: «<автор> в треде просит: …»); итог — в тред."""
+    return queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}",
+                         {**{k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "text")},
+                          "ticket": key, "request": request})
 
 
 def _take_work(ctx, msg, task: str) -> dict:
@@ -476,7 +548,7 @@ def run_task(ctx, msg) -> dict:
     from ..task import task_one
 
     key = msg["ticket"]
-    out = task_one(ctx, {"id": key, "request": _request_with_thread(ctx, msg)}) or {}
+    out = task_one(ctx, {"id": key, "request": msg.get("request") or _request_with_thread(ctx, msg)}) or {}
     details = out.get("details") or []
     if any(r.get("repo") for r in details):
         text = _task_summary(key, details)

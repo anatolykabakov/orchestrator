@@ -54,9 +54,11 @@ class TestMention(unittest.TestCase):
             return MM.handle_one(ctx, MSG)
 
     def test_catalog_lists_mrs_and_tasks(self):
-        text, index = MN.catalog(self.ctx([]))
+        from orchestrator.agents.inbox import sessions
+
+        text, index = sessions.catalog(self.ctx([]))
         self.assertIn("- mr:adas/infra/smoke!33 — sysmetrics sync (ветка fix/x)", text)
-        self.assertIn("- task:ADAS-7 — LMB [In Progress]", text)
+        self.assertIn("- task:ADAS-7 — LMB; [In Progress]", text)
         self.assertEqual(index["mr:adas/infra/smoke!33"]["mr"]["branch"], "fix/x")
 
     def test_poll_off_and_seen(self):
@@ -109,7 +111,7 @@ class TestMention(unittest.TestCase):
                         {"verdict": "work", "kind": "fix", "task": "x", "why": "правка"}], mode="answer")
         self.run_one(ctx)
         self.assertEqual(self.ledger.work_items("queued"), [])
-        self.assertIn("work недоступен", self.eng.prompts[1])
+        self.assertIn("fix/read/task недоступны", self.eng.prompts[1])
         self.assertTrue(any("❗ к тебе" in r for r in self.reports))
 
     def test_bad_route_retried_then_marked(self):

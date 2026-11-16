@@ -149,3 +149,32 @@ def session_chain(key: str, lock_dir: str = ""):
                 import os
 
                 os.close(fd)  # закрытие снимает flock
+
+
+def session_busy(key: str, lock_dir: str = "") -> bool:
+    """Цепочка сессии `key` сейчас идёт (в этом процессе или в другом — по flock), не ждём. Чат ходит в форк
+    занятой сессии: видит её историю, не вклинивается в цепочку задачи (та может идти часами)."""
+    if not key or key in (getattr(_tls, "chains", None) or []):
+        return False
+    with _chains_mu:
+        lock = _chains.get(key)
+    if lock is not None:
+        if not lock.acquire(blocking=False):
+            return True
+        lock.release()
+    if lock_dir:
+        import fcntl
+        import os
+        import re as _re
+
+        path = os.path.join(lock_dir, "session-" + _re.sub(r"[^\w.-]+", "_", key.removeprefix("opencode.session.")) + ".lock")
+        if not os.path.exists(path):
+            return False
+        fd = os.open(path, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        finally:
+            os.close(fd)  # закрытие снимает flock
+    return False

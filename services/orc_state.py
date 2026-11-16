@@ -38,6 +38,14 @@ class _RO:
     def done(self, kind, key):
         return bool(self._q("SELECT 1 FROM done WHERE kind=? AND key=?", (kind, key)))
 
+    def states(self, prefix):
+        return {r["key"]: r["val"] for r in self._q("SELECT key, val FROM state WHERE key LIKE ?", (prefix + "%",))}
+
+
+def _mm_link(root: str) -> str:
+    base = os.environ.get("ORC_MM_URL", "https://time.e-kama.com/atom").rstrip("/")
+    return f"[тред]({base}/pl/{root})"
+
 
 def _j(led, key) -> dict:
     try:
@@ -81,8 +89,18 @@ def status(ticket: str = "", led=None) -> str:
                                                    for r in bad]
         return "\n".join(out)
 
+    from . import cards
+
+    if "!" in ticket:  # MR без тикета — единица работы «mr:<id>»: карточка и действия демона
+        mid = ticket.strip().removeprefix("mr:")
+        out = [f"{mid}:"] + cards.render(led, f"mr:{mid}", _mm_link)
+        aud = led._q("SELECT at, action, status, detail FROM audit WHERE target = ? ORDER BY at DESC LIMIT 8", (mid,))
+        if aud:
+            out.append("последние действия демона:")
+            out += [f"  {_t(a['at'])} {a['action']} {a['status']} {(a['detail'] or '')[:100]}" for a in aud]
+        return "\n".join(out) if len(out) > 1 else f"{mid}: в ledger ничего нет"
     key = ticket.strip().upper()
-    out = [f"{tlink(key)}:"]
+    out = [f"{tlink(key)}:"] + cards.render(led, key, _mm_link)
     plan = _j(led, f"task.{key}.plan")
     if plan:
         out.append(f"план демона: тип {plan.get('type')}; {(plan.get('deliverable') or '')[:200]}")

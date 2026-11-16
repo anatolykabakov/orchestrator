@@ -51,6 +51,13 @@ jobs:
       interval: 30m
     dry_run: false
 
+  # сессии влитых MR и закрытых тикетов → opencode.session.archive.* (карточка остаётся)
+  session-archive:
+    pipeline: session_archive
+    trigger:
+      daily: "07:30"
+    dry_run: false
+
   task-review:
     pipeline: task_review
     trigger:
