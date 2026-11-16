@@ -170,3 +170,56 @@ class TestDigestSection(unittest.TestCase):
         u = {"kind": "mr", "key": "", "mrs": [{"id": "g/adcu!2830", "title": "appware 2.7"}]}
         self.assertIn("падает у всех", D._journal(ctx, u))
         self.assertEqual(D._journal(ctx, {"kind": "ticket", "key": "ADAS-1", "mrs": []}), "")
+
+
+class TestReviewFixes(unittest.TestCase):
+    def setUp(self):
+        self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        os.makedirs(os.path.join(os.path.dirname(self.led.path), "traces"), exist_ok=True)
+
+    def ctx(self, gl, jira, oc=None):
+        return Context(
+            Settings({"workspace": os.path.dirname(self.led.path)}),
+            SimpleNamespace(gitlab=gl, jira=jira, opencode=oc),
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
+
+    def test_closed_task_steps_pruned(self):
+        units.put(
+            self.led, "ADAS-OLD", "close", {"key": "ADAS-OLD", "kind": "task", "steps": [{"who": "я", "what": "влить"}]}
+        )
+        units.put(self.led, "ADAS-OLD", "close_model", {"sig": "x"})
+        ctx = self.ctx(_Gl({}), _Jira([{"key": "ADAS-1", "type": "Задача", "summary": "t", "status": "В работе"}]))
+        CP.select(ctx, None)
+        self.assertEqual(units.get(self.led, "ADAS-OLD", "close"), {})
+        self.assertEqual(units.get(self.led, "ADAS-OLD", "close_model"), {})
+
+    def test_my_child_without_steps_not_others(self):
+        units.put(self.led, "ADAS-2", "close", {"key": "ADAS-2", "kind": "task", "steps": []})
+        kids = [{"key": "ADAS-2", "status": "В работе", "status_category": "indeterminate", "assignee": "Я"}]
+        ep = CP.epic(self.ctx(_Gl({}), _Jira([], kids)), {"key": "ADAS-9", "summary": "e", "mine": True})
+        self.assertEqual(ep["steps"], [])
+
+    def test_stale_mr_cache_refreshed_for_done_step(self):
+        units.put(self.led, "ADAS-5", "mrs", {"at": 9e9, "mrs": [{"project": "g/p", "state": "opened"}]})
+        gl = _Gl({})
+        gl.mrs_for_ticket = lambda key, state="opened": (
+            [{"project": "g/p", "state": "merged"}] if state == "all" else []
+        )
+        steps = CP.state_steps(self.ctx(gl, _Jira([])), {"key": "ADAS-5", "status": "В работе"}, 0)
+        self.assertEqual(steps, [{"who": "я", "what": "все MR влиты (1) — перевести тикет в Done"}])
+
+    def test_model_budget_per_day_across_runs(self):
+        calls = []
+        oc = SimpleNamespace(
+            run_json=lambda prompt, **kw: (calls.append(1) or {"steps": [{"who": "я", "what": "s"}]}, "s")
+        )
+        for i in range(15):  # разные run_id (события раз в минуту) — лимит общий на сутки
+            c = self.ctx(_Gl({}), _Jira([]), oc)
+            c.run_id = f"r{i}"
+            CP.model_step(c, {"key": f"ADAS-{i}", "summary": "t", "status": "Backlog", "updated": str(i)})
+        self.assertEqual(len(calls), 12)
+        self.assertEqual([k for k in self.led.states("close_plan.model_calls")], ["close_plan.model_calls"])

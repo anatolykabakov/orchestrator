@@ -107,7 +107,7 @@
 | `chat.follow_big_thread` | `40` | Тред длиннее — канал команды: берём только сообщения со ссылкой на работу / моим именем | `agents/inbox/follow.py` |
 | `scenarios.pin_rollback` | `report` | Откат пина сабмодуля: `report` — «❗ к тебе» с командой; `fix` — сам вернуть как в target (коммит + push в мой MR) | `agents/care/scenarios.py` |
 | `scenarios.common_min` | `2` | «Падает у всех»: та же джоба красная минимум в стольких других MR проекта (других авторов) | `agents/care/scenarios.py` |
-| `close_plan.model_per_run` | `6` | Ходов модели за прогон `close_plan` (задачи без MR и плана; кеш до правки тикета) | `agents/care/close_plan.py` |
+| `close_plan.model_per_day` | `12` | Ходов модели за сутки на шаги задач без MR и плана — утренний прогон и пересчёт по событиям вместе (кеш до правки тикета) | `agents/care/close_plan.py` |
 
 ### `runbooks`, `usecase_runbooks`
 

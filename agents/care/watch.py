@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 from ...core import Produce, events, registry
 from ...services import units
@@ -73,6 +74,10 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
         }
         key = f"watch.mr.{m['id']}"
         old = _get(ctx, key)
+        changed = old is not None and any(now[f] != old.get(f) for f in ("sha", "pipeline", "merge"))
+        now["seq"] = (old or {}).get("seq", 0) + (
+            1 if changed else 0
+        )  # номер изменения: повторный переход — новое событие
         short, url = m["id"].rsplit("/", 1)[-1], m.get("web_url", "")
         if old is None:
             if not first:
@@ -109,7 +114,7 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
                         "CI",
                         unit,
                         "mr.pipeline",
-                        f"mr.pipeline:{m['id']}:{now['sha']}:{now['pipeline']}",
+                        f"mr.pipeline:{m['id']}:{now['sha']}:{now['pipeline']}:{now['seq']}",
                         {"mr": _mr(m), "status": now["pipeline"], "was": old.get("pipeline", "")},
                         f"{short}: CI {old.get('pipeline') or '—'} → {now['pipeline']}",
                         url,
@@ -122,7 +127,7 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
                         "MR",
                         unit,
                         "mr.merge_status",
-                        f"mr.merge:{m['id']}:{now['sha']}:{now['merge']}",
+                        f"mr.merge:{m['id']}:{now['sha']}:{now['merge']}:{now['seq']}",
                         {"mr": _mr(m), "status": now["merge"], "was": old.get("merge", "")},
                         f"{short}: мерж {old.get('merge') or '—'} → {now['merge']}",
                         url,
@@ -139,6 +144,8 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
             state = (gl.mr_state(proj, int(iid)) or {}).get("state", "")
         except Exception:  # noqa: BLE001
             continue
+        if state not in ("merged", "closed"):
+            continue  # открыт, просто не попал в снимок (сбой опроса, снят assignee) — база остаётся
         if state in ("merged", "closed"):
             n += bool(
                 events.emit(
@@ -169,6 +176,7 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
         skey = f"watch.ticket.{key}"
         old = _get(ctx, skey)
         now = {"status": t.get("status", ""), "title": t.get("summary", "")}
+        now["seq"] = (old or {}).get("seq", 0) + (1 if old is not None and now["status"] != old.get("status") else 0)
         if old is None:
             if not first:
                 n += bool(
@@ -177,7 +185,7 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
                         "Jira",
                         key,
                         "ticket.new",
-                        f"ticket.new:{key}",
+                        f"ticket.new:{key}:{_stamp()}",
                         {"ticket": key},
                         f"новая задача на мне: «{now['title'][:60]}» [{now['status']}]",
                     )
@@ -189,13 +197,13 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
                     "Jira",
                     key,
                     "ticket.status",
-                    f"ticket.status:{key}:{now['status']}",
+                    f"ticket.status:{key}:{now['status']}:{now['seq']}",
                     {"ticket": key, "status": now["status"], "was": old.get("status", "")},
                     f"статус {old.get('status') or '—'} → {now['status']}",
                 )
             )
         _put(ctx, skey, now)
-    for skey, val in ctx.ledger.states("watch.ticket.").items():
+    for skey, val in ctx.ledger.states("watch.ticket.").items() if tickets else []:  # пустой ответ — не «всё ушло»
         key = skey[len("watch.ticket.") :]
         if val and key not in seen:
             n += bool(
@@ -204,7 +212,7 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
                     "Jira",
                     key,
                     "ticket.gone",
-                    f"ticket.gone:{key}:{(_get(ctx, skey) or {}).get('status', '')}",
+                    f"ticket.gone:{key}:{_stamp()}",
                     {"ticket": key},
                     "задача закрыта или снята с меня",
                 )
@@ -213,6 +221,11 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
     if first and not ctx.dry_run:
         ctx.ledger.set_state("watch.started.ticket", "1")
     return n
+
+
+def _stamp() -> str:
+    """Метка времени в ключ события, которое может повториться (тикет снова на мне / снова снят)."""
+    return str(int(time.time()))
 
 
 def _mr(m: dict) -> dict:
@@ -272,5 +285,17 @@ def refresh_close(ctx, ev) -> str:
     )
     if not row or row.get("status_category") == "done":
         return ""
-    r = close_plan.one(ctx, {"kind": "task", **row})
+    epic = row.get("type") == "Epic"
+    r = close_plan.one(ctx, {**row, "kind": "epic" if epic else "task", **({"mine": True} if epic else {})})
     return f"шагов до закрытия {len(r.get('steps') or [])}"
+
+
+@events.on("ticket.gone")
+def forget_close(ctx, ev) -> str:
+    """Задача закрыта или снята с меня — её шаги до закрытия больше не мои (дайджест их не показывает)."""
+    unit = ev.get("unit") or ""
+    if units.get(ctx.ledger, unit, "close"):
+        units.put(ctx.ledger, unit, "close", None, dry=ctx.dry_run)
+        units.put(ctx.ledger, unit, "close_model", None, dry=ctx.dry_run)
+        return "шаги до закрытия сняты"
+    return ""

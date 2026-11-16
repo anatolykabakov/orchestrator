@@ -140,7 +140,7 @@ def wait(led, u: str) -> str:
     return str(get(led, u, "wait").get("needs") or "")
 
 
-def threads(led, u: str) -> list[str]:
+def _threads(led, u: str) -> list[str]:
     """Треды MM работы: привязанные чатом (mm.thread.<root>.session) и отслеживаемые (mm.follow.<root>.unit)."""
     keys = {u} if u.startswith("mr:") else {f"task:{u}", u}
     out = []
@@ -157,8 +157,8 @@ def threads(led, u: str) -> list[str]:
 
 
 # --- состояние целиком и решения по нему ---------------------------------------------------------------------
-def load(led, u: str) -> dict:
-    """Состояние единицы работы целиком (карточка)."""
+def load(led, u: str, threads: bool = False) -> dict:
+    """Состояние единицы работы (карточка). threads=True — ещё треды MM (перебор всех привязок: только где нужны)."""
     is_ticket = not u.startswith("mr:")
     plan = get(led, u, "plan") if is_ticket else {}
     review = get(led, u, "review") if is_ticket else {}
@@ -183,7 +183,7 @@ def load(led, u: str) -> dict:
         "merged_repos": sorted(r for r in expected if r in merged),
         "close": get(led, u, "close"),
         "events": events(led, u, 8),
-        "threads": threads(led, u),
+        "threads": _threads(led, u) if threads else [],
         "session": (led.get_state(f"opencode.session.{_store(u)}", "") or ""),
     }
 
@@ -259,7 +259,10 @@ def render(led, u: str, permalink=None) -> list[str]:
             f"  {_when(e['at'])} {e['src']}: {e['text'][:200]}" + (f" ({e['link']})" if e.get("link") else "")
             for e in ev
         ]
-    th = threads(led, u)
+    th = _threads(led, u)
     if th:
         out.append("треды MM: " + ", ".join(permalink(r) if permalink else r for r in th[:8]))
     return out
+
+
+threads = _threads  # публичное имя (orc_status, карточка)

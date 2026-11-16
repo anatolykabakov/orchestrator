@@ -129,9 +129,8 @@ def _restore(ctx, mr: dict, rolls: list[dict]) -> bool:
 def check(ctx, mr: dict) -> dict:
     gl = ctx.services.gitlab
     rolls = pin_rollbacks(ctx, gl, mr)
-    if not ctx.dry_run:
-        ctx.ledger.mark("scenario.pins", f"{mr['id']}@{mr['sha']}")
     if not rolls:
+        _done(ctx, mr)
         return {"mr": mr["id"], "rollbacks": 0}
     what = "; ".join(f"{r['path']}: {r['target_sha'][:9]} → {r['mr_sha'][:9]} (старше target)" for r in rolls)
     from ...core import autonomy
@@ -143,16 +142,20 @@ def check(ctx, mr: dict) -> dict:
     )
     allowed = [p for p in ctx.settings.get("scenarios.pin_rollback_fix_projects", ["*"]) or []]
     if mode == "fix" and any(fnmatch.fnmatch(mr["project"], p) for p in allowed):
-        ok = _restore(ctx, mr, rolls)
+        try:
+            ok, err = _restore(ctx, mr, rolls), ""
+        except Exception as e:  # noqa: BLE001 — не вернули — к тебе с причиной, а не молча
+            ok, err = False, f"{type(e).__name__}: {str(e)[:120]}"
         ctx.report(
             mr,
             (
                 f"вернул пины сабмодулей как в target: {what}"
                 if ok
-                else f"❗ к тебе: откат пина — {what}; " "вернуть сам не смог (чекаут/push)"
+                else f"❗ к тебе: откат пина — {what}; вернуть сам не смог ({err or 'чекаут/push'})"
             ),
             once=f"pins:{mr['id']}@{mr['sha']}",
         )
+        _done(ctx, mr)  # отметка — после отчёта: сбой до него → следующий mr.head того же head повторит
         return {"mr": mr["id"], "rollbacks": len(rolls), "fixed": bool(ok)}
     cmd = " && ".join(f"git update-index --cacheinfo 160000,{r['target_sha']},{r['path']}" for r in rolls)
     ctx.report(
@@ -160,4 +163,10 @@ def check(ctx, mr: dict) -> dict:
         f"❗ к тебе: MR откатывает сабмодуль на коммит старше target — {what}. Вернуть: `{cmd}` и коммит",
         once=f"pins:{mr['id']}@{mr['sha']}",
     )
+    _done(ctx, mr)
     return {"mr": mr["id"], "rollbacks": len(rolls), "fixed": False}
+
+
+def _done(ctx, mr: dict) -> None:
+    if not ctx.dry_run:
+        ctx.ledger.mark("scenario.pins", f"{mr['id']}@{mr['sha']}")

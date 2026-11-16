@@ -14,10 +14,10 @@ import time
 from ...services import units
 
 
-def all_mrs(ctx, key: str) -> list[dict]:
+def all_mrs(ctx, key: str, fresh: bool = False) -> list[dict]:
     ttl = float(ctx.settings.get("jira_close.mrs_cache_s", 600))
     got = units.get(ctx.ledger, key, "mrs")
-    if got and time.time() - float(got.get("at", 0)) < ttl:
+    if got and not fresh and time.time() - float(got.get("at", 0)) < ttl:
         return got.get("mrs") or []
     mrs = ctx.services.gitlab.mrs_for_ticket(key, state="all") or []
     units.put(ctx.ledger, key, "mrs", {"at": time.time(), "mrs": mrs}, dry=ctx.dry_run)

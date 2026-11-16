@@ -128,3 +128,23 @@ class TestScenarios(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPinFixFailure(unittest.TestCase):
+    def test_restore_failure_reported_and_marked_after(self):
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        reports = []
+        ctx = Context(
+            Settings({"scenarios": {"pin_rollback": "fix"}}),
+            SimpleNamespace(gitlab=_Gl(), git=None),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
+        ctx.report = lambda target, text, once="": reports.append(text)
+        with mock.patch.object(SC, "_restore", side_effect=RuntimeError("index.lock")):
+            out = SC.check(ctx, MR)
+        self.assertFalse(out["fixed"])
+        self.assertIn("вернуть сам не смог (RuntimeError: index.lock)", reports[0])
+        self.assertTrue(led.done("scenario.pins", f"{MR['id']}@{MR['sha']}"))

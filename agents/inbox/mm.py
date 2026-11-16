@@ -445,7 +445,7 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     from . import act
 
     mr = tgt.get("mr")
-    if not (mr and mr.get("mine", True)):
+    if not (mr and mr.get("mine") is True):
         _send(ctx, msg, "не беру правку: не понял, в каком моём MR — назови его (!N или ссылку)")
         return {"refused": what}
     wid = act.queue_work(

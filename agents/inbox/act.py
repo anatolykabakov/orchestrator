@@ -58,7 +58,7 @@ def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work:
         return to_human("модель не дала текста")
     if v in ("fix", "read", "task") and not can_work:
         return to_human("режим «только ответы»")
-    if v == "fix" and not (mr and mr.get("mine", True)):
+    if v == "fix" and not (mr and mr.get("mine") is True):  # неизвестно чей — не мой
         return to_human("правка вне моего MR")
     if v == "task":
         if not ticket or not mine_ticket(ctx, ticket):

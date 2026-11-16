@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import os
 import time
@@ -46,6 +47,11 @@ def select(ctx, _p):
         for k in foreign:
             epics[k] = {"type": "Epic", "summary": "", "status": "", **rows_e.get(k, {}), "key": k, "mine": False}
     ctx.log.info(f"close_plan: задач {len(tasks)}, эпиков {len(epics)}")
+    live = {t["key"] for t in tasks} | set(epics)
+    for k in units.scan(ctx.ledger, "close"):  # закрыты / сняты с меня — их шаги больше не мои
+        if k not in live:
+            units.put(ctx.ledger, k, "close", None, dry=ctx.dry_run)
+            units.put(ctx.ledger, k, "close_model", None, dry=ctx.dry_run)
     return [{"kind": "task", **t} for t in tasks] + [{"kind": "epic", **e} for e in epics.values()]
 
 
@@ -140,6 +146,11 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
     if wait:
         steps.append({"who": OTHERS, "what": f"ждём: {wait[:150]}"})
     u = units.load(ctx.ledger, key)
+    if not n_mrs and u["open_mrs"]:  # кэш MR тикета отстал (последний MR влит после записи кэша) — обновить
+        from .ticket_mrs import all_mrs
+
+        all_mrs(ctx, key, fresh=True)
+        u = units.load(ctx.ledger, key)
     for g in (u["review"].get("gaps") or [])[:3]:
         steps.append({"who": DAEMON, "what": f"пробел по тикету: {str(g.get('missing') or '')[:150]}"})
     for m in (u["analysis"].get("missing") or [])[:3]:
@@ -164,12 +175,14 @@ def model_step(ctx, t: dict) -> list[dict]:
     cache = units.get(ctx.ledger, t["key"], "close_model")
     if cache.get("sig") == sig:
         return cache.get("steps") or []
-    budget_key = f"close_plan.model_calls.{ctx.run_id}"
-    used = int(ctx.ledger.get_state(budget_key, "0") or 0)
-    if used >= int(ctx.settings.get("close_plan.model_per_run", 6)):
+    day = time.strftime("%Y%m%d")
+    budget = (lambda raw: raw if isinstance(raw, dict) and raw.get("day") == day else {"day": day, "n": 0})(
+        _json(ctx.ledger.get_state("close_plan.model_calls", "") or "{}")
+    )
+    if budget["n"] >= int(ctx.settings.get("close_plan.model_per_day", 12)):  # и утренний прогон, и события — за сутки
         return cache.get("steps") or []
     if not ctx.dry_run:
-        ctx.ledger.set_state(budget_key, str(used + 1))
+        ctx.ledger.set_state("close_plan.model_calls", json.dumps({"day": day, "n": budget["n"] + 1}))
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     data, _ = engine(ctx, "close_plan").run_json(
         prompts.render(
@@ -230,6 +243,8 @@ def epic(ctx, e: dict) -> dict:
     for k in open_:
         mine = units.get(ctx.ledger, k["key"], "close")
         first = (mine.get("steps") or [{}])[0] if mine else {}
+        if mine and not first:
+            continue  # моя задача, шагов сейчас нет — не «ждём других»
         if first:
             steps.append(
                 {
@@ -300,6 +315,13 @@ def _short_step(text: str) -> str:
     """Шаг без повторов-префиксов: «Need Info — ответить…» → «ответить…», «нет вывода анализа: X» → «нет вывода: X»."""
     t = re.sub(r"^Need Info — ", "", text.strip())
     return re.sub(r"^нет вывода анализа: ", "нет вывода: ", t)
+
+
+def _json(raw: str):
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
 
 
 def _clip(text: str, n: int = 160) -> str:

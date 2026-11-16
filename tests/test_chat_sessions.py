@@ -586,3 +586,15 @@ class TestSessionLabel(_Base):
         self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=False), "ask")
         self.assertEqual(autonomy.mode(ctx, "task_my_ticket", owner=False), "ask")
         self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=True), "auto")
+
+
+class TestMineStrict(_Base):
+    def test_unknown_owner_mr_is_not_mine(self):
+        d = act.policy(
+            self.ctx(),
+            act.normalize({"verdict": "fix", "task": "x"}),
+            owner=True,
+            mr={k: v for k, v in MR33.items() if k != "mine"},
+            ticket="",
+        )
+        self.assertEqual(d["verdict"], "human")

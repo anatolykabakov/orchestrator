@@ -67,9 +67,30 @@ class TestEvents(unittest.TestCase):
     def test_merged_and_ticket_gone(self):
         W.poll(self.ctx, None)
         self.mrs, self.states["g/lmb!182"] = [], "merged"
-        self.tickets = []
+        self.tickets = [{"key": "ADAS-8", "summary": "другая", "status": "Backlog", "status_category": "new"}]
         W.poll(self.ctx, None)
         self.assertEqual(sorted(self.kinds()), ["mr.merged", "ticket.gone"])
+
+    def test_transient_empty_snapshot_keeps_baseline(self):
+        """Сбой опроса (пустой список MR / тикетов) не сбрасывает базу и не даёт ложных «ушло»."""
+        W.poll(self.ctx, None)
+        self.mrs, self.tickets = [], []  # MR открыт, просто не пришёл
+        self.assertEqual(W.poll(self.ctx, None)["events"], 0)
+        self.assertTrue(self.led.get_state("watch.mr.g/lmb!182"))
+        self.assertTrue(self.led.get_state("watch.ticket.ADAS-7"))
+        self.mrs = [_mr(sha="c3")]
+        self.tickets = [
+            {"key": "ADAS-7", "summary": "полоса", "status": "В работе", "status_category": "indeterminate"}
+        ]
+        W.poll(self.ctx, None)
+        self.assertIn("mr.head", self.kinds())  # изменение после сбоя — событие
+
+    def test_repeated_transition_is_new_event(self):
+        W.poll(self.ctx, None)
+        for st in ("In Review", "В работе", "In Review"):
+            self.tickets[0]["status"] = st
+            W.poll(self.ctx, None)
+        self.assertEqual(self.kinds().count("ticket.status"), 3)
 
     def test_dispatch_handlers(self):
         W.poll(self.ctx, None)

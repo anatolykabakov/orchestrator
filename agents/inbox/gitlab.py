@@ -693,7 +693,7 @@ def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
     fixes = [a["fix"] for a in acts if "fix" in a]
     if not fixes:
         return text or answer
-    if not mr.get("mine", True):
+    if mr.get("mine") is not True:
         return (text + "\n\n" if text else "") + "правку в чужом MR не беру — это решает автор"
     act.queue_work(
         ctx,
