@@ -185,6 +185,11 @@ def _need_retry(ctx, gl, mr):
 
 
 def _do_retry(ctx, gl, mr, job):
+    from ...core import autonomy
+
+    if not autonomy.does(ctx, "retry_ci", owner=False):
+        _human(ctx, mr, f"упала «{job['name']}» — перезапуск по рамкам автономии решаешь ты")
+        return _done(mr, "ask_retry")
     sha = mr.get("sha", "")[:12]
     key = f"fp_retry.{mr['id']}@{sha}:{job['name']}"
     tries = int(ctx.ledger.get_state(key, "0") or 0) + 1

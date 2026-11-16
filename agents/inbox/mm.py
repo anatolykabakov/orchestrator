@@ -207,10 +207,17 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
     """Действия по порядку теми же функциями, что и маркеры (проверки — в коде), потом текст в тред.
     «do: new» — ключ тикета, заведённого этим же ходом. Сбой до первого сделанного — исключение (повтор хода
     через chat_attempts); после — ошибка в тред, сделанное не повторяется."""
+    from ...core import autonomy
+
     out = {"post": msg["post_id"], "actions": []}
     new = ""
+    need = {"ticket": "new_ticket", "do": "task_my_ticket", "fix": "fix_my_mr", "background": "read"}
     for a in acts:
         (k, v), = a.items()
+        if not autonomy.does(ctx, need[k], owner=True):  # рамки автономии: это действие решаешь ты сам
+            _send(ctx, msg, f"не делаю «{k}»: по рамкам автономии ({need[k]}) это решаешь ты")
+            out["actions"].append({k: {"refused": "autonomy"}})
+            continue
         try:
             if k == "ticket":
                 r = _make_ticket(ctx, msg, f"{query}\n\n(что оформить: {v})")

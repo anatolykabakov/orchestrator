@@ -80,6 +80,16 @@ def status(ticket: str = "", led=None) -> str:
             out.append(f"- {tlink(key)} [{t.get('status', '')}] {t.get('title', '')[:70]}" + (f" — {pl}" if pl else ""))
         pend = pending_commands(ctx)
         out += ["", "Ждут твоей команды:"] + (pend or ["  нет"])
+        from ..core import autonomy
+        from ..core.settings import load_settings
+
+        try:
+            with open(os.path.join(_PKG, "config", "settings.yaml"), encoding="utf-8") as f:
+                st = load_settings(f.read())
+            out += ["", "Рамки автономии (auto — сам, notify — сам + отчёт, ask — спросить):"] + [
+                "  " + ln for ln in autonomy.table(SimpleNamespace(settings=st))]
+        except Exception:  # noqa: BLE001 — без настроек — таблица по умолчанию
+            out += ["", "Рамки автономии:"] + ["  " + ln for ln in autonomy.table(None)]
         import time
 
         bad = [r for r in led._q("SELECT job, status, detail, started FROM runs WHERE status NOT IN ('ok','running') "

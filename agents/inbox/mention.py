@@ -134,6 +134,8 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "human":
         core.to_human(ctx, "упоминание", _link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}")
+    if d.get("notify") and v in ("fix", "read", "task"):  # рамки автономии: сделал сам — строка мне
+        ctx.report("упоминание", f"по просьбе {msg.get('author', '?')} ({_link(ctx, msg)}): {v} — {d['task'][:120]}")
     ctx.ledger.audit(f"chat.mention.{v}", msg["post_id"], "dry" if ctx.dry_run else "ok",
                      f"{tgt['skey']} {d['why'][:60]}", run_id=ctx.run_id)
     if v != "ignore":  # тред по моей работе — дальше слежу за ним (inbox/follow)

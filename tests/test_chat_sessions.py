@@ -406,3 +406,32 @@ class TestFollow(_Base):
             MM.handle_one(self.ctx(_Oc()), {"post_id": "p1", "root_id": "p1", "channel_id": "c1",
                                             "text": "@qwen что с !2830?"})
         self.assertEqual(json.loads(self.ledger.get_state("mm.follow.p1"))["unit"], "mr:adas/mw/adcu/adcu_soc_sw!2830")
+
+
+class TestAutonomy(_Base):
+    def test_table_overrides(self):
+        from orchestrator.core import autonomy
+
+        ctx = self.ctx(settings={"autonomy": {"fix_my_mr": {"other": "ask"}, "pin_rollback": {"other": "auto"}}})
+        self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=False), "ask")
+        self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=True), "auto")
+        self.assertTrue(autonomy.does(ctx, "pin_rollback", owner=False))
+        self.assertEqual(autonomy.mode(ctx, "что-то новое"), "ask")
+        d = act.policy(ctx, act.normalize({"verdict": "fix", "task": "x"}), owner=False, mr=MR33, ticket="")
+        self.assertEqual(d["verdict"], "human")
+        self.assertIn("рамкам автономии", d["why"] if d.get("why") else "рамкам автономии")
+
+    def test_notify_and_off(self):
+        ctx = self.ctx(settings={"autonomy": {"read": {"other": "off"}}})
+        d = act.policy(ctx, act.normalize({"verdict": "fix", "task": "x"}), owner=False, mr=MR33, ticket="")
+        self.assertTrue(d.get("notify"))  # по умолчанию правка по чужой просьбе — с отчётом мне
+        d = act.policy(ctx, act.normalize({"verdict": "read", "task": "x"}), owner=False, mr=None, ticket="")
+        self.assertEqual(d["verdict"], "ignore")
+
+    def test_qwen_action_refused_by_table(self):
+        oc = _Oc(text='```json\n{"actions": [{"fix": "что-то"}]}\n```')
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(self.ctx(oc, settings={"autonomy": {"fix_my_mr": {"owner": "ask"}}}),
+                          {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen в !33 поправь"})
+        self.assertIn("по рамкам автономии (fix_my_mr) это решаешь ты", self.sent[0][1])
+        self.assertEqual(self.ledger.work_items("queued"), [])

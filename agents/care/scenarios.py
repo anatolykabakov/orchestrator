@@ -138,7 +138,11 @@ def check(ctx, mr: dict) -> dict:
     if not rolls:
         return {"mr": mr["id"], "rollbacks": 0}
     what = "; ".join(f"{r['path']}: {r['target_sha'][:9]} → {r['mr_sha'][:9]} (старше target)" for r in rolls)
-    mode = str(ctx.settings.get("scenarios.pin_rollback", "report"))
+    from ...core import autonomy
+
+    # явная настройка scenarios.pin_rollback (report / fix) — как раньше; иначе рамки автономии (pin_rollback)
+    mode = str(ctx.settings.get("scenarios.pin_rollback", "") or
+               ("fix" if autonomy.does(ctx, "pin_rollback", owner=False) else "report"))
     allowed = [p for p in ctx.settings.get("scenarios.pin_rollback_fix_projects", ["*"]) or []]
     if mode == "fix" and any(fnmatch.fnmatch(mr["project"], p) for p in allowed):
         ok = _restore(ctx, mr, rolls)

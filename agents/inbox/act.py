@@ -27,8 +27,15 @@ def normalize(d: dict) -> dict:
             "mr": str(d.get("mr") or "").strip()}
 
 
+ACTION = {"answer": "answer", "read": "read", "fix": "fix_my_mr", "task": "task_my_ticket", "ticket": "new_ticket"}
+
+
 def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work: bool = True) -> dict:
-    """Решение → разрешённое. Пустой ответ/задание, запрещённое автору — human с причиной."""
+    """Решение → разрешённое: проверки кодом (мой MR, мой тикет, одна задача на тикет) + рамки автономии
+    (core/autonomy: auto / notify — сделать, notify ещё и строкой мне; ask — к тебе; off — ничего).
+    Пустой ответ/задание, запрещённое — human с причиной."""
+    from ...core import autonomy
+
     d = dict(d)
     v = d["verdict"]
 
@@ -47,10 +54,17 @@ def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work:
             return to_human("задача не по моему тикету")
         if not owner and task_busy(ctx, ticket):
             return to_human(f"по {ticket} уже стоит задача из упоминания")
-    if v == "ticket" and not owner:
-        return to_human(f"просят завести задачу: {d['task'][:100]}")
     if v == "ignore" and owner:
         d.update(verdict="answer", reply=d["reply"] or "ок")
+        v = "answer"
+    if v in ACTION:
+        m = autonomy.mode(ctx, ACTION[v], owner)
+        if m == "off":
+            d.update(verdict="ignore")
+        elif m == "ask":
+            return to_human(f"по рамкам автономии решаешь ты ({ACTION[v]}): {(d['task'] or d['reply'])[:100]}")
+        elif m == "notify":
+            d["notify"] = True
     return d
 
 

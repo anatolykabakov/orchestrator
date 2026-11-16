@@ -187,3 +187,11 @@ notify:
     - gitlab-chat
     - gitlab_chat
     - digest
+
+# Рамки автономии (core/autonomy.py): действие → кто просит (owner — я, other — другие / событие) → режим
+# auto — сам; notify — сам + строка мне; ask — «❗ к тебе»; off — не делать. По умолчанию — таблица DEFAULTS в коде:
+# answer/read — сам; fix_my_mr, task_my_ticket — сам (по просьбе других — с отчётом); new_ticket от других — спросить;
+# retry_ci — сам; pin_rollback, merge, force_push, close_ticket — спросить. Переопределение, например:
+# autonomy:
+#   pin_rollback: {owner: auto, other: auto}
+#   fix_my_mr: {other: ask}
