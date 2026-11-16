@@ -1,4 +1,7 @@
-"""inbox/mention — упоминания меня другими людьми в Mattermost (часть юзкейса чат, пайплайн chat).
+"""inbox/mention — обращения ко мне других людей в Mattermost: упоминания и личные сообщения (юзкейс чат).
+
+Личка: серия сообщений собеседника после моего последнего ответа — один запрос; ответ — обычным сообщением в
+личку; сессия беседы — одна на личку. Дальше тот же путь, что у упоминания.
 
 «@anatoly.kabakov надо сравнивать последнюю строку» в чужом треде (adcu-smoke-test-deploy!33) раньше ждало,
 пока я сам увижу. Теперь чат реагирует, если явно может помочь, — в сессии нужной работы:
@@ -29,23 +32,35 @@ def mode(ctx) -> str:
 
 
 def poll(ctx) -> list[dict]:
-    """Упоминания меня другими — свежие, ещё не разобранные (не больше chat.mentions_per_run за тик)."""
+    """Обращения ко мне других людей — упоминания в каналах и личные сообщения (chat.dms) — свежие, ещё не
+    разобранные; не больше chat.mentions_per_run за тик (после моих @qwen)."""
     mm = ctx.services.mattermost
-    if mode(ctx) == "off" or not hasattr(mm, "poll_mentions_of_me"):
+    if mode(ctx) == "off":
         return []
-    try:
-        msgs = mm.poll_mentions_of_me(limit=20, max_age_s=int(ctx.settings.get("chat.mentions_max_age_h", 6)) * 3600)
-    except Exception as e:  # noqa: BLE001
-        ctx.log.info(f"chat: упоминания не прочитаны ({type(e).__name__})")
-        return []
+    max_age = int(ctx.settings.get("chat.mentions_max_age_h", 6)) * 3600
+    msgs = []
+    for name, on, kw in (
+        ("poll_mentions_of_me", True, {"limit": 20, "max_age_s": max_age}),
+        (
+            "poll_dms_to_me",
+            str(ctx.settings.get("chat.dms", "on")).lower() not in ("off", "false", "0"),
+            {"max_age_s": max_age},
+        ),
+    ):
+        if not on or not hasattr(mm, name):
+            continue
+        try:
+            msgs += getattr(mm, name)(**kw)
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"chat: {name} не прочитан ({type(e).__name__})")
     fresh = [{**m, "from_other": True} for m in msgs if not core.seen(ctx, "chat", m["post_id"])]
-    return fresh[: int(ctx.settings.get("chat.mentions_per_run", 2))]
+    return sorted(fresh, key=lambda m: m.get("ts", 0))[: int(ctx.settings.get("chat.mentions_per_run", 2))]
 
 
 def thread_posts(ctx, msg) -> list[dict]:
     mm = ctx.services.mattermost
     try:
-        return mm.thread(msg.get("root_id") or msg["post_id"]) if hasattr(mm, "thread") else []
+        return mm.thread(msg.get("root_id") or msg["post_id"]) if hasattr(mm, "thread") and not msg.get("dm") else []
     except Exception:  # noqa: BLE001
         return []
 
@@ -85,12 +100,14 @@ def session_turn(ctx, eng, tgt: dict, prompt_fn, tag: str):
 
 def handle(ctx, msg, query: str, thread: str) -> dict:
     """Помогу ли → сессия → решение в ней → исполнитель. Сбой разбора — исключение (повтор, потом пометка)."""
-    from .mm import _send, queue_task
+    from .mm import _send, queue_task, root_of
 
-    posts = thread_posts(ctx, msg)
-    if answered(ctx, msg, posts):  # после упоминания в треде уже писал я или ассистент — второй ответ не нужен
+    posts = [] if msg.get("dm") else thread_posts(ctx, msg)  # личка: «не ответил» уже проверил опрос
+    if posts and answered(
+        ctx, msg, posts
+    ):  # после упоминания в треде уже писал я или ассистент — второй ответ не нужен
         ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — в треде уже ответили")
-        core.mark(ctx, "chat", msg["post_id"])
+        core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
         return {"post": msg["post_id"], "mention": "answered"}
     eng = engine(ctx, "chat")
     cat, index = sessions.catalog(ctx)
@@ -98,7 +115,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     if not route.get("help"):
         ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — молчу: {route.get('why', '')}"[:300])
         ctx.ledger.audit("chat.mention", msg["post_id"], "skip", str(route.get("why") or "")[:80], run_id=ctx.run_id)
-        core.mark(ctx, "chat", msg["post_id"])
+        core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
         return {"post": msg["post_id"], "mention": "skip"}
     key = sessions.resolve(ctx, msg, posts, index) or str(route.get("session") or "").strip()
     tgt = sessions.target(index, key, msg)
@@ -129,7 +146,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         raise RuntimeError("решение по упоминанию не разобрано")
     d = act.policy(ctx, d, owner=False, mr=mr, ticket=ticket, can_work=can_work)
     v = d["verdict"]
-    root = msg.get("root_id") or msg["post_id"]
+    root = root_of(msg)
     if v == "answer":
         _send(ctx, msg, act.with_label(d["reply"], tgt["label"]))
         sessions.remember_thread(ctx, root, session=tgt["key"])
@@ -176,5 +193,5 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         ctx.services.mattermost.permalink(msg["post_id"]) if hasattr(ctx.services.mattermost, "permalink") else "",
         dry=ctx.dry_run,
     )
-    core.mark(ctx, "chat", msg["post_id"])
+    core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
     return {"post": msg["post_id"], "mention": v, "session": tgt["skey"]}

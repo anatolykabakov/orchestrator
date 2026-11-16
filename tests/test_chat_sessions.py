@@ -598,3 +598,57 @@ class TestMineStrict(_Base):
             ticket="",
         )
         self.assertEqual(d["verdict"], "human")
+
+
+class TestDirectMessages(_Base):
+    DM = {
+        "post_id": "d2",
+        "ids": ["d1", "d2"],
+        "channel_id": "dmc",
+        "root_id": "",
+        "thread": "dm-dmc",
+        "ts": 5,
+        "text": "Анатолий, привет\nкакой сейчас пин fusa в !2830?",
+        "author": "nikolai.trush",
+        "dm": True,
+        "context": ["me: вчера вернул пин", "nikolai.trush: ок"],
+    }
+
+    def test_dm_answered_flat_whole_burst_marked(self):
+        self.mm.poll_mentions_of_me = lambda **kw: []
+        self.mm.poll_dms_to_me = lambda **kw: [dict(self.DM)]
+        prompts_seen = []
+
+        def run_json(prompt, **kw):
+            prompts_seen.append(prompt)
+            return (
+                [{"help": True, "session": ""}, {"verdict": "answer", "reply": "8a186d918, как в master"}][
+                    len(prompts_seen) - 1
+                ],
+                "s1",
+            )
+
+        ctx = self.ctx(SimpleNamespace(run_json=run_json))
+        from orchestrator.agents.inbox import mention as MN2
+
+        msgs = MN2.poll(ctx)
+        self.assertEqual([m["post_id"] for m in msgs], ["d2"])
+        with mock.patch.object(act, "open_task_session", return_value=("s0", "")):
+            out = MM.handle_one(ctx, msgs[0])
+        self.assertEqual(out["mention"], "answer")
+        self.assertEqual(self.sent[0][0], None)  # ответ обычным сообщением в личку, не тредом
+        self.assertIn("8a186d918", self.sent[0][1])
+        self.assertTrue(self.ledger.done("chat", "d1") and self.ledger.done("chat", "d2"))
+        self.assertIn("me: вчера вернул пин", prompts_seen[0])  # контекст лички — в выбор сессии
+        self.assertEqual(out["session"], "opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830")  # !2830 из текста
+        self.assertEqual(MN2.poll(ctx), [])  # разобрано — не берём снова
+
+    def test_dm_thread_key_per_channel(self):
+        self.assertEqual(MM.thread_key(self.DM), "opencode.session.thread-dm-dmc")
+
+    def test_dms_can_be_switched_off(self):
+        self.mm.poll_mentions_of_me = lambda **kw: []
+        self.mm.poll_dms_to_me = lambda **kw: [dict(self.DM)]
+        from orchestrator.agents.inbox import mention as MN2
+
+        self.assertEqual(MN2.poll(self.ctx(settings={"chat": {"dms": "off"}})), [])

@@ -73,9 +73,14 @@ def _query(ctx, msg) -> str:
     return msg["text"].replace(ctx.settings.get("chat.trigger", "@qwen"), "").strip()
 
 
+def root_of(msg) -> str:
+    """Корень беседы: тред (root_id / сам пост) или личка целиком («dm-<канал>»: там треды не в ходу)."""
+    return msg.get("thread") or msg.get("root_id") or msg["post_id"]
+
+
 def thread_key(msg) -> str:
-    """Сессия треда MM (ключ в ledger прежний)."""
-    return f"opencode.session.thread-{msg.get('root_id') or msg['post_id']}"
+    """Сессия треда MM (ключ в ledger прежний); у лички — одна на канал."""
+    return f"opencode.session.thread-{root_of(msg)}"
 
 
 def _short(text: str, n: int = 120) -> str:
@@ -94,7 +99,7 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
     from ..taskctx import workspace
 
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    root = msg.get("root_id") or msg["post_id"]
+    root = root_of(msg)
     skey = (tgt or {}).get("skey") or thread_key(msg)
     if skey != thread_key(msg):
         fork = sessions.thread_fork(ctx, root)
@@ -132,7 +137,7 @@ def _send(ctx, msg, text: str) -> None:
     ctx.effect(
         "reply mattermost",
         msg["post_id"],
-        lambda: ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg["root_id"]),
+        lambda: ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg.get("root_id") or None),
         audit="mm.reply",
         detail=text[:80],
     )
@@ -240,7 +245,7 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
 def _thread_block(ctx, msg) -> str:
     """Тред, где позвали (сообщения до вызова): «что тут решили / по мотивам треда» — раньше модель видела
     только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена."""
-    root = msg.get("root_id") or msg["post_id"]
+    root = root_of(msg)
     if root == msg["post_id"]:
         return ""  # вызов — корень треда: контекста нет
     mm = getattr(ctx.services, "mattermost", None)
@@ -395,7 +400,7 @@ def _target(ctx, msg, query: str) -> dict:
     подсказкой «связано с …»: восстановление контекста — минуты, чат так долго не ждёт."""
     from . import mention, sessions
 
-    root = msg.get("root_id") or msg["post_id"]
+    root = root_of(msg)
     try:
         cat, index = sessions.catalog(ctx)
         key = sessions.resolve(ctx, msg, mention.thread_posts(ctx, msg), index)
@@ -550,7 +555,7 @@ def _request_with_thread(ctx, msg) -> str:
     tsr/tlr на контейнер…» без @qwen раньше не доходило до задачи (ADAS-52487)."""
     query = _query(ctx, msg)
     mm = getattr(ctx.services, "mattermost", None)
-    root = msg.get("root_id") or msg["post_id"]
+    root = root_of(msg)
     try:
         posts = mm.thread(root) if hasattr(mm, "thread") else []
     except Exception:  # noqa: BLE001
@@ -642,7 +647,12 @@ def handle_one(ctx, msg):
         from . import mention
 
         try:
-            return mention.handle(ctx, msg, msg["text"].strip(), _thread_block(ctx, msg))
+            ctxt = (
+                prompts.block(prompts.render("chat.thread", posts="\n".join(msg["context"])))
+                if msg.get("dm") and msg.get("context")
+                else _thread_block(ctx, msg)
+            )  # личка: её последние сообщения
+            return mention.handle(ctx, msg, msg["text"].strip(), ctxt)
         except Exception as e:  # noqa: BLE001 — не крутим ход каждую минуту: chat_attempts, потом пометка
             n = int(ctx.ledger.get_state(f"chat.attempts.{msg['post_id']}", "0") or 0) + 1
             if not ctx.dry_run:

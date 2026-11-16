@@ -235,6 +235,6 @@ def target(index: dict, key: str, msg: dict) -> dict:
         skey = session_key(mr=mr, ticket=ticket)
         label = mr["id"].rsplit("/", 1)[-1] if mr else ticket
     else:
-        root = thread or msg.get("root_id") or msg.get("post_id", "")
+        root = thread or msg.get("thread") or msg.get("root_id") or msg.get("post_id", "")
         skey, label, key = f"opencode.session.thread-{root}", "", key if thread else ""
     return {"key": key if key in index else "", "skey": skey, "mr": mr, "ticket": ticket, "label": label}

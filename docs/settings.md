@@ -99,6 +99,7 @@
 | `chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/mm.py` |
 | `chat.route` | `true` | `@qwen` без явной ссылки на MR/тикет и без привязки треда — ход выбора сессии по каталогу (по смыслу); `false` — сессия треда | `agents/inbox/sessions.py` |
 | `chat.mentions` | `all` | Упоминания меня другими в MM: `off` — не смотреть; `answer` — только ответы (правки и работа → «к тебе»); `all` — ещё правка в моём MR / работа на чтение | `agents/inbox/mention.py` |
+| `chat.dms` | `on` | Личные сообщения 1:1 от людей — как упоминания (серия после моего последнего ответа — один запрос; ответ — сообщением в личку); `off` — не смотреть | `agents/inbox/mention.py`, `services/mattermost_live.py` |
 | `chat.mentions_max_age_h` | `6` | Упоминания старше — не берём | `agents/inbox/mention.py` |
 | `chat.mentions_per_run` | `2` | Упоминаний за тик (после моих @qwen) | `agents/inbox/mention.py` |
 | `chat.follow` | `on` | Слежение за тредами MM по моей работе (`inbox/follow.py`); `off` — выключить | `agents/inbox/follow.py` |

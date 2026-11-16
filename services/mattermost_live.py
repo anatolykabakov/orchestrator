@@ -160,6 +160,64 @@ class MattermostLive:
             )
         return sorted(out, key=lambda x: x["ts"], reverse=True)
 
+    def poll_dms_to_me(self, max_age_s: int = 6 * 3600, channels: int = 20, context: int = 12) -> list[dict]:
+        """Личные сообщения 1:1 от людей, на которые я ещё не ответил: серия сообщений собеседника после моего
+        последнего поста в канале — один запрос. → [{post_id (последнее), ids, channel_id, root_id '' (ответ —
+        обычным сообщением), thread 'dm-<канал>', text, ts, author, context, dm}]. Боты и ответы ассистента — мимо."""
+        from .disclosure import is_ai
+
+        c = self._c()
+        me = self.me()
+        since_ms = int((time.time() - max_age_s) * 1000)
+        out = []
+        try:
+            dms = c.list_dm_channels(me.id, limit=channels)
+        except Exception:  # noqa: BLE001
+            return []
+        for dm in dms:
+            if (getattr(dm, "last_post_at", 0) or 0) < since_ms:
+                continue
+            try:
+                posts = sorted(c.get_channel_posts(dm.id, per_page=40).posts, key=lambda p: p.create_at)
+            except Exception:  # noqa: BLE001
+                continue
+            mine_at = max((p.create_at for p in posts if p.user_id == me.id), default=0)
+            burst = [
+                p
+                for p in posts
+                if p.user_id != me.id
+                and p.create_at > mine_at
+                and p.create_at >= since_ms
+                and not is_ai(p.message or "")
+            ]
+            if not burst:
+                continue
+            try:
+                author = c.resolve_username(burst[-1].user_id)
+            except Exception:  # noqa: BLE001
+                author = burst[-1].user_id
+            if re.search(r"bot", str(author), re.I):
+                continue
+            prev = [p for p in posts if p.create_at < burst[0].create_at][-context:]
+            names = {me.id: me.username, burst[-1].user_id: author}
+            out.append(
+                {
+                    "post_id": burst[-1].id,
+                    "ids": [p.id for p in burst],
+                    "channel_id": dm.id,
+                    "root_id": "",
+                    "thread": f"dm-{dm.id}",
+                    "text": "\n".join(p.message or "" for p in burst),
+                    "ts": burst[-1].create_at,
+                    "author": author,
+                    "dm": True,
+                    "context": [
+                        f"{names.get(p.user_id, '?')}: {' '.join((p.message or '').split())[:600]}" for p in prev
+                    ],
+                }
+            )
+        return sorted(out, key=lambda x: x["ts"], reverse=True)
+
     # --- чтение (чат-триггер) -------------------------------------------
     def poll_mentions(self, trigger: str = "@qwen", limit: int = 20, channel_max_age_s: int = 24 * 3600) -> list[dict]:
         """Мои недавние сообщения с триггером — по каналам команды И в ЛС.
