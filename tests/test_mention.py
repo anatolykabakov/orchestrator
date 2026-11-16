@@ -123,7 +123,7 @@ class TestMention(unittest.TestCase):
             )
         )
         self.assertEqual(out["session"], "opencode.session.mr-adas-infra-smoke-33")
-        self.assertEqual(self.sent, [("r1", "да, там баннер ssh — уже поправлено")])
+        self.assertEqual(self.sent, [("r1", "да, там баннер ssh — уже поправлено\n\n_(по smoke!33)_")])
         self.assertIn("sysmetrics sync", self.eng.prompts[1])
 
     def test_fix_queued_in_my_mr(self):

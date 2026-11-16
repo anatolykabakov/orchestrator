@@ -195,3 +195,10 @@ notify:
 # autonomy:
 #   pin_rollback: {owner: auto, other: auto}
 #   fix_my_mr: {other: ask}
+# Осторожный старт (17.11.2026): по чужой просьбе правку моего MR и задачу по моему тикету — сначала спрашивать;
+# ослабить до notify после 3–5 удачных случаев (журнал вмешательств / строки «❗ к тебе»).
+autonomy:
+  fix_my_mr:
+    other: ask
+  task_my_ticket:
+    other: ask

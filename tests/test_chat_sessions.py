@@ -555,3 +555,34 @@ class TestGitlabCommentsPolicy(_Base):
         self.assertIn("рамкам автономии", v["why"])
         self.assertEqual(GC._policy(ctx, MR33, {"id": "t2", "last_voice": "me"}, fix)["verdict"], "fix")  # моя просьба
         self.assertEqual(GC._policy(self.ctx(), {**MR33, "mine": False}, t, fix)["verdict"], "human")
+
+
+class TestSessionLabel(_Base):
+    def test_qwen_answer_labeled_with_work(self):
+        self.ledger.set_state("opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830", "s_mr")
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(
+                self.ctx(_Oc(text="CI красный: smoke")),
+                {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen что с !2830?"},
+            )
+        self.assertEqual(self.sent[-1][1], "CI красный: smoke\n\n_(по adcu_soc_sw!2830)_")
+
+    def test_no_label_without_work_session(self):
+        oc = _Oc(text="просто ответ", route={"session": ""})
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(self.ctx(oc), {"post_id": "p2", "root_id": "p2", "channel_id": "c1", "text": "@qwen привет"})
+        self.assertEqual(self.sent[-1][1], "просто ответ")
+
+    def test_settings_start_cautious(self):
+        """config/settings.yaml: по чужой просьбе правка моего MR и задача по моему тикету — спросить."""
+        import os
+
+        from orchestrator.core import autonomy
+        from orchestrator.core.settings import load_settings
+
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "settings.yaml")
+        with open(path, encoding="utf-8") as f:
+            ctx = SimpleNamespace(settings=load_settings(f.read()))
+        self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=False), "ask")
+        self.assertEqual(autonomy.mode(ctx, "task_my_ticket", owner=False), "ask")
+        self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=True), "auto")

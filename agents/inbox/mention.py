@@ -131,7 +131,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     v = d["verdict"]
     root = msg.get("root_id") or msg["post_id"]
     if v == "answer":
-        _send(ctx, msg, d["reply"])
+        _send(ctx, msg, act.with_label(d["reply"], tgt["label"]))
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v in ("fix", "read"):
         act.queue_work(

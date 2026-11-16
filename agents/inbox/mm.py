@@ -323,6 +323,9 @@ def answer(ctx, msg, query: str) -> dict:
     text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if tgt.get("warm") else None))
     if broken:
         ctx.log.warn(f"chat {msg['post_id']}: блок действий не разобран (битый JSON) — только текст")
+    from . import act
+
+    text = act.with_label(text, tgt.get("label", "") if tgt.get("key") else "")  # ответ из сессии работы — с меткой
     if acts:  # модель просит действий оркестратора: тикет / задача в работу / правка / фон — по порядку
         return _run_actions(ctx, msg, query, text, acts, tgt)
     return {"post": msg["post_id"], "chars": _reply(ctx, msg, text or "(пустой ответ — переспроси)")}

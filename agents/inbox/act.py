@@ -189,6 +189,11 @@ def open_session(ctx, eng, skey: str, ticket: str, mr: dict | None) -> tuple[str
     return ctx.ledger.get_state(skey, "") or "", ""
 
 
+def with_label(text: str, label: str) -> str:
+    """Ответ из сессии работы — с меткой «по какой работе» в конце: ошибку выбора сессии видно сразу."""
+    return f"{text}\n\n_(по {label})_" if label and text and f"(по {label})" not in text else text
+
+
 def thread_link(ctx, msg: dict) -> str:
     """«[автор в треде](permalink)» — ссылка на сообщение MM для отчётов мне."""
     mm = ctx.services.mattermost
