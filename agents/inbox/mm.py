@@ -1,4 +1,5 @@
-"""inbox/mm — адаптер Mattermost (пайплайн chat): ИИ-ассистент по моим @qwen в любом канале.
+"""inbox/mm — адаптер Mattermost (пайплайн chat): ИИ-ассистент по моим @qwen в любом канале; упоминания меня
+другими людьми — inbox/mention (отвечает, только если явно поможет, в нужной сессии).
 
 Тонкая обёртка над сессией opencode: беседа треда = одна сессия opencode (ключ в ledger),
 резюмится между сообщениями → человек тоже может подключиться `opencode -s <id> --continue`.
@@ -51,8 +52,11 @@ def poll(ctx, _params):
     # бывают с «@qwen» в подсказке команды — это не мои запросы: без фильтра чат отвечал бы сам себе
     msgs = [m for m in msgs if not _from_daemon(m.get("text") or "")]
     fresh = [m for m in msgs if not core.seen(ctx, "chat", m["post_id"])]
-    ctx.log.info(f"chat: {len(msgs)} с «{trigger}», {len(fresh)} новых")
-    return fresh
+    from . import mention
+
+    others = mention.poll(ctx)  # упоминания меня другими — после моих @qwen (у тех приоритет)
+    ctx.log.info(f"chat: {len(msgs)} с «{trigger}», {len(fresh)} новых" + (f"; упоминаний — {len(others)}" if others else ""))
+    return fresh + others
 
 
 _DAEMON_POST = re.compile(r"^\s*(\*\*[\w .-]+\*\*|СТАТУС ·)")
@@ -499,6 +503,18 @@ def run_task(ctx, msg) -> dict:
 
 @registry.agent("chat.handle_one")
 def handle_one(ctx, msg):
+    if msg.get("from_other"):  # меня упомянул другой — отвечаю, только если явно помогу (inbox/mention)
+        from . import mention
+
+        try:
+            return mention.handle(ctx, msg, msg["text"].strip(), _thread_block(ctx, msg))
+        except Exception as e:  # noqa: BLE001 — не крутим ход каждую минуту: chat_attempts, потом пометка
+            n = int(ctx.ledger.get_state(f"chat.attempts.{msg['post_id']}", "0") or 0) + 1
+            if not ctx.dry_run:
+                ctx.ledger.set_state(f"chat.attempts.{msg['post_id']}", str(n))
+                if n >= int(ctx.settings.get("inbox.chat_attempts", 3)):
+                    core.mark(ctx, "chat", msg["post_id"])
+            raise SkipItem(f"{msg['post_id']}: упоминание не разобрано ({type(e).__name__}: {e})"[:200]) from e
     query = _query(ctx, msg)
     if not query:
         raise SkipItem(f"{msg['post_id']}: пустой запрос")

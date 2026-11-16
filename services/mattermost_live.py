@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 
 import pathlib
@@ -120,6 +121,36 @@ class MattermostLive:
         text = mark(text, role, where="mm")
         self._c().create_post(channel_id, text, root_id=root_id or None)
         self.posted.append({"channel": channel_id, "chars": len(text), "root": root_id})
+
+    # --- чтение (упоминания меня другими) -------------------------------
+    def poll_mentions_of_me(self, limit: int = 20, max_age_s: int = 6 * 3600) -> list[dict]:
+        """Свежие посты ДРУГИХ людей с @<мой логин> по каналам команды: [{post_id, channel_id, root_id, text,
+        ts, author}], новейшие первыми. Мои посты, боты (…bot…) и ответы ассистента (🤖:) — мимо."""
+        from .disclosure import is_ai
+
+        c = self._c()
+        me = self.me()
+        team = self.team_id()
+        if not team:
+            return []
+        tag, since_ms, out = f"@{me.username}".lower(), (time.time() - max_age_s) * 1000, []
+        try:
+            posts = c.search_posts(team, f"@{me.username}", per_page=limit)
+        except Exception:  # noqa: BLE001 — поиск best-effort
+            return []
+        for p in posts:
+            text = p.message or ""
+            if p.user_id == me.id or p.create_at < since_ms or tag not in text.lower() or is_ai(text):
+                continue
+            try:
+                author = c.resolve_username(p.user_id)
+            except Exception:  # noqa: BLE001
+                author = p.user_id
+            if re.search(r"bot", str(author), re.I):
+                continue
+            out.append({"post_id": p.id, "channel_id": p.channel_id, "root_id": p.root_id or p.id, "text": text,
+                        "ts": p.create_at, "author": author})
+        return sorted(out, key=lambda x: x["ts"], reverse=True)
 
     # --- чтение (чат-триггер) -------------------------------------------
     def poll_mentions(

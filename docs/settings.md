@@ -97,6 +97,9 @@
 | `chat.poll_limit` | `20` | Сколько последних упоминаний смотреть | `agents/inbox/mm.py` |
 | `chat.channel_max_age_h` | `24` | Каналы без активности старше — не опрашиваются | `agents/inbox/mm.py` |
 | `chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/mm.py` |
+| `chat.mentions` | `all` | Упоминания меня другими в MM: `off` — не смотреть; `answer` — только ответы (правки и работа → «к тебе»); `all` — ещё правка в моём MR / работа на чтение | `agents/inbox/mention.py` |
+| `chat.mentions_max_age_h` | `6` | Упоминания старше — не берём | `agents/inbox/mention.py` |
+| `chat.mentions_per_run` | `2` | Упоминаний за тик (после моих @qwen) | `agents/inbox/mention.py` |
 
 ### `runbooks`, `usecase_runbooks`
 
