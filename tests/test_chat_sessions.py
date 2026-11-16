@@ -352,3 +352,57 @@ class TestSessionArchive(_Base):
         self.assertEqual(self.ledger.get_state("opencode.session.ADAS-7"), "s7")
         self.assertEqual(self.ledger.get_state("opencode.session.mr-adas-infra-smoke-33"), "s33")
         self.assertEqual(self.ledger.get_state("opencode.session.thread-r1"), "st")
+
+
+class TestFollow(_Base):
+    def _posts(self):
+        return [{"post_id": "r1", "at": 100, "author": "daniil", "text": "фикс в https://gl/adas/infra/smoke/-/merge_requests/33"},
+                {"post_id": "a1", "at": 200, "author": "me", "text": "🤖: поправил"},
+                {"post_id": "n1", "at": 300, "author": "daniil", "text": "результат: sync помогает, но проверка падает ложно — ssh-баннер"},
+                {"post_id": "n2", "at": 310, "author": "kirill", "text": "Анатолий, а DMS-тесты тоже из-за этого?"},
+                {"post_id": "n3", "at": 320, "author": "adas-infra-bot", "text": "pipeline ok"},
+                {"post_id": "n4", "at": 330, "author": "pavel", "text": "@me глянь"}]
+
+    def test_discover_follow_and_check(self):
+        from orchestrator.agents.inbox import follow as F
+        from orchestrator.services import cards
+
+        self.mm.search = lambda q, limit=20: [
+            {"post_id": "r1", "root_id": "r1", "channel_id": "c1", "text": self._posts()[0]["text"]},
+            {"post_id": "d1", "root_id": "d1", "channel_id": "c9", "text": "**fix-pipeline** • smoke!33 merge_requests/33"},
+        ] if "merge_requests/33" in q else []
+        self.mm.thread = lambda r: self._posts()
+        answers = [{"items": [{"n": 1, "kind": "info", "fact": "sync помогает, проверка падает ложно (ssh-баннер)",
+                               "change": True}, {"n": 2, "kind": "ask"}]},
+                   {"help": False, "why": "DMS — не моя работа"}]
+        oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s"))
+        ctx = self.ctx(oc)
+        items = F.select(ctx, None)
+        self.assertEqual([i["root"] for i in items], ["r1"])  # сводка демона (d1) — не тред о работе
+        self.assertEqual(items[0]["unit"], "mr:adas/infra/smoke!33")
+        F._set(ctx, "r1", {**F._get(ctx, "r1"), "last_at": 250})
+        out = F.check(ctx, {**items[0], "last_at": 250})
+        self.assertEqual((out["info"], out["ask"]), (1, 1))  # бот и @меня — мимо
+        ev = cards.events(self.ledger, "mr:adas/infra/smoke!33")
+        self.assertIn("daniil: sync помогает, проверка падает ложно", ev[-1]["text"])
+        self.assertTrue(any("❗ к тебе" in r and "новое по работе" in r for r in self.reports))
+        self.assertTrue(self.ledger.done("chat", "n2"))  # ask прошёл путь упоминания (помогу ли → нет)
+        self.assertEqual(F._get(ctx, "r1")["last_at"], 330)
+
+    def test_unfollow_closed_and_quiet(self):
+        from orchestrator.agents.inbox import follow as F
+
+        ctx = self.ctx(SimpleNamespace())
+        self.ledger.set_state("mm.follow.x1", json.dumps({"unit": "ADAS-99", "last_at": 9e9}))  # закрыта
+        self.ledger.set_state("mm.follow.x2", json.dumps({"unit": "ADAS-7", "last_at": 1}))     # затих
+        self.ledger.set_state("mm.follow.x3", json.dumps({"unit": "ADAS-7", "last_at": 9e9}))
+        self.ledger.set_state("mm.follow_discover.at", "9e9")
+        self.assertEqual([i["root"] for i in F.select(ctx, None)], ["x3"])
+        self.assertEqual(self.ledger.get_state("mm.follow.x1"), "")
+
+    def test_qwen_answer_starts_following(self):
+        self.ledger.set_state("opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830", "s_mr")
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(self.ctx(_Oc()), {"post_id": "p1", "root_id": "p1", "channel_id": "c1",
+                                            "text": "@qwen что с !2830?"})
+        self.assertEqual(json.loads(self.ledger.get_state("mm.follow.p1"))["unit"], "mr:adas/mw/adcu/adcu_soc_sw!2830")

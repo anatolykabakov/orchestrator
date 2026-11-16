@@ -209,6 +209,11 @@ def _do_ci(ctx, gl, mr, ci):
                    if fnmatch.fnmatch(f, ctx.settings.get("fix_pipeline.lock_check_job", "*lock-check*"))]
     if lock_failed:
         return _lock_update(ctx, gl, mr, lock_failed)
+    from .scenarios import common_failure
+
+    common = common_failure(ctx, gl, mr, ci.get("failed") or [])
+    if common:  # та же джоба красная у других — не код этого MR: ни кодера, ни перезапусков (сводка — мне)
+        return _done(mr, "common_failure", why=common)
     if ci.get("kind") == "infra":
         # потолок на head, как у _do_retry: «инфра» — эвристика по имени джобы, и стабильно падающая
         # cpp_publish/docs перезапускалась каждые 20 мин (аудит ponytail, M4: navigation!403 — 3 раза за 1,5 ч)

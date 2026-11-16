@@ -1,0 +1,96 @@
+"""close_plan: шаги до закрытия задач и эпиков с исполнителем (я / демон / другие)."""
+
+import json
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from orchestrator.agents.care import close_plan as CP
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import orc_state
+
+MR = {"id": "g/lmb!182", "project": "g/lmb", "web_url": "https://gl/lmb/182"}
+
+
+class _Gl:
+    def __init__(self, sig):
+        self.sig = sig
+
+    def mrs_for_ticket(self, key):
+        return [MR] if key == "ADAS-1" else []
+
+    def get_mr(self, mid):
+        return MR
+
+    def mr_signals(self, mr):
+        return self.sig
+
+
+class _Jira:
+    def __init__(self, rows, kids=()):
+        self.rows, self.kids = rows, list(kids)
+
+    def search(self, jql, limit=20):
+        return self.kids if "Epic Link" in jql else self.rows
+
+
+class TestClosePlan(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(tmp, "traces"))
+        self.ledger = Ledger(os.path.join(tmp, "l.sqlite3"))
+        self.calls = []
+
+    def ctx(self, gl, jira):
+        oc = SimpleNamespace(run_json=lambda prompt, **kw: (self.calls.append(prompt) or
+                                                            {"steps": [{"who": "демон", "what": "разобрать беги 25.09"}]}, "s"))
+        return Context(Settings({"workspace": os.path.dirname(self.ledger.path)}),
+                       SimpleNamespace(gitlab=gl, jira=jira, opencode=oc), self.ledger, Logger(quiet=True),
+                       dry_run=False, run_id="r1")
+
+    def test_task_steps_epic_and_digest(self):
+        rows = [{"key": "ADAS-1", "type": "Задача", "summary": "LMB полоса", "status": "В работе", "epic": "ADAS-9"},
+                {"key": "ADAS-2", "type": "Задача", "summary": "анализ", "status": "Backlog", "description": "найти"},
+                {"key": "ADAS-3", "type": "Задача", "summary": "ждёт", "status": "Need Info"}]
+        kids = [{"key": "ADAS-1", "status": "В работе", "status_category": "indeterminate", "assignee": "Я"},
+                {"key": "ADAS-7", "status": "Backlog", "status_category": "new", "assignee": "Даниил", "summary": "края"},
+                {"key": "ADAS-8", "status": "Готово", "status_category": "done", "assignee": "Я"}]
+        gl = _Gl({"ci": "success", "reviewers": 1, "approved": 0, "approvals_required": 1, "unresolved": 2,
+                  "last_by_me": False, "updated_days": 3})
+        self.ledger.set_state("task.ADAS-3.wait", json.dumps({"needs": "ждём мержа adas/adas-spec!159"}))
+        ctx = self.ctx(gl, _Jira(rows, kids))
+        items = CP.order(ctx, CP.select(ctx, None))
+        self.assertEqual([i["key"] for i in items], ["ADAS-1", "ADAS-2", "ADAS-3", "ADAS-9"])
+        out = {i["key"]: CP.one(ctx, i) for i in items}
+        self.assertEqual(out["ADAS-1"]["steps"], [{"who": "демон", "what": "[lmb!182](https://gl/lmb/182): открытых тредов 2 — ответить на ревью"}])
+        self.assertEqual(out["ADAS-2"]["steps"], [{"who": "демон", "what": "разобрать беги 25.09"}])  # модель
+        self.assertEqual(len(self.calls), 1)  # ADAS-3: шаги из состояния — без модели
+        self.assertEqual([s["who"] for s in out["ADAS-3"]["steps"]], ["я", "другие"])
+        ep = out["ADAS-9"]
+        self.assertEqual(ep["progress"], [1, 3])
+        self.assertIn("ADAS-1 [В работе]: [lmb!182]", ep["steps"][0]["what"])
+        self.assertEqual(len(ep["steps"]), 1)  # эпик моих задач, не мой: чужие дети — не мои шаги
+        CP.one(ctx, items[1])  # тот же тикет — модель из кеша
+        self.assertEqual(len(self.calls), 1)
+        st = orc_state.status("ADAS-3", self.ledger)
+        self.assertIn("до закрытия:\n  [я] Need Info", st)
+        dg = "\n".join(CP.digest_lines(self.ledger))
+        self.assertIn("эпик [ADAS-9]", dg)
+        self.assertIn("[ADAS-3](https://jira.e-kama.com/browse/ADAS-3) ждёт: Need Info", dg)
+        self.assertNotIn("ADAS-1](", dg.split("\n", 1)[1])  # у ADAS-1 шагов от меня нет
+
+    def test_ready_mr_and_merged_ticket(self):
+        gl = _Gl({"ci": "success", "reviewers": 1, "approved": 1, "approvals_required": 1, "unresolved": 0})
+        ctx = self.ctx(gl, _Jira([]))
+        steps, n = CP.mr_steps(ctx, "ADAS-1")
+        self.assertEqual((n, steps[-1]), (1, {"who": "я", "what": "[lmb!182](https://gl/lmb/182): готов — влить"}))
+        self.ledger.set_state("ticket_mrs.ADAS-5", json.dumps({"mrs": [{"state": "merged"}]}))
+        st = CP.state_steps(ctx, {"key": "ADAS-5", "status": "In Review"}, 0)
+        self.assertEqual(st, [{"who": "я", "what": "все MR влиты (1) — перевести тикет в Done (jira-close спросит)"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

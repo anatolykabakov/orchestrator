@@ -749,6 +749,15 @@ def compose(ctx, units):
         hyg = []
     if hyg:
         out += ["\n🗂 JIRA НЕ ПО ФАКТУ"] + hyg
+    try:  # шаги до закрытия моих задач и эпиков (care/close_plan, утром до дайджеста)
+        from ..care.close_plan import digest_lines
+
+        close = digest_lines(ctx.ledger)
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"digest: «чтобы закрыть» не собралось ({type(e).__name__})")
+        close = []
+    if close:
+        out += ["\n🎯 ЧТОБЫ ЗАКРЫТЬ (шаги от тебя)"] + close
     mh = model_health(ctx)
     if mh:
         out += ["\n🤖 МОДЕЛЬ ЗА СУТКИ"] + mh

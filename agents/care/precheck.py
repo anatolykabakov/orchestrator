@@ -89,13 +89,15 @@ def select(ctx, _p):
         if ref and not ctx.ledger.done("precheck", key):
             draft = bool(m.get("draft") or m.get("work_in_progress")) or m.get("title", "").lower().startswith("draft")
             out.append({"id": ref, "web_url": m.get("web_url", ""), "draft": draft,
-                        "target": m.get("target_branch", ""), "description": m.get("description") or "", "key": key})
+                        "target": m.get("target_branch", ""), "description": m.get("description") or "", "key": key,
+                        "branch": m.get("source_branch", ""), "title": m.get("title", "")})
     ctx.log.info(f"precheck: моих MR с новым head {len(out)}")
     return out
 
 
 @registry.agent("precheck.one")
 def one(ctx, mr: dict):
+    _head_event(ctx, mr)
     found = rules(ctx.services.gitlab.diff(mr["id"]) or "", mr)
     if found:
         ctx.report(mr, "предпроверка по памяти ревьюеров:\n    " + "\n    ".join(found), once=f"precheck:{mr['key']}")
@@ -133,6 +135,21 @@ def describe(ctx, ref: str) -> str:
     ctx.effect("set MR description", m["id"], lambda: gl.set_description(m["id"], text, role="assistant"),
                audit="precheck.describe", detail=text[:80])
     return f"{m['id']}: описание обновлено — {m.get('web_url', '')}"
+
+
+def _head_event(ctx, mr: dict) -> None:
+    """Новый head моего MR: коммиты не от демона (человек или CI-робот пушил в ветку) — в журнал карточки работы
+    (16.11: линт-коммит CI Robot в !2830 откатил fusa — заметили только на ревью)."""
+    from ...services import cards
+    from .. import work
+
+    try:
+        foreign = work.foreign_recent(ctx, mr, window_s=6 * 3600)
+    except Exception:  # noqa: BLE001
+        return
+    if foreign:
+        cards.event(ctx.ledger, cards.unit(mr), "MR", f"{mr['id'].rsplit('/', 1)[-1]}: новые коммиты не от демона — "
+                    + "; ".join(foreign[:3]), mr.get("web_url", ""), dry=ctx.dry_run)
 
 
 @registry.agent("precheck.report")

@@ -51,6 +51,34 @@ jobs:
       interval: 30m
     dry_run: false
 
+  # треды MM по моей работе (где отвечал чат, со ссылкой на мой MR/тикет): новое без @ — в карточку / как упоминание
+  mm-follow:
+    pipeline: mm_follow
+    trigger:
+      interval: 5m
+    dry_run: false
+
+  # журнал моих ручных вмешательств за неделю + кандидаты в сценарии → сообщение мне
+  interventions:
+    pipeline: interventions
+    trigger:
+      interval: 7d
+    dry_run: false
+
+  # что сделать, чтобы закрыть мои задачи и эпики → close.<KEY> (orc_status, раздел дайджеста «🎯 ЧТОБЫ ЗАКРЫТЬ»)
+  close-plan:
+    pipeline: close_plan
+    trigger:
+      daily: "08:40"
+    dry_run: false
+
+  # сценарии рутины по моим MR с новым head: откат пина сабмодуля (report / fix — scenarios.pin_rollback)
+  scenarios:
+    pipeline: scenarios
+    trigger:
+      interval: 20m
+    dry_run: false
+
   # сессии влитых MR и закрытых тикетов → opencode.session.archive.* (карточка остаётся)
   session-archive:
     pipeline: session_archive

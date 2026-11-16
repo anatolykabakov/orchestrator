@@ -97,7 +97,10 @@ class JiraLive:
 
     def search(self, jql: str, limit: int = 20, desc_max: int = 2500) -> list[dict]:
         """Поиск задач по произвольному JQL (для чат-ассистента)."""
-        page = self._c().search(jql, fields=["summary", "status", "assignee", "description", "fixVersions"])
+        c = self._c()
+        epic_f = getattr(c, "epic_link_field", "") or ""
+        fields = ["summary", "status", "assignee", "description", "fixVersions", "issuetype", "updated"]
+        page = c.search(jql, fields=fields + ([epic_f] if isinstance(epic_f, str) and epic_f else []))
         out = []
         for it in list(page.items)[:limit]:
             f = (getattr(it, "raw", {}) or {}).get("fields", {}) or {}
@@ -106,9 +109,13 @@ class JiraLive:
                     "key": it.key,
                     "summary": getattr(it, "summary", "") or "",
                     "status": ((f.get("status") or {}).get("name", "")),
+                    "status_category": (((f.get("status") or {}).get("statusCategory") or {}).get("key", "")),
                     "assignee": ((f.get("assignee") or {}) or {}).get("displayName", ""),
                     "description": str(f.get("description") or "")[:desc_max],
                     "fix_versions": [v.get("name", "") for v in f.get("fixVersions") or [] if isinstance(v, dict)],
+                    "type": ((f.get("issuetype") or {}).get("name", "")),
+                    "epic": str(f.get(epic_f) or "") if isinstance(epic_f, str) and epic_f else "",
+                    "updated": str(f.get("updated") or ""),
                 }
             )
         return out

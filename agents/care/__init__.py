@@ -9,12 +9,14 @@
   precheck  — предпроверка моих MR по памяти ревьюеров на каждый новый head (подсказки мне в канал);
   rides     — бэги заездов, названные в MM: паспорт и смоук — мне в канал;
   task_wait — задачи, отложенные до мержа MR из needs: влиты → продолжение в очередь (пайплайн task_wait);
+  close_plan — что сделать, чтобы закрыть мои задачи и эпики (пайплайн close_plan, до дайджеста);
+  scenarios — сценарии рутины без чата: откат пина сабмодуля (пайплайн scenarios), «падает у всех» (в fix_pipeline);
   session_archive — сессии влитых MR / закрытых тикетов в архив (пайплайн session_archive, раз в день);
   close     — мои тикеты: все MR задачи смержены → комментарий и перевод в «Готово» (пайплайн jira_close).
 Запись в git — через agents/work.py. Импорт пакета регистрирует пайплайны (имена прежние — джобы их знают).
 """
 
 from . import (  # noqa: F401 — регистрация в реестре
-    analysis_review, bump_deps, close, lessons, pipeline, precheck, review, rides, session_archive, task_review,
+    analysis_review, bump_deps, close, close_plan, lessons, pipeline, precheck, review, rides, scenarios, session_archive, task_review,
     task_wait,
 )

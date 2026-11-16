@@ -102,6 +102,26 @@ class Context:
                 base = str(self.settings.get("jira.url", "https://jira.e-kama.com")).rstrip("/")
                 ref = f"[{ref}]({base}/browse/{ref})"
         self.reports.append(f"{ref} — {text}" if ref else text)
+        self._card_event(mr, text)
+
+    def _card_event(self, mr, text: str) -> None:
+        """Каждое «что сделал» по MR / тикету — и в журнал карточки единицы работы (services/cards): так трекается
+        вся работа (CI, ревью, комментарии, задачи, сценарии), а не только то, что прошло через чат."""
+        if self.dry_run:
+            return
+        try:
+            from ..services import cards
+
+            if isinstance(mr, dict) and mr.get("id"):
+                unit, link = cards.unit(mr), mr.get("web_url", "")
+            elif isinstance(mr, str) and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", mr):
+                unit, link = mr, ""
+            else:
+                return
+            src = (self.agent or "-").split(".", 1)[0]
+            cards.event(self.ledger, unit, src if src != "-" else "демон", text, link)
+        except Exception:  # noqa: BLE001 — журнал вторичен, отчёт не ломаем
+            pass
 
     def acting(self, action: str, target: str = "") -> bool:
         """Гейт побочных эффектов: dry → лог намерения + False; live → лог + True."""

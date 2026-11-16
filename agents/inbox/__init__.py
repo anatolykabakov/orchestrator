@@ -8,4 +8,4 @@
 джобы и ledger их знают).
 """
 
-from . import core, gitlab, jira, mention, mm, queue  # noqa: F401 — регистрация в реестре
+from . import core, follow, gitlab, jira, mention, mm, queue  # noqa: F401 — регистрация в реестре

@@ -1,0 +1,266 @@
+"""close_plan — что конкретно сделать, чтобы закрыть мои задачи и эпики (docs/assistant_plan.md, раздел «Закрытие»).
+
+Рутина владельца: держать в голове, что мешает закрыть каждую задачу. Джоба раз в день (до дайджеста) строит по
+каждой моей открытой задаче шаги до закрытия с исполнителем — я / демон / другие:
+- по MR (сигналы GitLab): draft, конфликт, красный CI (у всех — не наш), открытые треды, нет ревьюера, нет апрува,
+  готов — влить; всё влито, а тикет не закрыт — перевести;
+- по состоянию задачи в ledger: ждём (task.<KEY>.wait), пробелы ревью задачи, неполные выводы анализа, Need Info;
+- задача без MR и без плана — ход модели по описанию и карточке: следующий конкретный шаг (кеш до изменения тикета).
+Эпик (мой или моих задач): прогресс детей и что мешает закрыть — открытые дети с их первым шагом / исполнителем.
+Итог — state close.<KEY>: orc_status («до закрытия»), дайджест (раздел «🎯 ЧТОБЫ ЗАКРЫТЬ», только мои шаги).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+
+from ...core import ForEach, Produce, registry
+from ...services import cards
+from .. import prompts
+from ..taskctx import READER, engine, workspace
+
+ME, DAEMON, OTHERS = "я", "демон", "другие"
+MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+
+
+def _j(ctx, key: str) -> dict:
+    try:
+        return json.loads(ctx.ledger.get_state(key, "") or "{}") or {}
+    except ValueError:
+        return {}
+
+
+@registry.agent("close_plan.select")
+def select(ctx, _p):
+    """Мои открытые задачи + эпики (мои и эпики моих задач)."""
+    jira = ctx.services.jira
+    if jira is None or not hasattr(jira, "search"):
+        return []
+    rows = jira.search(MY_OPEN, limit=50)
+    tasks = [r for r in rows if r.get("type") != "Epic"]
+    epics = {r["key"]: r for r in rows if r.get("type") == "Epic"}
+    for e in epics.values():
+        e["mine"] = True
+    foreign = sorted({t["epic"] for t in tasks if t.get("epic") and t["epic"] not in epics})
+    if foreign:  # эпики моих задач, не мои: заголовок и статус — одним запросом; в шагах — только мои задачи
+        try:
+            rows_e = {r["key"]: r for r in jira.search(f"key in ({', '.join(foreign)})", limit=len(foreign))}
+        except Exception:  # noqa: BLE001
+            rows_e = {}
+        for k in foreign:
+            epics[k] = {"type": "Epic", "summary": "", "status": "", **rows_e.get(k, {}), "key": k, "mine": False}
+    ctx.log.info(f"close_plan: задач {len(tasks)}, эпиков {len(epics)}")
+    return [{"kind": "task", **t} for t in tasks] + [{"kind": "epic", **e} for e in epics.values()]
+
+
+def mr_steps(ctx, key: str) -> tuple[list[dict], int]:
+    """Шаги по MR задачи (открытые) → (шаги, сколько MR открыто)."""
+    gl = ctx.services.gitlab
+    if gl is None or not hasattr(gl, "mrs_for_ticket"):
+        return [], 0
+    try:
+        mrs = [m for m in gl.mrs_for_ticket(key)]
+    except Exception:  # noqa: BLE001
+        return [], 0
+    steps = []
+    for m in mrs:
+        try:
+            full = gl.get_mr(m["id"]) if hasattr(gl, "get_mr") else m
+            sig = gl.mr_signals(full) if hasattr(gl, "mr_signals") else {}
+        except Exception:  # noqa: BLE001
+            continue
+        short = m["id"].rsplit("/", 1)[-1]
+        ref = f"[{short}]({full.get('web_url', '')})" if full.get("web_url") else short
+        failed_common = sig.get("ci") == "failed" and _is_common(ctx, gl, full)
+        if sig.get("draft"):
+            steps.append({"who": ME, "what": f"{ref}: снять draft, когда готов"})
+        if sig.get("has_conflicts"):
+            steps.append({"who": DAEMON, "what": f"{ref}: конфликт с target — ребейз (fix-pipeline)"})
+        if sig.get("ci") == "failed":
+            steps.append({"who": OTHERS if failed_common else DAEMON,
+                          "what": f"{ref}: CI красный" + (" — падает у всех, ждём починки теста/стенда" if failed_common
+                                                           else " — fix-pipeline чинит; не вышло — к тебе")})
+        if sig.get("unresolved", 0) > 0:
+            steps.append({"who": OTHERS if sig.get("last_by_me") else DAEMON,
+                          "what": f"{ref}: открытых тредов {sig['unresolved']} — "
+                                  + ("ждём ответа ревьюера" if sig.get("last_by_me") else "ответить на ревью")})
+        if not sig.get("draft") and sig.get("reviewers", 0) == 0 and sig.get("approved", 0) == 0:
+            steps.append({"who": ME, "what": f"{ref}: назначить ревьюера"})
+        need = max(1, int(sig.get("approvals_required", 1) or 1))
+        if sig.get("reviewers", 0) and sig.get("approved", 0) < need and not sig.get("unresolved"):
+            steps.append({"who": OTHERS, "what": f"{ref}: ждём апрув ({sig.get('approved', 0)}/{need})"
+                          + (f", без движения {sig['updated_days']} дн — напомнить" if sig.get("updated_days", 0) >= 2
+                             else "")})
+        if (not sig.get("draft") and sig.get("approved", 0) >= need and sig.get("ci") in ("success", "passed")
+                and not sig.get("unresolved") and not sig.get("has_conflicts")):
+            steps.append({"who": ME, "what": f"{ref}: готов — влить"})
+    return steps, len(mrs)
+
+
+def _is_common(ctx, gl, mr: dict) -> bool:
+    """Красные джобы MR падают и в других MR проекта (снимок care/scenarios.failing_elsewhere)."""
+    from .scenarios import failing_elsewhere
+
+    try:
+        names = (gl.ci(mr["id"]) or {}).get("failed") or [] if hasattr(gl, "ci") else []
+        hits = failing_elsewhere(ctx, gl, mr, names)
+    except Exception:  # noqa: BLE001
+        return False
+    return any(len(refs) >= int(ctx.settings.get("scenarios.common_min", 2)) for refs in hits.values())
+
+
+def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
+    """Шаги по состоянию задачи в ledger и Jira (без запросов к модели)."""
+    key, st = t["key"], (t.get("status") or "").lower()
+    steps = []
+    if "need info" in st:
+        steps.append({"who": ME, "what": "Need Info — ответить на вопрос в тикете или вернуть в работу"})
+    wait = cards.wait(ctx.ledger, key)
+    if wait:
+        steps.append({"who": OTHERS, "what": f"ждём: {wait[:150]}"})
+    rv = _j(ctx, f"task_review.{key}")
+    for g in (rv.get("gaps") or [])[:3]:
+        steps.append({"who": DAEMON, "what": f"пробел по тикету: {str(g.get('missing') or '')[:150]}"})
+    ar = _j(ctx, f"analysis_review.{key}")
+    for m in (ar.get("missing") or [])[:3]:
+        steps.append({"who": ME, "what": f"нет вывода анализа: {str(m.get('missing') or '')[:150]}"})
+    merged = [m for m in (_j(ctx, f"ticket_mrs.{key}").get("mrs") or []) if m.get("state") == "merged"]
+    analysis = _j(ctx, f"task.{key}.plan").get("type") == "analysis" or ar.get("missing") or rv.get("code_task") is False
+    if merged and not n_mrs and not wait and not rv.get("gaps") and not analysis:  # анализ закрывают выводы, не MR
+        steps.append({"who": ME, "what": f"все MR влиты ({len(merged)}) — перевести тикет в Done"
+                                          + (" (jira-close спросит)" if "review" in st else "")})
+    plan = _j(ctx, f"task.{key}.plan")
+    if not n_mrs and not merged and plan and plan.get("type") not in ("analysis",) and plan.get("steps"):
+        steps.append({"who": DAEMON, "what": f"план есть ({len(plan['steps'])} шагов), MR нет — `@qwen сделай {key}`"})
+    return steps
+
+
+def model_step(ctx, t: dict) -> list[dict]:
+    """Задача без MR и без плана: следующий конкретный шаг — ход модели по описанию и карточке (кеш до правки тикета)."""
+    sig = hashlib.sha1(f"{t.get('status')}|{t.get('updated')}|{t.get('summary')}".encode()).hexdigest()[:12]
+    cache = _j(ctx, f"close.{t['key']}.model")
+    if cache.get("sig") == sig:
+        return cache.get("steps") or []
+    budget_key = f"close_plan.model_calls.{ctx.run_id}"
+    used = int(ctx.ledger.get_state(budget_key, "0") or 0)
+    if used >= int(ctx.settings.get("close_plan.model_per_run", 6)):
+        return cache.get("steps") or []
+    if not ctx.dry_run:
+        ctx.ledger.set_state(budget_key, str(used + 1))
+    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    data, _ = engine(ctx, "close_plan").run_json(
+        prompts.render("close_plan.next", key=t["key"], title=t.get("summary", ""), status=t.get("status", ""),
+                       desc=(t.get("description") or "(пусто)")[:3000], card=cards.hint(ctx.ledger, t["key"]) or "(пусто)"),
+        cwd=workspace(ctx), agent=READER, stream_path=os.path.join(tracedir, f"oc-close-{ctx.run_id}.jsonl"))
+    steps = []
+    for s in (data or {}).get("steps") or [] if isinstance(data, dict) else []:
+        who = s.get("who") if s.get("who") in (ME, DAEMON, OTHERS) else ME
+        if str(s.get("what") or "").strip():
+            steps.append({"who": who, "what": " ".join(str(s["what"]).split())[:200]})
+    steps = steps[:3]
+    if not ctx.dry_run:
+        ctx.ledger.set_state(f"close.{t['key']}.model", json.dumps({"sig": sig, "steps": steps}, ensure_ascii=False))
+    return steps
+
+
+@registry.agent("close_plan.one")
+def one(ctx, t: dict) -> dict:
+    if t["kind"] == "epic":
+        return epic(ctx, t)
+    steps, n_mrs = mr_steps(ctx, t["key"])
+    steps += state_steps(ctx, t, n_mrs)
+    if not steps and not n_mrs:
+        steps = model_step(ctx, t)
+    out = {"key": t["key"], "kind": "task", "title": t.get("summary", ""), "status": t.get("status", ""),
+           "epic": t.get("epic", ""), "steps": steps, "at": time.time()}
+    if not ctx.dry_run:
+        ctx.ledger.set_state(f"close.{t['key']}", json.dumps(out, ensure_ascii=False))
+    return out
+
+
+def epic(ctx, e: dict) -> dict:
+    """Эпик: прогресс детей и открытые дети с первым шагом (мои — из их close.<KEY>, чужие — исполнитель/статус)."""
+    jira = ctx.services.jira
+    try:
+        kids = jira.search(f'"Epic Link" = {e["key"]}', limit=100)
+    except Exception:  # noqa: BLE001
+        kids = []
+    done = [k for k in kids if k.get("status_category") == "done"]
+    open_ = [k for k in kids if k.get("status_category") != "done"]
+    steps = []
+    if not e.get("mine"):  # эпик моих задач, не мой: прогресс и мои задачи, чужие — не мои шаги
+        open_ = [k for k in open_ if _j(ctx, f"close.{k['key']}")]
+    for k in open_:
+        mine = _j(ctx, f"close.{k['key']}")
+        first = (mine.get("steps") or [{}])[0] if mine else {}
+        if first:
+            steps.append({"who": first.get("who", ME), "what": f"{k['key']} [{k.get('status', '')}]: {first.get('what', '')}"[:220]})
+        else:  # не моя задача (мои уже посчитаны — эпики идут после задач)
+            steps.append({"who": OTHERS if k.get("assignee") else ME,
+                          "what": f"{k['key']} [{k.get('status', '')}] у {k.get('assignee') or 'никого — назначить'}: "
+                                  f"{k.get('summary', '')[:80]}"})
+    out = {"key": e["key"], "kind": "epic", "title": e.get("summary", ""), "status": e.get("status", ""),
+           "progress": [len(done), len(kids)], "steps": steps, "at": time.time(), "mine": bool(e.get("mine"))}
+    if kids and len(done) == len(kids) and e.get("mine"):
+        out["steps"] = [{"who": ME, "what": "все задачи эпика закрыты — закрыть эпик"}]
+    if not ctx.dry_run:
+        ctx.ledger.set_state(f"close.{e['key']}", json.dumps(out, ensure_ascii=False))
+    return out
+
+
+@registry.agent("close_plan.report")
+def report(ctx, results):
+    results = [r for r in results if isinstance(r, dict)]
+    mine = sum(1 for r in results for s in r.get("steps") or [] if s["who"] == ME)
+    ctx.log.info(f"close_plan готово: задач/эпиков {len(results)}, моих шагов {mine}")
+    return {"units": len(results), "my_steps": mine}
+
+
+@registry.agent("close_plan.order")
+def order(ctx, items):
+    return sorted(items, key=lambda t: t["kind"] == "epic")  # эпики после задач: шаги детей уже посчитаны
+
+
+close_plan = registry.pipeline(
+    "close_plan",
+    [Produce(lambda ctx: None), select, order, ForEach(one, on_error="collect"), report],
+)
+
+
+def lines(led, key: str) -> list[str]:
+    """Для orc_status: «до закрытия» по close.<KEY>."""
+    try:
+        d = json.loads(led.get_state(f"close.{key}", "") or "{}") or {}
+    except (ValueError, TypeError):
+        return []
+    if not d:
+        return []
+    head = "до закрытия" + (f" (эпик: закрыто {d['progress'][0]}/{d['progress'][1]})" if d.get("progress") else "") + ":"
+    return [head] + [f"  [{s['who']}] {s['what']}" for s in d.get("steps") or []] if d.get("steps") else \
+        [head + " шагов нет"]
+
+
+def digest_lines(led) -> list[str]:
+    """Раздел дайджеста: мои шаги до закрытия по задачам и прогресс эпиков (из state, без запросов)."""
+    out = []
+    rows = []
+    for key, val in (led.states("close.") if hasattr(led, "states") else {}).items():
+        if key.count(".") != 1:
+            continue
+        try:
+            rows.append(json.loads(val or "{}"))
+        except ValueError:
+            continue
+    for d in sorted(rows, key=lambda d: (d.get("kind") != "epic", d.get("key", ""))):
+        mine = [s for s in d.get("steps") or [] if s.get("who") == ME]
+        if d.get("kind") == "epic":
+            p = d.get("progress") or [0, 0]
+            out.append(f"- эпик [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {d.get('title', '')[:50]} — "
+                       f"закрыто {p[0]}/{p[1]}" + (f"; от тебя: {mine[0]['what'][:100]}" if mine else ""))
+        elif mine:
+            out.append(f"- [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {d.get('title', '')[:50]}: "
+                       + "; ".join(s["what"][:110] for s in mine[:2]))
+    return out

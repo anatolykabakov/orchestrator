@@ -101,6 +101,13 @@
 | `chat.mentions` | `all` | Упоминания меня другими в MM: `off` — не смотреть; `answer` — только ответы (правки и работа → «к тебе»); `all` — ещё правка в моём MR / работа на чтение | `agents/inbox/mention.py` |
 | `chat.mentions_max_age_h` | `6` | Упоминания старше — не берём | `agents/inbox/mention.py` |
 | `chat.mentions_per_run` | `2` | Упоминаний за тик (после моих @qwen) | `agents/inbox/mention.py` |
+| `chat.follow` | `on` | Слежение за тредами MM по моей работе (`inbox/follow.py`); `off` — выключить | `agents/inbox/follow.py` |
+| `chat.follow_per_run` | `10` | Тредов на проверку за тик (давно не проверенные первыми) | `agents/inbox/follow.py` |
+| `chat.follow_discover_min` | `10` | Как часто искать новые треды со ссылкой на мой MR/тикет | `agents/inbox/follow.py` |
+| `chat.follow_big_thread` | `40` | Тред длиннее — канал команды: берём только сообщения со ссылкой на работу / моим именем | `agents/inbox/follow.py` |
+| `scenarios.pin_rollback` | `report` | Откат пина сабмодуля: `report` — «❗ к тебе» с командой; `fix` — сам вернуть как в target (коммит + push в мой MR) | `agents/care/scenarios.py` |
+| `scenarios.common_min` | `2` | «Падает у всех»: та же джоба красная минимум в стольких других MR проекта (других авторов) | `agents/care/scenarios.py` |
+| `close_plan.model_per_run` | `6` | Ходов модели за прогон `close_plan` (задачи без MR и плана; кеш до правки тикета) | `agents/care/close_plan.py` |
 
 ### `runbooks`, `usecase_runbooks`
 

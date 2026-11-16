@@ -1,0 +1,104 @@
+"""Сценарии рутины без чата: откат пина сабмодуля (fusa в !2830), «падает у всех» (SysMetrics в смоуке)."""
+
+import json
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from orchestrator.agents.care import pipeline as FP
+from orchestrator.agents.care import scenarios as SC
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+
+MR = {"id": "adas/mw/adcu/adcu_soc_sw!2830", "project": "adas/mw/adcu/adcu_soc_sw", "branch": "n.guzhva/aw",
+      "target": "master", "sha": "aaff1f44", "mine": True, "author": "n.guzhva", "title": "appware 2.7",
+      "web_url": "https://gl/2830"}
+
+
+class _Gl:
+    def __init__(self):
+        self.subs = {"aaff1f44": [{"path": "app/atom/fusa", "project": "adas/fusa", "sha": "15c4dec8a"},
+                                  {"path": "depend/x", "project": "adas/x", "sha": "111"}],
+                     "master": [{"path": "app/atom/fusa", "project": "adas/fusa", "sha": "8a186d918"},
+                                {"path": "depend/x", "project": "adas/x", "sha": "000"}]}
+        self.changed = ["app/atom/fusa", "app/common/mqtt_client.cpp"]
+        self.mrs = [{"ref": "adas/mw/adcu/adcu_soc_sw!2889", "author": "daniil"},
+                    {"ref": "adas/mw/adcu/adcu_soc_sw!2835", "author": "zein"},
+                    {"ref": "adas/mw/adcu/adcu_soc_sw!2830", "author": "n.guzhva"}]
+        self.jobs_by = {r["ref"]: [{"name": "auto_tests::neo-6", "status": "failed", "allow_failure": False}]
+                        for r in self.mrs}
+
+    def open_mrs(self):
+        return [MR]
+
+    def changed_files(self, mr_id):
+        return self.changed
+
+    def submodules(self, project, ref):
+        return self.subs[ref]
+
+    def is_ancestor(self, project, a, b):
+        return (a, b) == ("15c4dec8a", "8a186d918")
+
+    def project_mrs(self, project):
+        return self.mrs
+
+    def jobs(self, ref):
+        return self.jobs_by.get(ref, [])
+
+
+class TestScenarios(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.ledger = Ledger(os.path.join(tmp, "l.sqlite3"))
+        self.gl = _Gl()
+        self.reports = []
+
+    def ctx(self, settings=None):
+        c = Context(Settings(settings or {}), SimpleNamespace(gitlab=self.gl, git=None), self.ledger,
+                    Logger(quiet=True), dry_run=False, run_id="r1")
+        c.report = lambda target, text, once="": self.reports.append(text)
+        return c
+
+    def test_pin_rollback_detected_and_reported_once_per_head(self):
+        ctx = self.ctx()
+        rolls = SC.pin_rollbacks(ctx, self.gl, MR)
+        self.assertEqual(rolls, [{"path": "app/atom/fusa", "project": "adas/fusa", "mr_sha": "15c4dec8a",
+                                  "target_sha": "8a186d918"}])  # depend/x — MR его не менял
+        out = SC.check(ctx, SC.select(ctx, None)[0])
+        self.assertEqual((out["rollbacks"], out["fixed"]), (1, False))
+        self.assertIn("git update-index --cacheinfo 160000,8a186d918,app/atom/fusa", self.reports[0])
+        self.assertEqual(SC.select(ctx, None), [])  # тот же head — не повторяем
+
+    def test_pin_rollback_fix_mode(self):
+        ctx = self.ctx({"scenarios": {"pin_rollback": "fix"}})
+        with mock.patch.object(SC, "_restore", return_value=True) as r:
+            out = SC.check(ctx, MR)
+        r.assert_called_once()
+        self.assertTrue(out["fixed"])
+        self.assertIn("вернул пины", self.reports[0])
+
+    def test_newer_pin_is_fine(self):
+        self.gl.is_ancestor = lambda p, a, b: False  # MR двигает вперёд
+        self.assertEqual(SC.pin_rollbacks(self.ctx(), self.gl, MR), [])
+
+    def test_common_failure_stops_code_fix(self):
+        ctx = self.ctx()
+        self.gl.ci = lambda mr_id: {"status": "failed", "failed": ["auto_tests::neo-6"], "kind": "code"}
+        with mock.patch.object(FP, "_code_fix") as cf:
+            out = FP._do_ci(ctx, self.gl, MR, self.gl.ci(MR["id"]))
+        cf.assert_not_called()
+        self.assertEqual(out["actions"], ["common_failure"])
+        self.assertIn("«auto_tests::neo-6» красная ещё в 2 MR: adcu_soc_sw!2889, adcu_soc_sw!2835", self.reports[0])
+        self.assertTrue(json.loads(self.ledger.get_state("ci.failing.adas/mw/adcu/adcu_soc_sw"))["failed"])
+
+    def test_single_other_failure_is_not_common(self):
+        self.gl.jobs_by["adas/mw/adcu/adcu_soc_sw!2835"] = []
+        self.assertEqual(SC.common_failure(self.ctx(), self.gl, MR, ["auto_tests::neo-6"]), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

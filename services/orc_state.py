@@ -100,7 +100,9 @@ def status(ticket: str = "", led=None) -> str:
             out += [f"  {_t(a['at'])} {a['action']} {a['status']} {(a['detail'] or '')[:100]}" for a in aud]
         return "\n".join(out) if len(out) > 1 else f"{mid}: в ledger ничего нет"
     key = ticket.strip().upper()
-    out = [f"{tlink(key)}:"] + cards.render(led, key, _mm_link)
+    from ..agents.care.close_plan import lines as close_lines
+
+    out = [f"{tlink(key)}:"] + close_lines(led, key) + cards.render(led, key, _mm_link)
     plan = _j(led, f"task.{key}.plan")
     if plan:
         out.append(f"план демона: тип {plan.get('type')}; {(plan.get('deliverable') or '')[:200]}")

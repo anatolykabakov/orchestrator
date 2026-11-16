@@ -136,6 +136,10 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         core.to_human(ctx, "упоминание", _link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}")
     ctx.ledger.audit(f"chat.mention.{v}", msg["post_id"], "dry" if ctx.dry_run else "ok",
                      f"{tgt['skey']} {d['why'][:60]}", run_id=ctx.run_id)
+    if v != "ignore":  # тред по моей работе — дальше слежу за ним (inbox/follow)
+        from . import follow
+
+        follow.follow(ctx, root, cards.unit(mr, ticket), msg.get("channel_id", ""))
     cards.event(ctx.ledger, cards.unit(mr, ticket), "MM", f"{msg.get('author', '?')}: {query[:160]} → {v}"
                 + (f": {d['task'][:80]}" if d["task"] and v != "answer" else ""),
                 ctx.services.mattermost.permalink(msg["post_id"]) if hasattr(ctx.services.mattermost, "permalink")
