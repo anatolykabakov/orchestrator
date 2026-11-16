@@ -296,6 +296,12 @@ def lines(led, key: str) -> list[str]:
     )
 
 
+def _short_step(text: str) -> str:
+    """Шаг без повторов-префиксов: «Need Info — ответить…» → «ответить…», «нет вывода анализа: X» → «нет вывода: X»."""
+    t = re.sub(r"^Need Info — ", "", text.strip())
+    return re.sub(r"^нет вывода анализа: ", "нет вывода: ", t)
+
+
 def _clip(text: str, n: int = 160) -> str:
     """Обрезка по границе слова с многоточием."""
     t = " ".join(str(text).split())
@@ -312,15 +318,18 @@ def digest_lines(led, shown: set | None = None) -> list[str]:
     rows = [d for d in units.scan(led, "close").values() if isinstance(d, dict) and d]
     epics = sorted((d for d in rows if d.get("kind") == "epic"), key=lambda d: d.get("key", ""))
     tasks = sorted((d for d in rows if d.get("kind") != "epic"), key=lambda d: d.get("key", ""))
-    out = []
+    out, in_epic = [], set()
     for d in epics:
         p = d.get("progress") or [0, 0]
         mine = [s for s in d.get("steps") or [] if s.get("who") == ME]
         close = next((s["what"] for s in mine if "закрыть эпик" in s["what"]), "")
         where = []  # где мой ход: ключ дочерней задачи (её шаг — строкой ниже или в «ждут тебя») или шаг MR эпика
         for st in mine:
-            m = re.match(r"([A-Z][A-Z0-9]+-\d+)\b", st["what"])
-            where.append(m.group(1) if m else _clip(re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", st["what"]), 60))
+            text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", st["what"])  # markdown-ссылки — в текст
+            m = re.match(r"([A-Z][A-Z0-9]+-\d+)(?: \[[^\]]*\])?(?: у [^:]+)?: (.*)", text)
+            where.append(f"{m.group(1)} — {_clip(_short_step(m.group(2)), 90)}" if m else _clip(text, 90))
+            if m:
+                in_epic.add(m.group(1))
         tail = f"; {close}" if close else (f"; твой ход: {', '.join(dict.fromkeys(where))}" if where else "")
         out.append(
             f"- эпик [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {_clip(d.get('title', ''), 50)} — "
@@ -328,7 +337,7 @@ def digest_lines(led, shown: set | None = None) -> list[str]:
         )
     for d in tasks:
         mine = [s for s in d.get("steps") or [] if s.get("who") == ME]
-        if not mine or d["key"] in shown:
+        if not mine or d["key"] in shown or d["key"] in in_epic:  # шаг уже в «ждут тебя» или в строке эпика
             continue
         out.append(
             f"- [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {_clip(d.get('title', ''), 50)}: "
