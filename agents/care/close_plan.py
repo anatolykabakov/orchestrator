@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import os
 import time
 
@@ -316,7 +317,11 @@ def digest_lines(led, shown: set | None = None) -> list[str]:
         p = d.get("progress") or [0, 0]
         mine = [s for s in d.get("steps") or [] if s.get("who") == ME]
         close = next((s["what"] for s in mine if "закрыть эпик" in s["what"]), "")
-        tail = f"; {close}" if close else (f"; от тебя шагов: {len(mine)}" if mine else "")
+        where = []  # где мой ход: ключ дочерней задачи (её шаг — строкой ниже или в «ждут тебя») или шаг MR эпика
+        for st in mine:
+            m = re.match(r"([A-Z][A-Z0-9]+-\d+)\b", st["what"])
+            where.append(m.group(1) if m else _clip(re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", st["what"]), 60))
+        tail = f"; {close}" if close else (f"; твой ход: {', '.join(dict.fromkeys(where))}" if where else "")
         out.append(
             f"- эпик [{d['key']}](https://jira.e-kama.com/browse/{d['key']}) {_clip(d.get('title', ''), 50)} — "
             f"закрыто {p[0]}/{p[1]}{tail}"

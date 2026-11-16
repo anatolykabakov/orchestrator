@@ -263,7 +263,7 @@ def classify_mr(s: dict) -> str:
     if s.get("unresolved", 0) > 0:
         return "waiting_rereview" if s.get("last_by_me") else "waiting_author"
     if s.get("reviewers", 0) == 0 and s.get("approved", 0) == 0:
-        return "stuck" if s.get("updated_days", 0) >= 2 else "waiting_review"
+        return "stuck"  # ревьюер не назначен — ход мой (раньше 2 дня числился «ждут других»: claude-plugins!8)
     if s.get("approved", 0) >= max(1, s.get("approvals_required", 1)) and s.get("ci") in (
         "success",
         "passed",
@@ -506,8 +506,10 @@ def _note_lines(note: str) -> list[str]:
     line = next((ln.strip() for ln in (note or "").splitlines() if ln.strip()), "")
     if not line:
         return []
-    if len(line) > NOTE_MAX:
-        line = line[: NOTE_MAX - 1].rsplit(" ", 1)[0] + "…"
+    if len(line) > NOTE_MAX:  # по концу предложения в пределах лимита, иначе по слову
+        cut = line[:NOTE_MAX]
+        end = max(cut.rfind(". "), cut.rfind("; "), cut.rfind(" — "))
+        line = cut[: end + 1].rstrip(" ;—") if end > NOTE_MAX // 3 else cut[: NOTE_MAX - 1].rsplit(" ", 1)[0] + "…"
     return ["     → " + line]
 
 

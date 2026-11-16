@@ -156,7 +156,8 @@ class TestDigestSection(unittest.TestCase):
         task = next(ln for ln in lines if "ADAS-1]" in ln)
         self.assertTrue(task.endswith("…") and "  " not in task)
         self.assertIn(
-            "эпик [ADAS-9](https://jira.e-kama.com/browse/ADAS-9) эпик — закрыто 1/1; от тебя шагов: 1", lines[0]
+            "эпик [ADAS-9](https://jira.e-kama.com/browse/ADAS-9) эпик — закрыто 1/1; твой ход: lmb!182: готов — влить",
+            lines[0],
         )
         self.assertEqual(CP._clip("слово " * 40, 30), "слово слово слово слово слово…")
 

@@ -58,6 +58,7 @@ class TestClassify(unittest.TestCase):
 
     def test_waiting_review_default(self):
         self.assertEqual(classify_mr(_sig(reviewers=1, approved=0, updated_days=1)), "waiting_review")
+        self.assertEqual(classify_mr(_sig(reviewers=0, approved=0, updated_days=0)), "stuck")  # без ревьюера — мой ход
 
     def test_stale(self):
         self.assertEqual(classify_mr(_sig(reviewers=1, approved=0, updated_days=30)), "stale")
@@ -481,3 +482,15 @@ class TestModelHealth(unittest.TestCase):
         self.assertIn("ходов 3: без итога 1 (33%), JSON не разобран 1 из 2", out)
         self.assertIn("самый долгий 47 мин", out)
         self.assertIn("сделано само 1, отдано тебе 1", out)
+
+
+class TestNoteClip(unittest.TestCase):
+    def test_note_cut_by_sentence(self):
+        from orchestrator.agents.reports.digest import NOTE_MAX, _note_lines
+
+        first = (
+            "MR не нужен — причина уже исправлена в master (ADAS-50888, ADAS-51479, !149) и ждёт проверки на сборке. "
+        )
+        line = _note_lines(first + "Но статус держат, потому что фикс не проверен на ездящей сборке: " + "x " * 80)[0]
+        self.assertTrue(line.endswith("ждёт проверки на сборке."))
+        self.assertLessEqual(len(line.strip()), NOTE_MAX + 2)
