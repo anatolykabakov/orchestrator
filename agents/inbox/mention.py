@@ -18,11 +18,11 @@ import os
 
 from ...core.slots import session_busy, session_chain
 from ...services import units
-from .. import prompts, work
-from ..taskctx import READER, engine, lockdir, open_task_session, save_session, workspace
-from . import act, core, queue, sessions
+from .. import prompts
+from ..taskctx import READER, engine, lockdir, workspace
+from . import act, core, sessions
 
-WORK_KIND = "mm.mention.work"
+WORK_KIND = act.WORK_KIND
 
 
 def mode(ctx) -> str:
@@ -65,12 +65,6 @@ def answered(ctx, msg, posts: list[dict] | None = None) -> bool:
     return t0 is not None and bool(me) and any(p.get("at", 0) > t0 and p.get("author") == me for p in posts)
 
 
-def _link(ctx, msg) -> str:
-    mm = ctx.services.mattermost
-    url = mm.permalink(msg["post_id"]) if hasattr(mm, "permalink") else ""
-    return f"[{msg.get('author', '?')} в треде]({url})" if url else f"{msg.get('author', '?')} в треде"
-
-
 def session_turn(ctx, eng, tgt: dict, prompt_fn, tag: str):
     """Ход-решение (JSON) в ФОРКЕ сессии цели: видит историю работы, основную сессию не засоряет (она — для
     действий). Холодная сессия задачи — сначала восстановление контекста (под локом цепочки), если не занята.
@@ -80,7 +74,7 @@ def session_turn(ctx, eng, tgt: dict, prompt_fn, tag: str):
     sid, prefix = ctx.ledger.get_state(skey, "") or "", ""
     if not sid and (mr or ticket) and not session_busy(skey, lockdir(ctx)):
         with session_chain(skey, lockdir(ctx)):
-            sid, prefix = open_task_session(ctx, skey, ticket, mr, "mention-ctx", eng=eng)
+            sid, prefix = act.open_session(ctx, eng, skey, ticket, mr)
     data, fsid = eng.run_json(prompt_fn(prefix), cwd=workspace(ctx), resume=sid, agent=READER,
                               stream_path=os.path.join(tracedir, f"oc-{tag}-{ctx.run_id}.jsonl"),
                               **({"fork": True} if sid else {}))
@@ -123,19 +117,18 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         _send(ctx, msg, d["reply"])
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v in ("fix", "read"):
-        queue.enqueue(ctx, WORK_KIND, msg["post_id"], {
-            "msg": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")},
-            "skey": tgt["skey"], "ticket": ticket, "mr": mr if v == "fix" else None, "task": d["task"]})
+        act.queue_work(ctx, msg["post_id"], task=d["task"], skey=tgt["skey"], ticket=ticket,
+                       mr=mr if v == "fix" else None, msg=msg)
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "task":
-        request = f"{_link(ctx, msg)} просит: {d['task']}"
+        request = f"{act.thread_link(ctx, msg)} просит: {d['task']}"
         if queue_task(ctx, msg, ticket, request):
             _send(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "human":
-        core.to_human(ctx, "упоминание", _link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}")
+        core.to_human(ctx, "упоминание", act.thread_link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}")
     if d.get("notify") and v in ("fix", "read", "task"):  # рамки автономии: сделал сам — строка мне
-        ctx.report("упоминание", f"по просьбе {msg.get('author', '?')} ({_link(ctx, msg)}): {v} — {d['task'][:120]}")
+        ctx.report("упоминание", f"по просьбе {msg.get('author', '?')} ({act.thread_link(ctx, msg)}): {v} — {d['task'][:120]}")
     ctx.ledger.audit(f"chat.mention.{v}", msg["post_id"], "dry" if ctx.dry_run else "ok",
                      f"{tgt['skey']} {d['why'][:60]}", run_id=ctx.run_id)
     if v != "ignore":  # тред по моей работе — дальше слежу за ним (inbox/follow)
@@ -148,56 +141,3 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
                 else "", dry=ctx.dry_run)
     core.mark(ctx, "chat", msg["post_id"])
     return {"post": msg["post_id"], "mention": v, "session": tgt["skey"]}
-
-
-@queue.handler(WORK_KIND)
-def run_work(ctx, p) -> dict:
-    """Задание из упоминания: правка в моём MR (сборка, push — work.execute) или работа на чтение — в сессии,
-    где его решили; итог — в тред упоминания. Не легло — «❗ к тебе». Сорвался ход — исключение (повтор)."""
-    from .mm import _send
-
-    msg, mr, ticket, skey = p.get("msg") or {}, p.get("mr"), p.get("ticket", ""), p["skey"]
-    gl_to = p.get("gl")  # правка по «@qwen» в треде MR — итог ответом туда же
-
-    def reply(text: str) -> None:
-        if gl_to:
-            gl = ctx.services.gitlab
-            ctx.effect("gitlab_chat reply", f"{gl_to['mr']}#{gl_to['thread']}",
-                       lambda: gl.reply_thread(gl_to["mr"], gl_to["thread"],
-                                               text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"),
-                       audit="gitlab_chat.reply", detail=text[:60])
-        else:
-            _send(ctx, msg, text)
-
-    def where() -> str:
-        return f"[тред {gl_to['mr']}]({(mr or {}).get('web_url', '')})" if gl_to else _link(ctx, msg)
-    eng = engine(ctx, "chat")
-    with session_chain(skey, lockdir(ctx)):
-        if mr or ticket:
-            sid, prefix = open_task_session(ctx, skey, ticket, mr, "mention-ctx", eng=eng)
-        else:
-            sid, prefix = ctx.ledger.get_state(skey, "") or "", ""
-        label = ticket or (mr or {}).get("id", "из треда")
-
-        def message_for(done):
-            who = msg.get("author") or "владельца"
-            return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" (по просьбе {who})"
-
-        done, skipped, sha, pushed, sid, bad = work.execute(
-            ctx, eng, sid, mr, lambda repo: act.work_prompt(prefix, label, mr, f"#1 {p['task']}", repo),
-            "mentionwork", message_for, ns=[1])
-        if sid and not ctx.dry_run:
-            save_session(ctx, skey, sid, "mentionwork", eng)
-    if bad:
-        raise RuntimeError("ход работы по упоминанию не разобран — повторю")
-    tag = msg.get("post_id") or f"{gl_to['mr']}#{gl_to['thread']}"
-    if 1 in done and (not mr or pushed):
-        reply(act.done_text(done[1], mr, sha, act.md_link))
-        units.event(ctx.ledger, units.unit(mr, ticket), "правка" if mr else "разбор",
-                    f"по просьбе {msg.get('author') or 'владельца'}: {done[1]['summary'][:120]}"
-                    + (f" (коммит {sha[:9]})" if sha else ""), (mr or {}).get("web_url", ""), dry=ctx.dry_run)
-        return {"post": tag, "done": True, "sha": sha}
-    why = skipped.get(1) or ("правка не легла (сборка/проверки)" if 1 in done else "не сделал")
-    core.to_human(ctx, "упоминание" if not gl_to else "правка из треда MR", where(), f"{p['task'][:100]} — {why}",
-                  once=f"mention-work:{tag}")
-    return {"post": tag, "done": False, "why": why}

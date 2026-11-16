@@ -11,7 +11,11 @@ ignore. Модель решает в сессии работы; что разр�
 
 from __future__ import annotations
 
-from .. import prompts
+from ...core.slots import session_chain
+from ...services import units
+from .. import prompts, work
+from ..taskctx import engine, lockdir, open_task_session, save_session
+from . import core, queue
 
 VERDICTS = ("answer", "fix", "read", "task", "ticket", "human", "ignore")
 
@@ -106,3 +110,85 @@ def md_link(short: str, url: str) -> str:
 
 def jira_link(short: str, url: str) -> str:
     return f"[{short}|{url}]" if url else short
+
+
+# --- исполнитель fix / read: очередь work -------------------------------------------------------------------
+WORK_KIND = "mm.mention.work"  # вид очереди прежний — уже стоящие задания не теряются
+
+
+MR_KEYS = ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")
+
+
+def queue_work(ctx, key: str, *, task: str, skey: str, ticket: str = "", mr: dict | None = None,
+               msg: dict | None = None, gl: dict | None = None):
+    """Задание fix (mr задан) / read (mr нет) в очередь work; итог — в тред MM (msg) или тред MR (gl)."""
+    return queue.enqueue(ctx, WORK_KIND, key, {
+        "msg": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")} if msg else None,
+        "gl": gl, "skey": skey, "ticket": ticket, "task": task,
+        "mr": {k: mr[k] for k in MR_KEYS if k in mr} if mr else None})
+
+
+def open_session(ctx, eng, skey: str, ticket: str, mr: dict | None) -> tuple[str, str]:
+    """Сессия работы для хода: задача / MR — open_task_session (тёплая — дельта, холодная — восстановление
+    контекста), иначе — сессия треда как есть. → (sid, префикс промпта)."""
+    if mr or ticket:
+        return open_task_session(ctx, skey, ticket, mr, "act-ctx", eng=eng)
+    return ctx.ledger.get_state(skey, "") or "", ""
+
+
+def thread_link(ctx, msg: dict) -> str:
+    """«[автор в треде](permalink)» — ссылка на сообщение MM для отчётов мне."""
+    mm = ctx.services.mattermost
+    url = mm.permalink(msg["post_id"]) if hasattr(mm, "permalink") and msg.get("post_id") else ""
+    who = msg.get("author", "?")
+    return f"[{who} в треде]({url})" if url else f"{who} в треде"
+
+
+@queue.handler(WORK_KIND)
+def run_work(ctx, p) -> dict:
+    """Задание fix / read (упоминание, @qwen, @qwen в треде MR): правка в моём MR (сборка, push — work.execute) или работа на чтение — в сессии,
+    где его решили; итог — в тред упоминания. Не легло — «❗ к тебе». Сорвался ход — исключение (повтор)."""
+    from .mm import _send
+
+    msg, mr, ticket, skey = p.get("msg") or {}, p.get("mr"), p.get("ticket", ""), p["skey"]
+    gl_to = p.get("gl")  # правка по «@qwen» в треде MR — итог ответом туда же
+
+    def reply(text: str) -> None:
+        if gl_to:
+            gl = ctx.services.gitlab
+            ctx.effect("gitlab_chat reply", f"{gl_to['mr']}#{gl_to['thread']}",
+                       lambda: gl.reply_thread(gl_to["mr"], gl_to["thread"],
+                                               text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"),
+                       audit="gitlab_chat.reply", detail=text[:60])
+        else:
+            _send(ctx, msg, text)
+
+    def where() -> str:
+        return f"[тред {gl_to['mr']}]({(mr or {}).get('web_url', '')})" if gl_to else thread_link(ctx, msg)
+    eng = engine(ctx, "chat")
+    with session_chain(skey, lockdir(ctx)):
+        sid, prefix = open_session(ctx, eng, skey, ticket, mr)
+        label = ticket or (mr or {}).get("id", "из треда")
+
+        def message_for(done):
+            who = msg.get("author") or "владельца"
+            return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" (по просьбе {who})"
+
+        done, skipped, sha, pushed, sid, bad = work.execute(
+            ctx, eng, sid, mr, lambda repo: work_prompt(prefix, label, mr, f"#1 {p['task']}", repo),
+            "mentionwork", message_for, ns=[1])
+        if sid and not ctx.dry_run:
+            save_session(ctx, skey, sid, "mentionwork", eng)
+    if bad:
+        raise RuntimeError("ход работы по упоминанию не разобран — повторю")
+    tag = msg.get("post_id") or f"{gl_to['mr']}#{gl_to['thread']}"
+    if 1 in done and (not mr or pushed):
+        reply(done_text(done[1], mr, sha, md_link))
+        units.event(ctx.ledger, units.unit(mr, ticket), "правка" if mr else "разбор",
+                    f"по просьбе {msg.get('author') or 'владельца'}: {done[1]['summary'][:120]}"
+                    + (f" (коммит {sha[:9]})" if sha else ""), (mr or {}).get("web_url", ""), dry=ctx.dry_run)
+        return {"post": tag, "done": True, "sha": sha}
+    why = skipped.get(1) or ("правка не легла (сборка/проверки)" if 1 in done else "не сделал")
+    core.to_human(ctx, "упоминание" if not gl_to else "правка из треда MR", where(), f"{p['task'][:100]} — {why}",
+                  once=f"mention-work:{tag}")
+    return {"post": tag, "done": False, "why": why}

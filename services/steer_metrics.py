@@ -318,7 +318,7 @@ def _compare(np, root, bag, t0, t1, path, label) -> str:
     out = [f"replay {label}, окно {t0}–{t1}"
            + (f"; lat_active в окне {np.nanmean(np.interp(g, tr, lat)):.2f}" if not np.all(np.isnan(lat)) else "")]
     for name, x in (("запись", rec), ("replay", rep)):
-        h, ph, ms, fc, coh = transfer(a0, x)
+        h, ph, ms, _fc, coh = transfer(a0, x)
         out.append(f"  {name}: команда rms в полосе {_rms(_bp(x)):.3f}°, частота {_dom(x, *BAND):.2f} Гц; a0→cmd |H| "
                    f"{h:.1f} °/м, фаза {ph:+.0f}° ({ms:+.0f} мс), когерентность {coh:.2f}")
     for name, x in (("запись", rec), ("replay", rep)):  # не раздувает ли правка шум выше полосы качания

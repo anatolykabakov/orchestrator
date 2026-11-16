@@ -22,7 +22,6 @@ jira_comment + ссылки на MR. dry (--dry-live): правка — патч
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import subprocess
@@ -30,7 +29,7 @@ from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services import units
-from ..services.disclosure import plain, role_of
+from ..services.disclosure import role_of
 from ..services.repo import discard, dry_patch, land_check, last_build_log
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work

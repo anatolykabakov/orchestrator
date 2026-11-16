@@ -499,7 +499,6 @@ def _plan(ctx, mr) -> list[dict]:
 def apply(ctx, mr, bumps: list[dict]) -> str:
     """Поднять пины в ветке MR, перегенерировать lock, закоммитить и запушить. → строка для отчёта.
     Не вышло — SkipItem (к человеку; попытка на (MR, пакет) одна)."""
-    git = ctx.services.git
     what = ", ".join(f"{b['name']} {b['old_ver']}" + (f"@{b['old_chan']}" if b.get("old_chan") else "")
                      + f" → {b['new_ver']}" + (f"@{b['new_chan']}" if b.get("new_chan") else "") for b in bumps)
     try:

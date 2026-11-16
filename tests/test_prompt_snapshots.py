@@ -185,7 +185,7 @@ class TestInboxTicketPrompts(Snap):
 
         class Oc:
             def run(self, prompt, **kw):  # ход чата: модель поняла просьбу завести задачу
-                return "ЗАДАЧА: гейт скачка полосы", "ses_c"
+                return '```json\n{"actions": [{"ticket": "гейт скачка полосы"}]}\n```', "ses_c"
 
             def run_json(self, prompt, **kw):
                 seen.append(prompt)

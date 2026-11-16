@@ -1,4 +1,4 @@
-"""Очередь work (ledger) и адаптер MM: вопрос — ответ сразу; модель отвечает «В ФОН: …» или явное «в фоне» —
+"""Очередь work (ledger) и адаптер MM: вопрос — ответ сразу; действие background (или явное «в фоне») —
 «взял» и ход из очереди."""
 
 import os
@@ -76,8 +76,8 @@ class TestMmQueue(unittest.TestCase):
         self.assertTrue(self.ledger.done("chat", "p1"))
 
     def test_model_sends_to_background(self):
-        """Модель сама: «В ФОН: …» → «взял» без текста маркера, задача в очереди, итог — ходом mm_background."""
-        oc = Oc(["В ФОН: разобрать беги 08_20 — раскачка руля на прямой", "раскачка 0.4° на 1.5 Гц"])
+        """Модель сама: действие background → «взял», задача в очереди, итог — ходом mm_background."""
+        oc = Oc(['```json\n{"actions": [{"background": "разобрать беги 08_20 — раскачка руля на прямой"}]}\n```', "раскачка 0.4° на 1.5 Гц"])
         with mock.patch.object(MM, "resolve_ticket", return_value="ADAS-1"):
             out = MM.handle_one(self.ctx(oc), self.MSG)
             self.assertTrue(out["queued"])
@@ -90,8 +90,9 @@ class TestMmQueue(unittest.TestCase):
         self.assertEqual(oc.kw[1]["resume"], "ses_c")  # та же сессия треда
         self.assertEqual(self.replies[-1], ("r0", "раскачка 0.4° на 1.5 Гц"))
 
-    def test_marker_inside_answer_is_plain_answer(self):
-        for text in ("Смотри: В ФОН: это не мне", "В ФОН: разобрать\nи ещё строка"):
+    def test_plain_text_is_plain_answer(self):
+        """Без блока действий — обычный ответ (в том числе текст, похожий на прежние маркеры)."""
+        for text in ("Смотри: В ФОН: это не мне", "В ФОН: разобрать"):
             self.replies.clear()
             with mock.patch.object(MM, "resolve_ticket", return_value=""):
                 MM.handle_one(self.ctx(Oc([text])), {**self.MSG, "post_id": text[:5]})
@@ -99,7 +100,7 @@ class TestMmQueue(unittest.TestCase):
         self.assertEqual(self.ledger.work_items(), [])
 
     def test_failure_retried_then_failed_to_human(self):
-        oc = Oc(["В ФОН: разобрать беги"])
+        oc = Oc(['```json\n{"actions": [{"background": "разобрать беги"}]}\n```'])
         ctx = self.ctx(oc)
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
             MM.handle_one(ctx, self.MSG)
@@ -112,7 +113,7 @@ class TestMmQueue(unittest.TestCase):
         self.assertTrue(any("❗ к тебе" in r for r in c2.reports))
 
     def test_dry_does_not_queue(self):
-        oc = Oc(["В ФОН: разобрать беги"])
+        oc = Oc(['```json\n{"actions": [{"background": "разобрать беги"}]}\n```'])
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(oc, dry=True), self.MSG)
         self.assertEqual(self.ledger.work_items(), [])
@@ -150,7 +151,7 @@ class TestTicketFromThread(unittest.TestCase):
         self.n0 = len(self.jira.tickets)  # FakeJira([]) — с демо-тикетами
         self.seen = []
 
-    def ctx(self, answer, dry=False, settings=None, turn="ЗАДАЧА: добавить поля DaDebug в adas-spec"):
+    def ctx(self, answer, dry=False, settings=None, turn='```json\n{"actions": [{"ticket": "добавить поля DaDebug в adas-spec"}]}\n```'):
         seen = self.seen
 
         class Oc:
@@ -224,8 +225,7 @@ class TestTicketFromThread(unittest.TestCase):
         txt, acts, bad = MM.actions('ответ\n```json\n{"actions": [{"do": "ADAS-1"},]}\n```')
         self.assertEqual((txt, acts, bad), ("ответ", [], True))  # битый блок — только текст
         self.assertEqual(MM.actions('пример:\n```json\n{"a": 1}\n```'), ('пример:\n```json\n{"a": 1}\n```', [], False))
-        self.assertEqual(MM.actions("В ФОН: разобрать беги")[1], [{"background": "разобрать беги"}])  # старый маркер
-        self.assertEqual(MM.actions("СДЕЛАТЬ: ADAS-5")[1], [{"do": "ADAS-5"}])
+        self.assertEqual(MM.actions("В ФОН: разобрать беги")[1], [])  # прежних маркеров больше нет — просто текст
         self.assertEqual(len(MM.actions('```json\n{"actions": [' + ', '.join(['{"do": "A-1"}'] * 5) + ']}\n```')[1]), 3)
 
     def test_dry_only_draft(self):
@@ -273,7 +273,7 @@ class TestTicketFromThread(unittest.TestCase):
 
 
 class TestTaskFromChat(unittest.TestCase):
-    """«СДЕЛАТЬ: <ключ>» от модели → проверка тикета → очередь → пайплайн task → ссылки на MR в тред."""
+    """Действие do <ключ> от модели → проверка тикета → очередь → пайплайн task → ссылки на MR в тред."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -285,7 +285,7 @@ class TestTaskFromChat(unittest.TestCase):
         self.jira = FakeJira([{"id": "ADAS-54775", "title": "Поля DaDebug"},
                               {"id": "ADAS-1", "title": "чужая", "mine": False}])
 
-    def ctx(self, out="СДЕЛАТЬ: ADAS-54775", dry=False):
+    def ctx(self, out='```json\n{"actions": [{"do": "ADAS-54775"}]}\n```', dry=False):
         class Oc:
             def run(self, prompt, **kw):
                 return out, "ses_t"
@@ -333,7 +333,7 @@ class TestTaskFromChat(unittest.TestCase):
         self.assertNotIn("Ждём", jira_comment({**plan, "jira_comment": "нечего делать"}, []))
 
     def test_foreign_or_unknown_ticket_refused(self):
-        for out in ("СДЕЛАТЬ: ADAS-1", "СДЕЛАТЬ: ADAS-999", "СДЕЛАТЬ: эту"):
+        for out in ('```json\n{"actions": [{"do": "ADAS-1"}]}\n```', '```json\n{"actions": [{"do": "ADAS-999"}]}\n```', '```json\n{"actions": [{"do": "эту"}]}\n```'):
             self.replies.clear()
             with mock.patch.object(MM, "resolve_ticket", return_value=""):
                 MM.handle_one(self.ctx(out), {**self.MSG, "post_id": out})

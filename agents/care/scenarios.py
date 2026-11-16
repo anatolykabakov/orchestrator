@@ -1,6 +1,6 @@
 """Сценарии рутины по событиям, без чата (docs/assistant_plan.md, этап 3) — то, что 16.11 делалось руками.
 
-1. Откат пина сабмодуля (пайплайн scenarios, по моим MR с новым head): MR меняет gitlink сабмодуля, и новый коммит
+1. Откат пина сабмодуля (по событию mr.head — care/watch, раз на head): MR меняет gitlink сабмодуля, и новый коммит
    СТАРШЕ, чем в target (линт-коммит в !2830 откатил fusa 8a186d918 → 15c4dec8a и снял хотфикс ADAS-54781).
    scenarios.pin_rollback: report (по умолч.) — «❗ к тебе» с командой; fix — сам вернуть gitlink как в target
    (коммит + push в ветку моего MR; значение — то, что уже в target, CI проверит).
@@ -16,7 +16,7 @@ import json
 import subprocess
 import time
 
-from ...core import ForEach, Produce, registry
+from ...core import registry
 from .. import work
 
 COMMON_TTL = 30 * 60
@@ -116,19 +116,6 @@ def _restore(ctx, mr: dict, rolls: list[dict]) -> bool:
     return bool(work.push(ctx, mr, wt, "restore submodule pins"))
 
 
-@registry.agent("scenarios.select")
-def select(ctx, _p):
-    """Мои открытые MR с новым head (по сценарию — раз на head)."""
-    gl = ctx.services.gitlab
-    try:
-        mrs = [m for m in (gl.open_mrs() if gl is not None else []) if m.get("mine")]
-    except Exception:  # noqa: BLE001
-        return []
-    out = [m for m in mrs if m.get("sha") and not ctx.ledger.done("scenario.pins", f"{m['id']}@{m['sha']}")]
-    ctx.log.info(f"scenarios: моих MR с новым head — {len(out)}")
-    return out
-
-
 @registry.agent("scenarios.check")
 def check(ctx, mr: dict) -> dict:
     gl = ctx.services.gitlab
@@ -153,17 +140,3 @@ def check(ctx, mr: dict) -> dict:
     ctx.report(mr, f"❗ к тебе: MR откатывает сабмодуль на коммит старше target — {what}. Вернуть: `{cmd}` и коммит",
                once=f"pins:{mr['id']}@{mr['sha']}")
     return {"mr": mr["id"], "rollbacks": len(rolls), "fixed": False}
-
-
-@registry.agent("scenarios.report")
-def report(ctx, results):
-    results = [r for r in results if isinstance(r, dict)]
-    n = sum(r.get("rollbacks", 0) for r in results)
-    ctx.log.info(f"scenarios готово: MR {len(results)}, откатов пинов {n}")
-    return {"mrs": len(results), "rollbacks": n}
-
-
-scenarios = registry.pipeline(
-    "scenarios",
-    [Produce(lambda ctx: None), select, ForEach(check, on_error="collect"), report],
-)

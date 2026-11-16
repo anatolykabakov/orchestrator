@@ -121,7 +121,7 @@ def decode(variants: dict, data: bytes) -> dict | None:
     label, lay = v
     out: dict = {}
     for path, typ, off in lay:
-        code, size, _a = _PRIM[typ]
+        code, _size, _a = _PRIM[typ]
         if typ == "bool":
             b = data[off]
             if b > 1:

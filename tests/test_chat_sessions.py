@@ -131,7 +131,7 @@ class TestMentionTask(_Base):
         oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
         msg = {"post_id": "p1", "channel_id": "c1", "root_id": "r1", "author": "daniil", "from_other": True,
                "text": "@anatoly.kabakov надо ещё потребителя в navigation"}
-        with mock.patch.object(MN, "open_task_session", return_value=("s0", "")), mock.patch.object(MN, "save_session"):
+        with mock.patch.object(act, "open_task_session", return_value=("s0", "")), mock.patch.object(act, "save_session"):
             out = MM.handle_one(self.ctx(oc), msg)
         self.assertEqual(out["mention"], "task")
         row = self.ledger.work_items("queued")[0]
@@ -221,7 +221,7 @@ class TestQwenInSession(_Base):
         oc = _Oc(text='Поправлю.\n```json\n{"actions": [{"fix": "сравнивать последнюю строку"}]}\n```')
         out = self.run_q(oc, {**self.MSG, "text": "@qwen в !33 сравнивай последнюю строку"})
         row = self.ledger.work_items("queued")[0]
-        self.assertEqual(row["kind"], MN.WORK_KIND)
+        self.assertEqual(row["kind"], act.WORK_KIND)
         self.assertEqual(json.loads(row["payload"])["mr"]["id"], "adas/infra/smoke!33")
         self.assertIn("взял правку в smoke!33", self.sent[0][1])
         self.assertTrue(out["queued"])
@@ -270,15 +270,15 @@ class TestGitlabChatFix(_Base):
         self.assertEqual(out, "Поправлю.\n\nвзял правку — коммит пришлю ответом в этот тред")
         row = self.ledger.work_items("queued")[0]
         p = json.loads(row["payload"])
-        self.assertEqual((row["kind"], p["gl"], p["mr"]["id"]), (MN.WORK_KIND, {"mr": MR33["id"], "thread": "t9"},
+        self.assertEqual((row["kind"], p["gl"], p["mr"]["id"]), (act.WORK_KIND, {"mr": MR33["id"], "thread": "t9"},
                                                                    MR33["id"]))
         replies = []
         self.gl.reply_thread = lambda mr, tid, text, role="": replies.append((mr, tid, text))
-        with mock.patch.object(MN, "open_task_session", return_value=("s0", "")), \
-             mock.patch.object(MN, "save_session"), \
-             mock.patch.object(MN.work, "execute", return_value=({1: {"summary": "последняя строка", "result": ""}},
+        with mock.patch.object(act, "open_task_session", return_value=("s0", "")), \
+             mock.patch.object(act, "save_session"), \
+             mock.patch.object(act.work, "execute", return_value=({1: {"summary": "последняя строка", "result": ""}},
                                                                  {}, "abc1234", True, "s", False)):
-            res = MN.run_work(ctx, p)
+            res = act.run_work(ctx, p)
         self.assertTrue(res["done"])
         self.assertEqual(replies[0][:2], (MR33["id"], "t9"))
         self.assertTrue(replies[0][2].startswith("Сделал: последняя строка. Коммит `abc1234` в [smoke!33]"))
@@ -326,7 +326,7 @@ class TestCards(_Base):
         oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
         msg = {"post_id": "p1", "channel_id": "c1", "root_id": "r1", "author": "daniil", "from_other": True,
                "text": "@anatoly.kabakov сравнивай последнюю строку"}
-        with mock.patch.object(MN, "open_task_session", return_value=("s0", "")), mock.patch.object(MN, "save_session"):
+        with mock.patch.object(act, "open_task_session", return_value=("s0", "")), mock.patch.object(act, "save_session"):
             MM.handle_one(self.ctx(oc), msg)
         ev = units.events(self.ledger, "mr:adas/infra/smoke!33")
         self.assertIn("daniil: @anatoly.kabakov сравнивай последнюю строку → answer", ev[-1]["text"])

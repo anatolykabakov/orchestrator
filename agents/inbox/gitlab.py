@@ -50,7 +50,7 @@ from ..taskctx import (
     tracedir,
     workspace,
 )
-from . import core, queue
+from . import core
 
 FIX = "fix"
 ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
@@ -625,7 +625,7 @@ def _chat(ctx, item, stack):
 def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
     """Блок действий в ответе (inbox/mm.actions): fix — правка в этом моём MR (очередь work — сборка, push), итог
     ответом в этот тред GitLab. Прочие действия в треде MR не выполняем — остаётся текст."""
-    from . import mention
+    from . import act
     from .mm import actions
 
     text, acts, _ = actions(answer)
@@ -634,10 +634,8 @@ def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
         return text or answer
     if not mr.get("mine", True):
         return (text + "\n\n" if text else "") + "правку в чужом MR не беру — это решает автор"
-    queue.enqueue(ctx, mention.WORK_KIND, f"gl:{_chat_key(item)}", {
-        "msg": None, "gl": {"mr": mr["id"], "thread": item["id"]}, "skey": skey, "ticket": ticket,
-        "mr": {k: mr[k] for k in ("id", "project", "branch", "target", "title", "web_url", "mine", "sha") if k in mr},
-        "task": "; ".join(fixes)})
+    act.queue_work(ctx, f"gl:{_chat_key(item)}", task="; ".join(fixes), skey=skey, ticket=ticket, mr=mr,
+                   gl={"mr": mr["id"], "thread": item["id"]})
     return (text + "\n\n" if text else "") + "взял правку — коммит пришлю ответом в этот тред"
 
 

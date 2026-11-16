@@ -10,8 +10,7 @@ mrs_for_ticket/jira_search). Dedup по post_id; ответ наружу под 
 порядку (несколько — составные просьбы, «заведи и сделай» → ticket, do new): background — «взял», задача в очередь
 work (inbox/queue), там ход chat.mm_background в той же сессии треда, итог — в тред; ticket — ход
 inbox.ticket_from_thread (пересказ треда и ссылок) → тикет на меня; do <ключ> — тикет мой → в очередь work пайплайн
-task по тикету (анализ, правки, MR по репам) → «взял», по итогу ссылки на MR в тред. Старые маркеры одной строкой
-(В ФОН / ЗАДАЧА / СДЕЛАТЬ) — переходный путь.
+task по тикету (анализ, правки, MR по репам) → «взял», по итогу ссылки на MR в тред.
 ticket от модели — один короткий ход пересказа в сессии треда
 (inbox.ticket_from_thread → {summary, description}) → тикет в Jira (inbox.ticket_project / ticket_type) на
 меня → сессия треда становится сессией задачи (opencode.session.<тикет>: дальше комментарии тикета ведёт
@@ -82,9 +81,6 @@ def _short(text: str, n: int = 120) -> str:
     return one[:n] + ("…" if len(one) > n else "")
 
 
-BG_MARK = "В ФОН:"
-TICKET_MARK = "ЗАДАЧА:"
-TASK_MARK = "СДЕЛАТЬ:"
 TASK_KIND = "task.run"
 
 
@@ -156,19 +152,6 @@ REVIEW_CMD = re.compile(r"^\s*(?:в\s+ревью|переведи\s+в\s+рев�
                         re.I)
 
 
-def marker(text: str, mark: str) -> str:
-    """Ответ модели — «<маркер> <текст>» одной строкой → текст; иначе ''. Маркер в середине ответа или в
-    многострочном ответе — обычный ответ."""
-    t = text.strip()
-    if "\n" in t or not t.startswith(mark):
-        return ""
-    return t[len(mark):].strip()
-
-
-def background_task(text: str) -> str:
-    return marker(text, BG_MARK)
-
-
 _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 ACTION_KEYS = ("ticket", "do", "fix", "background")
 MAX_ACTIONS = 3
@@ -178,8 +161,7 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
     """Ответ модели → (текст человеку, действия по порядку, блок битый).
     Действия — последний блок ```json {"actions": [{"ticket": …}, {"do": "KEY"|"new"}, {"background": …}]}```
     в конце ответа: текст остаётся текстом (длинный markdown в JSON-строке qwen ломает), JSON — только короткие
-    действия. Несколько в одном ходе — составные просьбы («заведи и сделай»). Нет блока — старые маркеры
-    одной строкой (В ФОН / СДЕЛАТЬ / ЗАДАЧА), переходный путь."""
+    действия. Несколько в одном ходе — составные просьбы («заведи и сделай»)."""
     for m in reversed(list(_ACT_BLOCK.finditer(text))):
         rest = (text[:m.start()] + text[m.end():]).strip()
         try:
@@ -196,15 +178,11 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
             if k:
                 acts.append({k: " ".join(str(a[k]).split())})
         return rest, acts[:MAX_ACTIONS], False
-    for mark, k in ((BG_MARK, "background"), (TASK_MARK, "do"), (TICKET_MARK, "ticket")):
-        v = marker(text, mark)
-        if v:
-            return "", [{k: v}], False
     return text, [], False
 
 
 def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | None = None) -> dict:
-    """Действия по порядку теми же функциями, что и маркеры (проверки — в коде), потом текст в тред.
+    """Действия по порядку (проверки — в коде: мой тикет, мой MR, рамки автономии), потом текст в тред.
     «do: new» — ключ тикета, заведённого этим же ходом. Сбой до первого сделанного — исключение (повтор хода
     через chat_attempts); после — ошибка в тред, сделанное не повторяется."""
     from ...core import autonomy
@@ -276,8 +254,8 @@ def _thread_block(ctx, msg) -> str:
 
 
 def answer(ctx, msg, query: str) -> dict:
-    """Ход chat.mm. Модель сама решает: ответ сразу — в тред; «В ФОН: …» — в очередь work + «взял»;
-    «ЗАДАЧА: …» — тикет из треда."""
+    """Ход chat.mm в сессии нужной работы: ответ — в тред; блок действий (ticket / do / fix / background) —
+    исполнители по порядку (_run_actions)."""
     if DIGEST_CMD.match(query):  # «digest» — сам юзкейс дайджеста (ходы сессий задач — долго): в очередь work
         wid = queue.enqueue(ctx, DIGEST_KIND, msg["post_id"], dict(msg))
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, "собираю дайджест — пришлю сюда через пару минут"
@@ -423,15 +401,13 @@ def _target(ctx, msg, query: str) -> dict:
 
 def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     """«fix»: правка в моём MR этого разговора — очередь work (сборка, push), итог «Сделал: … коммит» в тред."""
-    from . import mention
+    from . import act
 
     mr = tgt.get("mr")
     if not (mr and mr.get("mine", True)):
         _send(ctx, msg, "не беру правку: не понял, в каком моём MR — назови его (!N или ссылку)")
         return {"refused": what}
-    wid = queue.enqueue(ctx, mention.WORK_KIND, msg["post_id"], {
-        "msg": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")},
-        "skey": tgt["skey"], "ticket": tgt.get("ticket", ""), "mr": mr, "task": what})
+    wid = act.queue_work(ctx, msg["post_id"], task=what, skey=tgt["skey"], ticket=tgt.get("ticket", ""), mr=mr, msg=msg)
     if wid:
         _send(ctx, msg, f"взял правку в {mr['id'].rsplit('/', 1)[-1]}: {_short(what)} — коммит пришлю сюда")
     core.mark(ctx, "chat", msg["post_id"])
@@ -461,7 +437,7 @@ _KEY = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 
 
 def _take_task(ctx, msg, todo: str) -> dict:
-    """«СДЕЛАТЬ: <ключ>»: проверка (тикет есть и назначен на меня) → в очередь work задание task.run → «взял».
+    """Действие do <ключ>: проверка (тикет есть и назначен на меня) → в очередь work задание task.run → «взял».
     Без модели. Чужой / несуществующий тикет — ответ в тред, без очереди."""
     m = _KEY.search(todo.upper())
     key = m.group(1) if m else ""

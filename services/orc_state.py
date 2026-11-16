@@ -13,6 +13,8 @@ import os
 import sqlite3
 from types import SimpleNamespace
 
+from . import units
+
 _PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -69,8 +71,6 @@ def status(ticket: str = "", led=None) -> str:
     if not ticket:
         tickets = _j(led, "my_tickets").get("tickets") or []
         if not tickets:  # кэша ещё нет (после старта) — тикеты, о которых демон что-то знает
-            from . import units
-
             keys = units.known(led)
             tickets = [{"id": k, "status": "?", "title": ""} for k in keys]
         out = [f"Мои тикеты ({len(tickets)}, кэш {_t(_j(led, 'my_tickets').get('at'))}):"]
@@ -99,8 +99,6 @@ def status(ticket: str = "", led=None) -> str:
                                                    for r in bad]
         return "\n".join(out)
 
-    from . import units
-
     if "!" in ticket:  # MR без тикета — единица работы «mr:<id>»: карточка и действия демона
         mid = ticket.strip().removeprefix("mr:")
         out = [f"{mid}:"] + units.render(led, f"mr:{mid}", _mm_link)
@@ -111,7 +109,6 @@ def status(ticket: str = "", led=None) -> str:
         return "\n".join(out) if len(out) > 1 else f"{mid}: в ledger ничего нет"
     key = ticket.strip().upper()
     from ..agents.care.close_plan import lines as close_lines
-    from . import units
 
     u = units.load(led, key)
     out = [f"{tlink(key)}:"] + close_lines(led, key) + units.render(led, key, _mm_link)

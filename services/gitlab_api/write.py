@@ -21,6 +21,7 @@ class WriteMixin:
     def create_mr(
         self, project: str, source: str, target: str, title: str, description: str = "", role: str = "task"
     ) -> str:
+        uid = self.my_id()
         r = self.cli.json(
             "POST",
             f"/api/v4/projects/{self._enc(project)}/merge_requests",
@@ -31,7 +32,7 @@ class WriteMixin:
                 "description": mark(description, role),
                 # мой MR — assignee я: «мои MR», ревью/доработка демона ищут по автору ИЛИ assignee, а в проектах
                 # без автоназначения (adcu-smoke-test-deploy!33) MR висел без assignee
-                **({"assignee_id": uid} if (uid := self.my_id()) else {}),
+                **({"assignee_id": uid} if uid else {}),
             },
         )
         return f"{project}!{r['iid']}" if r and r.get("iid") else ""

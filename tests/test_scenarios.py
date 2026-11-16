@@ -68,10 +68,10 @@ class TestScenarios(unittest.TestCase):
         rolls = SC.pin_rollbacks(ctx, self.gl, MR)
         self.assertEqual(rolls, [{"path": "app/atom/fusa", "project": "adas/fusa", "mr_sha": "15c4dec8a",
                                   "target_sha": "8a186d918"}])  # depend/x — MR его не менял
-        out = SC.check(ctx, SC.select(ctx, None)[0])
+        out = SC.check(ctx, MR)
         self.assertEqual((out["rollbacks"], out["fixed"]), (1, False))
         self.assertIn("git update-index --cacheinfo 160000,8a186d918,app/atom/fusa", self.reports[0])
-        self.assertEqual(SC.select(ctx, None), [])  # тот же head — не повторяем
+        self.assertTrue(self.ledger.done("scenario.pins", f"{MR['id']}@{MR['sha']}"))  # тот же head — обработчик mr.head не повторит
 
     def test_pin_rollback_fix_mode(self):
         ctx = self.ctx({"scenarios": {"pin_rollback": "fix"}})

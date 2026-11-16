@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.agents.inbox import act
 from orchestrator.agents.inbox import mention as MN
 from orchestrator.agents.inbox import mm as MM
 from orchestrator.core.context import Context, Logger
@@ -49,8 +50,8 @@ class TestMention(unittest.TestCase):
         return c
 
     def run_one(self, ctx):
-        with mock.patch.object(MN, "open_task_session", return_value=("sid0", "")), \
-             mock.patch.object(MN, "save_session"):
+        with mock.patch.object(act, "open_task_session", return_value=("sid0", "")), \
+             mock.patch.object(act, "save_session"):
             return MM.handle_one(ctx, MSG)
 
     def test_catalog_lists_mrs_and_tasks(self):
@@ -96,7 +97,7 @@ class TestMention(unittest.TestCase):
         self.run_one(self.ctx([{"help": True, "session": "mr:adas/infra/smoke!33"},
                                {"verdict": "work", "kind": "fix", "task": "сравнивать последнюю непустую строку"}]))
         rows = self.ledger.work_items("queued")
-        self.assertEqual([r["kind"] for r in rows], [MN.WORK_KIND])
+        self.assertEqual([r["kind"] for r in rows], [act.WORK_KIND])
         self.assertIn('"branch": "fix/x"', rows[0]["payload"])
         self.assertEqual(self.sent, [])
 
@@ -124,11 +125,11 @@ class TestMention(unittest.TestCase):
     def test_run_work_replies_with_commit(self):
         ctx = self.ctx([])
         p = {"msg": MSG, "skey": "opencode.session.mr-x", "ticket": "", "mr": MR, "task": "последняя строка"}
-        with mock.patch.object(MN, "open_task_session", return_value=("sid0", "")), \
-             mock.patch.object(MN, "save_session"), \
-             mock.patch.object(MN.work, "execute", return_value=({1: {"summary": "сравнение по последней строке.",
+        with mock.patch.object(act, "open_task_session", return_value=("sid0", "")), \
+             mock.patch.object(act, "save_session"), \
+             mock.patch.object(act.work, "execute", return_value=({1: {"summary": "сравнение по последней строке.",
                                                                      "result": ""}}, {}, "33e3dc8", True, "s", False)):
-            out = MN.run_work(ctx, p)
+            out = act.run_work(ctx, p)
         self.assertTrue(out["done"])
         self.assertEqual(self.sent[0][1], "Сделал: сравнение по последней строке. Коммит `33e3dc8` в "
                                           "[smoke!33](https://gl/adas/infra/smoke/-/merge_requests/33).")
@@ -136,11 +137,11 @@ class TestMention(unittest.TestCase):
     def test_run_work_not_landed_to_me(self):
         ctx = self.ctx([])
         p = {"msg": MSG, "skey": "k", "ticket": "", "mr": MR, "task": "последняя строка"}
-        with mock.patch.object(MN, "open_task_session", return_value=("sid0", "")), \
-             mock.patch.object(MN, "save_session"), \
-             mock.patch.object(MN.work, "execute", return_value=({1: {"summary": "s", "result": ""}}, {}, "", False,
+        with mock.patch.object(act, "open_task_session", return_value=("sid0", "")), \
+             mock.patch.object(act, "save_session"), \
+             mock.patch.object(act.work, "execute", return_value=({1: {"summary": "s", "result": ""}}, {}, "", False,
                                                                  "s", False)):
-            out = MN.run_work(ctx, p)
+            out = act.run_work(ctx, p)
         self.assertFalse(out["done"])
         self.assertEqual(self.sent, [])
         self.assertTrue(any("не легла" in r for r in self.reports))
