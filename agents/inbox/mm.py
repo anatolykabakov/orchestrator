@@ -5,11 +5,13 @@
 opencode сам ходит read/grep/bash и зовёт MCP-тулзы (ci_health/mr_diff/gitlab_file/gitlab_grep/
 mrs_for_ticket/jira_search). Dedup по post_id; ответ наружу под acting-гейтом.
 Вопрос — ответ сразу (джоба chat с приоритетом на слот модели). Остальное решает модель по смыслу, слов-триггеров
-нет: в ходе chat.mm она отвечает одной строкой «В ФОН: <что сделать>» — оркестратор пишет «взял», задача уходит в
-очередь work (inbox/queue), там ход chat.mm_background в той же сессии треда, итог — в тред; «ЗАДАЧА: <что
-оформить>» — ход inbox.ticket_from_thread (пересказ треда и ссылок) → тикет на меня; «СДЕЛАТЬ: <ключ>» — тикет мой →
-в очередь work пайплайн task по тикету (анализ, правки, MR по репам) → «взял», по итогу ссылки на MR в тред.
-«ЗАДАЧА: …» от модели — один короткий ход пересказа в сессии треда
+нет: в ходе chat.mm она в конце ответа даёт блок ```json {"actions": [...]}``` (actions()), оркестратор выполняет по
+порядку (несколько — составные просьбы, «заведи и сделай» → ticket, do new): background — «взял», задача в очередь
+work (inbox/queue), там ход chat.mm_background в той же сессии треда, итог — в тред; ticket — ход
+inbox.ticket_from_thread (пересказ треда и ссылок) → тикет на меня; do <ключ> — тикет мой → в очередь work пайплайн
+task по тикету (анализ, правки, MR по репам) → «взял», по итогу ссылки на MR в тред. Старые маркеры одной строкой
+(В ФОН / ЗАДАЧА / СДЕЛАТЬ) — переходный путь.
+ticket от модели — один короткий ход пересказа в сессии треда
 (inbox.ticket_from_thread → {summary, description}) → тикет в Jira (inbox.ticket_project / ticket_type) на
 меня → сессия треда становится сессией задачи (opencode.session.<тикет>: дальше комментарии тикета ведёт
 inbox/jira в ней же) → в тред ссылка. dry: тикет не заводится, черновик — в лог и traces.
@@ -17,6 +19,7 @@ inbox/jira в ней же) → в тред ссылка. dry: тикет не з
 
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -148,6 +151,78 @@ def background_task(text: str) -> str:
     return marker(text, BG_MARK)
 
 
+_ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
+ACTION_KEYS = ("ticket", "do", "background")
+MAX_ACTIONS = 3
+
+
+def actions(text: str) -> tuple[str, list[dict], bool]:
+    """Ответ модели → (текст человеку, действия по порядку, блок битый).
+    Действия — последний блок ```json {"actions": [{"ticket": …}, {"do": "KEY"|"new"}, {"background": …}]}```
+    в конце ответа: текст остаётся текстом (длинный markdown в JSON-строке qwen ломает), JSON — только короткие
+    действия. Несколько в одном ходе — составные просьбы («заведи и сделай»). Нет блока — старые маркеры
+    одной строкой (В ФОН / СДЕЛАТЬ / ЗАДАЧА), переходный путь."""
+    for m in reversed(list(_ACT_BLOCK.finditer(text))):
+        rest = (text[:m.start()] + text[m.end():]).strip()
+        try:
+            data = json.loads(m.group(1))
+        except ValueError:
+            if '"actions"' in m.group(1):
+                return rest, [], True
+            continue
+        if not isinstance(data, dict) or "actions" not in data:
+            continue
+        acts = []
+        for a in data.get("actions") or []:
+            k = next((k for k in ACTION_KEYS if isinstance(a, dict) and str(a.get(k) or "").strip()), "")
+            if k:
+                acts.append({k: " ".join(str(a[k]).split())})
+        return rest, acts[:MAX_ACTIONS], False
+    for mark, k in ((BG_MARK, "background"), (TASK_MARK, "do"), (TICKET_MARK, "ticket")):
+        v = marker(text, mark)
+        if v:
+            return "", [{k: v}], False
+    return text, [], False
+
+
+def _run_actions(ctx, msg, query: str, text: str, acts: list[dict]) -> dict:
+    """Действия по порядку теми же функциями, что и маркеры (проверки — в коде), потом текст в тред.
+    «do: new» — ключ тикета, заведённого этим же ходом. Сбой до первого сделанного — исключение (повтор хода
+    через chat_attempts); после — ошибка в тред, сделанное не повторяется."""
+    out = {"post": msg["post_id"], "actions": []}
+    new = ""
+    for a in acts:
+        (k, v), = a.items()
+        try:
+            if k == "ticket":
+                r = _make_ticket(ctx, msg, f"{query}\n\n(что оформить: {v})")
+                new = r.get("ticket") or new
+            elif k == "do":
+                key = new if v.lower() == "new" else v
+                if key:
+                    r = _take_task(ctx, msg, key)
+                elif ctx.dry_run and "draft" in out:  # dry: тикет — черновик, ключа нет; живьём взяли бы его
+                    ctx.log.info(f"[dry] would take new ticket «{out['draft'][:60]}» в работу")
+                    r = {"dry_take": "new"}
+                else:
+                    _send(ctx, msg, "не беру: тикет этим ходом не заведён — не знаю, какую задачу")
+                    r = {"refused": v}
+            else:
+                r = _take_work(ctx, msg, v)
+        except Exception as e:
+            if not out["actions"]:
+                raise
+            ctx.log.warn(f"chat {msg['post_id']}: действие {k} не прошло — {type(e).__name__}: {e}"[:300])
+            _send(ctx, msg, f"не получилось ({k}: {_short(v, 60)}): {type(e).__name__}: {_short(str(e), 160)}")
+            r = {"error": str(e)[:200]}
+        out["actions"].append({k: r})
+        out.update({x: y for x, y in r.items() if x != "post"})  # прежняя форма итога: ticket / queued / task
+    if text:
+        out["chars"] = _reply(ctx, msg, text)
+    core.mark(ctx, "chat", msg["post_id"])
+    return out
+
+
 def _thread_block(ctx, msg) -> str:
     """Тред, где позвали (сообщения до вызова): «что тут решили / по мотивам треда» — раньше модель видела
     только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена."""
@@ -219,17 +294,12 @@ def answer(ctx, msg, query: str) -> dict:
         thread=_thread_block(ctx, msg),
         query=query,
     )
-    text = _turn(ctx, msg, prompt)
-    task = background_task(text)
-    if task:
-        return _take_work(ctx, msg, task)
-    todo = marker(text, TASK_MARK)
-    if todo:  # модель поняла просьбу выполнить задачу — пайплайн task по тикету, в очереди
-        return _take_task(ctx, msg, todo)
-    what = marker(text, TICKET_MARK)
-    if what:  # модель поняла просьбу завести задачу — пересказ треда (со ссылками) и тикет
-        return _make_ticket(ctx, msg, f"{query}\n\n(что оформить: {what})")
-    return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
+    text, acts, broken = actions(_turn(ctx, msg, prompt))
+    if broken:
+        ctx.log.warn(f"chat {msg['post_id']}: блок действий не разобран (битый JSON) — только текст")
+    if acts:  # модель просит действий оркестратора: тикет / задача в работу / фон — по порядку
+        return _run_actions(ctx, msg, query, text, acts)
+    return {"post": msg["post_id"], "chars": _reply(ctx, msg, text or "(пустой ответ — переспроси)")}
 
 
 def _make_ticket(ctx, msg, query: str) -> dict:
