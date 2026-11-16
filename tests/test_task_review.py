@@ -208,30 +208,29 @@ class TestFollowup(unittest.TestCase):
         self.assertIsNone(R.select(ctx, None)[0].get("mode"))
 
 
-class TestTaskReplyLines(unittest.TestCase):
-    """Итог задачи в тред: номер на репу и подпункты 1.1… (ADAS-52978 — 4 одинаковые строки; ADAS-54815 — план)."""
+class TestTaskReplySummary(unittest.TestCase):
+    """Итог задачи в тред — коротко: MR и число правок, не сделанное — счётом со ссылкой на тикет."""
 
-    def test_grouped_by_repo_with_subitems(self):
-        from orchestrator.agents.inbox.mm import _task_lines
+    def test_short(self):
+        from unittest import mock
+
+        from orchestrator.agents.inbox import mm
 
         t = "[ADAS-52978]: Python user guide"
         det = [
-            {"n": 1, "repo": "adas/software/appware", "title": t, "action": "страница docs/python_guide.md",
-             "mr": "adas/software/appware!369", "summary": "добавлена страница гайда", "status": "запушено"},
-            {"n": 2, "repo": "adas/software/appware", "title": t, "action": "пункт в mkdocs.yml nav",
-             "mr": "adas/software/appware!369", "status": "запушено"},
-            {"n": 3, "repo": "adas/software/appware", "title": t, "action": "создать MR",
-             "status": "пропущен: MR заводит оркестратор"},
-            {"n": 4, "repo": "adas/adas-spec", "title": "поле", "action": "proto", "status": "пропущен: ждёт релиза"},
+            {"n": 1, "repo": "adas/software/appware", "title": t, "mr": "adas/software/appware!369", "status": "запушено"},
+            {"n": 2, "repo": "adas/software/appware", "title": t, "mr": "adas/software/appware!369", "status": "запушено"},
+            {"n": 3, "repo": "adas/software/appware", "title": t, "status": "пропущен: MR заводит оркестратор"},
+            {"n": 4, "repo": "adas/adas-spec", "title": "поле", "status": "пропущен: ждёт релиза"},
+            {"n": 5, "action": "анализ", "status": "готово"},
         ]
-        lines = _task_lines(det)
-        self.assertEqual(sum("appware!369" in ln for ln in lines), 1)
-        self.assertTrue(lines[0].startswith("1. adas/software/appware — "))
-        self.assertIn("   1.1 добавлена страница гайда", lines)
-        self.assertIn("   1.2 пункт в mkdocs.yml nav", lines)
-        self.assertIn("   1.3 ✗ создать MR — MR заводит оркестратор", lines)
-        self.assertEqual(lines[4], "2. adas/adas-spec: поле")
-        self.assertIn("   2.1 ✗ proto — ждёт релиза", lines)
+        with mock.patch.object(mm.identity, "gitlab_url", return_value="https://gl"), \
+             mock.patch.object(mm.identity, "jira_url", return_value="https://jira"):
+            text = mm._task_summary("ADAS-52978", det)
+        self.assertEqual(text, "ADAS-52978 — MR: [appware!369](https://gl/adas/software/appware/-/merge_requests/369)"
+                               " (2 правки); не сделано: 2 — подробности в [тикете](https://jira/browse/ADAS-52978)")
+        self.assertEqual([mm._plural(n) for n in (1, 2, 5, 11, 21, 22)],
+                         ["правка", "правки", "правок", "правок", "правка", "правки"])
 
 
 class TestPlanItems(unittest.TestCase):

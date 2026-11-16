@@ -26,6 +26,7 @@ import json
 import os
 import re
 
+from ...services.disclosure import plain, role_of
 from ...core import ForEach, Limit, Produce, registry
 from ...core.errors import SkipItem
 from .. import prompts, work
@@ -217,7 +218,6 @@ def _agreed(ctx, mrs: list[dict]) -> str:
     return "Договорённости ревью MR (описания и реплики людей):\n" + (text[:cap] + ("…" if len(text) > cap else ""))
 
 
-TASK_FOOTER = "ИИ-ассистент задачи"
 
 
 def claims(ctx, key: str) -> str:
@@ -228,8 +228,8 @@ def claims(ctx, key: str) -> str:
         comments = jira.comments_full(key) if hasattr(jira, "comments_full") else []
     except Exception:  # noqa: BLE001 — без ответа ревью идёт как раньше
         return ""
-    mine = [str(c.get("body") or "") for c in comments or [] if TASK_FOOTER in str(c.get("body") or "")]
-    return mine[-1].split("\n🤖")[0].strip()[:6000] if mine else ""
+    mine = [str(c.get("body") or "") for c in comments or [] if role_of(str(c.get("body") or "")) == "task"]
+    return plain(mine[-1])[:6000] if mine else ""
 
 
 def unlanded(ctx, key: str, mrs: list[dict]) -> list[dict]:

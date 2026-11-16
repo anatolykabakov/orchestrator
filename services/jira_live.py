@@ -91,7 +91,7 @@ class JiraLive:
             if hop is not None:
                 c.transition_issue(key, hop.id)
                 self.transitions.append((key, hop.to_status))
-        t = c.transition_issue_to(key, to_status, comment=mark(comment, role, hidden=False) if comment else None)
+        t = c.transition_issue_to(key, to_status, comment=mark(comment, role, where="jira") if comment else None)
         self.transitions.append((key, to_status))
         return getattr(t, "to_status", "") or to_status
 
@@ -117,7 +117,7 @@ class JiraLive:
         """Коммент в тикет (бэклог orc-backlog)."""
         from .disclosure import mark
 
-        body = mark(body, role, hidden=False)
+        body = mark(body, role, where="jira")
         self._c().add_comment(key, body)
         self.commented.append((key, body[:60]))
 
@@ -125,7 +125,7 @@ class JiraLive:
         """Заменить текст своего комментария (итог задачи обновляется на месте, а не новым комментарием)."""
         from .disclosure import mark
 
-        self._c().update_comment(key, comment_id, mark(body, role, hidden=False))
+        self._c().update_comment(key, comment_id, mark(body, role, where="jira"))
         self.commented.append((key, body[:60]))
 
     def comments(self, key: str) -> list[str]:

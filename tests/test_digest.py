@@ -402,7 +402,7 @@ class TestLinksAndChat(unittest.TestCase):
         from orchestrator.services.disclosure import mark
         self.assertTrue(MM._from_daemon("**jira-close**\n• ADAS-1 — закрыть? команда боту: `закрой ADAS-1` @qwen"))
         self.assertTrue(MM._from_daemon("СТАТУС · 12 задач/MR"))
-        self.assertTrue(MM._from_daemon(mark("Дайджест … @qwen закрой ADAS-52486", "chat", hidden=False)))
+        self.assertTrue(MM._from_daemon(mark("Дайджест … @qwen закрой ADAS-52486", "chat", where="mm")))
         self.assertFalse(MM._from_daemon("@qwen digest"))
         self.assertTrue(MM.DIGEST_CMD.match("digest"))
         self.assertTrue(MM.DIGEST_CMD.match("Дайджест"))
@@ -416,7 +416,7 @@ class TestChatThread(unittest.TestCase):
         from orchestrator.core.settings import Settings
         from orchestrator.services.disclosure import mark
         posts = [{"post_id": "r", "author": "ivan", "text": "катаем 2.7.0 завтра?"},
-                 {"post_id": "a", "author": "me", "text": mark("ответ бота", "chat", hidden=False)},
+                 {"post_id": "a", "author": "me", "text": mark("ответ бота", "chat", where="mm")},
                  {"post_id": "q", "author": "me", "text": "@qwen что тут решили"}]
         ctx = SimpleNamespace(settings=Settings({}), services=SimpleNamespace(mattermost=SimpleNamespace(thread=lambda r: posts)),
                               log=SimpleNamespace(info=lambda *a: None))

@@ -81,23 +81,30 @@ class TestNotify(unittest.TestCase):
 
 
 class TestDisclosure(unittest.TestCase):
-    """Подпись ИИ по юзкейсу: видимая строка с ролью + тег; по тегу юзкейсы разводят голоса."""
+    """Подпись ИИ: «🤖: » в начале + метка роли (GitLab — тег, Jira — anchor, MM — без метки); по метке голоса."""
 
     def test_mark_once_with_role(self):
         from orchestrator.services.disclosure import mark, role_of
 
         out = mark("Поправил.", "fix_comments")
-        self.assertIn("ИИ-ассистент правок по ревью", out)
+        self.assertTrue(out.startswith("🤖: Поправил."))
+        self.assertTrue(out.endswith("<!-- orc:role:fix_comments -->"))
         self.assertEqual(role_of(out), "fix_comments")
         self.assertEqual(mark(out, "gitlab_comments"), out)  # повторно не ставим
         self.assertEqual(mark(""), "")
 
-    def test_legacy_marker_does_not_suppress_footer(self):
+    def test_block_start_on_own_line(self):
+        from orchestrator.services.disclosure import mark
+
+        self.assertTrue(mark("## Что сделано\n- x", "task").startswith("🤖:\n\n## Что сделано"))
+        self.assertTrue(mark("h3. Итог", "task", where="jira").startswith("🤖:\n\nh3. Итог"))
+
+    def test_legacy_marker_does_not_suppress_signature(self):
         """claude-plugins!4: ответы со старой меткой <!-- orc:fix-comments --> уходили без подписи ИИ."""
         from orchestrator.services.disclosure import mark, role_of
 
         out = mark("Поправил.\n<!-- orc:fix-comments -->", "fix_comments")
-        self.assertIn("ИИ-ассистент правок по ревью", out)
+        self.assertTrue(out.startswith("🤖: "))
         self.assertIn("<!-- orc:role:fix_comments -->", out)
         self.assertEqual(role_of("x <!-- orc:fix-comments -->"), "fix_comments")  # читаем по-прежнему
 
@@ -107,26 +114,30 @@ class TestDisclosure(unittest.TestCase):
         self.assertEqual(voice("zein", "fix it", "me"), "zein")
         self.assertEqual(voice("me", "сам пишу", "me"), "me")
         self.assertEqual(voice("me", mark("x", "review"), "me"), "ai:review")
+        self.assertEqual(voice("me", mark("x", "fix_comments"), "me"), "ai:fix_comments")
         self.assertEqual(voice("me", "ok\n<!-- orc:fix-comments -->", "me"), "ai:fix_comments")  # старая метка
+        old = "Поправил.\n\n🤖 _Ответ подготовлен: ИИ-ассистент ревью · AI-generated_"
+        self.assertEqual(voice("me", old, "me"), "ai:review")  # прежний футер
 
-    def test_jira_and_mm_without_html_tag(self):
-        from orchestrator.services.disclosure import mark
+    def test_jira_anchor_role(self):
+        from orchestrator.services.disclosure import mark, plain, role_of
 
-        out = mark("Итог", "task", hidden=False)
-        self.assertIn("ИИ-ассистент задачи", out)
+        out = mark("Итог", "task", where="jira")
+        self.assertEqual(out, "🤖: Итог\n{anchor:orc-role-task}")
         self.assertNotIn("<!--", out)
-        self.assertEqual(mark(out, "task", hidden=False), out)
+        self.assertEqual(role_of(out), "task")
+        self.assertEqual(role_of(mark("ответ", "jira", where="jira")), "jira")  # ответ на коммент ≠ итог задачи
+        self.assertEqual(mark(out, "task", where="jira"), out)
+        self.assertEqual(plain(out), "Итог")
 
-    def test_visible_line_can_be_disabled_tag_stays(self):
-        import os
-        from unittest import mock
+    def test_mm_prefix_only(self):
+        from orchestrator.services.disclosure import is_ai, mark
 
-        from orchestrator.services.disclosure import mark, role_of
-
-        with mock.patch.dict(os.environ, {"ORC_AI_NOTE": ""}):
-            out = mark("x", "review")
-        self.assertNotIn("ИИ-ассистент", out)
-        self.assertEqual(role_of(out), "review")
+        out = mark("Завёл задачу ADAS-1", "chat", where="mm")
+        self.assertEqual(out, "🤖: Завёл задачу ADAS-1")
+        self.assertTrue(is_ai(out))
+        self.assertFalse(is_ai("а робот 🤖: тут в середине"))
+        self.assertFalse(is_ai("сам пишу"))
 
 if __name__ == "__main__":
     unittest.main()

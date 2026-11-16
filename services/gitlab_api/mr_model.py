@@ -5,15 +5,13 @@ from __future__ import annotations
 
 import re
 
-from ..disclosure import voice
+from ..disclosure import plain, voice
 from .base import _days_since, parse_ref
 
 
 def _plain(body: str) -> str:
     """Текст реплики без подписи ИИ и служебных меток — для журнала решений."""
-    t = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
-    t = t.split("\n\n🤖")[0]
-    return re.sub(r"\s+", " ", t).strip()
+    return re.sub(r"\s+", " ", plain(body)).strip()
 
 
 # боты GitLab (Security-Bot, project_<id>_bot, ghost-аккаунты CI): их отчёты — не замечания ревью,

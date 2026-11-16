@@ -57,7 +57,7 @@ class TestJiraComments(unittest.TestCase):
         self.ledger.set_state("opencode.session.ADAS-1", "ses_t")
         comments = [
             _c(1, "ivan", "старый вопрос, на который уже ответили", ago_h=5),
-            _c(2, "me", mark("ответ ассистента", "jira", hidden=False), ago_h=4),
+            _c(2, "me", mark("ответ ассистента", "jira", where="jira"), ago_h=4),
             _c(3, "gitlab-integration", "GitLab Robot mentioned this issue in MR !5"),
             _c(4, "ivan", "почему порог 1 м/с?"),
             _c(5, "dan", "переделай на 2 м/с к пятнице"),
@@ -79,7 +79,7 @@ class TestJiraComments(unittest.TestCase):
     def test_deferred_comment_survives_later_ai_reply(self):
         ctx = self._ctx(Eng([]))
         comments = [_c(10, "ivan", "просьба 1"), _c(11, "dan", "просьба 2 — отложена (сверх max_works)"),
-                    _c(12, "me", mark("ответ на просьбу 1", "jira", hidden=False))]
+                    _c(12, "me", mark("ответ на просьбу 1", "jira", where="jira"))]
         ctx.ledger.mark("jc_seen", "10")
         ctx.ledger.mark("jc_later", "11")
         with mock.patch.object(JC.identity, "login", return_value="me"):

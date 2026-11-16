@@ -29,6 +29,9 @@ class WriteMixin:
                 "target_branch": target,
                 "title": title,
                 "description": mark(description, role),
+                # мой MR — assignee я: «мои MR», ревью/доработка демона ищут по автору ИЛИ assignee, а в проектах
+                # без автоназначения (adcu-smoke-test-deploy!33) MR висел без assignee
+                **({"assignee_id": uid} if (uid := self.my_id()) else {}),
             },
         )
         return f"{project}!{r['iid']}" if r and r.get("iid") else ""

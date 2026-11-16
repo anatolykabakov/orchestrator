@@ -441,51 +441,43 @@ def _request_with_thread(ctx, msg) -> str:
 
 
 
-def _short_step(r: dict, n: int = 110) -> str:
-    """Что за шаг — его действие (title у шагов одной репы — общий заголовок MR, по нему шаги не различить)."""
-    one = " ".join(str(r.get("summary") or r.get("action") or r.get("title") or "").split())
-    return one[:n] + ("…" if len(one) > n else "")
+def _done(r: dict) -> bool:
+    return bool(r.get("mr")) or str(r.get("status") or "").startswith(("запушено", "dry"))
 
 
-def _task_lines(details: list[dict]) -> list[str]:
-    """Итог задачи в тред: номер на репу («1. adas/replay — replay!67: заголовок»), под ним подпункты 1.1, 1.2 —
-    что сделано (итог кодера) или ✗ и почему не сделано; шаги анализа — номерами. Раньше — строка на шаг
-    с заголовком MR (ADAS-52978: 4 одинаковые строки) и тексты шагов плана (ADAS-54815)."""
-    from ..task import step_labels
+def _task_summary(key: str, details: list[dict]) -> str:
+    """Итог задачи в тред — коротко: MR по репам и сколько правок в каждом, сколько не сделано. Список шагов
+    (1.1…1.11) — в описании MR и комментарии тикета; в треде он дублировал (просьба 16.11)."""
+    mrs, skipped = {}, 0
+    for r in details:
+        if r.get("mr") and _done(r):
+            mrs[r["mr"]] = mrs.get(r["mr"], 0) + 1
+        elif r.get("repo") and not _done(r):
+            skipped += 1
+    head = f"{key} — MR: " + ", ".join(f"{_mr_link(m)} ({n} {_plural(n)})" for m, n in mrs.items()) if mrs \
+        else f"{key} — MR не открыты"
+    return head + (f"; не сделано: {skipped} — подробности в [тикете]({identity.jira_url().rstrip('/')}/browse/{key})"
+                   if skipped else "")
 
-    labels = step_labels(details)
-    lines, seen = [], set()
-    for i, r in enumerate(details, 1):
-        repo, lab = r.get("repo") or "", labels.get(r.get("n", i), "?")
-        if repo and repo not in seen:
-            seen.add(repo)
-            mr = next((x.get("mr") for x in details if x.get("repo") == repo and x.get("mr")), "")
-            head = f"{lab.split('.')[0]}. {repo}" + (f" — {_mr_link(mr)}" if mr else "")
-            title = next((x.get("title") for x in details if x.get("repo") == repo and x.get("title")), "")
-            lines.append(head + (f": {title}" if title else ""))
-        status = str(r.get("status") or "")
-        ok = bool(r.get("mr")) or status.startswith(("запушено", "dry"))
-        text = _short_step(r, 110)
-        if not ok and status:
-            why = status.removeprefix("пропущен:").strip()
-            text = f"✗ {_short_step({'action': r.get('action')}, 70)} — {why[:140]}"
-        lines.append(f"{'   ' if repo else ''}{lab} {text}")
-    return lines
+
+def _plural(n: int) -> str:
+    return "правка" if n % 10 == 1 and n % 100 != 11 else \
+        "правки" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "правок"
 
 
 @queue.handler(TASK_KIND)
 def run_task(ctx, msg) -> dict:
     """Задание task.run: пайплайн task по тикету (те же код и промпты, что `orc run task --ticket`), итог — в тред:
-    ссылки на MR по репам и что по каждому шагу."""
+    коротко — MR по репам, сколько правок, что ждём."""
     from ..task import task_one
 
     key = msg["ticket"]
     out = task_one(ctx, {"id": key, "request": _request_with_thread(ctx, msg)}) or {}
-    lines = _task_lines(out.get("details") or [])
-    if lines:
-        text = f"{key}: " + (f"MR — {out.get('opened', 0)}" if out.get("opened") else "MR не открыты") + "\n" + "\n".join(lines)
-        if out.get("needs"):  # шаг отложен до зависимости (MR/тег)
-            text += f"\nждём: {out['needs']}"
+    details = out.get("details") or []
+    if any(r.get("repo") for r in details):
+        text = _task_summary(key, details)
+        if out.get("needs"):  # шаг отложен до зависимости (MR/тег) — одна строка
+            text += f"\nждём: {_short(out['needs'], 200)}"
     else:
         # итог — сюда же, в тред, где просили: вывод и вопросы, чтобы доуточнить здесь и продолжить
         # (раньше — «итог в комментарии тикета», а вопросы сессии до треда не доходили; ADAS-52487)

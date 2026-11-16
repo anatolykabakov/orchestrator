@@ -29,6 +29,7 @@ import subprocess
 from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
+from ..services.disclosure import plain, role_of
 from ..services.repo import discard, dry_patch, land_check, last_build_log
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work
@@ -658,7 +659,6 @@ def mr_body(key: str, results: list[dict], mine: list[int], done: list[int], bas
     return "\n".join(lines)
 
 
-TASK_FOOTER = "ИИ-ассистент задачи"
 
 
 def own_last_comment(ctx, key: str) -> str:
@@ -671,7 +671,7 @@ def own_last_comment(ctx, key: str) -> str:
     except Exception:  # noqa: BLE001
         return ""
     last = (cs or [{}])[-1] if cs else {}
-    return str(last.get("id") or "") if TASK_FOOTER in str(last.get("body") or "") else ""
+    return str(last.get("id") or "") if role_of(str(last.get("body") or "")) == "task" else ""
 
 
 def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:

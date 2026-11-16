@@ -108,6 +108,15 @@ class GitlabBase:
             self._me = self.cli.json("GET", "/api/v4/user")["username"]
         return self._me
 
+    def my_id(self) -> int | None:
+        """id моего пользователя GitLab (assignee создаваемых MR); None — не узнали."""
+        if getattr(self, "_my_id", None) is None:
+            try:
+                self._my_id = int(self.cli.json("GET", "/api/v4/user")["id"])
+            except Exception:  # noqa: BLE001 — MR создадим и без назначения
+                return None
+        return self._my_id
+
     @staticmethod
     def _enc(proj: str) -> str:
         return urllib.parse.quote(proj, safe="")

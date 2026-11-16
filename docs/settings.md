@@ -166,7 +166,7 @@
 
 | Переменная | Смысл |
 |---|---|
-| `ORC_AI_NOTE` | Шаблон видимой подписи ИИ (`{role}`); пустая строка — без видимой строки (тег роли остаётся) — `services/disclosure.py` |
+| `ORC_AI_NOTE` | Шаблон прежнего футера ИИ (`{role}`) — только чтобы узнавать старые реплики; новые подписываются `🤖: ` в начале — `services/disclosure.py` |
 | `ORC_SESSION_FRESH=1` | Холодный старт сессий задач |
 | `ORC_NO_PROXYCHAINS=1` | Демон ходит в корп напрямую (NetBird), без SOCKS — `deploy/entrypoint.sh` |
 | `ORC_WORKSPACE` | Workspace для MCP `git_read` (деф. `~/atom`) — `services/mcp_gitlab.py` |
