@@ -322,7 +322,8 @@ class TestGitlabChatFix(_Base):
         row = self.ledger.work_items("queued")[0]
         p = json.loads(row["payload"])
         self.assertEqual(
-            (row["kind"], p["gl"], p["mr"]["id"]), (act.WORK_KIND, {"mr": MR33["id"], "thread": "t9"}, MR33["id"])
+            (row["kind"], p["items"][0]["to"], p["mr"]["id"]),
+            (act.WORK_KIND, {"gl": {"mr": MR33["id"], "thread": "t9"}}, MR33["id"]),
         )
         replies = []
         self.gl.reply_thread = lambda mr, tid, text, role="": replies.append((mr, tid, text))

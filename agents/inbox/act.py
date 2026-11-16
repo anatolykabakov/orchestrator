@@ -129,35 +129,54 @@ def jira_link(short: str, url: str) -> str:
 
 
 # --- исполнитель fix / read: очередь work -------------------------------------------------------------------
-WORK_KIND = "mm.mention.work"  # вид очереди прежний — уже стоящие задания не теряются
-
-
+# Одно задание — один ход работы в сессии (правка в одном MR или работа на чтение) по нескольким пунктам; у
+# каждого пункта свой адрес ответа: тред MM (упоминание, @qwen), тред MR (@qwen в GitLab), комментарий Jira.
+WORK_KIND = "act.work"
 MR_KEYS = ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")
+
+
+def to_mm(msg: dict) -> dict:
+    return {"mm": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")}}
+
+
+def to_gl(mr_id: str, thread: str) -> dict:
+    return {"gl": {"mr": mr_id, "thread": thread}}
+
+
+def to_jira(key: str, c: dict) -> dict:
+    return {
+        "jira": {
+            "key": key,
+            **{k: c.get(k) for k in ("id", "author", "login", "mine")},
+            "body": (c.get("body") or "")[:300],
+        }
+    }
 
 
 def queue_work(
     ctx,
     key: str,
+    items: list[dict],
     *,
-    task: str,
     skey: str,
     ticket: str = "",
     mr: dict | None = None,
-    msg: dict | None = None,
-    gl: dict | None = None,
+    engine_name: str = "chat",
+    label: str = "",
 ):
-    """Задание fix (mr задан) / read (mr нет) в очередь work; итог — в тред MM (msg) или тред MR (gl)."""
+    """Задание в очередь work. items: [{"n", "task", "to": to_mm(...) | to_gl(...) | to_jira(...)}]; mr — правка
+    в этом MR (иначе работа на чтение)."""
     return queue.enqueue(
         ctx,
         WORK_KIND,
         key,
         {
-            "msg": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")} if msg else None,
-            "gl": gl,
             "skey": skey,
             "ticket": ticket,
-            "task": task,
+            "engine": engine_name,
+            "label": label or ticket or (mr or {}).get("id", ""),
             "mr": {k: mr[k] for k in MR_KEYS if k in mr} if mr else None,
+            "items": [{"n": int(it["n"]), "task": it["task"], "to": it["to"]} for it in items],
         },
     )
 
@@ -178,75 +197,113 @@ def thread_link(ctx, msg: dict) -> str:
     return f"[{who} в треде]({url})" if url else f"{who} в треде"
 
 
+def _who(to: dict) -> str:
+    v = next(iter(to.values()))
+    return v.get("author") or v.get("login") or "владельца"
+
+
+def _reply(ctx, to: dict, d: dict, mr: dict | None, sha: str) -> None:
+    """Итог пункта по адресу: «Сделал: …» + коммит в формате ссылок источника."""
+    if "jira" in to:
+        from .jira import _answer
+
+        j = to["jira"]
+        _answer(ctx, j["key"], j, done_text(d, mr, sha, jira_link))
+    elif "gl" in to:
+        gl, g = ctx.services.gitlab, to["gl"]
+        text = done_text(d, mr, sha, md_link)
+        ctx.effect(
+            "gitlab_chat reply",
+            f"{g['mr']}#{g['thread']}",
+            lambda: gl.reply_thread(g["mr"], g["thread"], text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"),
+            audit="gitlab_chat.reply",
+            detail=text[:60],
+        )
+    else:
+        from .mm import _send
+
+        _send(ctx, to["mm"], done_text(d, mr, sha, md_link))
+
+
+def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
+    if "jira" in to:
+        from .jira import _human
+
+        j = to["jira"]
+        _human(ctx, j["key"], j, {"why": why or task})
+        return
+    if "gl" in to:
+        link = f"[тред {to['gl']['mr']}]({(mr or {}).get('web_url', '')})"
+        tag = f"{to['gl']['mr']}#{to['gl']['thread']}"
+    else:
+        link, tag = thread_link(ctx, to["mm"]), to["mm"].get("post_id", "")
+    core.to_human(ctx, "просьба", link, f"{task[:100]} — {why}", once=f"act-work:{tag}:{task[:40]}")
+
+
 @queue.handler(WORK_KIND)
 def run_work(ctx, p) -> dict:
-    """Задание fix / read (упоминание, @qwen, @qwen в треде MR): правка в моём MR (сборка, push — work.execute) или работа на чтение — в сессии,
-    где его решили; итог — в тред упоминания. Не легло — «❗ к тебе». Сорвался ход — исключение (повтор)."""
-    from .mm import _send
-
-    msg, mr, ticket, skey = p.get("msg") or {}, p.get("mr"), p.get("ticket", ""), p["skey"]
-    gl_to = p.get("gl")  # правка по «@qwen» в треде MR — итог ответом туда же
-
-    def reply(text: str) -> None:
-        if gl_to:
-            gl = ctx.services.gitlab
-            ctx.effect(
-                "gitlab_chat reply",
-                f"{gl_to['mr']}#{gl_to['thread']}",
-                lambda: gl.reply_thread(
-                    gl_to["mr"], gl_to["thread"], text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"
-                ),
-                audit="gitlab_chat.reply",
-                detail=text[:60],
-            )
-        else:
-            _send(ctx, msg, text)
-
-    def where() -> str:
-        return f"[тред {gl_to['mr']}]({(mr or {}).get('web_url', '')})" if gl_to else thread_link(ctx, msg)
-
-    eng = engine(ctx, "chat")
+    """Задание fix / read: ход работы в сессии, где его решили (work.execute: правка → сборка → push, или
+    чтение) → по каждому пункту «Сделал: …» по его адресу, не легло — «❗ к тебе». Сорвался ход — исключение
+    (очередь повторит). Под локом цепочки сессии (порядок «сессия → репа»)."""
+    mr, ticket, skey, items = p.get("mr"), p.get("ticket", ""), p["skey"], p["items"]
+    eng = engine(ctx, p.get("engine") or "chat")
+    tasks = "\n".join(f"#{it['n']} {it['task']}" for it in items)
+    who = sorted({_who(it["to"]) for it in items})
     with session_chain(skey, lockdir(ctx)):
         sid, prefix = open_session(ctx, eng, skey, ticket, mr)
-        label = ticket or (mr or {}).get("id", "из треда")
 
         def message_for(done):
-            who = msg.get("author") or "владельца"
-            return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" (по просьбе {who})"
+            return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" (по просьбе {', '.join(who)})"
 
         done, skipped, sha, pushed, sid, bad = work.execute(
             ctx,
             eng,
             sid,
             mr,
-            lambda repo: work_prompt(prefix, label, mr, f"#1 {p['task']}", repo),
-            "mentionwork",
+            lambda repo: work_prompt(prefix, p.get("label") or ticket, mr, tasks, repo),
+            "actwork",
             message_for,
-            ns=[1],
+            ns=[it["n"] for it in items],
         )
         if sid and not ctx.dry_run:
-            save_session(ctx, skey, sid, "mentionwork", eng)
+            save_session(ctx, skey, sid, "actwork", eng)
     if bad:
-        raise RuntimeError("ход работы по упоминанию не разобран — повторю")
-    tag = msg.get("post_id") or f"{gl_to['mr']}#{gl_to['thread']}"
-    if 1 in done and (not mr or pushed):
-        reply(done_text(done[1], mr, sha, md_link))
-        units.event(
-            ctx.ledger,
-            units.unit(mr, ticket),
-            "правка" if mr else "разбор",
-            f"по просьбе {msg.get('author') or 'владельца'}: {done[1]['summary'][:120]}"
-            + (f" (коммит {sha[:9]})" if sha else ""),
-            (mr or {}).get("web_url", ""),
-            dry=ctx.dry_run,
+        raise RuntimeError(f"{p.get('label') or skey}: ход работы не разобран — повторю")
+    out = {"done": 0, "human": 0, "sha": sha}
+    unit = units.unit(mr, ticket)
+    answered_jira = []
+    for it in items:
+        n = it["n"]
+        if n in done and (not mr or pushed):
+            _reply(ctx, it["to"], done[n], mr, sha)
+            if "jira" in it["to"]:
+                answered_jira.append(it["to"]["jira"])
+            units.event(
+                ctx.ledger,
+                unit,
+                "правка" if mr else "разбор",
+                f"по просьбе {_who(it['to'])}: {done[n]['summary'][:120]}" + (f" (коммит {sha[:9]})" if sha else ""),
+                (mr or {}).get("web_url", ""),
+                dry=ctx.dry_run,
+            )
+            out["done"] += 1
+        else:
+            why = skipped.get(n) or ("правка не легла (сборка/проверки)" if n in done else "не сделал")
+            _to_human(ctx, it["to"], it["task"], why, mr)
+            out["human"] += 1
+        ctx.ledger.audit(
+            "act.work",
+            unit or skey,
+            "dry" if ctx.dry_run else "ok",
+            f"#{n} {'done' if n in done else 'human'} {it['task'][:60]}",
+            run_id=ctx.run_id,
         )
-        return {"post": tag, "done": True, "sha": sha}
-    why = skipped.get(1) or ("правка не легла (сборка/проверки)" if 1 in done else "не сделал")
-    core.to_human(
-        ctx,
-        "упоминание" if not gl_to else "правка из треда MR",
-        where(),
-        f"{p['task'][:100]} — {why}",
-        once=f"mention-work:{tag}",
-    )
-    return {"post": tag, "done": False, "why": why}
+    if answered_jira:  # одна строка мне на тикет — со ссылками на комментарии (как у триажа jira_comments)
+        from .jira import _url
+
+        key = answered_jira[0]["key"]
+        links = ", ".join(
+            f"[{j.get('author') or j.get('login', '')}]({_url(key)}?focusedCommentId={j['id']})" for j in answered_jira
+        )
+        ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {links}")
+    return out

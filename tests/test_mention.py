@@ -174,7 +174,12 @@ class TestMention(unittest.TestCase):
 
     def test_run_work_replies_with_commit(self):
         ctx = self.ctx([])
-        p = {"msg": MSG, "skey": "opencode.session.mr-x", "ticket": "", "mr": MR, "task": "последняя строка"}
+        p = {
+            "skey": "opencode.session.mr-x",
+            "ticket": "",
+            "mr": MR,
+            "items": [{"n": 1, "task": "последняя строка", "to": act.to_mm(MSG)}],
+        }
         with (
             mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
             mock.patch.object(act, "save_session"),
@@ -201,7 +206,7 @@ class TestMention(unittest.TestCase):
 
     def test_run_work_not_landed_to_me(self):
         ctx = self.ctx([])
-        p = {"msg": MSG, "skey": "k", "ticket": "", "mr": MR, "task": "последняя строка"}
+        p = {"skey": "k", "ticket": "", "mr": MR, "items": [{"n": 1, "task": "последняя строка", "to": act.to_mm(MSG)}]}
         with (
             mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
             mock.patch.object(act, "save_session"),

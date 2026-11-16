@@ -26,11 +26,10 @@ from ...services import identity
 from ...services.disclosure import role_of
 from .. import prompts, work
 from ..taskctx import READER, engine, lockdir, open_task_session, save_session, session_key
-from . import act, core, queue
+from . import act, core
 from .core import ANSWER, HUMAN, IGNORE, WORK
 from ..care.ticket_mrs import my_tickets
 
-WORK_KIND = "jira.work"
 _ROBOT = re.compile(r"GitLab Robot|gitlab-integration|mentioned this issue in", re.I)
 _SERVICE = re.compile(r"orc-backlog", re.I)
 
@@ -114,22 +113,6 @@ def _ticket_mrs(ctx, key: str) -> list[dict]:
         if full and full.get("mine"):
             out.append(full)
     return out
-
-
-def _do_work(ctx, eng, sid, key, works: list[tuple[int, dict]], mr: dict | None, prefix: str = ""):
-    """Второй ход той же сессии: задачи `work` (по одному MR или на чтение без MR) — agents/work.execute.
-    → ({n: {summary, result}}, {n: reason}, sha|'', pushed, sid, failed)."""
-    tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)
-
-    def prompt_for(repo):
-        # prefix — дельта тёплой сессии или бриф, если восстановление контекста не вышло (задание из очереди
-        # идёт отдельным прогоном — контекст триажа в этом ходе не подразумевается)
-        return act.work_prompt(prefix, key, mr, tasks, repo)
-
-    def message_for(done):
-        return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" ({key})"
-
-    return work.execute(ctx, eng, sid, mr, prompt_for, "jirawork", message_for, ns=[n for n, _ in works])
 
 
 def _decide(ctx, v: dict, c: dict, by_mr: dict) -> dict:
@@ -261,81 +244,22 @@ def _human(ctx, key, c, v) -> None:
     )
 
 
-_MR_KEYS = ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")
-
-
 def _queue_work(ctx, key, ws, comments, mr) -> None:
-    """Задания `work` одной группы (один MR или на чтение) → очередь work (inbox/queue); итог — в тикет."""
-    ns = [n for n, _ in ws]
-    payload = {
-        "ticket": key,
-        "mr": {k: mr[k] for k in _MR_KEYS if k in mr} if mr else None,
-        "tasks": [[n, v] for n, v in ws],
-        "comments": [
-            {
-                "n": n,
-                **{k: comments[n - 1].get(k) for k in ("id", "author", "login", "mine")},
-                "body": (comments[n - 1].get("body") or "")[:300],
-            }
-            for n in ns
-        ],
-    }
-    queue.enqueue(ctx, WORK_KIND, f"{key}#{','.join(str(comments[n - 1]['id']) for n in ns)}", payload)
-
-
-@queue.handler(WORK_KIND)
-def run_queued(ctx, p) -> dict:
-    """Задания `work` из очереди: второй ход сессии задачи (agents/work.execute) → ответ в тикет
-    «Сделал: …» (+ коммит в MR, итог) или «❗ к тебе». Ход сорвался — исключение: очередь повторит.
-    Под локом сессии задачи (порядок «сессия → репа»)."""
-    from ...core.slots import session_chain
-
-    with session_chain(session_key(ticket=p["ticket"]), lockdir(ctx)):
-        return _run_queued(ctx, p)
-
-
-def _run_queued(ctx, p) -> dict:
-    key, mr = p["ticket"], p.get("mr")
-    works = [(int(n), v) for n, v in p["tasks"]]
-    eng = engine(ctx, "jira_comments")
-    skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
-    sid, prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
-    done, skipped, sha, pushed, sid, bad = _do_work(ctx, eng, sid, key, works, mr, prefix)
-    if sid and not ctx.dry_run:
-        save_session(ctx, skey, sid, "jirawork", eng)
-    if bad:
-        raise RuntimeError(f"{key}: ход работы не разобран — повторю")
-    tasks = dict(works)
-    links, counts = [], {ANSWER: 0, HUMAN: 0}
-    for c in p["comments"]:
-        n, v = int(c["n"]), tasks[int(c["n"])]
-        if n in done and (not mr or pushed):
-            _answer(ctx, key, c, act.done_text(done[n], mr, sha, act.jira_link))
-            links.append(f"[{c['author'] or c.get('login', '')}]({_url(key)}?focusedCommentId={c['id']})")
-            verdict = ANSWER
-        else:
-            v = {
-                **v,
-                "why": skipped.get(n)
-                or (
-                    f"правка не легла (сборка/проверки): {v.get('task', '')}"
-                    if n in done
-                    else v.get("why") or v.get("task", "")
-                ),
-            }
-            _human(ctx, key, c, v)
-            verdict = HUMAN
-        counts[verdict] += 1
-        ctx.ledger.audit(
-            f"jira_comments.{verdict}",
-            key,
-            "dry" if ctx.dry_run else "ok",
-            f"#{c['id']} work {str(v.get('why') or '')[:80]}",
-            run_id=ctx.run_id,
-        )
-    if links:
-        ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {', '.join(links)}")
-    return {"ticket": key, **counts}
+    """Пункты work одной группы (один MR или на чтение) → общий исполнитель (inbox/act.run_work); итог — ответом
+    на каждый комментарий в тикете."""
+    items = [
+        {"n": n, "task": v.get("task") or v.get("why") or "", "to": act.to_jira(key, comments[n - 1])} for n, v in ws
+    ]
+    act.queue_work(
+        ctx,
+        f"{key}#{','.join(str(comments[n - 1]['id']) for n, _ in ws)}",
+        items,
+        skey=session_key(ticket=key),
+        ticket=key,
+        mr=mr,
+        engine_name="jira_comments",
+        label=key,
+    )
 
 
 @registry.agent("jira_comments.report")

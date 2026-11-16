@@ -445,7 +445,14 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     if not (mr and mr.get("mine", True)):
         _send(ctx, msg, "не беру правку: не понял, в каком моём MR — назови его (!N или ссылку)")
         return {"refused": what}
-    wid = act.queue_work(ctx, msg["post_id"], task=what, skey=tgt["skey"], ticket=tgt.get("ticket", ""), mr=mr, msg=msg)
+    wid = act.queue_work(
+        ctx,
+        msg["post_id"],
+        [{"n": 1, "task": what, "to": act.to_mm(msg)}],
+        skey=tgt["skey"],
+        ticket=tgt.get("ticket", ""),
+        mr=mr,
+    )
     if wid:
         _send(ctx, msg, f"взял правку в {mr['id'].rsplit('/', 1)[-1]}: {_short(what)} — коммит пришлю сюда")
     core.mark(ctx, "chat", msg["post_id"])

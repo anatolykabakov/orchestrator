@@ -22,8 +22,6 @@ from .. import prompts
 from ..taskctx import READER, engine, lockdir, workspace
 from . import act, core, sessions
 
-WORK_KIND = act.WORK_KIND
-
 
 def mode(ctx) -> str:
     m = str(ctx.settings.get("chat.mentions", "all") or "off").lower()
@@ -137,7 +135,12 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v in ("fix", "read"):
         act.queue_work(
-            ctx, msg["post_id"], task=d["task"], skey=tgt["skey"], ticket=ticket, mr=mr if v == "fix" else None, msg=msg
+            ctx,
+            msg["post_id"],
+            [{"n": 1, "task": d["task"], "to": act.to_mm(msg)}],
+            skey=tgt["skey"],
+            ticket=ticket,
+            mr=mr if v == "fix" else None,
         )
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "task":

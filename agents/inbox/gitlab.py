@@ -698,11 +698,10 @@ def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
     act.queue_work(
         ctx,
         f"gl:{_chat_key(item)}",
-        task="; ".join(fixes),
+        [{"n": 1, "task": "; ".join(fixes), "to": act.to_gl(mr["id"], item["id"])}],
         skey=skey,
         ticket=ticket,
         mr=mr,
-        gl={"mr": mr["id"], "thread": item["id"]},
     )
     return (text + "\n\n" if text else "") + "взял правку — коммит пришлю ответом в этот тред"
 

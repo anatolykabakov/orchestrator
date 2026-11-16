@@ -134,6 +134,7 @@ class TestJiraCommentsPrompts(Snap):
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC.identity, "jira_url", return_value="https://jira"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch("orchestrator.agents.inbox.act.open_task_session", return_value=("ses_t", "")),
             mock.patch.object(JC, "_ticket_mrs", return_value=list(mrs)),
             mock.patch.object(JC.time, "localtime", side_effect=lambda t: __import__("time").gmtime(t)),
             mock.patch("orchestrator.agents.work.land", return_value=(False, "")),

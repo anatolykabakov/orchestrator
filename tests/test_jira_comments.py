@@ -8,6 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.agents.inbox import act
 from orchestrator.agents.inbox import jira as JC
 from orchestrator.agents.inbox import queue as Q
 from orchestrator.core.context import Context, Logger
@@ -107,6 +108,7 @@ class TestJiraComments(unittest.TestCase):
         with (
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
         ):
             item = JC.poll(ctx, None)[0]
             out = JC.handle_one(ctx, item)
@@ -140,6 +142,7 @@ class TestJiraComments(unittest.TestCase):
         with (
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
         ):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
             self.assertEqual(self.jira.commented, [])  # work — в очереди, триаж в тикет не пишет
@@ -175,6 +178,7 @@ class TestJiraComments(unittest.TestCase):
         with (
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
             mock.patch.object(JC, "_ticket_mrs", return_value=[mr]),
             mock.patch("orchestrator.agents.work.land", return_value=(True, "abc123def456")) as land,
         ):
@@ -199,15 +203,16 @@ class TestJiraComments(unittest.TestCase):
         with (
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
         ):
             JC.handle_one(ctx, JC.poll(ctx, None)[0])
             self.assertIsInstance(_drain(ctx)[0], RuntimeError)
-            self.assertEqual(self.ledger.work_items("queued")[0]["kind"], "jira.work")  # повтор
+            self.assertEqual(self.ledger.work_items("queued")[0]["kind"], act.WORK_KIND)  # повтор
             _drain(ctx)
         self.assertTrue(self.ledger.done("jc_seen", "4"))
         self.assertEqual(self.ledger.work_items("failed")[0]["key"], "ADAS-1#4")
         self.assertEqual(self.jira.commented, [])
-        self.assertTrue(any("❗ к тебе: фоновая работа jira.work ADAS-1#4" in r for r in ctx.reports))
+        self.assertTrue(any("❗ к тебе: фоновая работа act.work ADAS-1#4" in r for r in ctx.reports))
 
     def test_work_goes_to_queue_grouped_by_mr(self):
         """triage → по заданию work на группу (MR / на чтение): {ticket, mr, tasks, comments}; dry — не ставит."""
@@ -223,17 +228,20 @@ class TestJiraComments(unittest.TestCase):
         with (
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
             mock.patch.object(JC, "_ticket_mrs", return_value=[mr]),
         ):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
         rows = self.ledger.work_items("queued")
-        self.assertEqual([(r["kind"], r["key"]) for r in rows], [("jira.work", "ADAS-1#4"), ("jira.work", "ADAS-1#5")])
+        self.assertEqual(
+            [(r["kind"], r["key"]) for r in rows], [(act.WORK_KIND, "ADAS-1#4"), (act.WORK_KIND, "ADAS-1#5")]
+        )
         p = json.loads(rows[1]["payload"])
         self.assertEqual(
-            (p["ticket"], p["mr"], p["tasks"][0][0]),
+            (p["ticket"], p["mr"], p["items"][0]["n"]),
             ("ADAS-1", {k: mr[k] for k in ("id", "project", "branch", "mine")}, 2),
         )
-        self.assertEqual((p["comments"][0]["id"], p["comments"][0]["login"]), ("5", "dan"))
+        self.assertEqual((p["items"][0]["to"]["jira"]["id"], p["items"][0]["to"]["jira"]["login"]), ("5", "dan"))
         self.assertIsNone(json.loads(rows[0]["payload"])["mr"])
         self.assertEqual(out["work"], 2)
         self.assertEqual(eng.agents, ["orc-reader"])  # в триаже — только ход триажа
@@ -247,6 +255,7 @@ class TestJiraComments(unittest.TestCase):
         with (
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
         ):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
         self.assertEqual((out["work"], out["human"]), (0, 1))
@@ -262,6 +271,7 @@ class TestJiraComments(unittest.TestCase):
         with (
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
         ):
             item = JC.poll(ctx, None)[0]
             with self.assertRaises(Exception):
