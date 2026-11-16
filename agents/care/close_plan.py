@@ -18,7 +18,7 @@ import os
 import time
 
 from ...core import ForEach, Produce, registry
-from ...services import cards
+from ...services import cards, units
 from .. import prompts
 from ..taskctx import READER, engine, workspace
 
@@ -121,19 +121,16 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
     wait = cards.wait(ctx.ledger, key)
     if wait:
         steps.append({"who": OTHERS, "what": f"ждём: {wait[:150]}"})
-    rv = _j(ctx, f"task_review.{key}")
-    for g in (rv.get("gaps") or [])[:3]:
+    u = units.load(ctx.ledger, key)
+    for g in (u["review"].get("gaps") or [])[:3]:
         steps.append({"who": DAEMON, "what": f"пробел по тикету: {str(g.get('missing') or '')[:150]}"})
-    ar = _j(ctx, f"analysis_review.{key}")
-    for m in (ar.get("missing") or [])[:3]:
+    for m in (u["analysis"].get("missing") or [])[:3]:
         steps.append({"who": ME, "what": f"нет вывода анализа: {str(m.get('missing') or '')[:150]}"})
-    merged = [m for m in (_j(ctx, f"ticket_mrs.{key}").get("mrs") or []) if m.get("state") == "merged"]
-    analysis = _j(ctx, f"task.{key}.plan").get("type") == "analysis" or ar.get("missing") or rv.get("code_task") is False
-    if merged and not n_mrs and not wait and not rv.get("gaps") and not analysis:  # анализ закрывают выводы, не MR
-        steps.append({"who": ME, "what": f"все MR влиты ({len(merged)}) — перевести тикет в Done"
+    if not n_mrs and units.can_close_by_mrs(u):  # анализ закрывают выводы, не MR (units.analysis_open)
+        steps.append({"who": ME, "what": f"все MR влиты ({len(u['merged_mrs'])}) — перевести тикет в Done"
                                           + (" (jira-close спросит)" if "review" in st else "")})
-    plan = _j(ctx, f"task.{key}.plan")
-    if not n_mrs and not merged and plan and plan.get("type") not in ("analysis",) and plan.get("steps"):
+    plan = u["plan"]
+    if not n_mrs and not u["merged_mrs"] and plan and not u["is_analysis"] and plan.get("steps"):
         steps.append({"who": DAEMON, "what": f"план есть ({len(plan['steps'])} шагов), MR нет — `@qwen сделай {key}`"})
     return steps
 

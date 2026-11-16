@@ -540,24 +540,10 @@ def mlink(r: dict) -> str:
 
 def pipeline_line(ctx, key: str) -> str:
     """Где задача в конвейере (из ledger, без запросов): MR k из n по плану, ревью задачи, выводы анализа."""
-    parts = []
-    plan = _state(ctx, f"task.{key}.plan")
-    cached = _state(ctx, f"ticket_mrs.{key}").get("mrs") or []
-    expected = sorted({st["repo"] for st in plan.get("steps") or [] if st.get("repo")}) if plan.get("type") != "analysis" else []
-    if expected:
-        merged = {m.get("project") for m in cached if m.get("state") == "merged"}
-        parts.append(f"MR смержено {sum(1 for r in expected if r in merged)} из {len(expected)}")
-    rv = _state(ctx, f"task_review.{key}")
-    if rv.get("code_task") is False:
-        parts.append("задача на анализ")
-    elif rv:
-        parts.append("ревью задачи: чисто" if rv.get("done") else f"ревью задачи: пробелов {len(rv.get('gaps') or [])}")
-    ar = _state(ctx, f"analysis_review.{key}")
-    if ar:
-        parts.append("выводы полные" if ar.get("complete") else f"нет вывода по {len(ar.get('missing') or [])} п.")
-        if ar.get("contradictions"):
-            parts.append(f"❗ противоречий в выводах {len(ar['contradictions'])}")
-    return "     ⚙ " + "; ".join(parts) if parts else ""
+    from ...services import units
+
+    line = units.pipeline(units.load(ctx.ledger, key))
+    return "     ⚙ " + line if line else ""
 
 
 def model_health(ctx, hours: int = 24) -> list[str]:
@@ -621,6 +607,8 @@ def job_problems(ctx, hours: int = 24) -> list[str]:
 
 def pending_commands(ctx) -> list[str]:
     """Вопросы демона, ждущие команды в чате: закрыть, перевести в ревью, принять уроки."""
+    from ...services import units
+
     out = []
     # мои незакрытые тикеты (кэш jira-close, my_tickets): закрыл руками — вопрос снят (15.11: ADAS-53560, 52766
     # висели в «ждут команды» после ручного закрытия). Кэша нет — не фильтруем.
@@ -630,8 +618,8 @@ def pending_commands(ctx) -> list[str]:
     for key in sorted(asked):
         if open_ is not None and key not in open_:
             continue
-        if _state(ctx, f"task_review.{key}").get("code_task") is False:
-            continue  # вопрос задан до того, как ревью признало задачу анализом (ADAS-54609) — снят
+        if units.load(ctx.ledger, key)["is_analysis"]:
+            continue  # вопрос задан до того, как задачу признали анализом (ADAS-54609) — снят
         if not ctx.ledger.done("jira_close", key):
             out.append(f"  `закрой {key}` — {tlink(key)}: все MR смержены")
     for (k,) in ctx.ledger._q("SELECT key FROM done WHERE kind='notify' AND key LIKE 'analysis_review:%:ok'"):

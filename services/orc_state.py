@@ -101,27 +101,29 @@ def status(ticket: str = "", led=None) -> str:
         return "\n".join(out) if len(out) > 1 else f"{mid}: в ledger ничего нет"
     key = ticket.strip().upper()
     from ..agents.care.close_plan import lines as close_lines
+    from . import units
 
+    u = units.load(led, key)
     out = [f"{tlink(key)}:"] + close_lines(led, key) + cards.render(led, key, _mm_link)
-    plan = _j(led, f"task.{key}.plan")
+    plan = u["plan"]
     if plan:
         out.append(f"план демона: тип {plan.get('type')}; {(plan.get('deliverable') or '')[:200]}")
         out += [f"  {i}. {s.get('repo') or '—'}: {(s.get('title') or s.get('action') or '')[:100]}"
                 for i, s in enumerate(plan.get("steps") or [], 1)]
         if plan.get("needs"):
             out.append(f"  ждём: {plan['needs'][:200]}")
-    mrs = _j(led, f"ticket_mrs.{key}")
-    if mrs.get("mrs"):
-        out.append(f"MR (кэш {_t(mrs.get('at'))}): " + ", ".join(f"{mlink(m)} {m.get('state')}" for m in mrs["mrs"]))
-    pl = pipeline_line(ctx, key).strip()
+    if u["mrs"]:
+        out.append(f"MR (кэш {_t(_j(led, f'ticket_mrs.{key}').get('at'))}): "
+                   + ", ".join(f"{mlink(m)} {m.get('state')}" for m in u["mrs"]))
+    pl = units.pipeline(u)
     if pl:
-        out.append(pl)
-    rv = _j(led, f"task_review.{key}")
+        out.append("⚙ " + pl)
+    rv = u["review"]
     if rv:
         out.append(f"ревью задачи: {'задача на анализ' if rv.get('code_task') is False else 'чисто' if rv.get('done') else 'пробелы'}"
                    + (f" — {rv.get('summary', '')[:300]}" if rv.get("summary") else ""))
         out += [f"  пробел: «{g['quote'][:80]}» — {g['missing'][:150]}" for g in rv.get("gaps") or []]
-    ar = _j(led, f"analysis_review.{key}")
+    ar = u["analysis"]
     if ar:
         out.append(f"выводы анализа: {'полные' if ar.get('complete') else 'неполные'}"
                    + (f" — {ar.get('summary', '')[:300]}" if ar.get("summary") else ""))
