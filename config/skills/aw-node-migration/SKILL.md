@@ -12,7 +12,25 @@ description: Перевод ноды atom_app (adcu_soc_sw) с легаси-ци
 1 контракт-тест → 2 реализация → 3 реплей на свежих бегах → 4 накат через бота → 5 анализ бегов. Ступени 1–2 —
 разными заданиями: сначала только тест, потом нода. Гейты между ступенями проверяет оркестратор кодом.
 
-## Три MR: пакет + adcu + replay
+## Нода в app/atom (по умолчанию) — пакет внутри adcu
+Каталог `app/atom/<нода>/` — полноценный conan-пакет (раскладка sea / ta), adcu и replay берут его **как остальные
+пакеты** — через `requires` в conanfile:
+```
+app/atom/<нода>/conanfile.py      name=<нода>, версия = версия adcu, user/channel atom/adcu, exports_sources;
+                                  package() — cmake.install(); package_info() — libs, includedirs
+app/atom/<нода>/CMakeLists.txt    цели ноды; install(TARGETS …); конфиг —
+                                  install(DIRECTORY config/ DESTINATION share/atom/<нода>)  (деплоер atom_assets)
+app/atom/<нода>/include/atom/<нода>/node.h   AWNodeConfig + AWNode
+app/atom/<нода>/src/, config/<нода>.json (если у ноды есть конфиг), tests/ (нодовый тест)
+conan/conanfile.py (adcu)         self.requires(f"<нода>/{self.version}@atom/adcu") — рядом с sea и др.; lock
+script/conan.sh                   перед conan install: conan export app/atom/*/ (только рецепт; бинарник собирает
+                                  обычный conan install --build=missing)
+```
+Никакого `add_subdirectory`: прод, replay и тесты берут ноду пакетом; конфиг раскладывает `atom_assets` в
+`share/atom/<нода>`; на master `upload_conan_deps` выгружает пакет вместе с остальными. Вынос в свою репу потом —
+перенос каталога и канал `atom/stable`, потребители не меняются.
+
+## Три MR: пакет + adcu + replay (отдельная репа — когда нода станет общим пакетом)
 Переезд по шаблону sea / blis / rcta / ta / tsr / ahb — три репо (подробно — ROADMAP, «Шаблон переезда»):
 - **пакет** `<нода>`: `conan/conanfile.py` (опции build_aw_node, build_testing, enable_debug_topics; requires
   adas-spec, appware ^2.7, metrics_helpers), `include/atom/<нода>/node.h` (`AWNodeConfig` с топиками и протоколами +
