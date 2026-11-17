@@ -714,4 +714,18 @@ def _land_bump(ctx, mr, wt, bumps: list[dict], what: str) -> str:
             + (f"@{b['new_chan']}" if b.get("new_chan") else "")
             + f" ({b['why']}, из {_short(b['producer'])}), push",
         )
+    from ...core import events
+    from ...services import units
+
+    events.emit(
+        ctx,
+        "MR",
+        units.unit(mr),
+        "mr.bump",
+        f"mr.bump:{mr['id']}:{'+'.join(b['name'] + '/' + b['new_ver'] for b in bumps)}",
+        {
+            "mr": {k: mr.get(k) for k in ("id", "project", "branch", "title", "web_url")},
+            "deps": [{"name": b["name"], "ver": b["new_ver"], "chan": b.get("new_chan", "")} for b in bumps],
+        },
+    )
     return f"bump: {what}"

@@ -17,6 +17,7 @@ from orchestrator.core import slots
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
+from orchestrator.services import units
 
 MR = {
     "id": "adas/mw/adcu/adcu_soc_sw!2830",
@@ -652,3 +653,47 @@ class TestDirectMessages(_Base):
         from orchestrator.agents.inbox import mention as MN2
 
         self.assertEqual(MN2.poll(self.ctx(settings={"chat": {"dms": "off"}})), [])
+
+
+class TestFixTargetAndBump(_Base):
+    def test_fix_mr_from_text_when_talking_about_task(self):
+        tgt = {"key": "task:ADAS-7", "skey": "opencode.session.ADAS-7", "mr": None, "ticket": "ADAS-7"}
+        mr = MM._fix_mr(self.ctx(), {"text": "@qwen доделай ADAS-7"}, "детектор input_status в !33", tgt)
+        self.assertEqual(mr["id"], MR33["id"])
+        self.assertIsNone(
+            MM._fix_mr(self.ctx(), {"text": "доделай"}, "детектор", tgt)
+        )  # у ADAS-7 MR нет — не угадываем
+
+    def test_bump_resumes_task_waiting_for_package(self):
+        from orchestrator.agents.care import task_wait as TW
+        from orchestrator.agents.care import watch as W
+        from orchestrator.core import events
+
+        units.put(
+            self.ledger,
+            "ADAS-7",
+            "plan",
+            {"needs": "детектор — после поля input_status в adas-spec (!159)", "steps": []},
+        )
+        ctx = self.ctx()
+        events.emit(
+            ctx,
+            "MR",
+            "ADAS-7",
+            "mr.bump",
+            "mr.bump:g/lmb!182:adas-spec/1.26.5-5",
+            {"mr": {"id": "g/lmb!182"}, "deps": [{"name": "adas-spec", "ver": "1.26.5-5", "chan": "atom/mr-159"}]},
+        )
+        events.emit(
+            ctx,
+            "MR",
+            "ADAS-8",
+            "mr.bump",
+            "mr.bump:g/x!1:sea/0.0.28",
+            {"mr": {"id": "g/x!1"}, "deps": [{"name": "sea", "ver": "0.0.28"}]},
+        )  # ADAS-8 sea не ждёт
+        events.dispatch(ctx)
+        rows = self.ledger.work_items("queued")
+        self.assertEqual([(r["kind"], r["key"].split("@")[0]) for r in rows], [(TW.RESUME_KIND, "ADAS-7")])
+        self.assertIn("поднят пин adas-spec → 1.26.5-5@atom/mr-159", json.loads(rows[0]["payload"])["request"])
+        self.assertTrue(W.resume_on_bump)

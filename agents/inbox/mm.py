@@ -445,11 +445,30 @@ def _target(ctx, msg, query: str) -> dict:
     return tgt
 
 
+def _fix_mr(ctx, msg, what: str, tgt: dict) -> dict | None:
+    """Разговор о задаче, а правка — в MR: MR из текста правки / сообщения («в !182») среди моих MR, иначе
+    единственный открытый MR задачи (11:44: «доделай ADAS-52713» → правка в !182 отклонена «не понял, в каком MR»)."""
+    from . import sessions
+
+    try:
+        _, index = sessions.catalog(ctx)
+    except Exception:  # noqa: BLE001
+        return None
+    key = ""
+    for text in (what, msg.get("text", "")):  # сначала текст правки (там MR), потом сообщение (там часто тикет)
+        key = sessions.match(index, text)
+        if key.startswith("mr:"):
+            return index[key]["mr"]
+    ticket = tgt.get("ticket") or (index.get(key) or {}).get("ticket", "")
+    mrs = [v["mr"] for k, v in index.items() if k.startswith("mr:") and ticket and v.get("ticket") == ticket]
+    return mrs[0] if len(mrs) == 1 else None
+
+
 def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     """«fix»: правка в моём MR этого разговора — очередь work (сборка, push), итог «Сделал: … коммит» в тред."""
     from . import act
 
-    mr = tgt.get("mr")
+    mr = tgt.get("mr") or _fix_mr(ctx, msg, what, tgt)
     if not (mr and mr.get("mine") is True):
         _send(ctx, msg, "не беру правку: не понял, в каком моём MR — назови его (!N или ссылку)")
         return {"refused": what}

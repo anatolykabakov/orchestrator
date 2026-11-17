@@ -268,6 +268,40 @@ def resume_waiting(ctx, ev) -> str:
     return f"продолжено задач {sum(1 for d in done if d.get('resumed'))}" if hit else ""
 
 
+@events.on("mr.bump")
+def resume_on_bump(ctx, ev) -> str:
+    """Поднят пин зависимости в MR задачи, а план / ожидание задачи упоминает этот пакет (поле adas-spec, релиз
+    navigation) — отложенные шаги можно делать: продолжение задачи в очередь (как после мержа, care/task_wait).
+    ADAS-52713: пин adas-spec подняли до mr-159, детектор input_status в !182 ждал именно его."""
+    from ...agents.inbox import queue
+    from . import task_wait as TW
+
+    key = ev.get("unit") or ""
+    if not key or key.startswith("mr:"):
+        return ""
+    plan, wait = units.get(ctx.ledger, key, "plan"), units.get(ctx.ledger, key, "wait")
+    text = " ".join(
+        str(x or "")
+        for x in (
+            plan.get("needs"),
+            wait.get("needs"),
+            " ".join(str(s.get("action") or s.get("title") or "") for s in plan.get("steps") or []),
+        )
+    )
+    hit = [d for d in ev["payload"].get("deps") or [] if d.get("name") and d["name"].lower() in text.lower()]
+    if not hit:
+        return ""
+    what = ", ".join(f"{d['name']} → {d['ver']}" + (f"@{d['chan']}" if d.get("chan") else "") for d in hit)
+    mr = (ev["payload"].get("mr") or {}).get("id", "")
+    why = f"поднят пин {what} в {mr} — то, чего ждали отложенные шаги; продолжай задачу"
+    wid = queue.enqueue(
+        ctx, TW.RESUME_KIND, f"{key}@bump:{ev['key'].rsplit(':', 1)[-1]}", {"ticket": key, "request": why}
+    )
+    if wid:
+        ctx.report(key, f"поднят пин {what} — продолжение задачи в очереди")
+    return f"продолжение задачи ({what})" if wid else ""
+
+
 @events.on("ticket.status")
 @events.on("mr.pipeline")
 @events.on("mr.merge_status")
