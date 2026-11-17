@@ -41,6 +41,7 @@ _KEYS = {
     "ride": "ride.{u}",  # накатка: want (катать в ближайшую), mr, desc, owner, done — версии (care/ride_bot)
     "ride_checklist": "ride.{u}.checklist",  # чек-лист заезда (care/ride_checklist)
     "ride_result": "ride.{u}.result",  # разбор бэга по чек-листу
+    "bag_gate": "ride.{u}.bags",  # проверка на свежих бегах до наката (care/bag_gate)
 }
 _TEXT = {"context"}
 _LIST = {"events"}

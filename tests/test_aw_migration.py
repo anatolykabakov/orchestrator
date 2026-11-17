@@ -424,6 +424,36 @@ class TestGateItem(unittest.TestCase):
             OI.check(self.ctx, {"unit": "ADAS-7"})
         kinds = {p["kind"] for p in OI.open_list(self.led, "ADAS-7")}
         self.assertEqual(kinds, {"ride_check"})  # гейт закрыт, заезд — ждёт
-        self.assertTrue(units.get(self.led, "ADAS-7", "ride")["want"])
+        ride = units.get(self.led, "ADAS-7", "ride")
+        self.assertFalse(ride.get("want"))  # накат дорогой: сначала свежие беги
+        self.assertEqual([w["kind"] for w in self.led.work_items("queued")], ["bags.gate"])
         self.assertIn("Чек-лист заезда — rc_node", units.get(self.led, "ADAS-7", "ride_checklist")["text"])
         self.assertEqual(len(CL.aw_blockers(self.ctx, "ADAS-7")), 1)
+
+
+class TestBagGate(unittest.TestCase):
+    def test_pick_and_evaluate(self):
+        from orchestrator.agents.care import bag_gate as BG
+
+        rows = [
+            {
+                "bag_name": "B1",
+                "duration": 300,
+                "to_unpack_status": "Done",
+                "record_date": "2026-11-16T10:00",
+                "ai_tags": {"overall": {"parking": 100}},
+            },
+            {"bag_name": "B2", "duration": 60, "to_unpack_status": "Done", "record_date": "2026-11-17T10:00"},
+            {"bag_name": "B3", "duration": 600, "to_unpack_status": "Done", "record_date": "2026-11-17T09:00"},
+            {"bag_name": "B4", "duration": 600, "to_unpack_status": "None", "record_date": "2026-11-17T11:00"},
+        ]
+        self.assertEqual([r["bag_name"] for r in BG.pick(rows, "can")], ["B3", "B1"])  # коротких и нераспакованных нет
+        self.assertEqual([r["bag_name"] for r in BG.pick(rows, "parking")], ["B1"])  # парковке — с тегом
+        per = [{"bag": "B3", "vehicle": "pt", "date": "2026-11-17", "outputs_present": 2, "outputs_total": 2}]
+        res = BG.evaluate(per, "rc_node")
+        self.assertEqual(
+            (res["baseline"], res["ready"], res["offline"]), (True, False, "нет харнесса для ноды atom_app")
+        )
+        with mock.patch.object(BG, "HARNESS", {"rc_node"}):
+            self.assertTrue(BG.evaluate(per, "rc_node")["ready"])
+        self.assertIn("выходы ноды 2/2", BG.render("ADAS-7", "rc_node", res))

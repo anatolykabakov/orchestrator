@@ -344,15 +344,17 @@ def check_one(ctx, unit: str, p: dict) -> str:
             )
             if not g["ok"]:
                 return ""
-            from . import ride_bot
-
-            if not (units.get(ctx.ledger, unit, "ride") or {}).get("want"):  # готово катать: на ближайший пост бота
+            if not (units.get(ctx.ledger, unit, "ride") or {}).get("mr"):  # готово катать: на ближайший пост бота
                 from . import ride_checklist
 
+                from . import bag_gate
+
                 ride_checklist.make(ctx, unit, pas)  # чек-лист уйдёт с коммитом в тред бота
-                ride_bot.want(ctx, unit, mrs[0], mrs[0].get("title", ""), owner=False)
+                # накат — дорогой ресурс: сначала свежие беги (bag_gate), «катать» — только если там проверено
+                units.put(ctx.ledger, unit, "ride", {"mr": mrs[0], "desc": mrs[0].get("title", "")}, dry=ctx.dry_run)
+                bag_gate.queue_gate(ctx, unit, ref, mrs[0])
                 add(ctx, unit, "ride_check", ref, f"заезд {ref} по чек-листу: записать и проверить", owner=ME, src="aw")
-            return f"гейт ADAS-52330 зелёный на {mrs[0]['id'].rsplit('/', 1)[-1]} — в ближайшую накатку"
+            return f"гейт ADAS-52330 зелёный на {mrs[0]['id'].rsplit('/', 1)[-1]} — проверка на свежих бегах"
         if t == "ride_check":  # разбор бэга по чек-листу (возможность ride_check) — запись полная
             res = units.get(ctx.ledger, unit, "ride_result") or {}
             return f"заезд разобран: {res.get('bag', '')}, запись полная" if res.get("ok") else ""

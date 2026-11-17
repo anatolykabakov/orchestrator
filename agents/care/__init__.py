@@ -21,6 +21,7 @@
 
 from . import (  # noqa: F401 — регистрация в реестре
     analysis_review,
+    bag_gate,
     bump_deps,
     close,
     close_plan,

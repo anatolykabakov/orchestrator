@@ -25,7 +25,7 @@ import re
 
 from ...core import ForEach, Limit, Produce, registry
 from ...core.errors import SkipItem
-from ...services import identity
+from ...services import identity, units
 from .. import prompts
 from ..taskctx import READER, resolve_ticket, session_key
 
@@ -634,6 +634,13 @@ def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
     key = tgt.get("ticket") or (found.group(0) if found else mr["id"])
     post = ride_bot.latest_post(ctx)
     c = {"key": key, "mr": mr, "desc": mr.get("title", ""), "owner": True}
+    bg = units.get(ctx.ledger, key, "bag_gate") or {}
+    if not bg.get("ready"):  # накат дорогой: катаю по твоей просьбе, но говорю, что на свежих бегах не проверено
+        _send(
+            ctx,
+            msg,
+            f"на свежих бегах {key} не проверен ({bg.get('offline') or 'проверки не было'}) — катаю по твоей просьбе",
+        )
     if post and ride_bot.minutes_left(post["ts"], post["deadline"]) >= ride_bot.BUILD_MIN:
         wid = ride_bot.queue_merge(ctx, post, c, reply_to={"channel": msg.get("channel_id"), "root": root_of(msg)})
         _send(
