@@ -168,7 +168,7 @@ REVIEW_CMD = re.compile(
 
 
 _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-ACTION_KEYS = ("ticket", "do", "fix", "background", "wait", "unwait")
+ACTION_KEYS = ("ticket", "do", "fix", "pin", "background", "wait", "unwait")
 MAX_ACTIONS = 3
 
 
@@ -208,6 +208,7 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
         "ticket": "new_ticket",
         "do": "task_my_ticket",
         "fix": "fix_my_mr",
+        "pin": "ride_pin",
         "background": "read",
         "wait": "answer",
         "unwait": "answer",
@@ -236,6 +237,8 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
                 r = _take_wait(ctx, msg, v, tgt or {}, k == "wait", new)
             elif k == "fix":
                 r = _take_fix(ctx, msg, v, tgt or {})
+            elif k == "pin":
+                r = _take_pin(ctx, msg, v)
             else:
                 r = _take_work(ctx, msg, v)
         except Exception as e:
@@ -523,6 +526,12 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     """«fix»: правка в моём MR этого разговора — очередь work (сборка, push), итог «Сделал: … коммит» в тред."""
     from . import act
 
+    from . import ride_pin
+
+    ride = ride_pin.branch_of(what, msg.get("text", ""))
+    if ride and not re.search(r"![0-9]+|merge_requests/[0-9]+", what):
+        _send(ctx, msg, f"не беру правку в MR: {ride} — накатная ветка, не MR (пин пакета туда — действие pin)")
+        return {"refused": what}
     mr = tgt.get("mr") or _fix_mr(ctx, msg, what, tgt)
     if not (mr and mr.get("mine") is True):
         _send(ctx, msg, "не беру правку: не понял, в каком моём MR — назови его (!N или ссылку)")
@@ -539,6 +548,37 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
         _send(ctx, msg, f"взял правку в {mr['id'].rsplit('/', 1)[-1]}: {_short(what)} — коммит пришлю сюда")
     core.mark(ctx, "chat", msg["post_id"])
     return {"post": msg["post_id"], "fix": mr["id"], "queued": wid}
+
+
+def _take_pin(ctx, msg, what: str) -> dict:
+    """«pin»: пакеты в накатную ветку adcu (test/* | temp/*) — только conanfile, граф conan до push (ride_pin).
+    Ветка — из действия, сообщения или треда («в ветку из поста»)."""
+    from . import ride_pin
+
+    texts = [what, msg.get("text", "")]
+    if not ride_pin.branch_of(*texts):
+        mm = getattr(ctx.services, "mattermost", None)
+        try:
+            texts += [p["text"] for p in (mm.thread(root_of(msg)) if hasattr(mm, "thread") else [])]
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"chat: тред {root_of(msg)} не прочитан ({type(e).__name__})")
+    branch = ride_pin.branch_of(*texts)
+    refs = ride_pin.refs_of(what) or ride_pin.refs_of(msg.get("text", ""))
+    if not (branch and refs):
+        _send(ctx, msg, "не пиную: нужны накатная ветка (test/… или temp/…) и пакет `имя/версия@atom/канал`")
+        return {"refused": what}
+    r = ride_pin.pin(ctx, branch, refs, ref=f"{ride_pin.PROJECT}@{branch}")
+    if r.get("refused"):
+        _send(ctx, msg, f"не закинул в {branch}: {r['refused']}")
+    elif r.get("ok"):
+        lines = "\n".join(f"- `{d}`" for d in r["done"])
+        _send(
+            ctx,
+            msg,
+            f"Закинул в `{branch}` (adcu_soc_sw, только conanfile, граф conan собрался), коммит {r['sha']}:\n{lines}",
+        )
+    core.mark(ctx, "chat", msg["post_id"])
+    return {"post": msg["post_id"], "pin": branch, **{k: v for k, v in r.items() if k != "done"}}
 
 
 def queue_task(ctx, msg, key: str, request: str):

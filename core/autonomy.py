@@ -25,7 +25,11 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "owner": "notify",
         "other": "notify",
     },  # демон сам берёт свои шаги «до закрытия» (+ строка мне)  # перезапуск джобы / пайплайна
-    "pin_rollback": {"owner": "ask", "other": "ask"},  # вернуть пин сабмодуля как в target
+    "pin_rollback": {"owner": "ask", "other": "ask"},
+    "ride_pin": {
+        "owner": "auto",
+        "other": "ask",
+    },  # пин пакета в накатную ветку adcu (только conanfile, граф conan)  # вернуть пин сабмодуля как в target
     "merge": {"owner": "ask", "other": "ask"},
     "force_push": {"owner": "ask", "other": "ask"},
     "close_ticket": {"owner": "ask", "other": "ask"},
