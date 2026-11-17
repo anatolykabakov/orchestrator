@@ -136,3 +136,22 @@ class TestEvents(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestJobsRegistered(unittest.TestCase):
+    def test_every_job_pipeline_is_registered(self):
+        """Пайплайн каждой джобы из config/jobs.yaml есть в реестре (prereqs не попал в импорт пакета — джоба падала)."""
+        from orchestrator import agents  # noqa: F401 — регистрация
+        from orchestrator.core import registry
+        from orchestrator.core.settings import parse_yaml
+
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "jobs.yaml")
+        with open(path, encoding="utf-8") as f:
+            jobs = parse_yaml(f.read()).get("jobs") or {}
+        registry.load_all() if hasattr(registry, "load_all") else None
+        missing = [
+            j["pipeline"]
+            for j in jobs.values()
+            if isinstance(j, dict) and j.get("pipeline") and j["pipeline"] not in registry.list_pipelines()
+        ]
+        self.assertEqual(missing, [])

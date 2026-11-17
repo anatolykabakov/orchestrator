@@ -26,6 +26,7 @@ from . import (  # noqa: F401 — регистрация в реестре
     lessons,
     pipeline,
     precheck,
+    prereqs,
     review,
     rides,
     scenarios,
