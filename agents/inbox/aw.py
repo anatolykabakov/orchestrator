@@ -221,3 +221,51 @@ def take_ride_check(ctx, msg, arg: str, tgt: dict, send) -> dict:
                 )
     send(ctx, msg, ride_checklist.render_bag(bag, res, cl))
     return {"post": msg["post_id"], "ride_check": key, "ok": res["ok"]}
+
+
+_AW_ASK = re.compile(r"(?i)\bAW\b|appware|миграц")
+
+
+def facts_block(ctx, query: str) -> str:
+    """Просьба про AW-миграцию ноды → свежие факты кодом в промпт чата (не память сессии: 18.11 модель сказала
+    «миграция сделана, !2917 Ready» про закрытый MR): гейт ноды на master, AW-задачи и эпик, их MR с состоянием."""
+    if not _AW_ASK.search(query or ""):
+        return ""
+    try:
+        src = aw_migration.fetch(ctx, "master")
+        if not src:
+            return ""
+        all_nodes = aw_migration.nodes(src.show(aw_migration.MAIN))
+        hits = [
+            n for w in re.findall(r"[A-Za-z][A-Za-z0-9_]{1,30}", query) for n in [aw_migration.find(all_nodes, w)] if n
+        ]
+        if not hits:
+            return ""
+        n = hits[0]
+        g = aw_migration.gate({**n, "inherits_aw": n["registered"]})
+        lines = [
+            f"# AW-МИГРАЦИЯ {n['var']} — факты кодом на сейчас (верь им, а не памяти сессии)",
+            f"master adcu {src.sha()}: гейт ADAS-52330 — {g['verdict']} (ручных вызовов из легаси-цикла {g['calls']})",
+        ]
+        gl = ctx.services.gitlab
+        for key, card in units.scan(ctx.ledger, "aw").items():
+            if isinstance(card, dict) and card.get("node") == n["var"]:
+                mrs = (
+                    gl.mrs_for_ticket(key, repo=aw_migration.PROJECT, state="all")
+                    if hasattr(gl, "mrs_for_ticket")
+                    else []
+                )
+                mr = "; ".join(f"{m['id'].rsplit('/', 1)[-1]} {m.get('state', '?')}" for m in mrs) or "MR нет"
+                lines.append(
+                    f"задача {key}{' (эпик)' if _is_epic(ctx, key) else ''}: ступень {card.get('stage', '—')}; {mr}"
+                )
+        lines.append(
+            "Нода не мигрирована на master и открытого MR задачи нет — делать по формуле: aw_migrate "
+            "(на эпик оркестратор сам заведёт задачу под ним)."
+            if g["verdict"] != "migrated"
+            else "Нода уже мигрирована на master."
+        )
+        return prompts.block("\n".join(lines))
+    except Exception as e:  # noqa: BLE001 — без фактов ответ всё равно возможен
+        ctx.log.info(f"chat: AW-факты не собраны ({type(e).__name__}: {str(e)[:120]})")
+        return ""

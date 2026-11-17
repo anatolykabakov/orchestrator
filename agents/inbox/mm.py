@@ -336,7 +336,7 @@ def answer(ctx, msg, query: str) -> dict:
         "chat.mm",
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
         thread=_thread_block(ctx, msg),
-        where=prompts.block(tgt.get("where", "")) + _ride_facts(ctx, msg, query),
+        where=prompts.block(tgt.get("where", "")) + _ride_facts(ctx, msg, query) + _aw().facts_block(ctx, query),
         actions=caps.hints("mm"),
         query=query,
     )
