@@ -84,6 +84,7 @@ class TestOpenItems(unittest.TestCase):
         self.assertIn("сделай шаг до закрытия: реплей окна", q[0]["payload"])
         for w in q:
             self.led.work_finish(w["id"], "done")
+        self.led._w("UPDATE work SET updated=0")  # попытка была давно (не «только что закончилась»)
         rows = OI.items(self.led, "ADAS-7")
         for p in rows:
             p["tried_at"] = 0
@@ -95,6 +96,7 @@ class TestOpenItems(unittest.TestCase):
         units.put(self.led, "ADAS-7", "open", {"items": rows})
         for w in self.led.work_items("queued"):
             self.led.work_finish(w["id"], "done")
+        self.led._w("UPDATE work SET updated=0")
         self.check()  # попыток 2 — шаг переходит ко мне
         daemon = [p for p in OI.items(self.led, "ADAS-7") if "реплеем" in p["what"]][0]
         self.assertEqual(daemon["owner"], "я")
