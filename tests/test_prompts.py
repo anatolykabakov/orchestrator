@@ -24,6 +24,12 @@ def _used_names() -> set[str]:
     from orchestrator.agents import capabilities as caps
 
     caps.load()
+    # рецепты гейта формулы AW: секции aw.<recipe> (services/aw_migration.formula_gate)
+    src = open(os.path.join(ROOT, "services", "aw_migration.py"), encoding="utf-8").read()
+    names |= {
+        f"aw.{r}"
+        for r in re.findall(r'"recipe":\s*"(\w+)"', src) + re.findall(r'"(contract_oracle|contract)" if moved', src)
+    }
     names |= {f"actions.{n}" for n in caps._CAPS} | {
         f"actions.step_{n}" for n, c in caps._CAPS.items() if "step" in c.runners
     }

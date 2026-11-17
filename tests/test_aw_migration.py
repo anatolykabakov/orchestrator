@@ -411,47 +411,94 @@ class TestGateItem(unittest.TestCase):
         ):
             OI.check(self.ctx, {"unit": "ADAS-7"})
 
-    def test_formula_contract_then_impl_then_bags(self):
-        red = {
+    def _items(self, **ok):
+        ids = ["contract", "criterion", "layout", "aw_param", "drift"]
+        rec = {
+            "contract": "contract",
+            "criterion": "impl",
+            "layout": "layout",
+            "aw_param": "impl",
+            "drift": "contract_fix",
+        }
+        return [
+            {"id": i, "ok": ok.get(i, False), "detail": "t.cpp" if i == "contract" else "x", "recipe": rec[i]}
+            for i in ids
+        ]
+
+    def _run(self, items):
+        pas = {
             "var": "rc_node",
-            "calls": [{"line": 1, "method": "Start", "func": "Start", "kind": "lifecycle"}],
-            "registered": False,
-            "inherits_aw": False,
-            "bridges": [],
             "class": "rc::RCNode",
+            "calls": [],
+            "registered": True,
+            "inherits_aw": True,
+            "bridges": [],
             "topics": [],
             "inputs": [],
             "key": "rc",
             "default": True,
             "line": 9,
             "ref": "abc",
-            "dir": "app",
+            "dir": "app/atom/rc",
             "files": [],
-            "lines_of_code": 222,
-            "threads": 1,
+            "lines_of_code": 1,
+            "threads": 0,
             "tests": [],
         }
-        OI.add(self.ctx, "ADAS-7", "aw_contract", "rc_node", "ступень 1", owner=OI.DAEMON)
-        self.assertEqual(CL.aw_blockers(self.ctx, "ADAS-7"), [])  # контракт — не блокер закрытия, гейт — да
-        self._check(red, {"tests": [], "legacy": False, "aw": False, "drift": []})
-        self.assertEqual({p["kind"] for p in OI.open_list(self.led, "ADAS-7")}, {"aw_contract"})  # теста нет — ждём
-        self._check(red, {"tests": ["tests/adapter/rc_full_cycle_test.cpp"], "legacy": True, "aw": False, "drift": []})
-        self.assertEqual({p["kind"] for p in OI.open_list(self.led, "ADAS-7")}, {"aw_gate"})  # ступень 2
-        q = self.led.work_items("queued")
-        self.assertEqual([w["kind"] for w in q], ["task.resume"])
+        src = SimpleNamespace(ref="refs/x", _git=lambda *a: "c0ffee")
+        with (
+            mock.patch.object(A, "fetch", return_value=src),
+            mock.patch.object(A, "passport", return_value=pas),
+            mock.patch.object(A, "formula_gate", return_value=items),
+            mock.patch.object(RC, "recorder_configs", return_value={}),
+        ):
+            OI.check(self.ctx, {"unit": "ADAS-7"})
+
+    def _queued(self):
+        return [w for w in self.led.work_items("queued") if w["kind"] == "task.resume"]
+
+    def test_formula_first_red_recipe_busy_tries_green(self):
+        OI.add(self.ctx, "ADAS-7", "aw_formula", "rc_node", "формула", owner=OI.DAEMON)
+        self.assertEqual(len(CL.aw_blockers(self.ctx, "ADAS-7")), 1)
+        self._run(self._items(contract=True))  # контракт есть → следующий красный — критерий → рецепт impl
+        q = self._queued()
+        self.assertEqual(len(q), 1)
         self.assertIn("СТУПЕНЬ 2", q[0]["payload"])
         self.assertEqual(units.get(self.led, "ADAS-7", "aw")["contract_sha"], "c0ffee")
-        green = {**red, "calls": [], "registered": True, "inherits_aw": True}
-        self._check(green, {"tests": ["t.cpp"], "legacy": True, "aw": True, "drift": ["EXPECT_EQ(state, 1);"]})
-        self.assertEqual({p["kind"] for p in OI.open_list(self.led, "ADAS-7")}, {"aw_gate"})  # тест переписан — красный
-        self._check(green, {"tests": ["t.cpp"], "legacy": True, "aw": True, "drift": []})
-        kinds = {p["kind"] for p in OI.open_list(self.led, "ADAS-7")}
-        self.assertEqual(kinds, {"ride_check"})  # гейт закрыт, заезд — ждёт
-        ride = units.get(self.led, "ADAS-7", "ride")
-        self.assertFalse(ride.get("want"))  # накат дорогой: сначала свежие беги
+        self._run(self._items(contract=True))  # задание ещё в очереди — над задачей работают, не дублируем
+        self.assertEqual(len(self._queued()), 1)
+        self.led.work_finish(q[0]["id"], "done")
+        self._run(self._items(contract=True, criterion=True, aw_param=True, drift=True))  # раскладка → рецепт layout
+        q2 = self._queued()
+        self.assertIn("app/atom", q2[0]["payload"])
+        for w in q2:
+            self.led.work_finish(w["id"], "done")
+        self._run(self._items(contract=True, criterion=True, aw_param=True, drift=True))
+        for w in self._queued():
+            self.led.work_finish(w["id"], "done")
+        self._run(self._items(contract=True, criterion=True, aw_param=True, drift=True))  # 3-я попытка — тебе
+        self.assertEqual(self._queued(), [])
+        self._run(self._items(contract=True, criterion=True, layout=True, aw_param=True, drift=True))  # всё зелёное
+        self.assertEqual({p["kind"] for p in OI.open_list(self.led, "ADAS-7")}, {"ride_check"})
         self.assertIn("bags.gate", [w["kind"] for w in self.led.work_items("queued")])
         self.assertIn("Чек-лист заезда — rc_node", units.get(self.led, "ADAS-7", "ride_checklist")["text"])
-        self.assertEqual(len(CL.aw_blockers(self.ctx, "ADAS-7")), 1)
+
+    def test_formula_gate_orders_contract_first(self):
+        p = {
+            "var": "rc_node",
+            "class": "rc::RCNode",
+            "calls": [],
+            "registered": True,
+            "inherits_aw": True,
+            "bridges": [],
+            "dir": "app/common/x",
+            "files": ["a.cpp"],
+        }
+        src = SimpleNamespace(files=lambda path: [], show=lambda f: "", _git=lambda *a: "")
+        with mock.patch.object(A, "contract", return_value={"tests": [], "legacy": False, "aw": False, "drift": []}):
+            items = A.formula_gate(src, p, {})
+        self.assertEqual(A.first_red(items)["recipe"], "contract_oracle")  # нода уже переехала — контракт с оракулом
+        self.assertFalse([i for i in items if i["id"] == "layout"][0]["ok"])  # не в app/atom
 
     def test_contract_params_and_full_gate(self):
         t = "INSTANTIATE_TEST_SUITE_P(Rc, RcFixture, ::testing::Values(GraphKind::Bridge));"
@@ -538,7 +585,7 @@ class TestMigrateEpic(unittest.TestCase):
             mock.patch.object(
                 AW, "take_task", return_value={"aw_tasks": ["rc_node: [ADAS-9](u) под ADAS-52366"]}
             ) as tt,
-            mock.patch.object(A, "fetch", return_value=object()),
+            mock.patch.object(A, "fetch", return_value=SimpleNamespace(ref="r", _git=lambda *a: "c0ffee")),
             mock.patch.object(A, "passport", return_value=pas),
         ):
             r = AW.take_migrate(
@@ -555,7 +602,7 @@ class TestMigrateEpic(unittest.TestCase):
         self.assertIn("СТУПЕНЬ 1", queued[0][1])
         self.assertEqual(units.get(led, "ADAS-9", "aw")["package"], "app/atom/rc")
         self.assertEqual([p["kind"] for p in OI.open_list(led, "ADAS-52366")], [])  # старый гейт эпика закрыт
-        self.assertEqual([p["kind"] for p in OI.open_list(led, "ADAS-9")], ["aw_contract"])
+        self.assertEqual([p["kind"] for p in OI.open_list(led, "ADAS-9")], ["aw_formula"])
 
     def test_no_key_creates_task_then_stage1(self):
         from orchestrator.agents.inbox import aw as AW
@@ -592,7 +639,7 @@ class TestMigrateEpic(unittest.TestCase):
 
         with (
             mock.patch.object(AW, "take_task", side_effect=made) as tt,
-            mock.patch.object(A, "fetch", return_value=object()),
+            mock.patch.object(A, "fetch", return_value=SimpleNamespace(ref="r", _git=lambda *a: "c0ffee")),
             mock.patch.object(A, "passport", return_value=pas),
         ):
             r = AW.take_migrate(ctx, {"post_id": "p"}, "rc", {}, lambda *a: None, lambda c, m, k, req: queued.append(k))

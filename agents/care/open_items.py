@@ -238,9 +238,20 @@ def sync_steps(ctx, unit: str, steps: list[dict]) -> None:
 
 
 # --- проверка ------------------------------------------------------------------------------------------------
+def _aw_busy(ctx, unit: str) -> bool:
+    """Над задачей уже работают: задание по ней в очереди или идёт (task.run / task.resume)."""
+    return any(
+        w["kind"] in ("task.run", RESUME_KIND) and (w["key"].startswith(unit + "#") or w["key"].startswith(unit + "@"))
+        for st in ("queued", "running")
+        for w in ctx.ledger.work_items(st)
+    )
+
+
 def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
-    """Формула миграции: aw_contract (ступень 1 — контракт-тест с легаси есть) → задание ступени 2 и пункт aw_gate;
-    aw_gate (ступень 2 — критерий ADAS-52330 + оба параметра + тест не переписан) → чек-лист и свежие беги."""
+    """Гейт формулы (services/aw_migration.formula_gate) по фактам MR задачи: первый красный пункт → его рецепт
+    (config/prompts/aw.md) в сессию задачи, тем же MR, если над задачей никто не работает; ≤ 2 попытки на рецепт,
+    потом — мне. Всё зелёное → чек-лист заезда, свежие беги (bag_gate) и пункт «заезд». Задача на любой ступени
+    (в т.ч. начатая до текущей схемы) догоняет схему сама — MR не закрывается и не пересоздаётся."""
     from ...services import aw_migration
     from .. import prompts
     from ..inbox import aw
@@ -248,46 +259,57 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
 
     gl = ctx.services.gitlab
     mrs = [m for m in gl.mrs_for_ticket(unit, repo=aw_migration.PROJECT) if m.get("mine") is True]
-    src = aw_migration.fetch(ctx, "!" + mrs[0]["id"].rsplit("!", 1)[-1]) if mrs else None
+    if not mrs:
+        return ""  # MR ещё нет — идёт ступень 1 (задание поставил aw_migrate)
+    src = aw_migration.fetch(ctx, "!" + mrs[0]["id"].rsplit("!", 1)[-1])
     pas = aw_migration.passport(src, node) if src else None
     if pas is None:
         return ""
     card = units.get(ctx.ledger, unit, "aw") or {}
-    if kind == "aw_contract":
-        c = aw_migration.contract(src, pas)
-        if not (c["tests"] and c["legacy"]):
+    items = aw_migration.formula_gate(src, pas, card)
+    c_item = items[0]
+    if c_item["ok"] and not card.get("contract_sha"):  # контракт впервые зелёный — фиксируем его sha
+        card = {
+            **card,
+            "contract_sha": src._git("rev-parse", src.ref).strip(),
+            "contract_test": c_item["detail"].split(", ")[0],
+        }
+    red = aw_migration.first_red(items)
+    card = {**card, "gate": "green" if red is None else red["id"]}
+    units.put(ctx.ledger, unit, "aw", card, dry=ctx.dry_run)
+    if red is not None:
+        if _aw_busy(ctx, unit):
             return ""
-        head = src._git("rev-parse", src.ref).strip()
-        units.put(
-            ctx.ledger,
-            unit,
-            "aw",
-            {**card, "stage": "impl", "contract_sha": head, "contract_test": c["tests"][0]},
-            dry=ctx.dry_run,
+        tries = dict(card.get("tries") or {})
+        n = tries.get(red["id"], 0)
+        if n >= 2:
+            ctx.report(
+                unit,
+                f"❗ к тебе: {unit} — пункт формулы «{red['id']}» не выходит за 2 попытки: {red['detail'][:200]}",
+                once=f"aw:{unit}:{red['id']}",
+            )
+            return ""
+        req = prompts.render(
+            f"aw.{red['recipe']}",
+            var=pas["var"],
+            cls=pas["class"],
+            base=re.sub(r"_?(aw_)?node_?$", "", pas["var"]),
+            passport=aw_migration.render_passport(pas),
+            test=card.get("contract_test", "") or c_item["detail"],
+            package=card.get("package", "") or aw.default_package(pas),
+            hint=(
+                f"Подсказка: готовая реализация переезда — {card['predecessor']}; бери её как основу. "
+                if card.get("predecessor")
+                else ""
+            ),
+            legacy=", ".join(card.get("legacy_files") or []) or "(файлы ноды на master — см. паспорт)",
+            legacy_sha=card.get("legacy_sha", "") or "точка ответвления от master",
+            contract_sha=card.get("contract_sha", ""),
+            detail=red["detail"],
         )
-        _queue_stage(
-            ctx,
-            unit,
-            f"aw.impl:{node}",
-            aw.request_impl({**pas, "package": card.get("package", "")}, c["tests"][0]),
-        )
-        add(
-            ctx,
-            unit,
-            "aw_gate",
-            node,
-            f"ступень 2: {node} на AW — критерий ADAS-52330 + контракт legacy | aw",
-            owner=DAEMON,
-            src="aw",
-        )
-        return f"контракт-тест {c['tests'][0]} (legacy) в MR — ступень 2"
-    c = aw_migration.contract(src, pas, card.get("contract_sha", ""))
-    if not c["tests"] and not card.get("contract_asked"):  # начато до формулы (без контракта): дописать тест
-        units.put(ctx.ledger, unit, "aw", {**card, "contract_asked": True}, dry=ctx.dry_run)
-        _queue_stage(ctx, unit, f"aw.contract:{node}", prompts.render("aw.contract_late", var=node))
-    g = aw_migration.full_gate(pas, c)
-    units.put(ctx.ledger, unit, "aw", {**card, "gate": g["verdict"] if g["ok"] else "red"}, dry=ctx.dry_run)
-    if not g["ok"]:
+        _queue_stage(ctx, unit, f"aw.{red['id']}:{n}", req)
+        units.put(ctx.ledger, unit, "aw", {**card, "tries": {**tries, red["id"]: n + 1}}, dry=ctx.dry_run)
+        units.event(ctx.ledger, unit, "формула", f"пункт «{red['id']}» → рецепт {red['recipe']}", "", dry=ctx.dry_run)
         return ""
     if not (units.get(ctx.ledger, unit, "ride") or {}).get("mr"):
         ride_checklist.make(ctx, unit, pas)  # чек-лист уйдёт с коммитом в тред бота
@@ -295,7 +317,7 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
         units.put(ctx.ledger, unit, "ride", {"mr": mrs[0], "desc": mrs[0].get("title", "")}, dry=ctx.dry_run)
         bag_gate.queue_gate(ctx, unit, node, mrs[0])
         add(ctx, unit, "ride_check", node, f"заезд {node} по чек-листу: записать и проверить", owner=ME, src="aw")
-    return f"гейт ступени 2 зелёный на {mrs[0]['id'].rsplit('/', 1)[-1]} — ступень 3: свежие беги"
+    return f"формула зелёная на {mrs[0]['id'].rsplit('/', 1)[-1]} — дальше свежие беги и накат"
 
 
 def _queue_stage(ctx, unit: str, tag: str, request: str) -> None:
@@ -393,7 +415,11 @@ def check_one(ctx, unit: str, p: dict) -> str:
             return (
                 "ответил в тикете" if at is not None and any(c.get("at", 0) > at and c.get("mine") for c in cs) else ""
             )
-        if t in ("aw_contract", "aw_gate"):  # ref — нода; MR задачи в adcu на head → гейты кодом
+        if t in (
+            "aw_formula",
+            "aw_contract",
+            "aw_gate",
+        ):  # ref — нода; гейт формулы по MR задачи (прежние виды — так же)
             return _aw_check(ctx, unit, p, t, ref)
         if t == "ride_check":  # разбор бэга по чек-листу (возможность ride_check) — запись полная
             res = units.get(ctx.ledger, unit, "ride_result") or {}

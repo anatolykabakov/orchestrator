@@ -86,8 +86,14 @@ def fetch(ctx, ref: str = "master") -> Src | None:
     )
     remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
     lockdir = os.path.join(os.path.dirname(ctx.ledger.path) or "/tmp", "locks")
-    with repo_lock(lockdir, PROJECT):
-        r = git_net(["git", "-C", base, "fetch", "-q", remote, f"+{src}:{local}"], log=ctx.log, what=f"fetch {ref}")
+    from .repo import RepoBusy
+
+    try:  # только чтение: репу держит кодер (десятки минут) — не ждём, берём последний загруженный ref
+        with repo_lock(lockdir, PROJECT, wait=False):
+            r = git_net(["git", "-C", base, "fetch", "-q", remote, f"+{src}:{local}"], log=ctx.log, what=f"fetch {ref}")
+    except RepoBusy:
+        have = subprocess.run(["git", "-C", base, "rev-parse", "-q", "--verify", local], capture_output=True)
+        return Src(base, local) if have.returncode == 0 else None
     return Src(base, local) if r.returncode == 0 else None
 
 
@@ -462,3 +468,69 @@ def full_gate(p: dict, c: dict) -> dict:
     ]
     ok = all(i[1] for i in items)
     return {**g, "items": items, "ok": ok}
+
+
+# --- гейт формулы: упорядоченные пункты с рецептами (задача догоняет схему в своём MR) ----------------------------
+# Красный пункт → секция config/prompts/aw.md с рецептом, как его доделать в текущем MR. Порядок = формула: первый
+# красный пункт и есть следующий шаг. Смена схемы — новый пункт + рецепт; задачи на любой ступени догоняют сами.
+
+
+def oracle_files(src, p: dict) -> list[str]:
+    """Оракул легаси в тестах: копия легаси-файлов ноды (tests/<нода>/legacy/) — контракт к уже переехавшей ноде."""
+    base = re.sub(r"_?(aw_)?node_?$", "", p["var"])
+    return [f for f in src.files(f"tests/{base}/legacy") if f.endswith((".h", ".hpp", ".cpp"))]
+
+
+def oracle_matches(src, oracle: list[str], legacy: list[str], base_ref: str) -> list[str]:
+    """Оракул побайтно равен легаси-файлам на точке ответвления (подменить поведение легаси нельзя) → расхождения."""
+    want = {os.path.basename(f): src._git("show", f"{base_ref}:{f}") for f in legacy}
+    out = []
+    for f in oracle:
+        name = os.path.basename(f)
+        if name in want and src.show(f) != want[name]:
+            out.append(f"{f} ≠ {base_ref[:9]}:{name}")
+    missing = sorted(set(want) - {os.path.basename(f) for f in oracle})
+    return out + [f"нет копии {m}" for m in missing]
+
+
+def formula_gate(src, p: dict, card: dict) -> list[dict]:
+    """Пункты формулы по фактам MR, по порядку: [{id, ok, detail, recipe}]. Рецепт — секция aw.md."""
+    c = contract(src, p, card.get("contract_sha", ""))
+    g = gate(p)
+    moved = g["ok"]  # критерий ADAS-52330 по паспорту
+    oracle = oracle_files(src, p)
+    legacy_files, base = card.get("legacy_files") or [], card.get("legacy_sha", "")
+    oracle_bad = oracle_matches(src, oracle, legacy_files, base) if oracle and legacy_files and base else []
+    contract_ok = bool(c["tests"]) and (
+        (c["legacy"] and not moved)  # ступень 1: легаси-параметр на живой легаси-ноде
+        or bool(card.get("contract_sha"))  # контракт был зафиксирован раньше
+        or (c["legacy"] and bool(oracle) and not oracle_bad)  # нода уже переехала: легаси — оракул из master
+    )
+    layout_ok = p.get("dir", "").startswith("app/atom/") or not p.get("files")
+    items = [
+        {
+            "id": "contract",
+            "ok": contract_ok,
+            "detail": ", ".join(c["tests"]) or "нет контракт-теста",
+            "recipe": "contract_oracle" if moved else "contract",
+        },
+        {
+            "id": "criterion",
+            "ok": moved,
+            "detail": "; ".join(f"{w}: {d}" for w, ok, d in g["items"] if not ok),
+            "recipe": "impl",
+        },
+        {"id": "layout", "ok": layout_ok, "detail": p.get("dir", ""), "recipe": "layout"},
+        {"id": "aw_param", "ok": c["aw"], "detail": "AW-параметра в INSTANTIATE нет", "recipe": "impl"},
+        {
+            "id": "drift",
+            "ok": not c["drift"] and not oracle_bad,
+            "detail": "; ".join((c["drift"] + oracle_bad)[:3]),
+            "recipe": "contract_fix",
+        },
+    ]
+    return items
+
+
+def first_red(items: list[dict]) -> dict | None:
+    return next((i for i in items if not i["ok"]), None)

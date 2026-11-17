@@ -140,7 +140,9 @@ def aw_blockers(ctx, key: str) -> list[str]:
     """Открытые пункты AW-миграции задачи (гейт ADAS-52330, разбор заезда по чек-листу) — закрывать рано."""
     from . import open_items
 
-    return [p["what"] for p in open_items.open_list(ctx.ledger, key) if p["kind"] in ("aw_gate", "ride_check")]
+    return [
+        p["what"] for p in open_items.open_list(ctx.ledger, key) if p["kind"] in ("aw_formula", "aw_gate", "ride_check")
+    ]
 
 
 def one(ctx, key: str):

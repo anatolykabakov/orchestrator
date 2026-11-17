@@ -89,7 +89,13 @@ def request_impl(p: dict, test: str) -> str:
     """Ступень 2: AW-нода до зелёного AW-параметра; тест — только список параметров (aw.md, impl)."""
     pkg = (p.get("package") or "").strip() or "(репы пакета ещё нет)"
     return prompts.render(
-        "aw.impl", var=p["var"], cls=p["class"], test=test, package=pkg, passport=aw_migration.render_passport(p)
+        "aw.impl",
+        var=p["var"],
+        cls=p["class"],
+        test=test,
+        package=pkg,
+        hint="",
+        passport=aw_migration.render_passport(p),
     )
 
 
@@ -145,7 +151,7 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "")
             send(ctx, msg, f"{key} — эпик: работаю по задаче под ним, а её завести не вышло — назови ноду")
             return {"refused": arg}
         for item in open_items.open_list(ctx.ledger, key):  # прежние пункты эпика — теперь у задачи
-            if item["kind"] in ("aw_contract", "aw_gate"):
+            if item["kind"] in ("aw_formula", "aw_contract", "aw_gate"):
                 open_items.close(ctx, key, item["id"], f"работа — в задаче {new[0]}")
         key, arg = new[0], f"{new[0]} {name}"
     card = units.get(ctx.ledger, key, "aw") if key else {}
@@ -165,12 +171,20 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "")
         {"package": default_package(p), **(card or {}), "node": p["var"], "stage": "contract"},
         dry=ctx.dry_run,
     )
+    card = units.get(ctx.ledger, key, "aw") or {}
+    units.put(  # легаси-файлы ноды на master — для оракула и проверки, что контракт описывает именно их
+        ctx.ledger,
+        key,
+        "aw",
+        {**card, "legacy_files": p.get("files") or [], "legacy_sha": src._git("rev-parse", src.ref).strip()},
+        dry=ctx.dry_run,
+    )
     open_items.add(
         ctx,
         key,
-        "aw_contract",
+        "aw_formula",
         p["var"],
-        f"ступень 1: контракт-тест полного цикла {p['var']} (legacy зелёный)",
+        f"формула миграции {p['var']}: контракт → реализация → app/atom пакетом (гейт кодом по MR)",
         owner=open_items.DAEMON,
         src="aw_migrate",
     )
