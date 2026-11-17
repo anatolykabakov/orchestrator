@@ -148,3 +148,29 @@ class TestPinFixFailure(unittest.TestCase):
         self.assertFalse(out["fixed"])
         self.assertIn("вернуть сам не смог (RuntimeError: index.lock)", reports[0])
         self.assertTrue(led.done("scenario.pins", f"{MR['id']}@{MR['sha']}"))
+
+
+class TestCiKindFromTrace(unittest.TestCase):
+    def _gl(self, trace):
+        from orchestrator.services.gitlab_api.ci import CiMixin
+        from orchestrator.services.gitlab_api.base import GitlabBase
+
+        class G(CiMixin, GitlabBase):
+            def __init__(self):
+                self._me = None
+                self.cli = SimpleNamespace(raw=lambda m, path: trace)
+
+            def _latest_pipeline(self, mr_id):
+                return {"id": 1, "status": "failed"}
+
+            def _failed_jobs(self, proj, pl):
+                return [{"id": 7, "name": "cpp_sd_map_node"}]
+
+        return G()
+
+    def test_compile_error_is_code(self):
+        tr = "node.h:123:26: error: 'InputStatus' does not name a type\nninja: build stopped: subcommand failed."
+        self.assertEqual(self._gl(tr).ci("g/lmb!182")["kind"], "code")
+
+    def test_runner_failure_is_infra(self):
+        self.assertEqual(self._gl("ERROR: Job failed: execution took longer than 1h").ci("g/lmb!182")["kind"], "infra")

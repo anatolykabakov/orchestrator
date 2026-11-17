@@ -6,6 +6,12 @@ from __future__ import annotations
 import re
 
 _COMPILER_ERR = re.compile(r"[\w./-]+\.(?:hpp|cpp|h|c|cc|cxx):\d+:\d+: (?:fatal )?error:", re.I)
+# прочие признаки падения кода (не инфраструктуры): сборка ninja/make остановилась на ошибке, тесты упали
+_CODE_FAIL = re.compile(
+    r"ninja: build stopped: subcommand failed|make(?:\[\d+\])?: \*\*\* .*Error|"
+    r"\d+% tests passed, \d+ tests? failed|FAILED: .*\.(?:o|obj)\b|undefined reference to",
+    re.I,
+)
 
 
 def trace_errors(text: str, limit: int = 25) -> str:
@@ -94,8 +100,17 @@ class CiMixin:
                 # static_analysis (clang-tidy -warnings-as-errors) — ошибка в коде, перезапуск не поможет
                 out["kind"] = "code"
             else:
-                out["kind"] = "infra"
+                # имя ничего не говорит (cpp_sd_map_node в local_map_builder!182) — смотрим лог: ошибки компилятора
+                # и упавшие тесты — это код, а не инфраструктура (иначе — перезапуск вместо кодера)
+                out["kind"] = "code" if any(self._code_failure(proj, j["id"]) for j in failed[:2]) else "infra"
         return out
+
+    def _code_failure(self, proj: str, job_id) -> bool:
+        try:
+            text = self.cli.raw("GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{job_id}/trace")[-2_000_000:]
+        except Exception:  # noqa: BLE001 — не прочитали — не знаем: остаётся «инфра»
+            return False
+        return bool(_COMPILER_ERR.search(text) or _CODE_FAIL.search(text))
 
     def tags_containing(self, project: str, sha: str) -> list[str]:
         """Теги репы, в истории которых есть коммит sha."""
