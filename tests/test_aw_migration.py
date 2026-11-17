@@ -648,3 +648,22 @@ class TestMigrateEpic(unittest.TestCase):
             )
         self.assertEqual((r["aw_migrate"], r2["aw_migrate"]), ("ADAS-9", "ADAS-9"))
         tt.assert_called_once()  # второй раз задача уже есть — не заводим дубль
+
+
+class TestPassportFacts(unittest.TestCase):
+    def test_proto_types_and_includes(self):
+        proto = "message VehicleAssistRcState {\n}\nmessage VehicleAssistRcAvailableCommand {\n}\n"
+        got = A.proto_types(["/assist/rcState", "/assist/rc/availableCommand", "/assist/rc/nope"], proto)
+        self.assertEqual(
+            got,
+            {
+                "/assist/rcState": "VehicleAssistRcState",
+                "/assist/rc/availableCommand": "VehicleAssistRcAvailableCommand",
+                "/assist/rc/nope": "",
+            },
+        )
+        src = FakeSrc({"app/x/atom_app/rc.cpp": '#include "common/node.hpp"\n#include "rc.h"\n#include "ft_osa.h"\n'})
+        tree = ["app/x/common/node.hpp", "app/x/atom_app/rc.h"]
+        self.assertEqual(
+            A.include_dirs(src, ["app/x/atom_app/rc.cpp"], tree), (["app/x", "app/x/atom_app"], ["ft_osa.h"])
+        )

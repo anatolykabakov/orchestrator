@@ -282,8 +282,15 @@ def passport(src: Src, name: str, main: str | None = None, adapter: str | None =
     )
     # строковые литералы-топики; пути файловой системы — не топики
     topics = sorted({t for t in literals if not re.match(r"/?(tmp|opt|dev|etc|var|proc|sys|usr|home|data)/", t)})
+    tree = [t for t in src.files("app") if t.endswith((".h", ".hpp"))]
+    inc_dirs, inc_ext = include_dirs(src, files, tree)
     return {
         **n,
+        "proto": proto_types(topics, vehicle_api()) if topics else {},
+        "include_dirs": inc_dirs,
+        "include_external": inc_ext[:15],
+        "build_sites": build_sites(src, files)
+        or ([f"{APP}/CMakeLists.txt (глоб каталога atom_app)"] if d == APP else []),
         "ref": src.sha(),
         "dir": d or "(внешний пакет)",
         "files": files,
@@ -295,6 +302,59 @@ def passport(src: Src, name: str, main: str | None = None, adapter: str | None =
         "tests": tests,
         "lines_of_code": body.count("\n"),
     }
+
+
+# --- факты для контракт-теста (паспорт): чтобы кодер не искал grep'ом то, что считается кодом -----------------
+# 18.11, пилот RC: из 255 вызовов тулз сессии ступени 1 правок было 9; ~115 — разведка CMake теста, публикаций MQTT,
+# API appware, имён protobuf. Это знание общее для нод — его даёт паспорт и скилл.
+
+_SPEC = os.path.expanduser("~/atom/.orc/adas-spec")
+_VEHICLE_API = "messages/vehicle/atom/vehicle_api.proto"
+
+
+def proto_types(topics: list[str], proto: str) -> dict[str, str]:
+    """MQTT-топик /assist/a/bState → тип сообщения adas-spec VehicleAssistABState (если такой message есть)."""
+    have = set(re.findall(r"^message\s+(\w+)\s*\{", proto, re.M))
+    out = {}
+    for t in topics:
+        segs = [x for x in t.strip("/").split("/") if x and x != "#"]
+        name = "Vehicle" + "".join(x[:1].upper() + x[1:] for x in segs)
+        out[t] = name if name in have else ""
+    return out
+
+
+def vehicle_api() -> str:
+    """vehicle_api.proto из клона демона adas-spec (не ручной чекаут)."""
+    r = subprocess.run(["git", "-C", _SPEC, "show", f"HEAD:{_VEHICLE_API}"], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def include_dirs(src, files: list[str], tree: list[str]) -> tuple[list[str], list[str]]:
+    """Заголовки, которые тянут файлы ноды («…»), → (каталоги для include-путей теста, не найденные в adcu — пакеты)."""
+    dirs, external = [], []
+    for f in files:
+        for inc in re.findall(r'#include\s+"([^"]+)"', src.show(f)):
+            hit = next((t for t in tree if t.endswith("/" + inc) or t == inc), "")
+            if not hit:
+                external.append(inc)
+                continue
+            d = hit[: -len(inc)].rstrip("/") or "."
+            if d not in dirs:
+                dirs.append(d)
+    return dirs, sorted(set(external))
+
+
+def build_sites(src, files: list[str]) -> list[str]:
+    """Где сейчас собираются файлы ноды: CMakeLists / makerules с их именами."""
+    out = []
+    for f in files:
+        name = os.path.basename(f)
+        if not name.endswith((".cpp", ".cc")):
+            continue
+        for b in src.grep(re.escape(name), "."):
+            if (b.endswith("CMakeLists.txt") or b.endswith(".mk") or b.endswith(".cmake")) and b not in out:
+                out.append(b)
+    return out
 
 
 def gate(p: dict) -> dict:
@@ -344,6 +404,22 @@ def render_passport(p: dict) -> str:
     ] or ["- CAN-кадров нет (данные от других нод / камер — см. вызовы)"]
     lines.append("\n## Топики в коде ноды (публикации/подписки, по строкам с publish/subscribe/topic — сверить)")
     lines += [f"- {t}" for t in p["topics"][:30]] or ["- не нашёл"]
+    if p.get("proto"):
+        lines.append("\n## Типы сообщений топиков (adas-spec vehicle_api.proto)")
+        lines += [
+            f"- {t} → {m or '(типа с таким именем нет — найди по полю в vehicle_api.proto)'}"
+            for t, m in p["proto"].items()
+        ]
+    if p.get("include_dirs") or p.get("build_sites"):
+        lines.append("\n## Для контракт-теста: сборка кода ноды")
+        if p.get("include_dirs"):
+            lines.append(
+                "- include-пути (каталоги заголовков, которые тянут файлы ноды): " + ", ".join(p["include_dirs"])
+            )
+        if p.get("include_external"):
+            lines.append("- заголовки из пакетов (линковать их цели): " + ", ".join(p["include_external"]))
+        if p.get("build_sites"):
+            lines.append("- где собирается сейчас: " + ", ".join(p["build_sites"]))
     lines.append("\n## Тесты в системе adcu")
     lines += [f"- {t}" for t in p["tests"]] or ["- каталога нет: хватает сборки и сверки по бэгам"]
     if p["bridges"]:
