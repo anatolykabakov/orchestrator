@@ -97,7 +97,7 @@ jira_close:
   mrs_cache_s: 600           # кэш «тикет → MR» (общий с task_review): поиск MR у GitLab с лимитом, иначе 429
   hint: true                 # к вопросу «закрыть?» — подсказка модели: не видно ли по описанию работы без MR
 jira_comments:
-  max_age_days: 3
+  max_age_days: 30
   max_tickets_per_run: 3
   max_works: 3               # задач `work` (правка/анализ) за тикет за прогон; остальное — следующим прогоном
 # Движок ходов по юзкейсу (тонкий роутер, agents/taskctx.engine): opencode — qwen локально,

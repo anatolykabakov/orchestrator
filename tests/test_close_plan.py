@@ -91,7 +91,10 @@ class TestClosePlan(unittest.TestCase):
             out["ADAS-1"]["steps"],
             [{"who": "демон", "what": "[lmb!182](https://gl/lmb/182): открытых тредов 2 — ответить на ревью"}],
         )
-        self.assertEqual(out["ADAS-2"]["steps"], [{"who": "демон", "what": "разобрать беги 25.09"}])  # модель
+        self.assertEqual(
+            [(x["who"], x["what"], x.get("auto")) for x in out["ADAS-2"]["steps"]],
+            [("демон", "разобрать беги 25.09", True)],
+        )  # модель; шаг демона — с заданием
         self.assertEqual(len(self.calls), 1)  # ADAS-3: шаги из состояния — без модели
         self.assertEqual([s["who"] for s in out["ADAS-3"]["steps"]], ["я", "другие"])
         ep = out["ADAS-9"]

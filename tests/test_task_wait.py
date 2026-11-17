@@ -1,4 +1,4 @@
-"""Пререквизиты задач (care/prereqs) и task_wait.remember: needs плана → чего ждём → проверка → продолжение задачи."""
+"""Открытые пункты / пререквизиты задач (care/open_items) и task_wait.remember: needs плана → чего ждём → проверка → продолжение задачи."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import prereqs as P
+from orchestrator.agents.care import open_items as P
 from orchestrator.agents.care import task_wait as TW
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -62,19 +62,19 @@ class TestPrereqs(unittest.TestCase):
                 "ждём мержа adas/adas-spec!159, потом пин adas-spec; проверить на заезде; "
                 "ответ от Ivan Lyapin по порогу",
             )
-        types = sorted(p["type"] for p in P.items(self.led, "ADAS-1"))
+        types = sorted(p["kind"] for p in P.items(self.led, "ADAS-1"))
         self.assertEqual(types, ["answer", "merge", "package", "ride"])
         self.assertEqual(units.wait(self.led, "ADAS-1")[:10], "ждём мержа")
         with mock.patch("orchestrator.services.facts.packages", return_value={}):
             TW.remember(self.ctx, "ADAS-2", "релиз adas/adas-spec!159")
             TW.remember(self.ctx, "ADAS-3", "согласовать формат с командой DA")
-        self.assertEqual([p["type"] for p in P.items(self.led, "ADAS-2")], ["release"])
-        self.assertEqual([p["type"] for p in P.items(self.led, "ADAS-3")], ["manual"])
+        self.assertEqual([p["kind"] for p in P.items(self.led, "ADAS-2")], ["release"])
+        self.assertEqual([p["kind"] for p in P.items(self.led, "ADAS-3")], ["manual"])
 
     def test_merge_then_resume_once(self):
         with mock.patch("orchestrator.services.facts.packages", return_value={}):
             TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159")
-        self.assertEqual(self.run_check()[0]["done"], 0)
+        self.assertEqual(self.run_check()[0]["closed"], 0)
         self.gl.states["adas/adas-spec!159"] = "merged"
         out = self.run_check()
         self.assertTrue(out[0]["resumed"])
@@ -82,28 +82,28 @@ class TestPrereqs(unittest.TestCase):
         self.assertEqual(row["kind"], TW.RESUME_KIND)
         self.assertIn("мерж adas/adas-spec!159 — влит", json.loads(row["payload"])["request"])
         self.assertEqual(self.run_check(), [])  # всё закрыто — не проверяем
-        self.assertIn("дождались", units.events(self.led, "ADAS-1")[-1]["src"])
+        self.assertIn("дождались", [e["src"] for e in units.events(self.led, "ADAS-1", 10)])
 
     def test_release_needs_tag(self):
-        P.add(self.ctx, "ADAS-1", "release", "adas/adas-spec!159", "выпуск adas-spec")
+        P.add(self.ctx, "ADAS-1", "release", "adas/adas-spec!159", "выпуск adas-spec", blocks=True)
         self.gl.states["adas/adas-spec!159"] = "merged"
-        self.assertEqual(self.run_check()[0]["done"], 0)  # влит, тега нет
+        self.assertEqual(self.run_check()[0]["closed"], 0)  # влит, тега нет
         self.gl.tags["adas/adas-spec"] = ["v1.27.0"]
-        self.assertEqual(self.run_check()[0]["done"], 1)
+        self.assertEqual(self.run_check()[0]["closed"], 1)
 
     def test_answer_from_person(self):
-        P.add(self.ctx, "ADAS-1", "answer", "ADAS-1", "ответ по порогу", who="ivan")
+        P.add(self.ctx, "ADAS-1", "answer", "ADAS-1", "ответ по порогу", who="ivan", blocks=True)
         self.comments = [{"at": time.time() + 5, "author": "Ivan Lyapin", "login": "ivan", "body": "порог 1.5"}]
-        self.assertEqual(self.run_check()[0]["done"], 1)
+        self.assertEqual(self.run_check()[0]["closed"], 1)
 
     def test_nudge_once_and_close_plan_steps(self):
-        row = P.add(self.ctx, "ADAS-1", "review", "g/p!1", "ревьюер на g/p!1", who="daniil")
+        row = P.add(self.ctx, "ADAS-1", "review", "g/p!1", "ревьюер на g/p!1", who="daniil", blocks=True)
         rows = P.items(self.led, "ADAS-1")
         rows[0]["since"] -= 3 * 86400
-        units.put(self.led, "ADAS-1", "prereqs", {"items": rows})
+        units.put(self.led, "ADAS-1", "open", {"items": rows})
         self.run_check()
         self.run_check()
-        self.assertEqual(sum("❗ к тебе: 3 дн. ждём — ревьюер на g/p!1" in r for r in self.reports), 1)
+        self.assertEqual(sum("⏳ 3 дн. ждём: ревьюер на g/p!1" in r for r in self.reports), 1)
         steps = P.steps(self.led, "ADAS-1")
         self.assertEqual([s["who"] for s in steps], ["другие", "я"])
         self.assertIn("напомнить daniil", steps[1]["what"])

@@ -804,6 +804,15 @@ def compose(ctx, units):
         close = []
     if close:
         out += ["\n🎯 ЧТОБЫ ЗАКРЫТЬ (шаги от тебя)"] + close
+    try:  # открытые пункты: «к тебе», ожидания других, что делает демон — самые старые первыми (care/open_items)
+        from ..care.open_items import lines as open_lines
+
+        hang = open_lines(ctx.ledger, 15)
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"digest: «висит» не собралось ({type(e).__name__})")
+        hang = []
+    if hang:
+        out += ["\n⏳ ВИСИТ (дн. · чей ход · что)"] + hang
     mh = model_health(ctx)
     if mh:
         out += ["\n🤖 МОДЕЛЬ ЗА СУТКИ"] + mh

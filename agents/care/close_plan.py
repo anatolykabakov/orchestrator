@@ -140,11 +140,13 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
     """Шаги по состоянию задачи в ledger и Jira (без запросов к модели)."""
     key, st = t["key"], (t.get("status") or "").lower()
     steps = []
-    if "need info" in st:
+    if (
+        "need info" in st
+    ):  # что делать по комментариям — решает jira_comments (ответ / работа / к тебе → открытые пункты)
         steps.append({"who": ME, "what": "Need Info — ответить на вопрос в тикете или вернуть в работу"})
-    from . import prereqs
+    from . import open_items
 
-    pre = prereqs.steps(ctx.ledger, key, float(ctx.settings.get("prereqs.nudge_days", 2)))
+    pre = open_items.steps(ctx.ledger, key, float(ctx.settings.get("prereqs.nudge_days", 2)))
     steps += pre
     wait = units.wait(ctx.ledger, key)
     if wait and not pre:
@@ -158,7 +160,19 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
     for g in (u["review"].get("gaps") or [])[:3]:
         steps.append({"who": DAEMON, "what": f"пробел по тикету: {str(g.get('missing') or '')[:150]}"})
     for m in (u["analysis"].get("missing") or [])[:3]:
-        steps.append({"who": ME, "what": f"нет вывода анализа: {str(m.get('missing') or '')[:150]}"})
+        miss = str(m.get("missing") or "")[:150]
+        if _BY_DATA.search(miss):  # вывод добывается реплеем / бегами / прогоном — это делает демон (ADAS-52487)
+            steps.append(
+                {
+                    "who": DAEMON,
+                    "what": f"нет вывода анализа: {miss}",
+                    "auto": True,
+                    "task": f"дополни вывод анализа по пункту «{miss}»: посчитай на данных (реплей / беги / "
+                    "прогон), цифры и бэг+окно — комментарием в тикет",
+                }
+            )
+        else:
+            steps.append({"who": ME, "what": f"нет вывода анализа: {miss}"})
     if not n_mrs and units.can_close_by_mrs(u):  # анализ закрывают выводы, не MR (units.analysis_open)
         steps.append(
             {
@@ -169,8 +183,18 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
         )
     plan = u["plan"]
     if not n_mrs and not u["merged_mrs"] and plan and not u["is_analysis"] and plan.get("steps"):
-        steps.append({"who": DAEMON, "what": f"план есть ({len(plan['steps'])} шагов), MR нет — `@qwen сделай {key}`"})
+        steps.append(
+            {
+                "who": DAEMON,
+                "what": f"план есть ({len(plan['steps'])} шагов), MR нет",
+                "auto": True,
+                "task": "сделай задачу по своему плану: правки и MR по репам",
+            }
+        )
     return steps
+
+
+_BY_DATA = re.compile(r"реплей|replay|бег|бэг|прогон|цифр|сравнен|метрик|потактов|окн[оа]", re.I)
 
 
 def model_step(ctx, t: dict) -> list[dict]:
@@ -205,7 +229,8 @@ def model_step(ctx, t: dict) -> list[dict]:
     for s in (data or {}).get("steps") or [] if isinstance(data, dict) else []:
         who = s.get("who") if s.get("who") in (ME, DAEMON, OTHERS) else ME
         if str(s.get("what") or "").strip():
-            steps.append({"who": who, "what": " ".join(str(s["what"]).split())[:200]})
+            what = " ".join(str(s["what"]).split())[:200]
+            steps.append({"who": who, "what": what, **({"auto": True, "task": what} if who == DAEMON else {})})
     steps = steps[:3]
     units.put(ctx.ledger, t["key"], "close_model", {"sig": sig, "steps": steps}, dry=ctx.dry_run)
     return steps
@@ -229,6 +254,10 @@ def one(ctx, t: dict) -> dict:
         "at": time.time(),
     }
     units.put(ctx.ledger, t["key"], "close", out, dry=ctx.dry_run)
+    if not ctx.dry_run:
+        from . import open_items
+
+        open_items.sync_steps(ctx, t["key"], steps)  # шаги — открытые пункты: возраст, напоминания, демон делает свои
     return out
 
 

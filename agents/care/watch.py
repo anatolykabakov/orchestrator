@@ -261,16 +261,16 @@ def pins_on_head(ctx, ev) -> str:
 @events.on("mr.merged")
 def resume_waiting(ctx, ev) -> str:
     """MR влит → пререквизиты «мерж» с этим MR закрыты (у всех задач); всё выполнено — продолжение задачи."""
-    from . import prereqs
+    from . import open_items as OI
 
     mid = (ev["payload"].get("mr") or {}).get("id") or ev["key"].split(":", 1)[-1]
     resumed = 0
-    for unit in list(units.scan(ctx.ledger, "prereqs")):
-        hit = [p for p in prereqs.open_items(ctx.ledger, unit) if p["type"] == "merge" and p["ref"] == mid]
+    for unit in list(units.scan(ctx.ledger, "open")):
+        hit = [p for p in OI.open_list(ctx.ledger, unit) if p["kind"] == "merge" and p["ref"] == mid]
         for p in hit:
-            prereqs.close(ctx, unit, p["id"], "влит")
+            OI.close(ctx, unit, p["id"], "влит")
         if hit:
-            resumed += prereqs.maybe_resume(ctx, unit, [f"мерж {mid}"])
+            resumed += OI.maybe_resume(ctx, unit, [f"мерж {mid}"])
     return f"продолжено задач {resumed}" if resumed else ""
 
 
@@ -278,20 +278,20 @@ def resume_waiting(ctx, ev) -> str:
 def resume_on_bump(ctx, ev) -> str:
     """Поднят пин пакета в MR задачи → пререквизит «пакет» закрыт; всё выполнено — продолжение задачи.
     ADAS-52713: пин adas-spec подняли до mr-159, детектор input_status в !182 ждал именно его."""
-    from . import prereqs
+    from . import open_items as OI
 
     key = ev.get("unit") or ""
     if not key or key.startswith("mr:"):
         return ""
     names = {(d.get("name") or "").lower(): d for d in ev["payload"].get("deps") or []}
     done = []
-    for p in prereqs.open_items(ctx.ledger, key):
-        d = names.get(p["ref"].lower()) if p["type"] == "package" else None
+    for p in OI.open_list(ctx.ledger, key):
+        d = names.get(p["ref"].lower()) if p["kind"] == "package" else None
         if d:
             note = f"{d['name']} → {d['ver']}" + (f"@{d['chan']}" if d.get("chan") else "")
-            prereqs.close(ctx, key, p["id"], note)
+            OI.close(ctx, key, p["id"], note)
             done.append(f"поднят пин {note}")
-    return "продолжение задачи в очереди" if done and prereqs.maybe_resume(ctx, key, done) else ""
+    return "продолжение задачи в очереди" if done and OI.maybe_resume(ctx, key, done) else ""
 
 
 @events.on("ticket.status")

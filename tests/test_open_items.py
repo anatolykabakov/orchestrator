@@ -1,0 +1,139 @@
+"""Открытые пункты (care/open_items): «к тебе» → пункт с правилом закрытия, шаги «до закрытия», демон делает свои,
+напоминания, «висит» в дайджесте и «@qwen что висит»."""
+
+import os
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+
+from orchestrator.agents.care import open_items as OI
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import units
+
+MR = {
+    "id": "adas/claude-plugins!8",
+    "branch": "orc/ADAS-54905",
+    "title": "ADAS-54905: правки",
+    "web_url": "https://gl/8",
+}
+
+
+class _Gl:
+    def __init__(self):
+        self.threads = [{"id": "602b", "last_voice": "peter"}]
+        self.state = {"state": "opened", "sha": "aaa"}
+        self.ci_status = "failed"
+
+    def mr_state(self, proj, iid):
+        return self.state
+
+    def unresolved_threads(self, mid):
+        return self.threads
+
+    def ci(self, mid):
+        return {"status": self.ci_status}
+
+
+class TestOpenItems(unittest.TestCase):
+    def setUp(self):
+        self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        self.gl = _Gl()
+        self.ctx = Context(
+            Settings({}),
+            SimpleNamespace(gitlab=self.gl, jira=SimpleNamespace()),
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
+
+    def check(self):
+        return [OI.check(self.ctx, it) for it in OI.select(self.ctx, None)]
+
+    def test_to_you_becomes_item_and_closes_by_rule(self):
+        self.ctx.report(
+            MR,
+            "❗ к тебе: [коммент peter](https://gl/8#note_1) — уточнить оговорку про appware",
+            once="fc:adas/claude-plugins!8#602b:1185220",
+        )
+        self.ctx.report(MR, "❗ к тебе: CI падает и после 2 перезапусков", once="fp:adas/claude-plugins!8@abc:ci")
+        rows = OI.open_list(self.led, "ADAS-54905")
+        self.assertEqual(
+            sorted((p["kind"], p["ref"], p["owner"]) for p in rows),
+            [("mr_ci", "adas/claude-plugins!8", "я"), ("thread", "adas/claude-plugins!8#602b", "я")],
+        )
+        self.assertEqual(self.check()[0]["closed"], 0)
+        self.gl.threads = [{"id": "602b", "last_voice": "ai:chat"}]  # ассистент ответил в треде
+        self.gl.ci_status = "success"
+        self.assertEqual(self.check()[0]["closed"], 2)
+        self.assertEqual(OI.open_list(self.led, "ADAS-54905"), [])
+
+    def test_steps_sync_and_daemon_runs_twice_then_me(self):
+        steps = [
+            {"who": "демон", "what": "дополни вывод реплеем", "auto": True, "task": "реплей окна"},
+            {"who": "я", "what": "назначить ревьюера на !159"},
+        ]
+        OI.sync_steps(self.ctx, "ADAS-7", steps)
+        self.assertEqual(sorted(p["owner"] for p in OI.open_list(self.led, "ADAS-7")), ["демон", "я"])
+        self.check()
+        q = self.led.work_items("queued")
+        self.assertEqual([(w["kind"], w["key"].split("@")[0]) for w in q], [("task.resume", "ADAS-7")])
+        self.assertIn("сделай шаг до закрытия: реплей окна", q[0]["payload"])
+        for w in q:
+            self.led.work_finish(w["id"], "done")
+        rows = OI.items(self.led, "ADAS-7")
+        for p in rows:
+            p["tried_at"] = 0
+        units.put(self.led, "ADAS-7", "open", {"items": rows})
+        self.check()  # вторая попытка
+        rows = OI.items(self.led, "ADAS-7")
+        for p in rows:
+            p["tried_at"] = 0
+        units.put(self.led, "ADAS-7", "open", {"items": rows})
+        for w in self.led.work_items("queued"):
+            self.led.work_finish(w["id"], "done")
+        self.check()  # попыток 2 — шаг переходит ко мне
+        daemon = [p for p in OI.items(self.led, "ADAS-7") if "реплеем" in p["what"]][0]
+        self.assertEqual(daemon["owner"], "я")
+        OI.sync_steps(self.ctx, "ADAS-7", [])  # шаги исчезли из «до закрытия» — закрыты
+        self.assertEqual([p for p in OI.open_list(self.led, "ADAS-7") if p["kind"] == "step"], [])
+
+    def test_hanging_lines_and_note_expiry(self):
+        self.ctx.report("ADAS-1", "❗ к тебе: задача не доделана", once="task:ADAS-1:x:y")
+        rows = OI.items(self.led, "ADAS-1")
+        rows[0]["since"] -= 3 * 86400
+        units.put(self.led, "ADAS-1", "open", {"items": rows})
+        ln = OI.lines(self.led)
+        self.assertTrue(ln[0].startswith("- 3 дн. · я · [ADAS-1]"))
+        rows[0]["since"] -= 20 * 86400
+        units.put(self.led, "ADAS-1", "open", {"items": rows})
+        self.check()
+        self.assertEqual(OI.open_list(self.led, "ADAS-1"), [])  # без проверки — истёк
+
+    def test_daemon_steps_off_by_autonomy(self):
+        ctx = Context(
+            Settings({"autonomy": {"self_steps": {"other": "ask"}}}),
+            self.ctx.services,
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r2",
+        )
+        OI.sync_steps(ctx, "ADAS-7", [{"who": "демон", "what": "x", "auto": True, "task": "x"}])
+        OI.check(ctx, {"unit": "ADAS-7"})
+        self.assertEqual(self.led.work_items("queued"), [])
+
+    def test_fast_command_what_hangs(self):
+        from orchestrator.agents.inbox import mm as MM
+
+        self.assertTrue(MM.FAST_CMD.match("что висит?"))
+        self.ctx.report("ADAS-1", "❗ к тебе: ответить Даниилу", once="mention:abc")
+        self.assertIn("ответить Даниилу", "\n".join(OI.lines(self.led)))
+        self.assertTrue(time.time())
+
+
+if __name__ == "__main__":
+    unittest.main()

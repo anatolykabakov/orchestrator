@@ -63,7 +63,7 @@ class TestJiraComments(unittest.TestCase):
             _c(4, "ivan", "почему порог 1 м/с?"),
             _c(5, "dan", "переделай на 2 м/с к пятнице"),
             _c(6, "me", "заметка: проверить бег 08_20"),
-            _c(7, "ivan", "ок", ago_h=24 * 10),  # старше max_age_days
+            _c(7, "ivan", "ок", ago_h=24 * 40),  # старше max_age_days (30)
         ]
         self.jira = FakeJira([{"id": "ADAS-1", "title": "Порог", "comments_full": comments}])
 

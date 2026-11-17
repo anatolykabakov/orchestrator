@@ -1,7 +1,7 @@
-"""task_wait — продолжение отложенной задачи: needs плана → пререквизиты (care/prereqs), задание task.resume.
+"""task_wait — продолжение отложенной задачи: needs плана → пререквизиты (care/open_items), задание task.resume.
 
 План задачи пишет в needs, чего ждёт (MR, релиз пакета, заезд, ответ). remember() превращает это в пререквизиты
-единицы работы; проверяет их джоба prereqs (раз в 30 мин) и события (mr.merged, mr.bump — care/watch); когда всё
+единицы работы; проверяет их джоба open-items (раз в 30 мин) и события (mr.merged, mr.bump — care/watch); когда всё
 выполнено — задание task.resume в очередь work (тот же task_one, запрос «дождались …, продолжай»).
 """
 
@@ -23,9 +23,9 @@ def refs(text: str) -> list[str]:
 
 
 def remember(ctx, key: str, needs: str) -> list[str]:
-    """Конец задачи: needs плана → текст «ждём» (карточка) и пререквизиты (care/prereqs: мерж, выпуск, пакет, заезд,
-    ответ…) — их проверяет джоба prereqs и продолжает задачу, когда всё выполнено. needs нет — ожидание снимается."""
-    from . import prereqs
+    """Конец задачи: needs плана → текст «ждём» (карточка) и пререквизиты (care/open_items: мерж, выпуск, пакет, заезд,
+    ответ…) — их проверяет джоба open-items и продолжает задачу, когда всё выполнено. needs нет — ожидание снимается."""
+    from . import open_items
 
     if ctx.dry_run:
         return []
@@ -33,7 +33,7 @@ def remember(ctx, key: str, needs: str) -> list[str]:
         units.put(ctx.ledger, key, "wait", None)
         return []
     units.put(ctx.ledger, key, "wait", {"mrs": refs(needs), "needs": needs[:500], "since": time.time()})
-    prereqs.from_needs(ctx, key, needs, source="plan")
+    open_items.from_needs(ctx, key, needs, source="plan")
     return refs(needs)
 
 

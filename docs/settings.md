@@ -66,7 +66,7 @@
 
 | Ключ | По умолчанию | Что делает | Кто читает |
 |---|---|---|---|
-| `jira_comments.max_age_days` | `3` | Комментарии людей старше этого не разбираются (первый прогон не отвечает на старьё) | `agents/inbox/jira.py pending` |
+| `jira_comments.max_age_days` | `30` | Комментарии людей старше этого не разбираются; неотвеченный (после моего / ассистента ответа) не пропадает месяц | `agents/inbox/jira.py pending` |
 | `jira_comments.max_tickets_per_run` | `3` | Тикетов с новыми комментариями за прогон | `agents/inbox/jira.py` |
 | `jira_comments.max_works` | `3` | Задач `work` (правка в MR задачи или анализ на чтение) за тикет за прогон — в очередь `work` (`jira.work`, по заданию на MR / на чтение); остальные — следующим прогоном | `agents/inbox/jira.py` |
 
@@ -106,7 +106,8 @@
 | `chat.follow_per_run` | `10` | Тредов на проверку за тик (давно не проверенные первыми) | `agents/inbox/follow.py` |
 | `chat.follow_discover_min` | `10` | Как часто искать новые треды со ссылкой на мой MR/тикет | `agents/inbox/follow.py` |
 | `chat.follow_big_thread` | `40` | Тред длиннее — канал команды: берём только сообщения со ссылкой на работу / моим именем | `agents/inbox/follow.py` |
-| `prereqs.nudge_days` | `2` | Пререквизит задачи висит дольше — один раз «❗ к тебе» и шаг «напомнить» в «до закрытия» | `agents/care/prereqs.py` |
+| `prereqs.nudge_days` | `2` | Открытый пункт висит дольше — напоминание (ждём других — один раз, мой ход — и дальше раз в неделю) и шаг «напомнить» в «до закрытия» | `agents/care/prereqs.py` |
+| `open_items.expire_days` | `14` | Пункт «к тебе» без правила проверки закрывается как истёкший | `agents/care/open_items.py` |
 | `scenarios.pin_rollback` | `report` | Откат пина сабмодуля: `report` — «❗ к тебе» с командой; `fix` — сам вернуть как в target (коммит + push в мой MR) | `agents/care/scenarios.py` |
 | `scenarios.common_min` | `2` | «Падает у всех»: та же джоба красная минимум в стольких других MR проекта (других авторов) | `agents/care/scenarios.py` |
 | `close_plan.model_per_day` | `12` | Ходов модели за сутки на шаги задач без MR и плана — утренний прогон и пересчёт по событиям вместе (кеш до правки тикета) | `agents/care/close_plan.py` |

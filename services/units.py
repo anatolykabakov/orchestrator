@@ -10,7 +10,7 @@
 - review — ревью задачи (task_review.<u>); analysis — проверка выводов анализа (analysis_review.<u>);
 - close — шаги до закрытия (close.<u>); close_model — кеш хода модели для них (close.<u>.model);
 - events — журнал карточки: [{at, src, text, link}] (card.<u>.events);
-- prereqs — пререквизиты: {items: [{id, type, ref, what, who, since, done_at, note}]} (care/prereqs).
+- open — открытые пункты работы: {items: [{id, kind, ref, what, owner, since, closed_at, …}]} (care/open_items).
 Треды MM (mm.thread.* / mm.follow.*) — не поля единицы, а привязки треда к ней: threads() их собирает.
 
 Карточка = load(): долгая память, которую пишет код, а не модель (сессия на qwen короткая, сжатие теряет детали).
@@ -35,7 +35,8 @@ _KEYS = {
     "close": "close.{u}",
     "close_model": "close.{u}.model",
     "events": "card.{u}.events",
-    "prereqs": "task.{u}.prereqs",
+    "prereqs": "task.{u}.prereqs",  # прежние пререквизиты — переносятся в open (care/open_items.select)
+    "open": "task.{u}.open",
 }
 _TEXT = {"context"}
 _LIST = {"events"}
@@ -251,13 +252,13 @@ def render(led, u: str, permalink=None) -> list[str]:
     c = context(led, u)
     if c:
         out.append(f"контекст: {c[:400]}")
-    pre = [x for x in get(led, u, "prereqs").get("items") or [] if not x.get("done_at")]
-    if pre:
-        out.append("ждём:")
+    opened = [x for x in get(led, u, "open").get("items") or [] if not x.get("closed_at") and x.get("kind") != "step"]
+    if opened:
+        out.append("открыто:")
         out += [
-            f"  {x['what']} — {int((time.time() - x['since']) // 86400)} дн."
+            f"  [{x['owner']}] {x['what'][:160]} — {int((time.time() - x['since']) // 86400)} дн."
             + (f" (от {x['who']})" if x.get("who") else "")
-            for x in pre
+            for x in opened
         ]
     elif wait(led, u):
         out.append(f"ждём: {wait(led, u)[:200]}")

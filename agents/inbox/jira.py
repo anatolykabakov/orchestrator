@@ -40,7 +40,9 @@ def _url(key: str) -> str:
 
 def pending(ctx, comments: list[dict], me: str) -> list[dict]:
     """Комментарии людей, ждущие ответа: после последнего ответа ассистента, свежие, не помеченные."""
-    max_age = float(ctx.settings.get("jira_comments.max_age_days", 3)) * 86400
+    # окно — 30 дней: неотвеченный комментарий (после моего / ассистента ответа) не пропадает, если его не разобрали
+    # в первые дни (ADAS-51478: план Даниила от 09.11 так и не разобран при окне 3 дня)
+    max_age = float(ctx.settings.get("jira_comments.max_age_days", 30)) * 86400
     last_ai = max((i for i, c in enumerate(comments) if role_of(c.get("body", ""))), default=-1)
     out = []
     # после последнего ответа ИИ — плюс отложенные (сверх max_works): ответ в том же прогоне сдвигал last_ai,

@@ -1,0 +1,532 @@
+"""Открытые пункты работы — чтобы задача не висла молча (docs/assistant_plan.md, «Открытые пункты»).
+
+Аудит 17.11: ~120 «❗ к тебе» за неделю ушли строкой в канал и больше не отслеживались; шаги «демон» в «до закрытия»
+никто не запускал; ожидания других — без возраста; Need Info — «ответить (я)» по статусу, хотя в комментарии был план.
+Теперь у единицы работы (services/units, поле open) — список пунктов:
+{id, kind, ref, what, owner: я|демон|другие, who, src, link, since, closed_at, note, nudged, tries, task, blocks}.
+
+Откуда: каждое «❗ к тебе» (Context.report → capture), шаги «до закрытия» (close_plan → sync_steps), пререквизиты задачи
+(needs плана, комментарии, команды @qwen wait — from_needs). Как закрывается (джоба open-items, раз в 30 мин; мерж и
+бамп пина — сразу событиями care/watch) — по kind:
+- merge / release / review / approval / ride / answer / package / manual — пререквизиты (ждём других);
+- thread — тред GitLab решён или в нём ответил я / ассистент; mr_ci — CI MR не красный или MR закрыт;
+- mr_head — в MR новый коммит; review_gap / analysis — ревью задачи / выводы анализа стали полными;
+- ticket_done — тикет закрыт; job_green — джоба больше не падает у других; jira_reply — ответ в тикете после
+  комментария; mention — я написал в треде после упоминания; step — шаг исчез из «до закрытия»;
+- без проверки (note) — истекает через open_items.expire_days.
+Реакции: демон — сам ставит в работу (task.resume, рамки autonomy.self_steps; ≤ 2 попыток, потом — мне);
+другие — «дождались» → продолжение задачи (blocks), висит prereqs.nudge_days — напоминание; я — напоминание через
+nudge_days, дальше раз в неделю. Видно: дайджест «⏳ ВИСИТ», orc_status, «@qwen что висит».
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+
+from ...core import ForEach, Produce, registry
+from ...services import units
+
+ME, DAEMON, OTHERS = "я", "демон", "другие"
+INBOX = "inbox"  # пункты без работы (упоминания, лички)
+PREREQ = ("merge", "release", "package", "review", "approval", "ride", "answer", "manual")
+RESUME_KIND = "task.resume"
+_MR = re.compile(r"\b([\w.-]+(?:/[\w.-]+)+)!(\d+)\b")
+_RELEASE = re.compile(r"релиз|выпуск|выпустить|тег|зарелиж|опубликов", re.I)
+_RIDE = re.compile(r"заезд|проезд|на машине|эксперимент|бэг|ездящ", re.I)
+_ANSWER = re.compile(r"ответ[аи]?\b|уточнить у|спросить у|подтвержд", re.I)
+
+
+# --- хранение ------------------------------------------------------------------------------------------------
+def items(led, unit: str) -> list[dict]:
+    return list(units.get(led, unit, "open").get("items") or [])
+
+
+def open_list(led, unit: str, owner: str = "") -> list[dict]:
+    return [p for p in items(led, unit) if not p.get("closed_at") and (not owner or p["owner"] == owner)]
+
+
+def _save(ctx, unit: str, rows: list[dict]) -> None:
+    keep = [p for p in rows if not p.get("closed_at")] + [p for p in rows if p.get("closed_at")][-30:]
+    units.put(ctx.ledger, unit, "open", {"items": keep} if keep else None, dry=ctx.dry_run)
+
+
+def add(
+    ctx,
+    unit: str,
+    kind: str,
+    ref: str,
+    what: str,
+    *,
+    owner: str = OTHERS,
+    who: str = "",
+    src: str = "",
+    link: str = "",
+    task: str = "",
+    blocks: bool = False,
+) -> dict | None:
+    """Новый пункт (тот же kind+ref+owner открытый — не дублируем, обновляем текст). → запись или None."""
+    if not unit:
+        return None
+    rows = items(ctx.ledger, unit)
+    same = next(
+        (p for p in rows if p["kind"] == kind and p["ref"] == ref and p["owner"] == owner and not p.get("closed_at")),
+        None,
+    )
+    if same:
+        if what and same["what"] != what[:240]:
+            same["what"] = " ".join(what.split())[:240]
+            _save(ctx, unit, rows)
+        return None
+    row = {
+        "id": hashlib.sha1(f"{unit}|{kind}|{ref}|{owner}|{time.time()}".encode()).hexdigest()[:8],
+        "kind": kind,
+        "ref": ref,
+        "what": " ".join(what.split())[:240],
+        "owner": owner,
+        "who": who,
+        "src": src,
+        "link": link,
+        "since": time.time(),
+        "task": task,
+        "blocks": blocks,
+        "tries": 0,
+    }
+    _save(ctx, unit, rows + [row])
+    if owner == OTHERS:
+        units.event(ctx.ledger, unit, "ждём", row["what"], link, dry=ctx.dry_run)
+    return row
+
+
+def close(ctx, unit: str, pid: str, note: str) -> dict | None:
+    rows = items(ctx.ledger, unit)
+    hit = next((p for p in rows if p["id"] == pid and not p.get("closed_at")), None)
+    if not hit:
+        return None
+    hit.update(closed_at=time.time(), note=note[:200])
+    _save(ctx, unit, rows)
+    units.event(
+        ctx.ledger,
+        unit,
+        "закрыто" if hit["owner"] != OTHERS else "дождались",
+        f"{hit['what']} — {note}"[:280],
+        hit.get("link", ""),
+        dry=ctx.dry_run,
+    )
+    return hit
+
+
+# --- источники -----------------------------------------------------------------------------------------------
+_CAPTURE = (  # ключ «❗ к тебе» → (kind, ref) — как закрывать
+    (re.compile(r"^fc:(.+#[0-9a-f]+):"), "thread"),
+    (re.compile(r"^review-handoff:(.+?):([0-9a-f]+)$"), "thread"),
+    (re.compile(r"^fp:(.+?)@"), "mr_ci"),
+    (re.compile(r"^(?:precheck|pins):(.+@[0-9a-f]+)"), "mr_head"),
+    (re.compile(r"^task_review(?:\.work)?:([A-Z][A-Z0-9]+-\d+):"), "review_gap"),
+    (re.compile(r"^analysis_review:([A-Z][A-Z0-9]+-\d+):"), "analysis"),
+    (re.compile(r"^jira_close\.(?:ask|progress):([A-Z][A-Z0-9]+-\d+):"), "ticket_done"),
+    (re.compile(r"^common:(.+?):(.+):\d{8}$"), "job_green"),
+    (re.compile(r"^(?:mention|follow|follow-ask|mention-work):(\w+)$"), "mention"),
+    (re.compile(r"^jc:(\d+)$"), "jira_reply"),
+)
+_SKIP = ("prereq:", "open:", "interventions:", "work:")
+
+
+def capture(ctx, target, text: str, once: str) -> None:
+    """«❗ к тебе» из любой джобы (Context.report) → открытый пункт «мой ход» с правилом закрытия по ключу once."""
+    if ctx.dry_run or "❗ к тебе" not in text or not once or once.startswith(_SKIP):
+        return
+    if isinstance(target, dict) and target.get("id"):
+        unit, link = units.unit(target), target.get("web_url", "")
+        if "!" not in str(target.get("id")) and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", str(target["id"])):
+            unit = target["id"]
+    elif isinstance(target, str) and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", target):
+        unit, link = target, ""
+    else:
+        unit, link = INBOX, ""
+    kind, ref = "note", once
+    for rx, k in _CAPTURE:
+        m = rx.match(once)
+        if m:
+            kind = k
+            ref = (
+                "#".join(m.groups())
+                if k == "thread" and len(m.groups()) == 2
+                else (f"{m.group(1)}|{m.group(2)}" if k == "job_green" else m.group(1))
+            )
+            break
+    if kind == "jira_reply":
+        ref = f"{unit}#{ref}"
+    mm = re.search(r"\]\((https?://[^)]+)\)", text)
+    what = re.sub(r"^.*?❗ к тебе:\s*", "", text)
+    add(ctx, unit, kind, ref, what, owner=ME, src=once.split(":", 1)[0], link=link or (mm.group(1) if mm else ""))
+
+
+def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
+    """needs плана задачи / текст команды → пререквизиты (ждём других, blocks): MR (влит / выпущен), пакет,
+    заезд, ответ; ничего не распознано — manual (закрывается командой @qwen «дождались»)."""
+    from ...services.facts import packages
+
+    text = " ".join((needs or "").split())
+    if not text:
+        return []
+    out = []
+    release = bool(_RELEASE.search(text))
+    for proj, iid in dict.fromkeys(_MR.findall(text)):
+        ref = f"{proj}!{iid}"
+        out.append(
+            add(
+                ctx,
+                unit,
+                "release" if release else "merge",
+                ref,
+                f"{'выпуск пакета из' if release else 'мерж'} {ref}",
+                src=source,
+                blocks=True,
+            )
+        )
+    for name in packages():
+        if re.search(rf"\b{re.escape(name)}\b", text, re.I) and not release:
+            out.append(add(ctx, unit, "package", name, f"пин {name} в MR задачи", src=source, blocks=True))
+    if _RIDE.search(text):
+        out.append(add(ctx, unit, "ride", unit, f"заезд со сборкой, где есть фикс {unit}", src=source, blocks=True))
+    m = _ANSWER.search(text)
+    if m:
+        who = (
+            re.search(r"(?:у|от)\s+([A-ZА-Я][\w.]+(?:\s[A-ZА-Я][\w.]+)?|[a-z]+\.[a-z]+)", text[m.start() :])
+            or [None, ""]
+        )[1]
+        out.append(
+            add(ctx, unit, "answer", unit, f"ответ {who or 'в тикете'}: {text[:120]}", who=who, src=source, blocks=True)
+        )
+    if not any(out):
+        out.append(
+            add(ctx, unit, "manual", hashlib.sha1(text.encode()).hexdigest()[:8], text[:200], src=source, blocks=True)
+        )
+    return [r for r in out if r]
+
+
+def sync_steps(ctx, unit: str, steps: list[dict]) -> None:
+    """Шаги «до закрытия» (close_plan) → пункты kind=step; шаг пропал из списка — пункт закрыт («больше не нужен»).
+    Шаги «ждём: …» пререквизитов не дублируем (они уже пункты)."""
+    want = {}
+    for s in steps:
+        if s.get("prereq"):
+            continue
+        ref = hashlib.sha1(re.sub(r"\(\d+ дн\.\)", "", s["what"]).encode()).hexdigest()[:10]
+        want[(ref, s["who"])] = s
+    for (ref, who), s in want.items():
+        add(
+            ctx,
+            unit,
+            "step",
+            ref,
+            s["what"],
+            owner=who,
+            src="close_plan",
+            task=s.get("task", "") if s.get("auto") else "",
+        )
+    for p in open_list(ctx.ledger, unit):
+        if p["kind"] == "step" and (p["ref"], p["owner"]) not in want:
+            close(ctx, unit, p["id"], "шага больше нет в «до закрытия»")
+
+
+# --- проверка ------------------------------------------------------------------------------------------------
+def _mr(ref: str) -> tuple[str, int]:
+    proj, _, iid = ref.rpartition("!")
+    return proj, int(iid)
+
+
+def check_one(ctx, unit: str, p: dict) -> str:
+    """Закрыт → короткая заметка; нет / не проверить — ''."""
+    gl, jira = ctx.services.gitlab, ctx.services.jira
+    t, ref = p["kind"], p["ref"]
+    try:
+        if t in ("merge", "release"):
+            st = gl.mr_state(*_mr(ref)) or {}
+            if st.get("state") == "closed":
+                return "закрыт без мержа"
+            if st.get("state") != "merged":
+                return ""
+            if t == "merge":
+                return "влит"
+            tags = gl.tags_containing(_mr(ref)[0], st.get("merge_sha", "")) if st.get("merge_sha") else []
+            return f"выпущен: {sorted(tags)[0]}" if tags else ""
+        if t in ("review", "approval"):
+            sig = gl.mr_signals(gl.get_mr(ref)) if hasattr(gl, "mr_signals") else {}
+            if t == "review":
+                return "ревьюер назначен" if sig.get("reviewers") else ""
+            need = max(1, int(sig.get("approvals_required", 1) or 1))
+            return f"апрувов {sig['approved']}/{need}" if sig.get("approved", 0) >= need else ""
+        if t == "ride":
+            from ...services.facts import where_fix
+
+            text = where_fix(gl, ref)
+            ride = [ln for ln in text.splitlines() if "фикс есть" in ln and not ln.strip().startswith("adcu master")]
+            ride += [ln for ln in text.splitlines() if "ветки с ней:" in ln and re.search(r"temp/|test/", ln)]
+            return f"фикс в сборке заезда ({ride[0].strip()[:80]})" if ride else ""
+        if t == "answer":
+            from ...services.disclosure import role_of
+
+            cs = jira.comments_full(unit) if hasattr(jira, "comments_full") else []
+            who = (p.get("who") or "").lower()
+            got = [
+                c
+                for c in cs
+                if c.get("at", 0) > p["since"]
+                and not role_of(c.get("body", ""))
+                and not c.get("mine")
+                and (not who or who in f"{c.get('author', '')} {c.get('login', '')}".lower())
+            ]
+            return f"ответ {got[-1].get('author') or got[-1].get('login')}" if got else ""
+        if t == "thread":
+            mid, _, tid = ref.partition("#")
+            st = gl.mr_state(*_mr(mid)) or {}
+            if st.get("state") in ("merged", "closed"):
+                return f"MR {st['state']}"
+            th = next((x for x in gl.unresolved_threads(mid) if x.get("id") == tid), None)
+            if th is None:
+                return "тред решён"
+            v = str(th.get("last_voice") or "")
+            return "ответил" if v == "me" or (v.startswith("ai:") and v != "ai:review") else ""
+        if t == "mr_ci":
+            st = gl.mr_state(*_mr(ref)) or {}
+            if st.get("state") in ("merged", "closed"):
+                return f"MR {st['state']}"
+            return "CI не красный" if (gl.ci(ref) or {}).get("status") != "failed" else ""
+        if t == "mr_head":
+            mid, _, sha = ref.partition("@")
+            st = gl.mr_state(*_mr(mid)) or {}
+            if st.get("state") in ("merged", "closed"):
+                return f"MR {st['state']}"
+            return "новый коммит" if sha and not str(st.get("sha", "")).startswith(sha) else ""
+        if t == "review_gap":
+            rv = units.get(ctx.ledger, ref, "review")
+            return "ревью задачи: чисто" if rv.get("done") or not rv.get("gaps") else ""
+        if t == "analysis":
+            ar = units.get(ctx.ledger, ref, "analysis")
+            return "выводы полные" if ar.get("complete") and not ar.get("missing") else ""
+        if t == "ticket_done":
+            rows = jira.search(f"key = {ref}", limit=1) if hasattr(jira, "search") else []
+            return "тикет закрыт" if rows and rows[0].get("status_category") == "done" else ""
+        if t == "job_green":
+            proj, _, job = ref.partition("|")
+            snap = ctx.ledger.get_state(f"ci.failing.{proj}", "") or ""
+            return "больше не падает у других" if snap and f'"{job}"' not in snap else ""
+        if t == "jira_reply":
+            key, _, cid = ref.partition("#")
+            cs = jira.comments_full(key) if hasattr(jira, "comments_full") else []
+            at = next((c.get("at", 0) for c in cs if str(c.get("id")) == cid), None)
+            return (
+                "ответил в тикете" if at is not None and any(c.get("at", 0) > at and c.get("mine") for c in cs) else ""
+            )
+        if t == "mention":
+            mm = ctx.services.mattermost
+            me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""
+            posts = mm.thread(ref) if hasattr(mm, "thread") else []
+            at = next((x.get("at", 0) for x in posts if x.get("post_id") == ref), None)
+            return (
+                "ответил в треде"
+                if at is not None and any(x.get("at", 0) > at and x.get("author") == me for x in posts)
+                else ""
+            )
+    except Exception:  # noqa: BLE001 — не проверилось — в следующий раз
+        return ""
+    if (
+        t in ("note", "mention")
+        and time.time() - p["since"] > float(ctx.settings.get("open_items.expire_days", 14)) * 86400
+    ):
+        return "истёк срок без проверки"
+    return ""  # package — событием mr.bump; manual — командой; step — close_plan
+
+
+# --- джоба ---------------------------------------------------------------------------------------------------
+@registry.agent("open_items.select")
+def select(ctx, _p):
+    """Единицы работы с открытыми пунктами; заодно — перенос прежних пререквизитов и ожиданий (wait)."""
+    for unit, old in units.scan(ctx.ledger, "prereqs").items():
+        for p in (old or {}).get("items") or []:
+            if not p.get("done_at"):
+                add(
+                    ctx,
+                    unit,
+                    p.get("type", "manual"),
+                    p.get("ref", ""),
+                    p.get("what", ""),
+                    who=p.get("who", ""),
+                    src=p.get("source", "prereqs"),
+                    blocks=True,
+                )
+        units.put(ctx.ledger, unit, "prereqs", None, dry=ctx.dry_run)
+    for unit, w in units.scan(ctx.ledger, "wait").items():
+        if isinstance(w, dict) and w.get("needs") and not items(ctx.ledger, unit):
+            from_needs(ctx, unit, w["needs"], source="wait")
+    out = [
+        {"unit": u}
+        for u, v in units.scan(ctx.ledger, "open").items()
+        if isinstance(v, dict) and any(not p.get("closed_at") for p in v.get("items") or [])
+    ]
+    ctx.log.info(f"open_items: работ с открытыми пунктами — {len(out)}")
+    return out
+
+
+@registry.agent("open_items.check")
+def check(ctx, item: dict) -> dict:
+    unit = item["unit"]
+    closed, blocking = [], []
+    for p in open_list(ctx.ledger, unit):
+        note = check_one(ctx, unit, p)
+        if note:
+            close(ctx, unit, p["id"], note)
+            closed.append(p)
+            if p.get("blocks"):
+                blocking.append(f"{p['what']} — {note}")
+    run = _run_daemon(ctx, unit)
+    _nudge(ctx, unit)
+    resumed = maybe_resume(ctx, unit, blocking) if blocking else False
+    return {"unit": unit, "closed": len(closed), "started": run, "resumed": resumed}
+
+
+def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
+    """Закрыты все блокирующие пункты задачи — продолжение задачи в очередь (тот же task_one)."""
+    from ..inbox import queue
+
+    if unit == INBOX or unit.startswith("mr:") or any(p.get("blocks") for p in open_list(ctx.ledger, unit)):
+        if done:
+            ctx.report(unit, "дождались: " + "; ".join(done)[:300])
+        return False
+    why = "дождались: " + "; ".join(done)[:400] + " — продолжай отложенные шаги"
+    wid = queue.enqueue(ctx, RESUME_KIND, f"{unit}@open:{int(time.time())}", {"ticket": unit, "request": why})
+    units.put(ctx.ledger, unit, "wait", None, dry=ctx.dry_run)
+    ctx.report(unit, why[:300] + (" — продолжение задачи в очереди" if wid else ""))
+    return bool(wid)
+
+
+def _run_daemon(ctx, unit: str) -> int:
+    """Шаги «демон» с заданием — сам ставит задачу в работу (рамки autonomy.self_steps); попытка — раз в сутки,
+    не больше 2: не вышло — пункт переходит ко мне."""
+    from ...core import autonomy
+    from ..inbox import queue
+
+    if unit == INBOX or unit.startswith("mr:") or not autonomy.does(ctx, "self_steps", owner=False):
+        return 0
+    rows, n, changed = items(ctx.ledger, unit), 0, False
+    busy = any(
+        w["kind"] in (RESUME_KIND, "task.run") and w["key"].startswith(unit)
+        for st in ("queued", "running")
+        for w in ctx.ledger.work_items(st)
+    )
+    for p in rows:
+        if p.get("closed_at") or p["owner"] != DAEMON or not p.get("task") or busy:
+            continue
+        if time.time() - p.get("tried_at", 0) < 86400:
+            continue
+        if p.get("tries", 0) >= 2:
+            p.update(owner=ME, what=f"{p['what']} (демон не справился за 2 попытки)")
+            changed = True
+            continue
+        wid = queue.enqueue(
+            ctx,
+            RESUME_KIND,
+            f"{unit}@step:{p['id']}:{p.get('tries', 0)}",
+            {"ticket": unit, "request": f"сделай шаг до закрытия: {p['task']}"},
+        )
+        if wid:
+            p.update(tries=p.get("tries", 0) + 1, tried_at=time.time())
+            changed, busy, n = True, True, n + 1
+            if autonomy.mode(ctx, "self_steps", owner=False) == "notify":
+                ctx.report(unit, f"взял шаг до закрытия: {p['what'][:160]}")
+    if changed:
+        _save(ctx, unit, rows)
+    return n
+
+
+def _nudge(ctx, unit: str) -> None:
+    """Висит дольше prereqs.nudge_days — напоминание (другие — один раз, мой ход — и дальше раз в неделю)."""
+    days = float(ctx.settings.get("prereqs.nudge_days", 2))
+    rows, changed = items(ctx.ledger, unit), False
+    for p in rows:
+        if p.get("closed_at") or p["owner"] == DAEMON or p["kind"] == "step":
+            continue
+        age = time.time() - p["since"]
+        due = (
+            p.get("nudged", 0) == 0
+            and age >= days * 86400
+            or p["owner"] == ME
+            and p.get("nudged")
+            and time.time() - p["nudged"] >= 7 * 86400
+        )
+        if not due:
+            continue
+        who = "ждём" if p["owner"] == OTHERS else "твой ход"
+        ctx.report(
+            unit,
+            f"⏳ {int(age // 86400)} дн. {who}: {p['what'][:200]}" + (f" (от {p['who']})" if p.get("who") else ""),
+            once=f"open:{unit}:{p['id']}:{int(time.time() // (7 * 86400))}",
+        )
+        p["nudged"], changed = time.time(), True
+    if changed:
+        _save(ctx, unit, rows)
+
+
+def steps(led, unit: str, nudge_days: float = 2) -> list[dict]:
+    """Для close_plan: открытые пререквизиты — «ждём» (другие); дольше nudge_days — ещё «напомнить» (я)."""
+    out = []
+    for p in open_list(led, unit, OTHERS):
+        if p["kind"] == "step":
+            continue
+        age = int((time.time() - p["since"]) // 86400)
+        out.append({"who": OTHERS, "what": f"ждём: {p['what']} ({age} дн.)", "prereq": True})
+        if age >= nudge_days and p["kind"] not in ("package", "ride"):
+            out.append(
+                {
+                    "who": ME,
+                    "what": f"напомнить{' ' + p['who'] if p.get('who') else ''}: {p['what']} ({age} дн.)",
+                    "prereq": True,
+                }
+            )
+    return out
+
+
+def hanging(led, limit: int = 15) -> list[dict]:
+    """Все открытые пункты (кроме шагов — они в «до закрытия»), самые старые первыми — дайджест / «что висит»."""
+    rows = []
+    for unit, v in units.scan(led, "open").items():
+        for p in (v or {}).get("items") or []:
+            if not p.get("closed_at") and p["kind"] != "step":
+                rows.append({**p, "unit": unit})
+    return sorted(rows, key=lambda p: p["since"])[:limit]
+
+
+def lines(led, limit: int = 15) -> list[str]:
+    out = []
+    for p in hanging(led, limit):
+        age = int((time.time() - p["since"]) // 86400)
+        where = (
+            ""
+            if p["unit"] == INBOX
+            else (
+                f"[{p['unit']}](https://jira.e-kama.com/browse/{p['unit']}) "
+                if not p["unit"].startswith("mr:")
+                else f"{p['unit'][3:]} "
+            )
+        )
+        link = f" — [ссылка]({p['link']})" if p.get("link") and "](" not in p["what"] else ""
+        out.append(f"- {age} дн. · {p['owner']} · {where}{p['what'][:150]}{link}")
+    return out
+
+
+@registry.agent("open_items.report")
+def report(ctx, results):
+    results = [r for r in results if isinstance(r, dict)]
+    ctx.log.info(
+        f"open_items готово: работ {len(results)}, закрыто {sum(r['closed'] for r in results)}, "
+        f"демон взял {sum(r['started'] for r in results)}, продолжено {sum(1 for r in results if r.get('resumed'))}"
+    )
+    return {"units": len(results)}
+
+
+open_items = registry.pipeline(
+    "open_items", [Produce(lambda ctx: None), select, ForEach(check, on_error="collect"), report]
+)

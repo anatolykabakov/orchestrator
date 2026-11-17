@@ -153,7 +153,8 @@ CLOSE_CMD = re.compile(r"^\s*(?:закр(?:ой|ыть|ывай)|close)\s+(?:з�
 
 
 FAST_CMD = re.compile(
-    r"^\s*(мои\s+задачи|мои\s+(?:mr|мр|мры|мр-ы)|что\s+ждёт\s+меня|что\s+ждет\s+меня)\s*[?.!]?\s*$", re.I
+    r"^\s*(мои\s+задачи|мои\s+(?:mr|мр|мры|мр-ы)|что\s+ждёт\s+меня|что\s+ждет\s+меня|что\s+висит)\s*[?.!]?\s*$",
+    re.I,
 )
 DESCRIBE_CMD = re.compile(r"^\s*опиши\s+(?:mr\s+|мр\s+)?(\S+![0-9]+|https?://\S+/merge_requests/\d+)\s*[.!]?\s*$", re.I)
 DESCRIBE_KIND = "chat.describe"
@@ -291,9 +292,16 @@ def answer(ctx, msg, query: str) -> dict:
     if fast:  # «мои задачи / мои MR / что ждёт меня» — фактами из кода за секунды, без хода модели
         from ...services import facts
 
-        text = (
-            facts.my_mrs(ctx.services.gitlab) if re.search(r"(?i)mr|мр", fast.group(1)) else facts.my_tasks(ctx.ledger)
-        )
+        if re.search(r"(?i)висит", fast.group(1)):  # открытые пункты всех работ (care/open_items)
+            from ..care.open_items import lines as open_lines
+
+            text = "\n".join(["Висит (дн. · чей ход · что):"] + (open_lines(ctx.ledger, 30) or ["ничего"]))
+        else:
+            text = (
+                facts.my_mrs(ctx.services.gitlab)
+                if re.search(r"(?i)mr|мр", fast.group(1))
+                else facts.my_tasks(ctx.ledger)
+            )
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
     desc = DESCRIBE_CMD.match(query)
     if desc:  # «опиши <MR>» — черновик описания моего MR (ход модели — в очереди work)
@@ -455,24 +463,24 @@ def _target(ctx, msg, query: str) -> dict:
 
 
 def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict:
-    """«ждём …» — пререквизит задачи разговора (care/prereqs: тип по тексту — MR, релиз, пакет, заезд, ответ);
+    """«ждём …» — пререквизит задачи разговора (care/open_items: тип по тексту — MR, релиз, пакет, заезд, ответ);
     «дождались …» — закрыть подходящий (или единственный открытый) и, если больше нечего ждать, продолжить задачу."""
     from ...services import units
-    from ..care import prereqs
+    from ..care import open_items as OI
 
     unit = new or tgt.get("ticket") or (units.unit(tgt["mr"]) if tgt.get("mr") else "")
     if not unit:
         _send(ctx, msg, "не понял, к какой задаче — назови её (ADAS-N) или MR")
         return {"refused": what}
     if add:
-        rows = prereqs.from_needs(ctx, unit, what, source="chat")
+        rows = OI.from_needs(ctx, unit, what, source="chat")
         _send(
             ctx,
             msg,
             f"записал в {unit}: ждём — " + "; ".join(r["what"] for r in rows) if rows else f"в {unit} это уже ждём",
         )
         return {"unit": unit, "added": len(rows)}
-    opened = prereqs.open_items(ctx.ledger, unit)
+    opened = OI.open_list(ctx.ledger, unit, OI.OTHERS)
     words = {w for w in what.lower().split() if len(w) > 3}
     hit = [p for p in opened if p["ref"].lower() in what.lower() or words & set(p["what"].lower().split())]
     hit = hit or (opened if len(opened) == 1 else [])
@@ -480,8 +488,8 @@ def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict
         _send(ctx, msg, f"в {unit} не нашёл, что закрыть: ждём — " + ("; ".join(p["what"] for p in opened) or "ничего"))
         return {"unit": unit, "closed": 0}
     for p in hit:
-        prereqs.close(ctx, unit, p["id"], f"по твоей отметке: {what[:80]}")
-    resumed = prereqs.maybe_resume(ctx, unit, [p["what"] for p in hit])
+        OI.close(ctx, unit, p["id"], f"по твоей отметке: {what[:80]}")
+    resumed = OI.maybe_resume(ctx, unit, [p["what"] for p in hit])
     _send(
         ctx,
         msg,

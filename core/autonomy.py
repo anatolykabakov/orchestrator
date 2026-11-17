@@ -20,7 +20,11 @@ DEFAULTS: dict[str, dict[str, str]] = {
     "fix_my_mr": {"owner": "auto", "other": "notify"},  # правка в моём MR (сборка, push)
     "task_my_ticket": {"owner": "auto", "other": "notify"},  # пайплайн task по моему тикету
     "new_ticket": {"owner": "auto", "other": "ask"},  # завести тикет на меня
-    "retry_ci": {"owner": "auto", "other": "auto"},  # перезапуск джобы / пайплайна
+    "retry_ci": {"owner": "auto", "other": "auto"},
+    "self_steps": {
+        "owner": "notify",
+        "other": "notify",
+    },  # демон сам берёт свои шаги «до закрытия» (+ строка мне)  # перезапуск джобы / пайплайна
     "pin_rollback": {"owner": "ask", "other": "ask"},  # вернуть пин сабмодуля как в target
     "merge": {"owner": "ask", "other": "ask"},
     "force_push": {"owner": "ask", "other": "ask"},
