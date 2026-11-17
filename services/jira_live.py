@@ -162,7 +162,13 @@ class JiraLive:
         return {**row, "comments": self.comments_full(key)}
 
     def create(
-        self, project: str, issue_type: str, summary: str, description: str = "", extra: dict | None = None
+        self,
+        project: str,
+        issue_type: str,
+        summary: str,
+        description: str = "",
+        extra: dict | None = None,
+        epic: str = "",
     ) -> str:
         """Создать задачу; вернуть ключ (ADAS-NNNNN). extra — обязательные поля проекта (Team и т.п.)."""
         c = self._c()
@@ -171,7 +177,8 @@ class JiraLive:
         # в fields Jira принимала через раз («operation must be string»)
         team = extra.pop(getattr(c, "team_field", "customfield_10111"), None)
         fields = {**({"description": description} if description else {}), **extra} or None
-        iss = c.create_issue(project, issue_type or "Task", summary, fields=fields, team_id=team)
+        kw = {"epic_key": epic} if epic else {}  # эпик — полем Epic Link клиента (задачи AW-миграции)
+        iss = c.create_issue(project, issue_type or "Task", summary, fields=fields, team_id=team, **kw)
         key = getattr(iss, "key", "") or ""
         self.created.append((project, key, summary))
         return key

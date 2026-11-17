@@ -51,6 +51,14 @@ jobs:
       interval: 30m
     dry_run: false
 
+  # накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои MR adcu, помеченные «катать» (ride.want), — в ветку накатки
+  # после сборки adcu + тестов и проверки «чужое не тронуто»; итог — в тред бота (care/ride_bot, ROADMAP AW S8)
+  ride-bot:
+    pipeline: ride_bot
+    trigger:
+      interval: 5m
+    dry_run: false
+
   # треды MM по моей работе (где отвечал чат, со ссылкой на мой MR/тикет): новое без @ — в карточку / как упоминание
   mm-follow:
     pipeline: mm_follow

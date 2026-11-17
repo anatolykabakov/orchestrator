@@ -91,6 +91,23 @@ class MattermostLive:
         posts = self._c().search_posts(team, terms, per_page=limit)
         return sorted((self._post_dict(p) for p in posts), key=lambda x: x["at"])
 
+    def channel_posts(self, channel_id: str, since_s: float, pages: int = 5) -> list[dict]:
+        """Посты канала с момента since_s (корни и ответы), хронологически."""
+        # страницы от новых к старым (since_ms клиента отдаёт не то — 17.11 без свежих постов); стоп на since_s
+        c, out, seen = self._c(), [], set()
+        for page in range(pages):
+            r = c.get_channel_posts(channel_id, per_page=100, page=page)
+            posts = getattr(r, "posts", r)
+            items = list(posts.values()) if isinstance(posts, dict) else list(posts or [])
+            fresh = [p for p in items if p.id not in seen]
+            if not fresh:
+                break
+            seen.update(p.id for p in fresh)
+            out += [self._post_dict(p) for p in fresh if (p.create_at or 0) / 1000.0 >= since_s]
+            if min((p.create_at or 0) for p in fresh) / 1000.0 < since_s:
+                break
+        return sorted(out, key=lambda x: x["at"])
+
     def permalink(self, post_id: str) -> str:
         """Ссылка на пост (как permalink в MM: <url>/<команда>/pl/<id>)."""
         base = str((self._cfg().get("mattermost") or {}).get("url") or "https://time.e-kama.com").rstrip("/")

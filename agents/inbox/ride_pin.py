@@ -431,3 +431,121 @@ def update_step(ctx, c) -> dict:
     r = update(ctx, branch, ref=f"{PROJECT}@{branch}")
     ctx.report(c.unit, update_text(branch, r))
     return r
+
+
+# --- коммит MR в накатную ветку бота: сборка и «чужое не тронуто» до push ----------------------------------------
+
+
+def touched_nodes(before: str, after: str) -> set[str]:
+    """Ноды atom_app, у которых между двумя версиями atomApptoCAN_node.cpp поменялись вызовы, регистрация, ключ
+    конфига или которые появились/пропали."""
+    from ...services.aw_migration import nodes
+
+    b, a = nodes(before), nodes(after)
+
+    def sig(n):
+        return (n["registered"], n["key"], n["class"], sorted((c["method"], c["func"]) for c in n["calls"]))
+
+    return {v for v in set(b) | set(a) if v not in a or v not in b or sig(a[v]) != sig(b[v])}
+
+
+def foreign_changes(ride_before: dict, ride_after: dict, mr_base: dict, mr_head: dict) -> list[str]:
+    """Что слияние меняет в накатной ветке сверх того, что меняет сам MR: ноды atom_app и пины conanfile.
+    Каждая версия — {"main": текст atomApptoCAN_node.cpp, "conanfile": текст}. Пусто — чужое не тронуто."""
+    own_nodes = touched_nodes(mr_base["main"], mr_head["main"])
+    got_nodes = touched_nodes(ride_before["main"], ride_after["main"])
+    own_pins = {d.split(":")[0] for d in pin_diff(mr_base["conanfile"], mr_head["conanfile"])}
+    got_pins = {d.split(":")[0] for d in pin_diff(ride_before["conanfile"], ride_after["conanfile"])}
+    out = [f"нода {v}: меняется, а MR её не трогает" for v in sorted(got_nodes - own_nodes)]
+    out += [f"пин {p}: меняется, а MR его не трогает" for p in sorted(got_pins - own_pins)]
+    return out
+
+
+def merge_mr(ctx, branch: str, mr: dict, ref: str = "") -> dict:
+    """Влить ветку моего MR adcu в накатную ветку бота. До push — три гейта:
+    1. слияние без конфликтов в коде (conan.lock — перегенерировать, conanfile — отказ);
+    2. «чужое не тронуто»: в накатной ветке меняются только ноды atom_app и пины, которые меняет сам MR;
+    3. сборка adcu + тесты (verify-скрипт репы, как перед любым push демона) на результате слияния.
+    Работает в чекауте демона (там depend/ и кэш сборки); push без force. → {"ok", "sha", "nodes", "pins"} |
+    {"refused"} | {"dry"}."""
+    from ...services.repo import build_ok, git_authurl, git_net, repo_lock
+    from .. import work
+    from ..taskctx import lockdir
+
+    git = ctx.services.git
+    if not git:
+        return {"refused": "нет git-сервиса"}
+    src = mr.get("branch", "")
+    if not src:
+        return {"refused": "у MR нет ветки"}
+    with repo_lock(lockdir(ctx), PROJECT):
+        wt = git.prepared_checkout(PROJECT, branch)
+        if not wt:
+            return {"refused": f"ветки {branch} в adcu нет (или fetch упал)"}
+        remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
+        target = mr.get("target") or "master"
+        f = git_net(
+            [
+                "git",
+                "-C",
+                wt.path,
+                "fetch",
+                "-q",
+                remote,
+                f"+refs/heads/{src}:refs/remotes/origin/{src}",
+                f"+refs/heads/{target}:refs/remotes/origin/{target}",
+            ],
+            log=ctx.log,
+            what=f"fetch {src}",
+        )
+        if f.returncode != 0:
+            return {"refused": f"ветку MR {src} не получил"}
+        theirs = f"origin/{src}"
+        if not int(_git(wt.path, "rev-list", "--count", f"HEAD..{theirs}").stdout.strip() or 0):
+            return {"refused": "MR уже в накатной ветке"}
+        mr_base_ref = _git(wt.path, "merge-base", theirs, f"origin/{target}").stdout.strip()
+
+        def version(r: str) -> dict:
+            from ...services.aw_migration import MAIN
+
+            return {
+                "main": _git(wt.path, "show", f"{r}:{MAIN}").stdout,
+                "conanfile": _git(wt.path, "show", f"{r}:{CONANFILE}").stdout,
+            }
+
+        before = version("HEAD")
+        head0 = _git(wt.path, "rev-parse", "HEAD").stdout.strip()
+        _git(wt.path, "merge", "--no-ff", "--no-commit", theirs)
+        conflicted = _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split()
+        if [f for f in conflicted if f != LOCK]:
+            _git(wt.path, "merge", "--abort")
+            return {"refused": "конфликт со сборкой накатки: " + ", ".join(conflicted[:8])}
+        if LOCK in conflicted:  # лок — перегенерировать по слитому conanfile (база — лок накатки)
+            _git(wt.path, "checkout", "--ours", LOCK)
+            ok, log = check_graph(wt.path, out=os.path.join(wt.path, LOCK))
+            if not ok:
+                _git(wt.path, "merge", "--abort")
+                return {"refused": "граф conan после слияния не собрался: " + _tail(log)}
+            _git(wt.path, "add", LOCK)
+        msg = f"Merge !{mr['id'].rsplit('!', 1)[-1]} into {branch}: {mr.get('title', '')}"[:200]
+        r = _git(wt.path, "commit", "--no-verify", "-q", "-m", msg)
+        if r.returncode != 0:
+            return {"refused": "коммит слияния не прошёл: " + (r.stderr or r.stdout)[:200]}
+        after = version("HEAD")
+        foreign = foreign_changes(before, after, version(mr_base_ref), version(theirs))
+        if foreign:
+            _git(wt.path, "reset", "-q", "--hard", head0)
+            return {"refused": "слияние задевает чужое: " + "; ".join(foreign[:6])}
+        if not build_ok(ctx.settings, PROJECT, wt.path, ctx.log, require=True):
+            _git(wt.path, "reset", "-q", "--hard", head0)
+            return {"refused": "сборка или тесты adcu на слиянии красные — накатку не трогаю"}
+        nodes = sorted(touched_nodes(before["main"], after["main"]))
+        pins = pin_diff(before["conanfile"], after["conanfile"])
+        ride = {"id": f"{PROJECT}@{branch}", "project": PROJECT, "branch": branch}
+        pushed = work.push(ctx, ride, wt, "push ride merge", ref=ref or ride["id"])
+        if pushed is None:
+            _git(wt.path, "reset", "-q", "--hard", head0)
+            return {"dry": True, "nodes": nodes, "pins": pins}
+        if not pushed:
+            return {"refused": f"push в {branch} отклонён (ветку двигали — повтори)"}
+        return {"ok": True, "sha": git.rev_parse(wt.path, "HEAD")[:9], "nodes": nodes, "pins": pins}

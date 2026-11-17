@@ -1,0 +1,402 @@
+"""AW-миграция atom_app (adcu_soc_sw): паспорт ноды, гейт «нода мигрирована», статус всех нод — кодом, без модели.
+
+ROADMAP: ~/atom/aw_migration_roadmap.md (инициатива ADAS-52330). Модель в 3000-строчном atomApptoCAN_node.cpp
+пропускает вызовы (ручной подсчёт DOF 3 → 9), поэтому всё, что можно посчитать, считает этот модуль:
+- паспорт (S1): создание ноды и ключ конфига, регистрация в AW, каждый вызов из легаси-цикла с номером строки и
+  функцией, входные CAN-кадры (и есть ли они на шине BSW AW-адаптера), мосты, файлы ноды, потоки, тесты;
+- гейт (S5) — критерий ADAS-52330: наследование aw::node::Node, AddNode, 0 ручных вызовов, мосты удалены;
+- статус: все ноды atom_app — мигрирована / хвосты / легаси.
+Источник — клон демона .orc/adcu_soc_sw на ref (master, «!N» — head MR, ветка); разбор — чистые функции над
+текстом (тесты подают текст).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+
+PROJECT = "adas/mw/adcu/adcu_soc_sw"
+APP = "app/common/src/TDA4VH/A72/atom_app"
+MAIN = f"{APP}/atomApptoCAN_node.cpp"
+ADAPTER = ("app/atom/adapter/bsw_aw_adapter.h", "app/atom/adapter/bsw_aw_adapter.cpp")
+LIFECYCLE = {"Start", "Stop", "Init", "Initialize", "Shutdown"}
+_FRAME = re.compile(
+    r"FT_DBC_[A-Za-z0-9_]+?(?=_Recv\b|_Received\b|Impl|\b)|FT_TDA4_[A-Za-z]+|S_Vision[A-Za-z]+|CameraImage"
+    r"|(?<![A-Za-z0-9])(?:FVR|RCVR_[LR]|FCVR_[LR])(?![A-Za-z0-9])"
+)
+_NOT_NODES = {"phmif", "frame_manager_", "aw_manager"}
+# кадр камеры приходит в ноду этими методами (колбэк камеры в цикле) — на шине это CameraFrameAdapter (zero-copy)
+_CAMERA_METHODS = {"PushImage", "HandleImage", "SendFrame"}
+# короткие имена радарных кадров в хендлерах ↔ тип кадра в BSW AW-адаптере
+_ALIAS = {
+    "FVR": "FT_TDA4_FrontRadarObjectData",
+    "RCVR_L": "FT_TDA4_CornerRadarObjectData",
+    "RCVR_R": "FT_TDA4_CornerRadarObjectData",
+    "FCVR_L": "FT_TDA4_CornerRadarObjectData",
+    "FCVR_R": "FT_TDA4_CornerRadarObjectData",
+}
+
+
+# --- источник: клон демона на ref ----------------------------------------------------------------------------
+
+
+class Src:
+    """Файлы репы на ref без чекаута: git show / ls-tree / grep в клоне демона."""
+
+    def __init__(self, base: str, ref: str):
+        self.base, self.ref = base, ref
+
+    def _git(self, *a) -> str:
+        return subprocess.run(["git", "-C", self.base, *a], capture_output=True, text=True).stdout
+
+    def show(self, path: str) -> str:
+        return self._git("show", f"{self.ref}:{path}")
+
+    def files(self, path: str) -> list[str]:
+        return [x for x in self._git("ls-tree", "-r", "--name-only", self.ref, "--", path).splitlines() if x]
+
+    def dirs(self, path: str) -> list[str]:
+        return [x for x in self._git("ls-tree", "-d", "--name-only", self.ref, f"{path.rstrip('/')}/").splitlines()]
+
+    def grep(self, pattern: str, path: str) -> list[str]:
+        out = self._git("grep", "-lE", pattern, self.ref, "--", path)
+        return [x.split(":", 1)[1] for x in out.splitlines() if ":" in x]
+
+    def sha(self) -> str:
+        return self._git("rev-parse", "--short", self.ref).strip()
+
+
+def fetch(ctx, ref: str = "master") -> Src | None:
+    """Клон демона adcu на ref: master / «!N» (head MR) / ветка. fetch под repo_lock (как остальные джобы)."""
+    from .repo import daemon_path, git_authurl, git_net, repo_lock
+
+    base = daemon_path(ctx.settings, PROJECT)
+    if not os.path.isdir(base):
+        return None
+    ref = (ref or "master").strip()
+    m = re.fullmatch(r"!?(\d+)", ref)
+    src, local = (
+        (f"refs/merge-requests/{m.group(1)}/head", f"refs/orc-aw/mr-{m.group(1)}")
+        if m
+        else (
+            f"refs/heads/{ref}",
+            "refs/orc-aw/" + ref.replace("/", "-"),
+        )
+    )
+    remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
+    lockdir = os.path.join(os.path.dirname(ctx.ledger.path) or "/tmp", "locks")
+    with repo_lock(lockdir, PROJECT):
+        r = git_net(["git", "-C", base, "fetch", "-q", remote, f"+{src}:{local}"], log=ctx.log, what=f"fetch {ref}")
+    return Src(base, local) if r.returncode == 0 else None
+
+
+# --- разбор atomApptoCAN_node.cpp -------------------------------------------------------------------------------
+
+
+def _line(text: str, pos: int) -> int:
+    return text.count("\n", 0, pos) + 1
+
+
+def functions(text: str) -> list[tuple[int, str]]:
+    """Начала определений функций (строка, имя «Класс::метод» или «функция») — к какой функции относится вызов."""
+    out = []
+    for m in re.finditer(r"^[ \t]*(?:[\w:<>,\*&~]+[ \t]+)+((?:\w+::)*~?\w+)[ \t]*\([^;{]*?\)[^;{]*?\{", text, re.M):
+        name = m.group(1)
+        if name in ("if", "for", "while", "switch", "return") or name.endswith(("if", "while")):
+            continue
+        out.append((_line(text, m.start()), name))
+    return out
+
+
+def _enclosing(funcs: list[tuple[int, str]], line: int) -> str:
+    name = ""
+    for ln, n in funcs:
+        if ln > line:
+            break
+        name = n
+    return name
+
+
+def _inside(text: str, start: int, pos: int) -> bool:
+    """pos внутри первого {…} после start (тело лямбды makeNodeFromConfigOrDefault)."""
+    i = text.find("{", start)
+    if i < 0 or i > pos:
+        return False
+    depth = 0
+    for j in range(i, pos):
+        c = text[j]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return False
+    return depth > 0
+
+
+def nodes(text: str) -> dict[str, dict]:
+    """Ноды atom_app: переменная → {class, key, default, line, registered, calls, bridges}."""
+    keys = [
+        (m.start(), m.group(1), m.group(2) == "true")
+        for m in re.finditer(r'makeNodeFromConfigOrDefault\(\s*confDoc\s*,\s*"(\w+)"\s*,\s*(true|false)', text)
+    ]
+    registered = set(re.findall(r"AddNodes?\(\s*(?:this->)?(\w+)", text))
+    funcs = functions(text)
+    out: dict[str, dict] = {}
+    for m in re.finditer(r"(?:this->)?(\w+)\s*=\s*std::make_(?:unique|shared)<([\w:]+)>\s*\(", text):
+        var, cls = m.group(1), m.group(2)
+        if var in _NOT_NODES or var in out:
+            continue
+        if not (
+            re.search(r"(_node_?|_bridge_?|_injector_?)$", var) or var in registered or cls.endswith(("Node", "Bridge"))
+        ):
+            continue
+        key = next(((k, d) for p, k, d in reversed(keys) if p < m.start() and _inside(text, p, m.start())), ("", None))
+        out[var] = {
+            "var": var,
+            "class": cls,
+            "key": key[0],
+            "default": key[1],
+            "line": _line(text, m.start()),
+            "registered": var in registered,
+        }
+    for var, n in out.items():
+        calls = []
+        pats = [
+            re.compile(rf"\b{re.escape(var)}(?:\.get\(\))?\s*->\s*(\w+)\s*\("),
+            re.compile(rf"\b((?:\w+::)*\w+)\(\s*(?:this->)?{re.escape(var)}\s*,"),
+        ]
+        for pat in pats:
+            for c in pat.finditer(text):
+                method = c.group(1).split("::")[-1]
+                if method in ("AddNode", "AddNodes", "make_unique", "make_shared", "move"):
+                    continue
+                ln = _line(text, c.start())
+                end = text.find(";", c.start())
+                calls.append(
+                    {
+                        "line": ln,
+                        "func": _enclosing(funcs, ln),
+                        "method": method,
+                        "kind": "lifecycle" if method in LIFECYCLE else "data",
+                        "args": " ".join(
+                            text[c.start() : end if 0 < end < c.start() + 800 else c.start() + 800].split()
+                        ),
+                    }
+                )
+        n["calls"] = sorted(calls, key=lambda x: x["line"])
+    lines = text.splitlines()
+    for var, n in out.items():  # мосты, которые трогают ноду: строка с обоими именами
+        n["bridges"] = sorted(
+            b
+            for b in out
+            if "bridge" in b
+            and b != var
+            and "bridge" not in var
+            and (
+                any(re.search(rf"\b{re.escape(var)}\b", ln) and re.search(rf"\b{re.escape(b)}\b", ln) for ln in lines)
+                or any(re.search(rf"\b{re.escape(b)}\b", c["args"]) for c in n["calls"])
+            )
+        )
+    return out
+
+
+def bus_frames(adapter_text: str) -> set[str]:
+    """CAN-кадры, которые BSW AW-адаптер публикует на шину."""
+    return {m.group(0) for m in _FRAME.finditer(adapter_text)}
+
+
+def inputs(n: dict, frames: set[str]) -> list[dict]:
+    """Входные кадры ноды по её вызовам (Handle_FT_DBC_*, PushData в радарных хендлерах) и есть ли они на шине."""
+    seen: dict[str, dict] = {}
+    for c in n["calls"]:
+        if c["kind"] != "data":
+            continue
+        found = {m.group(0) for m in _FRAME.finditer(f"{c['method']} {c['func']} {c.get('args', '')}")}
+        if c["method"] in _CAMERA_METHODS:
+            found.add("CameraImage")
+        for f in found:
+            g = _ALIAS.get(f, f)
+            on_bus = g in frames or any(g.startswith(x) or x.startswith(g) for x in frames)
+            row = seen.setdefault(f, {"frame": f, "on_bus": on_bus, "lines": []})
+            if c["line"] not in row["lines"]:
+                row["lines"].append(c["line"])
+    return list(seen.values())
+
+
+# --- паспорт и гейт ---------------------------------------------------------------------------------------------
+
+
+def find(all_nodes: dict[str, dict], name: str) -> dict | None:
+    """Нода по имени: переменная, ключ конфига, класс или «AW-миграция: X» → X (rc, RC, rc_node, RCNode)."""
+    q = re.sub(r"^.*?:\s*", "", name.strip()).lower()
+    q = re.sub(r"[^a-z0-9_]", "", q.replace(" ", "_"))
+    if not q:
+        return None
+    for n in all_nodes.values():
+        cands = {n["var"].lower(), n["key"].lower(), n["class"].split("::")[-1].lower()}
+        base = re.sub(r"_?(aw_)?node_?$|_$", "", n["var"].lower())
+        cands |= {base, base.replace("_", "")}
+        if q in cands or q.replace("_", "") in cands:
+            return n
+    return None
+
+
+def node_files(src: Src, cls: str) -> tuple[str, list[str]]:
+    """(каталог, файлы) ноды в adcu; в корне atom_app — только её файлы. Класса в adcu нет — внешний пакет."""
+    short = cls.split("::")[-1]
+    hits = [f for f in src.grep(rf"class\s+{short}\b", "app") if f.endswith((".h", ".hpp", ".cpp"))]
+    if not hits:
+        return "", []
+    d = os.path.dirname(hits[0])
+    if d == APP:
+        stems = {os.path.splitext(h)[0] for h in hits}
+        return d, [f for f in src.files(d) if os.path.splitext(f)[0] in stems and os.path.dirname(f) == d]
+    return d, [f for f in src.files(d) if f.endswith((".h", ".hpp", ".cpp")) and "/test" not in f]
+
+
+def passport(src: Src, name: str, main: str | None = None, adapter: str | None = None) -> dict | None:
+    """Паспорт ноды (S1): всё, что кодер должен перенести, и всё, что проверяет гейт."""
+    text = main if main is not None else src.show(MAIN)
+    all_nodes = nodes(text)
+    n = find(all_nodes, name)
+    if not n:
+        return None
+    frames = bus_frames(adapter if adapter is not None else "\n".join(src.show(f) for f in ADAPTER))
+    d, files = node_files(src, n["class"])
+    body = "\n".join(src.show(f) for f in files)
+    short = n["class"].split("::")[-1]
+    tests = [
+        t for t in src.dirs("tests") if os.path.basename(t) in {os.path.basename(d), re.sub(r"_?node_?$", "", n["var"])}
+    ]
+    literals = re.findall(
+        r'"((?:/?[A-Za-z0-9_#]+/){1,6}[A-Za-z0-9_#]+)"',
+        "\n".join(ln for ln in body.splitlines() if re.search(r"(?i)publish|subscri|topic", ln)),
+    )
+    # строковые литералы-топики; пути файловой системы — не топики
+    topics = sorted({t for t in literals if not re.match(r"/?(tmp|opt|dev|etc|var|proc|sys|usr|home|data)/", t)})
+    return {
+        **n,
+        "ref": src.sha(),
+        "dir": d or "(внешний пакет)",
+        "files": files,
+        "inherits_aw": bool(re.search(rf"class\s+{short}\b[^{{;]*aw::node::Node", body))
+        or (n["registered"] and not files),
+        "threads": len(re.findall(r"std::j?thread\b", body)),
+        "inputs": inputs(n, frames),
+        "topics": topics,
+        "tests": tests,
+        "lines_of_code": body.count("\n"),
+    }
+
+
+def gate(p: dict) -> dict:
+    """Критерий ADAS-52330 → {ok, items: [(пункт, ok, деталь)], verdict: migrated | tails | legacy}."""
+    data = [c for c in p["calls"] if c["kind"] == "data"]
+    manual = [c for c in p["calls"]]
+    items = [
+        ("наследует atom::aw::node::Node", p["inherits_aw"] or p["registered"], p["class"]),
+        ("AddNode в makeNodes()", p["registered"], "" if p["registered"] else "не зарегистрирована"),
+        (
+            "0 ручных вызовов из легаси-цикла",
+            not manual,
+            ", ".join(f"{c['method']}:{c['line']} ({c['func'].split('::')[-1]})" for c in manual[:12]),
+        ),
+        ("мост-шим удалён", not p["bridges"], ", ".join(p["bridges"])),
+    ]
+    ok = all(i[1] for i in items)
+    verdict = "migrated" if ok else ("tails" if p["registered"] else "legacy")
+    return {"ok": ok, "items": items, "verdict": verdict, "data_calls": len(data), "calls": len(manual)}
+
+
+# --- вывод ------------------------------------------------------------------------------------------------------
+
+
+_FRAME_NAME = {"CameraImage": "кадр камеры (CameraFrameAdapter, CameraFrame zero-copy)"}
+
+
+def render_passport(p: dict) -> str:
+    g = gate(p)
+    lines = [
+        f"# Паспорт ноды {p['var']} ({p['class']}) — adcu @ {p['ref']}",
+        f"Конфиг: «{p['key'] or '—'}» (по умолчанию {p['default']}), создаётся :{p['line']}. "
+        f"Код: {p['dir']} ({len(p['files'])} файлов, ~{p['lines_of_code']} строк), потоков: {p['threads']}.",
+        f"Гейт ADAS-52330: {'✅ мигрирована' if g['ok'] else ('🟡 хвосты' if g['verdict'] == 'tails' else '🔴 легаси')}",
+    ]
+    lines += [f"- {'✅' if ok else '❌'} {what}" + (f" — {d}" if d and not ok else "") for what, ok, d in g["items"]]
+    lines.append(
+        f"\n## Вызовы из легаси-цикла ({len(p['calls'])}) — каждый закрыть в плане (заменить подпиской или удалить)"
+    )
+    lines += [f"- :{c['line']} `{c['method']}` в `{c['func'] or '?'}` [{c['kind']}]" for c in p["calls"]] or ["- нет"]
+    lines.append("\n## Входные кадры")
+    lines += [
+        f"- {_FRAME_NAME.get(i['frame'], i['frame'])} — "
+        f"{'на шине (BSW AW-адаптер): подписаться' if i['on_bus'] else 'НЕТ на шине: нужен адаптер'}"
+        f" (строки {', '.join(map(str, i['lines']))})"
+        for i in p["inputs"]
+    ] or ["- CAN-кадров нет (данные от других нод / камер — см. вызовы)"]
+    lines.append("\n## Топики в коде ноды (публикации/подписки, по строкам с publish/subscribe/topic — сверить)")
+    lines += [f"- {t}" for t in p["topics"][:30]] or ["- не нашёл"]
+    lines.append("\n## Тесты в системе adcu")
+    lines += [f"- {t}" for t in p["tests"]] or ["- каталога нет: хватает сборки и сверки по бэгам"]
+    if p["bridges"]:
+        lines.append("\n## Мосты, связанные с нодой (удалить после переезда)")
+        lines += [f"- {b}" for b in p["bridges"]]
+    return "\n".join(lines)
+
+
+def status(text: str) -> list[dict]:
+    """Все ноды: вердикт гейта без файлов ноды (наследование — по регистрации)."""
+    out = []
+    for n in nodes(text).values():
+        p = {**n, "inherits_aw": n["registered"]}
+        g = gate(p)
+        out.append({**n, "verdict": g["verdict"], "calls_n": g["calls"], "data_n": g["data_calls"]})
+    order = {"legacy": 0, "tails": 1, "migrated": 2}
+    return sorted(out, key=lambda r: (order[r["verdict"]], -r["calls_n"], r["var"]))
+
+
+def render_status(rows: list[dict], sha: str, epics: dict[str, dict] | None = None) -> str:
+    """Таблица статуса; epics — {var: {key, status}} из Jira (метка aw-node-migration)."""
+    epics = epics or {}
+    n = {v: sum(1 for r in rows if r["verdict"] == v) for v in ("migrated", "tails", "legacy")}
+    head = (
+        f"# AW-миграция atom_app — adcu @ {sha}: мигрировано {n['migrated']} из {len(rows)}, "
+        f"с хвостами {n['tails']}, легаси {n['legacy']} (критерий ADAS-52330, кодом)"
+    )
+    mark = {"legacy": "🔴", "tails": "🟡", "migrated": "✅"}
+    lines = [head]
+    for r in rows:
+        e = epics.get(r["var"])
+        ep = f" — {e['key']} [{e['status']}]" if e else ""
+        mism = (
+            " ⚠ эпик закрыт, а гейт красный"
+            if e and r["verdict"] != "migrated" and e["status"] in ("Готово", "Done")
+            else ""
+        )
+        calls = f", ручных вызовов {r['calls_n']}" if r["calls_n"] else ""
+        cfg = f" «{r['key']}»" if r["key"] else ""
+        lines.append(f"- {mark[r['verdict']]} {r['var']} ({r['class'].split('::')[-1]}){cfg}{calls}{ep}{mism}")
+    return "\n".join(lines)
+
+
+def epic_map(rows: list[dict], epics: list[dict]) -> dict[str, dict]:
+    """Эпики «AW-миграция: X» → ноды (по имени X). Мосты — эпики «мост X»."""
+    out = {}
+    by_var = {r["var"]: r for r in rows}
+    for e in epics:
+        title = re.sub(r"^.*?AW-миграция:\s*", "", e.get("summary") or "")
+        if "ДУБЛЬ" in (e.get("summary") or ""):
+            continue
+        bridge = title.lower().startswith("мост ")
+        name = title[5:] if bridge else title
+        cand = {k: v for k, v in by_var.items() if ("bridge" in k) == bridge}
+        n = find(cand, name)
+        q = re.sub(r"[^a-z0-9_]", "", name.strip().lower().replace(" ", "_"))
+        hits = (
+            [n] if n else [v for k, v in cand.items() if q and (k.startswith(q + "_") or v["key"].startswith(q + "_"))]
+        )
+        for h in hits:  # «AW-миграция: DFL» — три ноды dfl_rscl / dfl_rscr / dfl_rmc
+            out.setdefault(h["var"], {"key": e["key"], "status": e.get("status", "")})
+    return out

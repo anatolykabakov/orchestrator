@@ -326,6 +326,36 @@ def check_one(ctx, unit: str, p: dict) -> str:
             return (
                 "ответил в тикете" if at is not None and any(c.get("at", 0) > at and c.get("mine") for c in cs) else ""
             )
+        if t == "aw_gate":  # ref — нода; MR задачи в adcu на head → гейт ADAS-52330 кодом
+            from ...services import aw_migration
+
+            mrs = [m for m in gl.mrs_for_ticket(unit, repo=aw_migration.PROJECT) if m.get("mine") is True]
+            src = aw_migration.fetch(ctx, "!" + mrs[0]["id"].rsplit("!", 1)[-1]) if mrs else None
+            pas = aw_migration.passport(src, ref) if src else None
+            if pas is None:
+                return ""
+            g = aw_migration.gate(pas)
+            units.put(
+                ctx.ledger,
+                unit,
+                "aw",
+                {**(units.get(ctx.ledger, unit, "aw") or {}), "gate": g["verdict"]},
+                dry=ctx.dry_run,
+            )
+            if not g["ok"]:
+                return ""
+            from . import ride_bot
+
+            if not (units.get(ctx.ledger, unit, "ride") or {}).get("want"):  # готово катать: на ближайший пост бота
+                from . import ride_checklist
+
+                ride_checklist.make(ctx, unit, pas)  # чек-лист уйдёт с коммитом в тред бота
+                ride_bot.want(ctx, unit, mrs[0], mrs[0].get("title", ""), owner=False)
+                add(ctx, unit, "ride_check", ref, f"заезд {ref} по чек-листу: записать и проверить", owner=ME, src="aw")
+            return f"гейт ADAS-52330 зелёный на {mrs[0]['id'].rsplit('/', 1)[-1]} — в ближайшую накатку"
+        if t == "ride_check":  # разбор бэга по чек-листу (возможность ride_check) — запись полная
+            res = units.get(ctx.ledger, unit, "ride_result") or {}
+            return f"заезд разобран: {res.get('bag', '')}, запись полная" if res.get("ok") else ""
         if t == "mention":
             mm = ctx.services.mattermost
             me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""

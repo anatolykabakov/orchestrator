@@ -1,0 +1,244 @@
+"""Накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои готовые MR adcu — в ветку накатки, с проверками.
+
+Бот (`ride_bot.author`, по умолчанию cp_adasbot-bot) по рабочим дням постит в канал сборок (`ride_bot.channel`):
+ветку `test/Г.НН.Д` adcu_soc_sw, дедлайн («до 16:30 МСК»), упоминания владельцев доменов; в треде — описание
+изменения 1–2 предложения. Это основной путь на машину (ROADMAP AW-миграции, S8).
+
+Кандидат в накатку — мой открытый MR adcu, который я пометил «катать» (карточка работы `ride.want`: «@qwen закинь
+ADAS-N в накатку», когда поста ещё нет). На новый пост: рамки `ride_auto` (инициатива демона) — auto / notify:
+задание ride.merge в очередь; ask — строка мне с командой. Задание (ride_pin.merge_mr) до push проверяет: слияние
+без конфликтов в коде, «чужое не тронуто» (меняются только ноды atom_app и пины самого MR), сборка adcu + тесты;
+успело до дедлайна — ответ в тред бота (что докинуто, проверки, чек-лист заезда), не успело — мне.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+import time
+
+from ...core import ForEach, Produce, registry
+from ...services import units
+from ..inbox import queue
+
+RIDE_KIND = "ride.merge"
+_TITLE = re.compile(r"Сборка на накат\s*\((\d{4}\.\d{1,2}\.\d)\)")
+_DEADLINE = re.compile(r"до\s*\**\s*(\d{1,2}):(\d{2})")
+BUILD_MIN = 20  # сборка adcu + тесты на слиянии (~8 мин) с запасом на очередь тяжёлых работ
+
+
+def parse(text: str) -> dict | None:
+    """Пост бота → {version, branch, deadline: "HH:MM" | ""}; не пост накатки — None."""
+    from ..inbox.ride_pin import branch_of
+
+    m = _TITLE.search(text or "")
+    if not m:
+        return None
+    d = _DEADLINE.search(text)
+    return {
+        "version": m.group(1),
+        "branch": branch_of(text) or f"test/{m.group(1)}",
+        "deadline": f"{int(d.group(1)):02d}:{d.group(2)}" if d else "",
+    }
+
+
+def _msk_now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=3)))
+
+
+def minutes_left(post_ts: float, deadline: str, now: dt.datetime | None = None) -> float:
+    """Минут до дедлайна в день поста (МСК); дедлайна нет — до конца дня поста."""
+    now = now or _msk_now()
+    msk = dt.timezone(dt.timedelta(hours=3))
+    day = dt.datetime.fromtimestamp(post_ts, msk).date()
+    hh, mm = (int(x) for x in (deadline or "23:59").split(":"))
+    end = dt.datetime.combine(day, dt.time(hh, mm), msk)
+    return (end - now).total_seconds() / 60
+
+
+def latest_post(ctx, max_age_h: float = 20) -> dict | None:
+    """Последний пост бота в канале сборок за max_age_h: {post_id, channel_id, ts, version, branch, deadline}."""
+    mm = getattr(ctx.services, "mattermost", None)
+    if not hasattr(mm, "channel_posts"):
+        return None
+    channel = str(ctx.settings.get("ride_bot.channel", "g5bff5uztffy3fxw4zprordu7y"))
+    author = str(ctx.settings.get("ride_bot.author", "cp_adasbot-bot"))
+    best = None
+    for p in mm.channel_posts(channel, since_s=time.time() - max_age_h * 3600):
+        if p.get("root_id", p["post_id"]) != p["post_id"] or p.get("author") != author:
+            continue
+        info = parse(p.get("text", ""))
+        if info and (best is None or p["at"] > best["ts"]):
+            best = {"post_id": p["post_id"], "channel_id": channel, "ts": p["at"], **info}
+    return best
+
+
+def want(ctx, key: str, mr: dict, desc: str = "", owner: bool = True) -> None:
+    """Пометить работу «катать в ближайшую накатку» (ride.want в карточке); owner — попросил я сам."""
+    card = units.get(ctx.ledger, key, "ride") or {}
+    units.put(
+        ctx.ledger,
+        key,
+        "ride",
+        {**card, "want": True, "mr": mr, "desc": desc, "owner": owner, "at": time.time()},
+        dry=ctx.dry_run,
+    )
+
+
+def candidates(ctx, version: str) -> list[dict]:
+    """Работы с ride.want, ещё не накатанные в эту версию: [{key, mr, desc}]."""
+    out = []
+    for key, r in units.scan(ctx.ledger, "ride").items():
+        if isinstance(r, dict) and r.get("want") and version not in (r.get("done") or []) and r.get("mr"):
+            out.append({"key": key, "mr": r["mr"], "desc": r.get("desc", ""), "owner": bool(r.get("owner"))})
+    return out
+
+
+def queue_merge(ctx, post: dict, c: dict, reply_to: dict | None = None) -> int | None:
+    """Задание ride.merge: слить MR в ветку накатки с проверками, ответить в тред бота."""
+    return queue.enqueue(
+        ctx,
+        RIDE_KIND,
+        f"{post['version']}:{c['mr']['id']}",
+        {"post": post, "key": c["key"], "mr": c["mr"], "desc": c.get("desc", ""), "reply_to": reply_to or {}},
+    )
+
+
+# --- джоба ride-bot ---------------------------------------------------------------------------------------------
+
+
+@registry.agent("ride_bot.poll")
+def poll(ctx, _p):
+    post = latest_post(ctx)
+    if not post or ctx.ledger.done("ride_bot", post["post_id"]):
+        return []
+    return [post]
+
+
+@registry.agent("ride_bot.one")
+def one(ctx, post: dict) -> dict:
+    from ...core import autonomy
+
+    left = minutes_left(post["ts"], post["deadline"])
+    cands = candidates(ctx, post["version"])
+
+    def mode(c) -> str:  # попросил я — рамка ride_merge (я); пометил демон сам — ride_auto (инициатива)
+        return (
+            autonomy.mode(ctx, "ride_merge", owner=True) if c["owner"] else autonomy.mode(ctx, "ride_auto", owner=False)
+        )
+
+    go = [c for c in cands if mode(c) in ("auto", "notify")]
+    queued, asked = [], [c["key"] for c in cands if c not in go]
+    if cands and left < BUILD_MIN:
+        ctx.report(
+            "ride-bot",
+            f"❗ накатка {post['version']}: до дедлайна {int(left)} мин — сборку с проверкой не успеть, "
+            f"не докидываю: {', '.join(c['key'] for c in cands)}",
+            once=f"ride:{post['version']}:late",
+        )
+        go, asked = [], []
+    if go:
+        for c in go:
+            if queue_merge(ctx, post, c):
+                queued.append(c["key"])
+        if queued:
+            ctx.report(
+                "ride-bot",
+                f"накатка {post['version']} (до {post['deadline'] or 'конца дня'}): проверяю и докидываю "
+                f"{', '.join(queued)} — сборка adcu, тесты, «чужое не тронуто»; итог — в тред бота",
+                once=f"ride:{post['version']}:queued",
+            )
+    if asked:
+        ctx.report(
+            "ride-bot",
+            f"❗ к тебе: накатка {post['version']} до {post['deadline'] or 'конца дня'} — готовы {', '.join(asked)}: "
+            f"«@qwen закинь {asked[0]} в накатку»",
+            once=f"ride:{post['version']}:ask",
+        )
+    if not ctx.dry_run:
+        ctx.ledger.mark("ride_bot", post["post_id"])
+    return {"version": post["version"], "queued": queued, "asked": asked, "left_min": int(left)}
+
+
+@registry.agent("ride_bot.report")
+def report(ctx, results):
+    results = [r for r in results if r]
+    ctx.log.info(f"ride_bot: постов {len(results)}, докидываю {sum(len(r['queued']) for r in results)}")
+    return {"posts": len(results), "details": results}
+
+
+ride_bot = registry.pipeline("ride_bot", [Produce(lambda ctx: None), poll, ForEach(one, on_error="collect"), report])
+
+
+# --- задание ride.merge -----------------------------------------------------------------------------------------
+
+
+def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "") -> str:
+    """Ответ в тред бота: что докинуто и чем проверено."""
+    iid = mr["id"].rsplit("!", 1)[-1]
+    link = f"[!{iid}]({mr.get('web_url', '')})" if mr.get("web_url") else f"!{iid}"
+    what = desc or mr.get("title", "")
+    lines = [f"Докинул {link} ({key}): {what}"]
+    checks = ["сборка adcu и тесты на ветке накатки", "чужие ноды atom_app и пины не тронуты"]
+    if r.get("nodes"):
+        checks.append("меняются ноды: " + ", ".join(r["nodes"]))
+    if r.get("pins"):
+        checks.append("пины: " + "; ".join(r["pins"]))
+    lines.append("Проверено: " + "; ".join(checks) + f". Коммит {r.get('sha', '')}.")
+    if checklist:
+        lines.append(checklist)
+    return "\n".join(lines)
+
+
+@queue.handler(RIDE_KIND)
+def run_merge(ctx, p: dict) -> dict:
+    from ..inbox.ride_pin import merge_mr
+
+    post, mr, key = p["post"], p["mr"], p["key"]
+    left = minutes_left(post["ts"], post["deadline"])
+    if left < BUILD_MIN / 2:
+        ctx.report(
+            key,
+            f"❗ накатка {post['version']}: дедлайн через {int(left)} мин — {key} не докинул",
+            once=f"ride:{post['version']}:{key}:late",
+        )
+        return {"refused": "дедлайн"}
+    r = merge_mr(ctx, post["branch"], mr, ref=f"{key} → {post['branch']}")
+    if r.get("ok"):
+        card = units.get(ctx.ledger, key, "ride") or {}
+        units.put(
+            ctx.ledger, key, "ride", {**card, "done": (card.get("done") or []) + [post["version"]]}, dry=ctx.dry_run
+        )
+        checklist = (units.get(ctx.ledger, key, "ride_checklist") or {}).get("text", "")
+        text = ride_text(r, mr, key, p.get("desc", ""), checklist)
+        mm = ctx.services.mattermost
+        mm.reply(post["channel_id"], text, root_id=post["post_id"])
+        to = p.get("reply_to") or {}
+        if to.get("channel"):
+            mm.reply(
+                to["channel"],
+                f"докинул в {post['branch']}, коммит {r['sha']} — ответил в треде бота",
+                root_id=to.get("root"),
+            )
+        units.event(ctx.ledger, key, "накатка", f"в {post['branch']} ({r['sha']})", "", dry=ctx.dry_run)
+    else:
+        why = r.get("refused") or ("dry" if r.get("dry") else "?")
+        if why.startswith("конфликт со сборкой накатки") and key.split("-")[0].isalpha():
+            # код MR конфликтует с веткой накатки: решает сессия задачи — она знает свою правку; следующая
+            # попытка (тот же пост, пока не вышел дедлайн) снова идёт кодом с теми же проверками
+            from .open_items import RESUME_KIND
+
+            queue.enqueue(
+                ctx,
+                RESUME_KIND,
+                f"{key}@ride:{post['version']}",
+                {
+                    "ticket": key,
+                    "request": f"докинь изменения задачи в ветку накатки {post['branch']} adcu и собери: при слиянии "
+                    f"{mr['id'].rsplit('/', 1)[-1]} {why}. Разреши конфликт в ветке задачи (MR), не трогая чужое, "
+                    "сборка и тесты — verify; потом оркестратор повторит слияние с проверками.",
+                },
+            )
+            why += " — отдал сессии задачи разрешить конфликт"
+        ctx.report(key, f"❗ к тебе: {key} не докинул в {post['branch']}: {why}", once=f"ride:{post['version']}:{key}")
+    return r

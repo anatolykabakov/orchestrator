@@ -33,7 +33,21 @@ def _ctx(settings=None, services=None, tmp=None):
 class TestRegistry(unittest.TestCase):
     def test_chat_keys_and_prompt_lines_from_registry(self):
         self.assertEqual(
-            caps.names("mm"), ("ticket", "do", "fix", "pin", "ride_update", "wait", "unwait", "background")
+            caps.names("mm"),
+            (
+                "ticket",
+                "do",
+                "fix",
+                "pin",
+                "ride_update",
+                "aw_task",
+                "aw_migrate",
+                "ride_check",
+                "ride_merge",
+                "wait",
+                "unwait",
+                "background",
+            ),
         )
         self.assertEqual(caps.names("gl"), ("fix",))
         self.assertEqual(caps.names("step"), ("pin", "ride_update"))

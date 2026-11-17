@@ -35,6 +35,10 @@ DEFAULTS: dict[str, dict[str, str]] = {
     "ride_pin": {"owner": "auto", "other": "ask"},
     # влить master в накатную ветку adcu (пины ветки сохраняются, конфликт в коде — к людям)
     "ride_update": {"owner": "auto", "other": "ask"},
+    # влить мой MR adcu в ветку накатного бота (сборка, тесты, «чужое не тронуто» — до push)
+    "ride_merge": {"owner": "auto", "other": "ask"},
+    # демон сам докидывает в накатку работу, помеченную «катать», на пост бота (+ строка мне)
+    "ride_auto": {"owner": "notify", "other": "notify"},
     "merge": {"owner": "ask", "other": "ask"},
     "force_push": {"owner": "ask", "other": "ask"},
     "close_ticket": {"owner": "ask", "other": "ask"},

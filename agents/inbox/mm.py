@@ -621,6 +621,60 @@ def _take_ride_update(ctx, msg, what: str) -> dict:
     return {"post": msg["post_id"], "ride_update": branch, **{k: v for k, v in r.items() if k != "kept"}}
 
 
+def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
+    """«ride_merge»: мой MR adcu — в ветку накатного бота (care/ride_bot). Пост есть и до дедлайна успеваем —
+    задание сейчас; иначе — пометка «катать в ближайшую», джоба ride-bot докинет на следующий пост."""
+    from ..care import ride_bot
+
+    mr = _ride_mr(ctx, what or msg.get("text", ""), tgt)
+    if not mr:
+        _send(ctx, msg, "не понял, какой мой MR adcu катать — назови ADAS-N или !N")
+        return {"refused": what}
+    found = re.search(r"[A-Z][A-Z0-9]+-\d+", f"{what} {mr.get('title', '')}")
+    key = tgt.get("ticket") or (found.group(0) if found else mr["id"])
+    post = ride_bot.latest_post(ctx)
+    c = {"key": key, "mr": mr, "desc": mr.get("title", ""), "owner": True}
+    if post and ride_bot.minutes_left(post["ts"], post["deadline"]) >= ride_bot.BUILD_MIN:
+        wid = ride_bot.queue_merge(ctx, post, c, reply_to={"channel": msg.get("channel_id"), "root": root_of(msg)})
+        _send(
+            ctx,
+            msg,
+            f"взял: {mr['id'].rsplit('/', 1)[-1]} → `{post['branch']}` до {post['deadline'] or 'конца дня'} — "
+            "проверю сборку adcu, тесты и что чужие ноды и пины не тронуты; итог — в тред бота",
+        )
+        core.mark(ctx, "chat", msg["post_id"])
+        return {"post": msg["post_id"], "ride_merge": post["branch"], "queued": wid}
+    ride_bot.want(ctx, key, mr, mr.get("title", ""), owner=True)
+    _send(ctx, msg, f"поста накатки сейчас нет (или дедлайн прошёл) — {key} докину в ближайшую, с теми же проверками")
+    core.mark(ctx, "chat", msg["post_id"])
+    return {"post": msg["post_id"], "ride_want": key}
+
+
+def _ride_mr(ctx, text: str, tgt: dict) -> dict | None:
+    """Мой открытый MR adcu: !N из текста, MR разговора или единственный MR adcu тикета (fail-closed: mine)."""
+    from . import ride_pin
+
+    gl = ctx.services.gitlab
+    m = re.search(r"!(\d+)|merge_requests/(\d+)", text or "")
+    if m:
+        mid = f"{ride_pin.PROJECT}!{m.group(1) or m.group(2)}"
+        mr = next((x for x in gl.open_mrs() if x["id"] == mid), None)
+        return mr if mr and mr.get("mine") is True else None
+    if (tgt.get("mr") or {}).get("project") == ride_pin.PROJECT and tgt["mr"].get("mine") is True:
+        return tgt["mr"]
+    found = re.search(r"[A-Z][A-Z0-9]+-\d+", text or "")
+    key = found.group(0) if found else tgt.get("ticket", "")
+    mrs = [
+        x
+        for x in gl.open_mrs()
+        if x.get("project") == ride_pin.PROJECT
+        and key
+        and key in x.get("title", "") + x.get("branch", "")
+        and x.get("mine") is True
+    ]
+    return mrs[0] if len(mrs) == 1 else None
+
+
 def queue_task(ctx, msg, key: str, request: str):
     """Задание task.run по тикету с готовым запросом (упоминание: «<автор> в треде просит: …»); итог — в тред."""
     return queue.enqueue(
@@ -938,6 +992,43 @@ def _register() -> None:
     )
     caps.register(
         S(
+            "aw_task",
+            "new_ticket",
+            '- `{"aw_task": "<нода[, нода]>"}` — завести задачи AW-миграции нод atom_app (rc, blackbox, radar…): '
+            "под эпиком ноды, на меня, с паспортом и DoD критерия ADAS-52330.",
+            {mm: lambda ctx, c: _aw().take_task(ctx, c.msg, c.arg, _send)},
+        )
+    )
+    caps.register(
+        S(
+            "aw_migrate",
+            "task_my_ticket",
+            '- `{"aw_migrate": "<ADAS-N> [нода]"}` — сделать AW-миграцию по задаче: паспорт ноды, план, код, '
+            "сборка, MR; гейт ADAS-52330 оркестратор проверит кодом после push.",
+            {mm: lambda ctx, c: _aw().take_migrate(ctx, c.msg, c.arg, c.tgt, _send, queue_task)},
+        )
+    )
+    caps.register(
+        S(
+            "ride_check",
+            "read",
+            '- `{"ride_check": "<ADAS-N> <BAG_…>"}` — разобрать бэг заезда по чек-листу задачи AW-миграции: '
+            "записалось ли всё нужное; ручные пункты — владельцу.",
+            {mm: lambda ctx, c: _aw().take_ride_check(ctx, c.msg, c.arg, c.tgt, _send)},
+        )
+    )
+    caps.register(
+        S(
+            "ride_merge",
+            "ride_merge",
+            '- `{"ride_merge": "<ADAS-N или !N>"}` — мой MR adcu в накатку («закинь ADAS-N в накатку / на машину»): '
+            "оркестратор вольёт его в ветку накатного бота, проверив сборку adcu, тесты и что чужое не тронуто; "
+            "поста бота нет — докинет в ближайший. Пакет в ветку — `pin`, не это.",
+            {mm: lambda ctx, c: _take_ride_merge(ctx, c.msg, c.arg, c.tgt)},
+        )
+    )
+    caps.register(
+        S(
             "wait",
             "answer",
             '- `{"wait": "<чего ждёт задача>"}` — задача разговора ждёт: мержа / релиза (!N), пина пакета, заезда, ответа\n  человека — оркестратор проследит и продолжит задачу; `{"unwait": "<чего дождались>"}` — это уже есть.',
@@ -954,6 +1045,12 @@ def _register() -> None:
         )
     )
     caps.register(S("answer", "answer"))  # ответ фактами (политика act: answer) — не действие блока
+
+
+def _aw():
+    from . import aw
+
+    return aw
 
 
 def _gitlab():

@@ -1,0 +1,64 @@
+---
+name: aw-node-migration
+description: Перевод ноды atom_app (adcu_soc_sw) с легаси-цикла atomApptoCAN_node на Appware (aw::node::Node, AddNode, подписки на шину вместо ручных вызовов). Открой, когда задача — AW-миграция ноды (эпики «AW-миграция: X», метка aw-node-migration, инициатива ADAS-52330) или хвосты AW-ноды в легаси-цикле.
+---
+
+# AW-миграция ноды atom_app — как делать
+
+> Ориентир, не истина. При расхождении с кодом — верь коду ветки.
+> ROADMAP и критерий: инициатива ADAS-52330. Статус всех нод — MCP `aw_status`.
+
+## Сначала — паспорт, не grep
+`aw_node_passport(node)` (MCP orcgitlab) даёт КАЖДЫЙ вызов ноды из легаси-цикла `atomApptoCAN_node.cpp` со строкой и
+функцией (`Start`, `Process`, BSW/Fuze-хендлер), входные кадры и есть ли они на шине, мосты, файлы, тесты. Файл ~3000
+строк: вручную вызовы пропускают (DOF: 3 по grep `dof_node->`, на деле 14 — через `detail::PushData(dof_node, …)`).
+План закрывает **каждый** вызов из паспорта: заменён подпиской / публикацией или удалён с причиной.
+
+## Критерий «мигрирована» (ADAS-52330) — проверяется кодом после правки
+1. Класс наследует `atom::aw::node::Node` (или AW-базу пакета).
+2. Зарегистрирована `aw_manager->AddNode(...)` в `makeNodes()` (по образцу соседних AW-нод там же).
+3. В легаси-цикле не осталось ручных вызовов `node->…` в `Start()`, `Process()` и BSW/Fuze-хендлерах — включая
+   `->Start()`: жизненный цикл ведёт `aw_manager`.
+4. Мост-шим, если его заводили ради этой ноды, удалён (или отдельная задача, если стоит переключатель legacy/aw).
+
+## Шаблон
+- Конструктор: `(atom::aw::context::AppContext& context, Config config)` как у AW-нод в `makeNodes()`; создаётся
+  в той же лямбде `makeNodeFromConfigOrDefault(confDoc, "<ключ>", …)`, ключ конфига не менять.
+- **Входы CAN** — BSW AW-адаптер уже публикует: `FT_DBC_VehicleData`, `Chassis_ADC23`, `Chassis_TX_ADC23`,
+  `Entertainment_ADC23`, `Powertrain_ADC23`, радары (`FT_TDA4_FrontRadarObjectData`, `CornerRadarObjectData`[_R]),
+  IMU, GNSS, USS (`app/atom/adapter/bsw_aw_adapter.h`). Нода подписывается на его топик вместо `Handle_*` из
+  хендлера цикла. Топик и тип — смотри, как публикует адаптер (`can_adapter`, `radar_adapter`).
+- **Кадры камер** — `CameraFrameAdapter` (`app/atom/adapter/camera_frame_adapter.h`) публикует `CameraFrame` в ITC
+  без копирования (через `FrameManager`), кабинную — `DccCameraFrameTopic()`. Вместо `PushImage` / `HandleImage` /
+  `SendFrame` по `ch_id` из колбэка камеры — подписка; канал камеры — из кадра.
+- **J3** — `J3Adapter` публикует `CamObjectsList`, `VisionLaneMarkList`, TSR/TLR, freespace… вместо
+  `S_Vision*_ImplReceived`.
+- **Выходы** — публикация в ITC; наружу (MQTT `/assist/...`) — профиль шины `common/aw_mqtt_bus.h` (QoS 1, retain,
+  без дублей), как у остальных ADCU-нод. Если нода писала в исходящий CAN-кадр (`Fill*Tx`) — публикует, а
+  BSW-адаптер пишет в TX (`BswAwAdapter::Fill`); порядок записи в общий кадр с DA/FCW/AEB не менять.
+- **Потоки** — свой `std::thread` ноды убрать: таймеры и подписки AW на пуле. Нода реального времени — свой пул
+  (`<pool>_thread_parameters` + `<pool>_nodes` в `config.atom_app.cfg` atom_addon, как `da` в ADAS-54089).
+- **Другие ноды** не трогать: в накатку демон кладёт только правку, где меняется ровно эта нода (проверка
+  «чужое не тронуто»).
+
+## Переключатель legacy / aw
+Для нод с риском (Radar, Descope, FCW/AEB/FCD, DOF, USS, PMB): ключ конфига выбирает реализацию, как `da_tw` /
+`da_aw` в adcu!2729 — на накатке AW-версию выключают на машине без пересборки. Обе реализации не должны работать
+одновременно (взаимоисключение, как у DA). Ключ должен быть в шипаемом `node_run_config.json`, иначе нода
+недостижима (так было с `da_appware`). Маленьким нодам (RC, BlackBox) переключатель не нужен.
+
+## Тесты
+Только в существующей системе adcu: `tests/<нода>` (есть у pmb_node, fcw, cbd, tsr, tlr, dof_navigation_bridge,
+adapter). Нет каталога — сборки хватает; поведение сверяется по бэгам (чек-лист заезда).
+
+## Записать в бег
+Топик ноды попадёт в бэг, только если (1) atom_addon выводит его наружу (ITC → ZMQ/MQTT, eng-профиль) и (2) он
+есть в конфиге рекордера atomset_engine_v2 (`atomset_engine/configs/base/*.json`, `topicsConfig`, подмножество
+`adas_full.json`, тест `unit_tests/test_configs.py`). Нет — правка там же, образец atomset_engine_v2!209 (BLIS).
+
+## Примеры (диффы — лучше любого описания)
+- adcu!1930 — TLR на Appware; adcu!2724, !2807 — DMS в два этапа (нода из пакета, две AW-ноды);
+- adcu!2841 — DA/ACC: четыре AW-ноды вместо TW-моста; adcu!2729 — переключатель `da_tw` / `da_aw`;
+- adcu!2645 — LMB `LocalMapNode(ctx, Config)`; adcu!2168 — LDW без адаптера, на ADAS SPEC.
+
+## Грабли из задач

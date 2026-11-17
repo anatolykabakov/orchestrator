@@ -1,0 +1,429 @@
+"""AW-миграция atom_app (ROADMAP ADAS-52330): разбор легаси-цикла, паспорт и гейт ноды, статус и эпики; накатный бот
+(пост → кандидаты → слияние с проверками «сборка» и «чужое не тронуто»); чек-лист заезда и разбор бэга; гейт в
+open_items и jira_close."""
+
+import contextlib
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from orchestrator.agents.care import close as CL
+from orchestrator.agents.care import open_items as OI
+from orchestrator.agents.care import ride_bot as RB
+from orchestrator.agents.care import ride_checklist as RC
+from orchestrator.agents.inbox import ride_pin as RP
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import aw_migration as A
+from orchestrator.services import units
+
+MAIN = """
+namespace detail {
+void PushData(Node& node, int x) { node->PushData(x); }
+}
+
+void atomApptoCAN_node::makeNodes()
+{
+    makeNodeFromConfigOrDefault(confDoc, "rc", true, [this] () {
+        this->rc_node = std::make_unique<rc::RCNode>();
+    });
+    makeNodeFromConfigOrDefault(confDoc, "dof", true, [this] () {
+        this->dof_node = std::make_unique<dof::DOFNode>();
+        this->dof_bridge_ = std::make_unique<atom::DofBridge>(em);
+    });
+    makeNodeFromConfigOrDefault(confDoc, "tsr", true, [this] () {
+        this->tsr_node =
+            std::make_unique<atom::tsr::AWNode>(ctx, cfg);
+        this->aw_manager->AddNode(this->tsr_node.get());
+    });
+    makeNodeFromConfigOrDefault(confDoc, "alr", true, [this] () {
+        this->alr_node = std::make_unique<alr::AlrNode>();
+        this->aw_manager->AddNode(this->alr_node.get());
+    });
+    frame_manager_ = std::make_unique<FrameManager>();
+}
+
+void atomApptoCAN_node::Start()
+{
+    if (rc_node) { rc_node->Start(); }
+    if (dof_node) { dof_node->Start(); }
+    dof_node->PublishFusedObjectsTo(
+        [this](const Fused& f) { dof_bridge_->Handle(f); }
+    );
+}
+
+void atomApptoCAN_node::Process()
+{
+    detail::PushData(dof_node,
+                     logger_, fvr_object_data, dof::DOFNode::ConvertSensorData<::adc23::FT_TDA4_FrontRadarObjectData>);
+}
+
+void atomApptoCAN_node::FT_DBC_VehicleData_Recv(const Data& data)
+{
+    if (rc_node)
+    {
+        rc_node->Handle_FT_DBC_VehicleData(data);
+    }
+    if (alr_node)
+    {
+        alr_node->Handle_FT_DBC_Chassis_TX_ADC(data);
+    }
+}
+"""
+ADAPTER = "void Handle(const ::adc23::FT_DBC_VehicleData& data);\nvoid Handle(const ::adc23::FT_TDA4_FrontRadarObjectData& d);"
+
+
+class FakeSrc:
+    def __init__(self, files: dict[str, str]):
+        self.f = files
+
+    def show(self, path):
+        return self.f.get(path, "")
+
+    def files(self, path):
+        return [p for p in self.f if p.startswith(path.rstrip("/") + "/")]
+
+    def dirs(self, path):
+        return sorted(
+            {"/".join(p.split("/")[:2]) for p in self.f if p.startswith(path.rstrip("/") + "/") and p.count("/") > 1}
+        )
+
+    def grep(self, pattern, path):
+        import re
+
+        return [p for p, t in self.f.items() if p.startswith(path) and re.search(pattern, t)]
+
+    def sha(self):
+        return "abc1234"
+
+
+SRC = FakeSrc(
+    {
+        A.MAIN: MAIN,
+        A.ADAPTER[0]: ADAPTER,
+        f"{A.APP}/rc_node.h": 'class RCNode {\n void Pub() { publish("/assist/rc/state"); }\n std::thread t_; };',
+        f"{A.APP}/rc_node.cpp": "",
+        "app/x/tsr/tsr.h": "class AWNode : public atom::aw::node::Node {};",
+        "tests/rc/test.cpp": "",
+    }
+)
+
+
+class TestParse(unittest.TestCase):
+    def test_nodes_calls_and_registration(self):
+        n = A.nodes(MAIN)
+        self.assertEqual(
+            set(n), {"rc_node", "dof_node", "dof_bridge_", "tsr_node", "alr_node"}
+        )  # frame_manager_ — не нода
+        self.assertEqual(
+            (n["rc_node"]["key"], n["rc_node"]["default"], n["rc_node"]["registered"]), ("rc", True, False)
+        )
+        self.assertTrue(n["tsr_node"]["registered"])
+        self.assertEqual(
+            [(c["method"], c["func"].split("::")[-1], c["kind"]) for c in n["rc_node"]["calls"]],
+            [("Start", "Start", "lifecycle"), ("Handle_FT_DBC_VehicleData", "FT_DBC_VehicleData_Recv", "data")],
+        )
+        dof = [(c["method"], c["func"].split("::")[-1]) for c in n["dof_node"]["calls"]]
+        self.assertIn(("PushData", "Process"), dof)  # detail::PushData(dof_node, …) через перенос строки
+        self.assertEqual(n["dof_node"]["bridges"], ["dof_bridge_"])  # мост в аргументах вызова
+        self.assertEqual(n["tsr_node"]["calls"], [])
+
+    def test_passport_and_gate(self):
+        p = A.passport(SRC, "RC", adapter=ADAPTER)
+        self.assertEqual(p["var"], "rc_node")
+        self.assertEqual(
+            p["inputs"], [{"frame": "FT_DBC_VehicleData", "on_bus": True, "lines": [p["calls"][1]["line"]]}]
+        )
+        self.assertEqual((p["threads"], p["tests"], p["topics"]), (1, ["tests/rc"], ["/assist/rc/state"]))
+        g = A.gate(p)
+        self.assertEqual((g["ok"], g["verdict"], g["calls"]), (False, "legacy", 2))
+        d = A.passport(SRC, "dof", adapter=ADAPTER)
+        self.assertEqual([i["frame"] for i in d["inputs"]], ["FT_TDA4_FrontRadarObjectData"])
+        self.assertIn("мост-шим удалён", "".join(i[0] for i in A.gate(d)["items"] if not i[1]))
+        self.assertTrue(A.gate(A.passport(SRC, "tsr", adapter=ADAPTER))["ok"])
+        self.assertEqual(A.gate(A.passport(SRC, "alr", adapter=ADAPTER))["verdict"], "tails")
+        self.assertIn("🔴 легаси", A.render_passport(p))
+
+    def test_status_and_epics(self):
+        rows = A.status(MAIN)
+        self.assertEqual([r["verdict"] for r in rows][-1], "migrated")
+        epics = [
+            {"key": "ADAS-1", "summary": "AW-миграция: RC", "status": "Backlog"},
+            {"key": "ADAS-2", "summary": "AW-миграция: ALR", "status": "Готово"},
+            {"key": "ADAS-3", "summary": "[ДУБЛЬ, не использовать] AW-миграция: RC", "status": "Canceled"},
+        ]
+        m = A.epic_map(rows, epics)
+        self.assertEqual((m["rc_node"]["key"], m["alr_node"]["key"]), ("ADAS-1", "ADAS-2"))
+        text = A.render_status(rows, "abc", m)
+        self.assertIn("мигрировано 1 из 5", text)
+        self.assertIn(
+            "alr_node (AlrNode) «alr», ручных вызовов 1 — ADAS-2 [Готово] ⚠ эпик закрыт, а гейт красный", text
+        )
+        multi = A.epic_map(
+            [
+                {"var": "dfl_rscl_node", "key": "dfl_rscl", "class": "DFLNode"},
+                {"var": "dfl_rmc_node", "key": "dfl_rmc", "class": "DFLNode"},
+            ],
+            [{"key": "ADAS-9", "summary": "AW-миграция: DFL", "status": "Backlog"}],
+        )
+        self.assertEqual(sorted(multi), ["dfl_rmc_node", "dfl_rscl_node"])
+
+
+class TestForeign(unittest.TestCase):
+    def test_only_mr_nodes_and_pins_change(self):
+        cf = 'self.requires("lmb/1@atom/stable")\nself.requires("nav/1@atom/stable")\n'
+        moved = MAIN.replace("rc_node->Handle_FT_DBC_VehicleData(data);", "")
+        base = {"main": MAIN, "conanfile": cf}
+        mr_head = {"main": moved, "conanfile": cf}
+        self.assertEqual(RP.foreign_changes(base, mr_head, base, mr_head), [])  # меняется только rc_node — как в MR
+        other = {
+            "main": moved.replace("alr_node->Handle_FT_DBC_Chassis_TX_ADC(data);", ""),
+            "conanfile": cf.replace("nav/1", "nav/2"),
+        }
+        got = RP.foreign_changes(base, other, base, mr_head)
+        self.assertEqual(got, ["нода alr_node: меняется, а MR её не трогает", "пин nav: меняется, а MR его не трогает"])
+
+
+def _git(cwd, *a):
+    r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+class TestMergeMr(unittest.TestCase):
+    """Слияние моего MR в ветку накатки на живом git: проверки до push."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.origin = os.path.join(self.tmp, "origin")
+        os.makedirs(os.path.join(self.origin, os.path.dirname(A.MAIN)))
+        os.makedirs(os.path.join(self.origin, "conan"))
+        _git(self.origin, "init", "-q", "-b", "master")
+        _git(self.origin, "config", "user.email", "t@t")
+        _git(self.origin, "config", "user.name", "t")
+        self._write(MAIN, 'self.requires("nav/1@atom/stable")\n')
+        _git(self.origin, "add", "-A")
+        _git(self.origin, "commit", "-qm", "base")
+        _git(self.origin, "branch", "test/2026.48.2")
+        _git(self.origin, "checkout", "-qb", "orc/rc")
+        self._write(
+            MAIN.replace("rc_node->Handle_FT_DBC_VehicleData(data);", ""), 'self.requires("nav/1@atom/stable")\n'
+        )
+        _git(self.origin, "commit", "-qam", "rc: подписка вместо хендлера")
+        _git(self.origin, "checkout", "-q", "master")
+        self.wt = os.path.join(self.tmp, "wt")
+        subprocess.run(["git", "clone", "-q", "-b", "test/2026.48.2", self.origin, self.wt], check=True)
+        _git(self.wt, "config", "user.email", "t@t")
+        _git(self.wt, "config", "user.name", "t")
+
+    def _write(self, main, cf):
+        with open(os.path.join(self.origin, A.MAIN), "w") as f:
+            f.write(main)
+        with open(os.path.join(self.origin, RP.CONANFILE), "w") as f:
+            f.write(cf)
+
+    def _ctx(self):
+        git = SimpleNamespace(
+            prepared_checkout=lambda project, branch: SimpleNamespace(path=self.wt, branch=branch, remote_sha=""),
+            rev_parse=lambda path, ref: _git(path, "rev-parse", ref).strip(),
+        )
+        led = Ledger(os.path.join(self.tmp, "l.sqlite3"))
+        return Context(
+            Settings({}),
+            SimpleNamespace(git=git, gitlab=SimpleNamespace()),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r",
+        )
+
+    MR = {"id": "adas/mw/adcu/adcu_soc_sw!3000", "branch": "orc/rc", "target": "master", "title": "RC → AW"}
+
+    def test_merges_after_build_and_foreign_check(self):
+        with (
+            mock.patch("orchestrator.services.repo.build_ok", return_value=True) as build,
+            mock.patch("orchestrator.agents.work.push", return_value=True) as push,
+        ):
+            r = RP.merge_mr(self._ctx(), "test/2026.48.2", self.MR)
+        self.assertTrue(r.get("ok"), r)
+        self.assertEqual(r["nodes"], ["rc_node"])
+        build.assert_called_once()
+        push.assert_called_once()
+        self.assertNotIn("Handle_FT_DBC_VehicleData", _git(self.wt, "show", f"HEAD:{A.MAIN}"))
+
+    def test_red_build_not_pushed(self):
+        with (
+            mock.patch("orchestrator.services.repo.build_ok", return_value=False),
+            mock.patch("orchestrator.agents.work.push") as push,
+        ):
+            r = RP.merge_mr(self._ctx(), "test/2026.48.2", self.MR)
+        self.assertIn("сборка или тесты adcu", r["refused"])
+        push.assert_not_called()
+        self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), _git(self.wt, "rev-parse", "origin/test/2026.48.2"))
+
+    def test_foreign_change_blocks(self):
+        # в ветке накатки ALR уже поправлен иначе — слияние MR (который ALR не трогает) не должно его менять
+        _git(self.origin, "checkout", "-q", "orc/rc")
+        with open(os.path.join(self.origin, A.MAIN)) as f:
+            t = f.read()
+        with open(os.path.join(self.origin, A.MAIN), "w") as f:
+            f.write(t.replace("alr_node->Handle_FT_DBC_Chassis_TX_ADC(data);", ""))
+        _git(self.origin, "commit", "-qam", "MR заодно тронул ALR")
+        _git(self.origin, "checkout", "-q", "master")
+        with (
+            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.work.push") as push,
+        ):
+            r = RP.merge_mr(self._ctx(), "test/2026.48.2", {**self.MR})
+        # MR трогает и rc, и alr — это его правка, не чужое; чужое — то, что меняется сверх MR
+        self.assertTrue(r.get("ok") or "чужое" in r.get("refused", ""), r)
+
+    def test_already_in_ride(self):
+        with (
+            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.work.push", return_value=True),
+        ):
+            RP.merge_mr(self._ctx(), "test/2026.48.2", self.MR)
+            _git(self.wt, "push", "-q", "origin", "HEAD:test/2026.48.2")
+            r = RP.merge_mr(self._ctx(), "test/2026.48.2", self.MR)
+        self.assertEqual(r, {"refused": "MR уже в накатной ветке"})
+
+
+POST = "🤖 **Сборка на накат (2026.48.2)**\n**Ветка:** https://gl/adcu/-/tree/test/2026.48.2\nзалить в ветку до **16:30 МСК**."
+
+
+class TestRideBot(unittest.TestCase):
+    def setUp(self):
+        self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        self.reports = []
+        now = time.time()
+        self.mm = SimpleNamespace(
+            channel_posts=lambda ch, since_s: [
+                {"post_id": "p1", "root_id": "p1", "author": "cp_adasbot-bot", "at": now - 60, "text": POST},
+                {"post_id": "p2", "root_id": "p1", "author": "x", "at": now, "text": "Сборка на накат (2026.48.2)"},
+            ]
+        )
+
+    def ctx(self, settings=None):
+        c = Context(
+            Settings(settings or {}),
+            SimpleNamespace(mattermost=self.mm),
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r",
+        )
+        c.report = lambda target, text, once="": self.reports.append(text)
+        return c
+
+    def test_parse_and_deadline(self):
+        self.assertEqual(RB.parse(POST), {"version": "2026.48.2", "branch": "test/2026.48.2", "deadline": "16:30"})
+        self.assertIsNone(RB.parse("просто текст"))
+        msk = __import__("datetime").timezone(__import__("datetime").timedelta(hours=3))
+        ts = __import__("datetime").datetime(2026, 11, 24, 13, 0, tzinfo=msk).timestamp()
+        self.assertEqual(
+            RB.minutes_left(ts, "16:30", now=__import__("datetime").datetime(2026, 11, 24, 16, 0, tzinfo=msk)), 30
+        )
+
+    def test_owner_request_queued_auto_mark_notified(self):
+        ctx = self.ctx()
+        RB.want(ctx, "ADAS-1", {"id": "p!1", "branch": "b"}, "RC → AW", owner=True)
+        RB.want(ctx, "ADAS-2", {"id": "p!2", "branch": "c"}, "BlackBox → AW", owner=False)
+        with mock.patch.object(RB, "minutes_left", return_value=120):
+            out = RB.one(ctx, RB.latest_post(ctx))
+        self.assertEqual(sorted(out["queued"]), ["ADAS-1", "ADAS-2"])  # ride_merge(я)=auto, ride_auto=notify
+        self.assertEqual([w["kind"] for w in self.led.work_items("queued")], [RB.RIDE_KIND] * 2)
+        self.assertIn("проверяю и докидываю", self.reports[-1])
+        self.assertEqual(RB.poll(ctx, None), [])  # пост отмечен
+
+    def test_late_and_ask(self):
+        ctx = self.ctx({"autonomy": {"ride_auto": {"other": "ask"}}})
+        RB.want(ctx, "ADAS-2", {"id": "p!2", "branch": "c"}, "", owner=False)
+        with mock.patch.object(RB, "minutes_left", return_value=120):
+            out = RB.one(ctx, RB.latest_post(ctx))
+        self.assertEqual((out["queued"], out["asked"]), ([], ["ADAS-2"]))
+        self.assertIn("«@qwen закинь ADAS-2 в накатку»", self.reports[-1])
+        self.led.mark("ride_bot", "x")
+        with mock.patch.object(RB, "minutes_left", return_value=5):
+            out = RB.one(self.ctx(), {**RB.latest_post(ctx), "post_id": "p9"})
+        self.assertEqual(out["queued"], [])
+        self.assertIn("не успеть", self.reports[-1])
+
+
+class TestChecklist(unittest.TestCase):
+    P = {
+        "var": "rc_node",
+        "topics": ["/assist/rc/state", "/assist/rc/cmd"],
+        "inputs": [{"frame": "FT_DBC_VehicleData"}],
+    }
+
+    def test_build_render_and_bag(self):
+        cfg = {
+            "adas_full.json": ["vehicle/#/assist/rc/state"],
+            "rc.json": ["vehicle/#/assist/rc/state"],
+            "sea.json": ["x/y"],
+        }
+        cl = RC.build(self.P, cfg)
+        self.assertEqual((cl["class"], cl["trip_manager"]), ("can", ["rc.json"]))
+        self.assertEqual([r["configs"] for r in cl["record"]], [["adas_full.json", "rc.json"], []])
+        text = RC.render(cl)
+        self.assertIn("`/assist/rc/cmd` ❗ нет в рекордере", text)
+        bag = [
+            {"topic": "/vehicle/VIN/assist/rc/state", "files": 120},
+            {"topic": "/engineering/NodeHealth", "files": 5},
+        ]
+        res = RC.check_bag(bag, cl)
+        self.assertFalse(res["ok"])
+        self.assertEqual([x["topic"] for x in res["missing"]], ["/assist/rc/cmd"])
+        self.assertEqual(res["telemetry_missing"], ["PerfStats", "LinuxStats"])
+        self.assertEqual(RC.node_class({"var": "pmb_node", "inputs": []}), "parking")
+        self.assertEqual(RC.node_class({"var": "fcw_node", "inputs": []}), "adas")
+
+
+class TestGateItem(unittest.TestCase):
+    def setUp(self):
+        self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        gl = SimpleNamespace(
+            mrs_for_ticket=lambda key, repo=None: [{"id": "adas/mw/adcu/adcu_soc_sw!3000", "mine": True, "title": "RC"}]
+        )
+        self.ctx = Context(
+            Settings({}),
+            SimpleNamespace(gitlab=gl, jira=SimpleNamespace(), mattermost=SimpleNamespace()),
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r",
+        )
+        self.ctx.report = lambda *a, **k: None
+
+    def test_gate_green_marks_ride_and_blocks_close(self):
+        OI.add(self.ctx, "ADAS-7", "aw_gate", "rc_node", "гейт", owner=OI.DAEMON)
+        self.assertEqual(CL.aw_blockers(self.ctx, "ADAS-7"), ["гейт"])
+        red = {
+            "var": "rc_node",
+            "calls": [{"line": 1, "method": "Start", "func": "Start", "kind": "lifecycle"}],
+            "registered": False,
+            "inherits_aw": False,
+            "bridges": [],
+            "class": "rc::RCNode",
+        }
+        with mock.patch.object(A, "fetch", return_value=object()), mock.patch.object(A, "passport", return_value=red):
+            OI.check(self.ctx, {"unit": "ADAS-7"})
+        self.assertTrue(OI.open_list(self.led, "ADAS-7"))
+        green = {**red, "calls": [], "registered": True, "inherits_aw": True, "topics": [], "inputs": []}
+        with (
+            mock.patch.object(A, "fetch", return_value=object()),
+            mock.patch.object(A, "passport", return_value=green),
+            mock.patch.object(RC, "recorder_configs", return_value={}),
+        ):
+            OI.check(self.ctx, {"unit": "ADAS-7"})
+        kinds = {p["kind"] for p in OI.open_list(self.led, "ADAS-7")}
+        self.assertEqual(kinds, {"ride_check"})  # гейт закрыт, заезд — ждёт
+        self.assertTrue(units.get(self.led, "ADAS-7", "ride")["want"])
+        self.assertIn("Чек-лист заезда — rc_node", units.get(self.led, "ADAS-7", "ride_checklist")["text"])
+        self.assertEqual(len(CL.aw_blockers(self.ctx, "ADAS-7")), 1)

@@ -324,3 +324,22 @@ jira_comments, окно 30 дней (неотвеченный комментар
 
 Сейчас: ticket, do, fix (mm, gl), pin, ride_update (mm, step), wait / unwait, background; answer — только рамки.
 Чтение — MCP: `ride_branch` (накатная ветка фактами), `can_do`.
+
+
+## AW-миграция и накатный бот (17.11)
+
+ROADMAP перевода atom_app на Appware — `~/atom/aw_migration_roadmap.md` (инициатива ADAS-52330). Оркестратор:
+- `services/aw_migration.py` — разбор легаси-цикла `atomApptoCAN_node.cpp` кодом: паспорт ноды (каждый вызов со
+  строкой и функцией, входы и есть ли они на шине BSW AW-адаптера / CameraFrameAdapter / J3Adapter, мосты, файлы,
+  тесты), гейт критерия ADAS-52330, статус всех нод с эпиками (MCP `aw_status`, `aw_node_passport`);
+- скилл `config/skills/aw-node-migration` — шаблон переезда, ловушки, примерные MR;
+- возможности: `aw_task` (задача под эпиком с паспортом и DoD), `aw_migrate` (task с паспортом; пункт `aw_gate`),
+  `ride_merge` (мой MR adcu в накатку), `ride_check` (бэг против чек-листа);
+- `open_items`: `aw_gate` закрывается, когда паспорт MR задачи проходит критерий; тогда чек-лист заезда
+  (`care/ride_checklist`: «записать» — из паспорта и конфигов рекордера atomset_engine_v2, «проверить» — по классу
+  ноды) и пометка «катать»; `jira_close` не закрывает задачу при открытых `aw_gate` / `ride_check`;
+- накатный бот (`care/ride_bot`, джоба `ride-bot`): реакция на пост `cp_adasbot-bot` «Сборка на накат (Г.НН.Д)» —
+  помеченные «катать» MR сливаются в `test/Г.НН.Д` заданием `ride.merge` (`ride_pin.merge_mr`): конфликт в коде —
+  отказ и запрос в сессию задачи; «чужое не тронуто» (меняются только ноды atom_app и пины самого MR); сборка adcu +
+  тесты (verify) до дедлайна; push без force; ответ в тред бота с проверками и чек-листом. Рамки: `ride_merge` (я —
+  auto), `ride_auto` (инициатива демона — notify).

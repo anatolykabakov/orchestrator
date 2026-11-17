@@ -136,6 +136,13 @@ def select(ctx, _p):
 
 
 @registry.agent("jira_close.one")
+def aw_blockers(ctx, key: str) -> list[str]:
+    """Открытые пункты AW-миграции задачи (гейт ADAS-52330, разбор заезда по чек-листу) — закрывать рано."""
+    from . import open_items
+
+    return [p["what"] for p in open_items.open_list(ctx.ledger, key) if p["kind"] in ("aw_gate", "ride_check")]
+
+
 def one(ctx, key: str):
     st = progress(ctx, key)
     if not st["merged"]:
@@ -171,6 +178,10 @@ def one(ctx, key: str):
             return {"ticket": key, "ready": True, "analysis": True}
         if not rv.get("done"):  # пробелы ревью уже ушли в канал / в work
             return {"ticket": key, "ready": True, "review_gaps": len(rv.get("gaps") or [])}
+    aw_open = aw_blockers(ctx, key)
+    if aw_open:  # AW-миграция: не закрываем, пока гейт ADAS-52330 красный или заезд не разобран
+        ctx.log.info(f"jira_close {key}: всё смержено, но открыто: {'; '.join(aw_open)}")
+        return {"ticket": key, "ready": True, "aw_open": aw_open}
     if st["daemon"] and ctx.settings.get("jira_close.auto", True):
         got = close(ctx, key, st, by="план задачи: все MR смержены")
         if got:
