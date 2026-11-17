@@ -976,7 +976,7 @@ def _register() -> None:
         S(
             "pin",
             "ride_pin",
-            {mm: lambda ctx, c: _take_pin(ctx, c.msg, c.arg), "step": ride_pin.pin_step},
+            {mm: lambda ctx, c: _take_pin(ctx, c.msg, c.arg)},
             check=ride_pin.check_pin,
         )
     )
@@ -984,7 +984,7 @@ def _register() -> None:
         S(
             "ride_update",
             "ride_update",
-            {mm: lambda ctx, c: _take_ride_update(ctx, c.msg, c.arg), "step": ride_pin.update_step},
+            {mm: lambda ctx, c: _take_ride_update(ctx, c.msg, c.arg)},
             check=ride_pin.check_update,
         )
     )

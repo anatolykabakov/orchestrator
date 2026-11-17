@@ -320,18 +320,6 @@ def _ride_branch(a):
     return ride_pin.facts(_orc_ctx(), branch) or f"ветки {branch} в adcu нет (или fetch упал)"
 
 
-def _can_do(a):
-    from orchestrator.agents import capabilities as caps
-
-    name, arg = a.get("action", ""), a.get("arg", "")
-    mode, why = caps.can(_orc_ctx(), name, caps.Call(arg=arg, owner=a.get("owner", "yes") != "no"), "mm")
-    if mode in ("auto", "notify"):
-        return f"можно: «{name}» пройдёт проверку и рамки ({mode})" + (
-            " — с отчётом владельцу" if mode == "notify" else ""
-        )
-    return f"нельзя: {why}"
-
-
 def _aw_src(ref: str):
     from orchestrator.services import aw_migration
 
@@ -528,13 +516,6 @@ TOOLS = {
         "файлы, потоки, тесты, гейт критерия ADAS-52330. node — rc, RCNode, rc_node. Перед планом переезда — это, "
         "а не поиск по файлу.",
         _aw_passport,
-    ),
-    "can_do": (
-        {"action": _STR, "arg": _STR, "owner": _STR},
-        ["action"],
-        "Пройдёт ли действие блока actions (ticket, do, fix, pin, ride_update, wait, background) — проверка кодом и "
-        "рамки автономии, без побочных эффектов. owner=no — просит не владелец. Сомневаешься — спроси до блока.",
-        _can_do,
     ),
     "create_mr": (
         {"project": _STR, "source": _STR, "target": _STR, "title": _STR, "description": _STR},

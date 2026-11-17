@@ -8,7 +8,6 @@
 - Сборки и машина — build_contents, where_fix, config_at / config_diff.
 - Накатная ветка adcu (test/…, temp/…): что в ней, чем отличается от master и прошлого наката — ride_branch.
 - AW-миграция atom_app (ROADMAP ADAS-52330): статус всех нод — aw_status, нода перед переездом — aw_node_passport.
-  Не уверен, пройдёт ли действие блока (чужой MR, рамки) — can_do до блока.
 - Бэги — bag_smoke (смоук заезда одним вызовом), bag_build (паспорт сборки); фикс по бэгу — replay_fix_check →
   replay_ab_status. Такие вопросы — одним вызовом, не собирай руками.
 - GitLab/Jira — только эти инструменты, не glab/git/curl; MR — URL или «group/proj!iid». Авторизация встроена:

@@ -402,31 +402,6 @@ def update_text(branch: str, r: dict) -> str:
     return head + sha + (f". Пины ветки оставлены поверх master:{kept}" if kept else ".")
 
 
-def _step_branch_refs(c) -> tuple[str, list[str]]:
-    return branch_of(c.arg), refs_of(c.arg)
-
-
-def pin_step(ctx, c) -> dict:
-    """Шаг демона «pin»: итог строкой мне (ctx.report по единице работы)."""
-    branch, refs = _step_branch_refs(c)
-    if not (branch and refs):
-        return {"refused": "в шаге нет ветки test/… и пакета"}
-    r = pin(ctx, branch, refs, ref=f"{PROJECT}@{branch}")
-    done = ", ".join(r.get("done") or [])
-    ctx.report(c.unit, f"не закинул в {branch}: {r['refused']}" if r.get("refused") else f"закинул в {branch}: {done}")
-    return r
-
-
-def update_step(ctx, c) -> dict:
-    """Шаг демона «ride_update»: итог строкой мне."""
-    branch = branch_of(c.arg)
-    if not branch:
-        return {"refused": "в шаге нет ветки test/…"}
-    r = update(ctx, branch, ref=f"{PROJECT}@{branch}")
-    ctx.report(c.unit, update_text(branch, r))
-    return r
-
-
 # --- коммит MR в накатную ветку бота: сборка и «чужое не тронуто» до push ----------------------------------------
 
 

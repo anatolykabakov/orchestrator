@@ -20,7 +20,7 @@ def _used_names() -> set[str]:
     names |= set(re.findall(r'(?:render|text)\(\s*"([\w.]+)"', open(prompts.__file__, encoding="utf-8").read()))
     for f in glob.glob(os.path.join(prompts._DIR, "*.md")):
         names |= set(re.findall(r"\{p\[([\w.]+)\]\}", open(f, encoding="utf-8").read()))
-    # строки действий реестра возможностей: actions.<имя> и actions.step_<имя> (agents/capabilities)
+    # строки действий реестра возможностей: actions.<имя> (agents/capabilities)
     from orchestrator.agents import capabilities as caps
 
     caps.load()
@@ -30,9 +30,7 @@ def _used_names() -> set[str]:
         f"aw.{r}"
         for r in re.findall(r'"recipe":\s*"(\w+)"', src) + re.findall(r'"(contract_oracle|contract)" if moved', src)
     }
-    names |= {f"actions.{n}" for n in caps._CAPS} | {
-        f"actions.step_{n}" for n, c in caps._CAPS.items() if "step" in c.runners
-    }
+    names |= {f"actions.{n}" for n in caps._CAPS}
     return names
 
 

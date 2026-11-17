@@ -1,12 +1,11 @@
 """Возможности демона — одна запись на юзкейс: что умеет, в каких рамках, откуда запускается (docs/assistant_plan.md,
 «Возможности»).
 
-Возможность = имя (ключ действия в чате), строка автономии (core/autonomy), строка-подсказка для промпта, проверка без
+Возможность = имя (ключ действия в чате), строка автономии (core/autonomy), строка промпта (config/prompts/actions.md), проверка без
 побочных эффектов (check → "" или причина отказа) и исполнители по входам:
 - mm — просьба в Mattermost (@qwen, упоминание, DM): ответ в тред;
 - gl — просьба в треде MR GitLab: ответ в тред MR;
-- step — шаг «до закрытия» демона (close_plan / open_items): итог — строкой мне.
-Из реестра получаются ключи блока действий и строки промпта чата, проверка can_do (MCP) и шаги демона, поэтому
+Из реестра получаются ключи блока действий и строки промпта чата, рамки чатов MM, GitLab и Jira, поэтому
 новый юзкейс — одна запись (раньше: ACTION_KEYS, карта автономии, обработчик, строка chat.md по отдельности).
 Действие выполняет код после хода модели (повтор хода не дублирует push / тикет); модель выбирает и пересказывает.
 """
@@ -32,13 +31,12 @@ class Call:
     item: dict | None = None  # gl: тред MR
     skey: str = ""
     ticket: str = ""
-    unit: str = ""  # step: единица работы шага
 
 
 @dataclass
 class Capability:
-    """Строки промпта — не здесь: config/prompts/actions.md, секция <name> (действие чата) и step_<name> (шаг «до
-    закрытия»); нет секции — возможность не показывается модели на этом входе."""
+    """Строки промпта — не здесь: config/prompts/actions.md, секция <name>; нет секции — возможность не показывается
+    модели отдельной строкой."""
 
     name: str
     autonomy: str
@@ -83,14 +81,6 @@ def hints(where: str = "mm") -> str:
     """Строки действий для промпта чата — из config/prompts/actions.md, в порядке регистрации."""
     load()
     return "\n".join(t for t in (_prompt(n) for n, s in _CAPS.items() if where in s.runners) if t)
-
-
-def step_hints() -> str:
-    """Возможности для шагов «до закрытия» (close_plan): секции step_<имя>."""
-    load()
-    return "\n".join(
-        f"- {n}: {t}" for n, s in _CAPS.items() if "step" in s.runners for t in [_prompt(f"step_{n}")] if t
-    )
 
 
 def can(ctx, name: str, call: Call, where: str = "mm") -> tuple[str, str]:

@@ -50,7 +50,6 @@ class TestRegistry(unittest.TestCase):
             ),
         )
         self.assertEqual(caps.names("gl"), ("fix",))
-        self.assertEqual(caps.names("step"), ("pin", "ride_update"))
         lines = caps.hints("mm").splitlines()
         self.assertTrue(lines[0].startswith('- `{"ticket": "<что оформить>"}`'))
         self.assertTrue(any(ln.startswith('- `{"ride_update": ') for ln in lines))
@@ -66,43 +65,7 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(caps.can(ctx, "pin", caps.Call(arg="test/1 lmb/1.0@atom/mr-1", owner=False))[0], "ask")
         gl = caps.Call(arg="x", mr={"id": "p!1", "mine": None})
         self.assertEqual(caps.can(ctx, "fix", gl, "gl"), ("no", "правку в чужом MR не беру — это решает автор"))
-        self.assertTrue(any(ln.startswith("ride_update (mm/step): я — ask") for ln in caps.table(ctx)))
-
-
-class TestCapabilitySteps(unittest.TestCase):
-    def setUp(self):
-        self.reports = []
-        self.ctx = self._mk({})
-
-    def _mk(self, settings):
-        ctx = _ctx(settings, SimpleNamespace(gitlab=SimpleNamespace(), jira=SimpleNamespace()))
-        ctx.report = lambda unit, text, once="": self.reports.append(text)
-        return ctx
-
-    def _step(self, ctx, cap="ride_update"):
-        OI.sync_steps(
-            ctx,
-            "ADAS-7",
-            [{"who": "демон", "what": "влить master в test/1", "auto": True, "task": "x", "cap": cap, "arg": "test/1"}],
-        )
-        OI.check(ctx, {"unit": "ADAS-7"})
-        return [p for p in OI.items(ctx.ledger, "ADAS-7") if p["kind"] == "step"][0]
-
-    def test_step_runs_capability_by_code(self):
-        with mock.patch.object(RP, "update", return_value={"ok": True, "sha": "abc", "commits": 3}) as up:
-            p = self._step(self._mk({"autonomy": {"ride_update": {"other": "auto"}}}))
-        up.assert_called_once()
-        self.assertTrue(p.get("closed_at"))
-        self.assertNotIn("task.resume", str(p))  # не ход модели
-        self.assertIn("Влил master в `test/1` (3 коммитов из master)", self.reports[-1])
-
-    def test_step_goes_to_me_when_autonomy_asks(self):
-        # шаг — инициатива демона: рамки «другие»; по умолчанию ride_update.other = ask
-        with mock.patch.object(RP, "update") as up:
-            p = self._step(self.ctx)
-        up.assert_not_called()
-        self.assertEqual(p["owner"], "я")
-        self.assertIn("по рамкам автономии (ride_update) это решаешь ты", p["what"])
+        self.assertTrue(any(ln.startswith("ride_update (mm): я — ask") for ln in caps.table(ctx)))
 
 
 def _git(cwd, *a):
