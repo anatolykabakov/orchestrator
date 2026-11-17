@@ -38,6 +38,7 @@ class TestParse(unittest.TestCase):
         self.assertEqual(RP.branch_of("", text), "test/2026.47.2")
         self.assertEqual(RP.branch_of("ветка temp/da-ride.1."), "temp/da-ride.1")
         self.assertEqual(RP.branch_of("feature/test/x"), "")  # не накатная
+        self.assertEqual(RP.branch_of("https://gl/adcu/-/tree/test/2026.47.2"), "test/2026.47.2")  # пост бота
         self.assertEqual(
             RP.refs_of(text + " и снова local_map_builder/0.4.14-8-g85ad024@atom/mr-182"),
             ["local_map_builder/0.4.14-8-g85ad024@atom/mr-182"],
@@ -111,3 +112,54 @@ class TestChat(unittest.TestCase):
     def test_pin_action_parsed(self):
         _, acts, bad = MM.actions('Закину.\n```json\n{"actions": [{"pin": "test/2026.47.2 lmb/1@atom/mr-1"}]}\n```')
         self.assertEqual((acts, bad), ([{"pin": "test/2026.47.2 lmb/1@atom/mr-1"}], False))
+
+
+class TestFacts(unittest.TestCase):
+    def test_previous_ride(self):
+        rides = ["test/2026.46.4", "test/2026.46.2-appware-2.7", "test/2026.47.2", "test/2026.47.10", "test/2025.52.1"]
+        self.assertEqual(RP.previous(rides, "test/2026.47.2"), "test/2026.46.4")
+        self.assertEqual(RP.previous(rides, "test/2026.47.10"), "test/2026.47.2")  # числа, не строки
+        self.assertEqual(RP.previous(rides, "temp/x"), "")
+
+    def test_pin_diff_and_render(self):
+        master = (
+            CONANFILE.replace("appware/2.7.0", "appware/2.8.0")
+            + '        self.requires("navigation/0.16.0@atom/stable")\n'
+        )
+        ride, _, _ = RP.apply(CONANFILE, ["local_map_builder/0.4.14-8-g85ad024@atom/mr-182"])
+        diff = RP.pin_diff(master, ride)
+        self.assertEqual(
+            diff,
+            [
+                "appware: 2.8.0@atom/stable → 2.7.0@atom/stable",
+                "local_map_builder: 0.4.14@atom/stable → 0.4.14-8-g85ad024@atom/mr-182",
+                "navigation: 0.16.0@atom/stable → убран",
+            ],
+        )
+        text = RP.render_facts(
+            "test/2026.47.2",
+            ["306ae495b pin"],
+            ["7871677 DA aw"] * 20,
+            diff,
+            "",
+            [],
+            ["!2914 ivan.shevtsov: parking_node 5.1.0 — конфликт с веткой"],
+        )
+        self.assertIn("Коммиты master, которых нет в ветке (20) — в накатку НЕ попадут", text)
+        self.assertIn("- … ещё 5", text)
+        self.assertIn("Открытые MR в ветку (ещё НЕ влиты — их изменений в ветке нет):\n- !2914", text)
+        self.assertNotIn("прошлая накатка", text)
+
+    def test_chat_prompt_gets_facts_from_thread_root(self):
+        ctx = mock.Mock()
+        ctx.services.mattermost.thread = lambda root: [
+            {"text": "🤖 **Сборка на накат (2026.47.2)** Ветка: https://gl/adcu_soc_sw/-/tree/test/2026.47.2"},
+            {"text": "@qwen сделай саммари по изменению в ветке"},
+        ]
+        msg = {"post_id": "p2", "root_id": "r1", "text": "@qwen сделай саммари"}
+        with mock.patch.object(RP, "facts", return_value="# НАКАТНАЯ ВЕТКА test/2026.47.2") as facts:
+            self.assertEqual(MM._ride_facts(ctx, msg, "сделай саммари"), "# НАКАТНАЯ ВЕТКА test/2026.47.2\n\n")
+        facts.assert_called_once_with(ctx, "test/2026.47.2")
+        with mock.patch.object(RP, "facts") as facts:
+            self.assertEqual(MM._ride_facts(ctx, {**msg, "root_id": "", "post_id": "r1"}, "что нового"), "")
+        facts.assert_not_called()

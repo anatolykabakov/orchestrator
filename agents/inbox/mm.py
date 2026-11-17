@@ -342,7 +342,7 @@ def answer(ctx, msg, query: str) -> dict:
         "chat.mm",
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
         thread=_thread_block(ctx, msg),
-        where=prompts.block(tgt.get("where", "")),
+        where=prompts.block(tgt.get("where", "")) + _ride_facts(ctx, msg, query),
         query=query,
     )
     text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if tgt.get("warm") else None))
@@ -354,6 +354,30 @@ def answer(ctx, msg, query: str) -> dict:
     if acts:  # модель просит действий оркестратора: тикет / задача в работу / правка / фон — по порядку
         return _run_actions(ctx, msg, query, text, acts, tgt)
     return {"post": msg["post_id"], "chars": _reply(ctx, msg, text or "(пустой ответ — переспроси)")}
+
+
+def _ride_facts(ctx, msg, query: str) -> str:
+    """Тред про накатную ветку (ветка в сообщении или в корне треда — пост «Сборка на накат») → факты о ней кодом:
+    коммиты против master в обе стороны, пины против master и прошлой накатки, открытые MR в ветку. 17.11:
+    «саммари ветки против мастера» модель сравнила с точкой ответвления (19 коммитов master не заметила) и
+    сказала «парковки нет», не увидев открытый MR парковки в ветку."""
+    from . import ride_pin
+
+    branch = ride_pin.branch_of(query)
+    if not branch and root_of(msg) != msg["post_id"]:
+        mm = getattr(ctx.services, "mattermost", None)
+        try:
+            posts = mm.thread(root_of(msg)) if hasattr(mm, "thread") else []
+        except Exception:  # noqa: BLE001
+            posts = []
+        branch = ride_pin.branch_of(*[p["text"] for p in posts[:1]])
+    if not branch:
+        return ""
+    try:
+        return prompts.block(ride_pin.facts(ctx, branch))
+    except Exception as e:  # noqa: BLE001 — без фактов ответ всё равно возможен
+        ctx.log.info(f"chat: факты о {branch} не собраны ({type(e).__name__}: {str(e)[:120]})")
+        return ""
 
 
 def _make_ticket(ctx, msg, query: str) -> dict:
