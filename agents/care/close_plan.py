@@ -142,8 +142,12 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
     steps = []
     if "need info" in st:
         steps.append({"who": ME, "what": "Need Info — ответить на вопрос в тикете или вернуть в работу"})
+    from . import prereqs
+
+    pre = prereqs.steps(ctx.ledger, key, float(ctx.settings.get("prereqs.nudge_days", 2)))
+    steps += pre
     wait = units.wait(ctx.ledger, key)
-    if wait:
+    if wait and not pre:
         steps.append({"who": OTHERS, "what": f"ждём: {wait[:150]}"})
     u = units.load(ctx.ledger, key)
     if not n_mrs and u["open_mrs"]:  # кэш MR тикета отстал (последний MR влит после записи кэша) — обновить

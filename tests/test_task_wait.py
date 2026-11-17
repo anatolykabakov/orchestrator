@@ -1,63 +1,125 @@
-"""task_wait: needs с MR → ожидание; все влиты → продолжение в очередь; закрыт без мержа → к тебе."""
+"""Пререквизиты задач (care/prereqs) и task_wait.remember: needs плана → чего ждём → проверка → продолжение задачи."""
 
 import json
+import os
+import tempfile
+import time
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
+from orchestrator.agents.care import prereqs as P
 from orchestrator.agents.care import task_wait as TW
+from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+from orchestrator.services import units
 
 
-class _Ctx(SimpleNamespace):
-    def report(self, key, text, once=None):
-        self.reports.append((key, text))
+class _Gl:
+    def __init__(self, states):
+        self.states, self.tags, self.sig = states, {}, {}
+
+    def mr_state(self, proj, iid):
+        st = self.states.get(f"{proj}!{iid}", "opened")
+        return {"state": st, "merge_sha": "m1" if st == "merged" else ""}
+
+    def tags_containing(self, proj, sha):
+        return self.tags.get(proj, [])
+
+    def get_mr(self, mid):
+        return {"id": mid}
+
+    def mr_signals(self, mr):
+        return self.sig
 
 
-def _ctx(states):
-    gl = SimpleNamespace(mr_state=lambda proj, iid: {"state": states[f"{proj}!{iid}"]})
-    return _Ctx(
-        ledger=Ledger(":memory:"),
-        dry_run=False,
-        services=SimpleNamespace(gitlab=gl),
-        reports=[],
-        run_id="r",
-        log=SimpleNamespace(info=lambda *a, **k: None),
-    )
-
-
-class TestTaskWait(unittest.TestCase):
-    def test_refs_only_full_paths(self):
-        self.assertEqual(
-            TW.refs("ждём мержа adas/adas-spec!159 и adas/x/lmb!182, ещё !5 и adas/adas-spec!159"),
-            ["adas/adas-spec!159", "adas/x/lmb!182"],
+class TestPrereqs(unittest.TestCase):
+    def setUp(self):
+        self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        self.gl = _Gl({})
+        self.comments = []
+        self.reports = []
+        jira = SimpleNamespace(comments_full=lambda key: self.comments)
+        self.ctx = Context(
+            Settings({}),
+            SimpleNamespace(gitlab=self.gl, jira=jira),
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
         )
+        self.ctx.report = lambda target, text, once="": self.reports.append(text)
 
-    def test_all_merged_resumes_once(self):
-        ctx = _ctx({"adas/adas-spec!159": "merged"})
-        self.assertEqual(TW.remember(ctx, "ADAS-1", "после мержа adas/adas-spec!159"), ["adas/adas-spec!159"])
-        items = TW.select(ctx, None)
-        self.assertEqual(items[0]["key"], "ADAS-1")
-        out = TW.check(ctx, items[0])
-        self.assertTrue(out["resumed"])
-        row = ctx.ledger.work_items("queued")[0]
+    def run_check(self):
+        return [P.check(self.ctx, it) for it in P.select(self.ctx, None)]
+
+    def test_needs_to_prereqs(self):
+        with mock.patch("orchestrator.services.facts.packages", return_value={"adas-spec": "adas/adas-spec"}):
+            TW.remember(
+                self.ctx,
+                "ADAS-1",
+                "ждём мержа adas/adas-spec!159, потом пин adas-spec; проверить на заезде; "
+                "ответ от Ivan Lyapin по порогу",
+            )
+        types = sorted(p["type"] for p in P.items(self.led, "ADAS-1"))
+        self.assertEqual(types, ["answer", "merge", "package", "ride"])
+        self.assertEqual(units.wait(self.led, "ADAS-1")[:10], "ждём мержа")
+        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+            TW.remember(self.ctx, "ADAS-2", "релиз adas/adas-spec!159")
+            TW.remember(self.ctx, "ADAS-3", "согласовать формат с командой DA")
+        self.assertEqual([p["type"] for p in P.items(self.led, "ADAS-2")], ["release"])
+        self.assertEqual([p["type"] for p in P.items(self.led, "ADAS-3")], ["manual"])
+
+    def test_merge_then_resume_once(self):
+        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+            TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159")
+        self.assertEqual(self.run_check()[0]["done"], 0)
+        self.gl.states["adas/adas-spec!159"] = "merged"
+        out = self.run_check()
+        self.assertTrue(out[0]["resumed"])
+        row = self.led.work_items("queued")[0]
         self.assertEqual(row["kind"], TW.RESUME_KIND)
-        self.assertIn("adas/adas-spec!159", json.loads(row["payload"])["request"])
-        self.assertEqual(TW.select(ctx, None), [])  # ожидание снято
+        self.assertIn("мерж adas/adas-spec!159 — влит", json.loads(row["payload"])["request"])
+        self.assertEqual(self.run_check(), [])  # всё закрыто — не проверяем
+        self.assertIn("дождались", units.events(self.led, "ADAS-1")[-1]["src"])
 
-    def test_still_open_waits_closed_reports(self):
-        ctx = _ctx({"a/b!1": "opened", "a/c!2": "closed"})
-        TW.remember(ctx, "ADAS-2", "ждём a/b!1")
-        self.assertEqual(TW.check(ctx, TW.select(ctx, None)[0])["waiting"], ["a/b!1"])
-        TW.remember(ctx, "ADAS-2", "ждём a/c!2")
-        out = TW.check(ctx, TW.select(ctx, None)[0])
-        self.assertEqual(out["closed"], ["a/c!2"])
-        self.assertTrue(any("закрыт без мержа" in t for _, t in ctx.reports))
+    def test_release_needs_tag(self):
+        P.add(self.ctx, "ADAS-1", "release", "adas/adas-spec!159", "выпуск adas-spec")
+        self.gl.states["adas/adas-spec!159"] = "merged"
+        self.assertEqual(self.run_check()[0]["done"], 0)  # влит, тега нет
+        self.gl.tags["adas/adas-spec"] = ["v1.27.0"]
+        self.assertEqual(self.run_check()[0]["done"], 1)
 
-    def test_needs_without_mr_clears_wait(self):
-        ctx = _ctx({})
-        TW.remember(ctx, "ADAS-3", "ждём a/b!1")
-        TW.remember(ctx, "ADAS-3", "уточнить у владельца")
-        self.assertEqual(TW.select(ctx, None), [])
+    def test_answer_from_person(self):
+        P.add(self.ctx, "ADAS-1", "answer", "ADAS-1", "ответ по порогу", who="ivan")
+        self.comments = [{"at": time.time() + 5, "author": "Ivan Lyapin", "login": "ivan", "body": "порог 1.5"}]
+        self.assertEqual(self.run_check()[0]["done"], 1)
+
+    def test_nudge_once_and_close_plan_steps(self):
+        row = P.add(self.ctx, "ADAS-1", "review", "g/p!1", "ревьюер на g/p!1", who="daniil")
+        rows = P.items(self.led, "ADAS-1")
+        rows[0]["since"] -= 3 * 86400
+        units.put(self.led, "ADAS-1", "prereqs", {"items": rows})
+        self.run_check()
+        self.run_check()
+        self.assertEqual(sum("❗ к тебе: 3 дн. ждём — ревьюер на g/p!1" in r for r in self.reports), 1)
+        steps = P.steps(self.led, "ADAS-1")
+        self.assertEqual([s["who"] for s in steps], ["другие", "я"])
+        self.assertIn("напомнить daniil", steps[1]["what"])
+        self.assertTrue(row)
+
+    def test_old_wait_migrated(self):
+        units.put(self.led, "ADAS-9", "wait", {"mrs": ["a/b!1"], "needs": "ждём мержа a/b!1"})
+        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+            P.select(self.ctx, None)
+        self.assertEqual([p["ref"] for p in P.items(self.led, "ADAS-9")], ["a/b!1"])
+
+    def test_needs_cleared(self):
+        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+            TW.remember(self.ctx, "ADAS-1", "ждём a/b!1")
+            TW.remember(self.ctx, "ADAS-1", "")
+        self.assertEqual(units.get(self.led, "ADAS-1", "wait"), {})
 
 
 if __name__ == "__main__":

@@ -669,13 +669,10 @@ class TestFixTargetAndBump(_Base):
         from orchestrator.agents.care import watch as W
         from orchestrator.core import events
 
-        units.put(
-            self.ledger,
-            "ADAS-7",
-            "plan",
-            {"needs": "детектор — после поля input_status в adas-spec (!159)", "steps": []},
-        )
+        from orchestrator.agents.care import prereqs
+
         ctx = self.ctx()
+        prereqs.add(ctx, "ADAS-7", "package", "adas-spec", "пин adas-spec с полем input_status")
         events.emit(
             ctx,
             "MR",
@@ -697,3 +694,19 @@ class TestFixTargetAndBump(_Base):
         self.assertEqual([(r["kind"], r["key"].split("@")[0]) for r in rows], [(TW.RESUME_KIND, "ADAS-7")])
         self.assertIn("поднят пин adas-spec → 1.26.5-5@atom/mr-159", json.loads(rows[0]["payload"])["request"])
         self.assertTrue(W.resume_on_bump)
+
+
+class TestWaitCommands(_Base):
+    def test_wait_then_unwait_resumes(self):
+        from orchestrator.agents.care import prereqs as P
+
+        tgt = {"key": "task:ADAS-7", "skey": "opencode.session.ADAS-7", "mr": None, "ticket": "ADAS-7"}
+        ctx = self.ctx()
+        msg = {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "x"}
+        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+            out = MM._take_wait(ctx, msg, "заезда со сборкой с фиксом", tgt, True)
+        self.assertEqual(out["added"], 1)
+        self.assertEqual(P.open_items(self.ledger, "ADAS-7")[0]["type"], "ride")
+        out = MM._take_wait(ctx, {**msg, "post_id": "p2"}, "заезд был, всё ок", tgt, False)
+        self.assertEqual((out["closed"], out["resumed"]), (1, True))
+        self.assertIn("продолжение задачи в очереди", self.sent[-1][1])

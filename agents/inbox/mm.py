@@ -167,7 +167,7 @@ REVIEW_CMD = re.compile(
 
 
 _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-ACTION_KEYS = ("ticket", "do", "fix", "background")
+ACTION_KEYS = ("ticket", "do", "fix", "background", "wait", "unwait")
 MAX_ACTIONS = 3
 
 
@@ -203,7 +203,14 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
 
     out = {"post": msg["post_id"], "actions": []}
     new = ""
-    need = {"ticket": "new_ticket", "do": "task_my_ticket", "fix": "fix_my_mr", "background": "read"}
+    need = {
+        "ticket": "new_ticket",
+        "do": "task_my_ticket",
+        "fix": "fix_my_mr",
+        "background": "read",
+        "wait": "answer",
+        "unwait": "answer",
+    }
     for a in acts:
         ((k, v),) = a.items()
         if not autonomy.does(ctx, need[k], owner=True):  # рамки автономии: это действие решаешь ты сам
@@ -224,6 +231,8 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
                 else:
                     _send(ctx, msg, "не беру: тикет этим ходом не заведён — не знаю, какую задачу")
                     r = {"refused": v}
+            elif k in ("wait", "unwait"):
+                r = _take_wait(ctx, msg, v, tgt or {}, k == "wait", new)
             elif k == "fix":
                 r = _take_fix(ctx, msg, v, tgt or {})
             else:
@@ -443,6 +452,44 @@ def _target(ctx, msg, query: str) -> dict:
 
         follow.follow(ctx, root, units.unit(mr, ticket), msg.get("channel_id", ""))
     return tgt
+
+
+def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict:
+    """«ждём …» — пререквизит задачи разговора (care/prereqs: тип по тексту — MR, релиз, пакет, заезд, ответ);
+    «дождались …» — закрыть подходящий (или единственный открытый) и, если больше нечего ждать, продолжить задачу."""
+    from ...services import units
+    from ..care import prereqs
+
+    unit = new or tgt.get("ticket") or (units.unit(tgt["mr"]) if tgt.get("mr") else "")
+    if not unit:
+        _send(ctx, msg, "не понял, к какой задаче — назови её (ADAS-N) или MR")
+        return {"refused": what}
+    if add:
+        rows = prereqs.from_needs(ctx, unit, what, source="chat")
+        _send(
+            ctx,
+            msg,
+            f"записал в {unit}: ждём — " + "; ".join(r["what"] for r in rows) if rows else f"в {unit} это уже ждём",
+        )
+        return {"unit": unit, "added": len(rows)}
+    opened = prereqs.open_items(ctx.ledger, unit)
+    words = {w for w in what.lower().split() if len(w) > 3}
+    hit = [p for p in opened if p["ref"].lower() in what.lower() or words & set(p["what"].lower().split())]
+    hit = hit or (opened if len(opened) == 1 else [])
+    if not hit:
+        _send(ctx, msg, f"в {unit} не нашёл, что закрыть: ждём — " + ("; ".join(p["what"] for p in opened) or "ничего"))
+        return {"unit": unit, "closed": 0}
+    for p in hit:
+        prereqs.close(ctx, unit, p["id"], f"по твоей отметке: {what[:80]}")
+    resumed = prereqs.maybe_resume(ctx, unit, [p["what"] for p in hit])
+    _send(
+        ctx,
+        msg,
+        f"отметил в {unit}: дождались — "
+        + "; ".join(p["what"] for p in hit)
+        + (" — продолжение задачи в очереди" if resumed else ""),
+    )
+    return {"unit": unit, "closed": len(hit), "resumed": resumed}
 
 
 def _fix_mr(ctx, msg, what: str, tgt: dict) -> dict | None:

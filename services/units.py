@@ -9,7 +9,8 @@
 - wait — чего ждём: {mrs, needs, since} (task.<u>.wait); mrs — кэш MR тикета {at, mrs} (ticket_mrs.<u>);
 - review — ревью задачи (task_review.<u>); analysis — проверка выводов анализа (analysis_review.<u>);
 - close — шаги до закрытия (close.<u>); close_model — кеш хода модели для них (close.<u>.model);
-- events — журнал карточки: [{at, src, text, link}] (card.<u>.events).
+- events — журнал карточки: [{at, src, text, link}] (card.<u>.events);
+- prereqs — пререквизиты: {items: [{id, type, ref, what, who, since, done_at, note}]} (care/prereqs).
 Треды MM (mm.thread.* / mm.follow.*) — не поля единицы, а привязки треда к ней: threads() их собирает.
 
 Карточка = load(): долгая память, которую пишет код, а не модель (сессия на qwen короткая, сжатие теряет детали).
@@ -34,6 +35,7 @@ _KEYS = {
     "close": "close.{u}",
     "close_model": "close.{u}.model",
     "events": "card.{u}.events",
+    "prereqs": "task.{u}.prereqs",
 }
 _TEXT = {"context"}
 _LIST = {"events"}
@@ -249,9 +251,16 @@ def render(led, u: str, permalink=None) -> list[str]:
     c = context(led, u)
     if c:
         out.append(f"контекст: {c[:400]}")
-    w = wait(led, u)
-    if w:
-        out.append(f"ждём: {w[:200]}")
+    pre = [x for x in get(led, u, "prereqs").get("items") or [] if not x.get("done_at")]
+    if pre:
+        out.append("ждём:")
+        out += [
+            f"  {x['what']} — {int((time.time() - x['since']) // 86400)} дн."
+            + (f" (от {x['who']})" if x.get("who") else "")
+            for x in pre
+        ]
+    elif wait(led, u):
+        out.append(f"ждём: {wait(led, u)[:200]}")
     ev = events(led, u, 8)
     if ev:
         out.append("события:")

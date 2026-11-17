@@ -260,46 +260,38 @@ def pins_on_head(ctx, ev) -> str:
 
 @events.on("mr.merged")
 def resume_waiting(ctx, ev) -> str:
-    from . import task_wait as TW
+    """MR влит → пререквизиты «мерж» с этим MR закрыты (у всех задач); всё выполнено — продолжение задачи."""
+    from . import prereqs
 
     mid = (ev["payload"].get("mr") or {}).get("id") or ev["key"].split(":", 1)[-1]
-    hit = [it for it in TW.select(ctx, None) if mid in (it.get("mrs") or [])]
-    done = [TW.check(ctx, it) for it in hit]
-    return f"продолжено задач {sum(1 for d in done if d.get('resumed'))}" if hit else ""
+    resumed = 0
+    for unit in list(units.scan(ctx.ledger, "prereqs")):
+        hit = [p for p in prereqs.open_items(ctx.ledger, unit) if p["type"] == "merge" and p["ref"] == mid]
+        for p in hit:
+            prereqs.close(ctx, unit, p["id"], "влит")
+        if hit:
+            resumed += prereqs.maybe_resume(ctx, unit, [f"мерж {mid}"])
+    return f"продолжено задач {resumed}" if resumed else ""
 
 
 @events.on("mr.bump")
 def resume_on_bump(ctx, ev) -> str:
-    """Поднят пин зависимости в MR задачи, а план / ожидание задачи упоминает этот пакет (поле adas-spec, релиз
-    navigation) — отложенные шаги можно делать: продолжение задачи в очередь (как после мержа, care/task_wait).
+    """Поднят пин пакета в MR задачи → пререквизит «пакет» закрыт; всё выполнено — продолжение задачи.
     ADAS-52713: пин adas-spec подняли до mr-159, детектор input_status в !182 ждал именно его."""
-    from ...agents.inbox import queue
-    from . import task_wait as TW
+    from . import prereqs
 
     key = ev.get("unit") or ""
     if not key or key.startswith("mr:"):
         return ""
-    plan, wait = units.get(ctx.ledger, key, "plan"), units.get(ctx.ledger, key, "wait")
-    text = " ".join(
-        str(x or "")
-        for x in (
-            plan.get("needs"),
-            wait.get("needs"),
-            " ".join(str(s.get("action") or s.get("title") or "") for s in plan.get("steps") or []),
-        )
-    )
-    hit = [d for d in ev["payload"].get("deps") or [] if d.get("name") and d["name"].lower() in text.lower()]
-    if not hit:
-        return ""
-    what = ", ".join(f"{d['name']} → {d['ver']}" + (f"@{d['chan']}" if d.get("chan") else "") for d in hit)
-    mr = (ev["payload"].get("mr") or {}).get("id", "")
-    why = f"поднят пин {what} в {mr} — то, чего ждали отложенные шаги; продолжай задачу"
-    wid = queue.enqueue(
-        ctx, TW.RESUME_KIND, f"{key}@bump:{ev['key'].rsplit(':', 1)[-1]}", {"ticket": key, "request": why}
-    )
-    if wid:
-        ctx.report(key, f"поднят пин {what} — продолжение задачи в очереди")
-    return f"продолжение задачи ({what})" if wid else ""
+    names = {(d.get("name") or "").lower(): d for d in ev["payload"].get("deps") or []}
+    done = []
+    for p in prereqs.open_items(ctx.ledger, key):
+        d = names.get(p["ref"].lower()) if p["type"] == "package" else None
+        if d:
+            note = f"{d['name']} → {d['ver']}" + (f"@{d['chan']}" if d.get("chan") else "")
+            prereqs.close(ctx, key, p["id"], note)
+            done.append(f"поднят пин {note}")
+    return "продолжение задачи в очереди" if done and prereqs.maybe_resume(ctx, key, done) else ""
 
 
 @events.on("ticket.status")
