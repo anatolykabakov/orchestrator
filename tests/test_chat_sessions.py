@@ -755,3 +755,14 @@ class TestQwenInReviewerThread(_Base):
         t = {"notes": [{"author": "peter", "body": "x"}, {"author": "me", "body": "@qwen сделай правку"}]}
         self.assertTrue(GC._qwen_command(self.ctx(), t, "me"))
         self.assertFalse(GC._qwen_command(self.ctx(), {"notes": [{"author": "me", "body": "ответ"}]}, "me"))
+
+
+class TestAnsweredByAnyAssistant(unittest.TestCase):
+    def test_chat_reply_counts_as_answered(self):
+        from orchestrator.agents.inbox import gitlab as GC
+
+        self.assertTrue(GC._answered({"last_voice": "ai:chat"}, "me"))
+        self.assertTrue(GC._answered({"last_voice": "ai:fix_comments"}, "me"))
+        self.assertFalse(GC._answered({"last_voice": "me"}, "me"))
+        self.assertFalse(GC._answered({"last_voice": "peter"}, "me"))
+        self.assertFalse(GC._answered({"last_voice": "ai:review"}, "me"))
