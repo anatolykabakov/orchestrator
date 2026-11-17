@@ -135,7 +135,7 @@ class TestRideUpdate(unittest.TestCase):
         _git(self.repo, "commit", "-qm", "base")
         _git(self.repo, "checkout", "-qb", "test/1")
         self._write(nav="0.14.1-61@atom/temp", park="4.1.0", lock="ride", src="a\n")
-        _git(self.repo, "commit", "-qam", "ride: navigation как в прошлой накатке")
+        _git(self.repo, "commit", "-qam", "ride: navigation как в прошлом накате")
         _git(self.repo, "checkout", "-q", "master")
         self._write(nav="0.16.0@atom/stable", park="5.1.0", lock="master", src="a\n")
         _git(self.repo, "commit", "-qam", "master: navigation 0.16, parking 5.1")

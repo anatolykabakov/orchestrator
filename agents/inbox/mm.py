@@ -353,7 +353,7 @@ def answer(ctx, msg, query: str) -> dict:
 
 def _ride_facts(ctx, msg, query: str) -> str:
     """Тред про накатную ветку (ветка в сообщении или в корне треда — пост «Сборка на накат») → факты о ней кодом:
-    коммиты против master в обе стороны, пины против master и прошлой накатки, открытые MR в ветку. 17.11:
+    коммиты против master в обе стороны, пины против master и прошлого наката, открытые MR в ветку. 17.11:
     «саммари ветки против мастера» модель сравнила с точкой ответвления (19 коммитов master не заметила) и
     сказала «парковки нет», не увидев открытый MR парковки в ветку."""
     from . import ride_pin
@@ -623,7 +623,7 @@ def _take_ride_update(ctx, msg, what: str) -> dict:
 
 def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
     """«ride_merge»: мой MR adcu — в ветку накатного бота (care/ride_bot). Пост есть и до дедлайна успеваем —
-    задание сейчас; иначе — пометка «катать в ближайшую», джоба ride-bot докинет на следующий пост."""
+    задание сейчас; иначе — пометка «катать в ближайший накат», джоба ride-bot докинет на следующий пост."""
     from ..care import ride_bot
 
     mr = _ride_mr(ctx, what or msg.get("text", ""), tgt)
@@ -652,7 +652,9 @@ def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
         core.mark(ctx, "chat", msg["post_id"])
         return {"post": msg["post_id"], "ride_merge": post["branch"], "queued": wid}
     ride_bot.want(ctx, key, mr, mr.get("title", ""), owner=True)
-    _send(ctx, msg, f"поста накатки сейчас нет (или дедлайн прошёл) — {key} докину в ближайшую, с теми же проверками")
+    _send(
+        ctx, msg, f"поста наката сейчас нет (или дедлайн прошёл) — {key} докину в ближайший накат, с теми же проверками"
+    )
     core.mark(ctx, "chat", msg["post_id"])
     return {"post": msg["post_id"], "ride_want": key}
 
@@ -1028,7 +1030,7 @@ def _register() -> None:
         S(
             "ride_merge",
             "ride_merge",
-            '- `{"ride_merge": "<ADAS-N или !N>"}` — мой MR adcu в накатку («закинь ADAS-N в накатку / на машину»): '
+            '- `{"ride_merge": "<ADAS-N или !N>"}` — мой MR adcu в накат («закинь ADAS-N в накат / на машину»): '
             "оркестратор вольёт его в ветку накатного бота, проверив сборку adcu, тесты и что чужое не тронуто; "
             "поста бота нет — докинет в ближайший. Пакет в ветку — `pin`, не это.",
             {mm: lambda ctx, c: _take_ride_merge(ctx, c.msg, c.arg, c.tgt)},

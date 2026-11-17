@@ -196,7 +196,7 @@ def _git(cwd, *a):
 
 
 class TestMergeMr(unittest.TestCase):
-    """Слияние моего MR в ветку накатки на живом git: проверки до push."""
+    """Слияние моего MR в ветку наката на живом git: проверки до push."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -267,7 +267,7 @@ class TestMergeMr(unittest.TestCase):
         self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), _git(self.wt, "rev-parse", "origin/test/2026.48.2"))
 
     def test_foreign_change_blocks(self):
-        # в ветке накатки ALR уже поправлен иначе — слияние MR (который ALR не трогает) не должно его менять
+        # в ветке наката ALR уже поправлен иначе — слияние MR (который ALR не трогает) не должно его менять
         _git(self.origin, "checkout", "-q", "orc/rc")
         with open(os.path.join(self.origin, A.MAIN)) as f:
             t = f.read()
@@ -347,7 +347,7 @@ class TestRideBot(unittest.TestCase):
         with mock.patch.object(RB, "minutes_left", return_value=120):
             out = RB.one(ctx, RB.latest_post(ctx))
         self.assertEqual((out["queued"], out["asked"]), ([], ["ADAS-2"]))
-        self.assertIn("«@qwen закинь ADAS-2 в накатку»", self.reports[-1])
+        self.assertIn("«@qwen закинь ADAS-2 в накат»", self.reports[-1])
         self.led.mark("ride_bot", "x")
         with mock.patch.object(RB, "minutes_left", return_value=5):
             out = RB.one(self.ctx(), {**RB.latest_post(ctx), "post_id": "p9"})

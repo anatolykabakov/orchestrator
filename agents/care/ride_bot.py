@@ -1,11 +1,11 @@
-"""Накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои готовые MR adcu — в ветку накатки, с проверками.
+"""Накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои готовые MR adcu — в ветку наката, с проверками.
 
 Бот (`ride_bot.author`, по умолчанию cp_adasbot-bot) по рабочим дням постит в канал сборок (`ride_bot.channel`):
 ветку `test/Г.НН.Д` adcu_soc_sw, дедлайн («до 16:30 МСК»), упоминания владельцев доменов; в треде — описание
 изменения 1–2 предложения. Это основной путь на машину (ROADMAP AW-миграции, S8).
 
-Кандидат в накатку — мой открытый MR adcu, который я пометил «катать» (карточка работы `ride.want`: «@qwen закинь
-ADAS-N в накатку», когда поста ещё нет). На новый пост: рамки `ride_auto` (инициатива демона) — auto / notify:
+Кандидат в накат — мой открытый MR adcu, который я пометил «катать» (карточка работы `ride.want`: «@qwen закинь
+ADAS-N в накат», когда поста ещё нет). На новый пост: рамки `ride_auto` (инициатива демона) — auto / notify:
 задание ride.merge в очередь; ask — строка мне с командой. Задание (ride_pin.merge_mr) до push проверяет: слияние
 без конфликтов в коде, «чужое не тронуто» (меняются только ноды atom_app и пины самого MR), сборка adcu + тесты;
 успело до дедлайна — ответ в тред бота (что докинуто, проверки, чек-лист заезда), не успело — мне.
@@ -28,7 +28,7 @@ BUILD_MIN = 20  # сборка adcu + тесты на слиянии (~8 мин)
 
 
 def parse(text: str) -> dict | None:
-    """Пост бота → {version, branch, deadline: "HH:MM" | ""}; не пост накатки — None."""
+    """Пост бота → {version, branch, deadline: "HH:MM" | ""}; не пост наката — None."""
     from ..inbox.ride_pin import branch_of
 
     m = _TITLE.search(text or "")
@@ -74,7 +74,7 @@ def latest_post(ctx, max_age_h: float = 20) -> dict | None:
 
 
 def want(ctx, key: str, mr: dict, desc: str = "", owner: bool = True) -> None:
-    """Пометить работу «катать в ближайшую накатку» (ride.want в карточке); owner — попросил я сам."""
+    """Пометить работу «катать в ближайший накат» (ride.want в карточке); owner — попросил я сам."""
     card = units.get(ctx.ledger, key, "ride") or {}
     units.put(
         ctx.ledger,
@@ -95,7 +95,7 @@ def candidates(ctx, version: str) -> list[dict]:
 
 
 def queue_merge(ctx, post: dict, c: dict, reply_to: dict | None = None) -> int | None:
-    """Задание ride.merge: слить MR в ветку накатки с проверками, ответить в тред бота."""
+    """Задание ride.merge: слить MR в ветку наката с проверками, ответить в тред бота."""
     return queue.enqueue(
         ctx,
         RIDE_KIND,
@@ -132,7 +132,7 @@ def one(ctx, post: dict) -> dict:
     if cands and left < BUILD_MIN:
         ctx.report(
             "ride-bot",
-            f"❗ накатка {post['version']}: до дедлайна {int(left)} мин — сборку с проверкой не успеть, "
+            f"❗ накат {post['version']}: до дедлайна {int(left)} мин — сборку с проверкой не успеть, "
             f"не докидываю: {', '.join(c['key'] for c in cands)}",
             once=f"ride:{post['version']}:late",
         )
@@ -144,15 +144,15 @@ def one(ctx, post: dict) -> dict:
         if queued:
             ctx.report(
                 "ride-bot",
-                f"накатка {post['version']} (до {post['deadline'] or 'конца дня'}): проверяю и докидываю "
+                f"накат {post['version']} (до {post['deadline'] or 'конца дня'}): проверяю и докидываю "
                 f"{', '.join(queued)} — сборка adcu, тесты, «чужое не тронуто»; итог — в тред бота",
                 once=f"ride:{post['version']}:queued",
             )
     if asked:
         ctx.report(
             "ride-bot",
-            f"❗ к тебе: накатка {post['version']} до {post['deadline'] or 'конца дня'} — готовы {', '.join(asked)}: "
-            f"«@qwen закинь {asked[0]} в накатку»",
+            f"❗ к тебе: накат {post['version']} до {post['deadline'] or 'конца дня'} — готовы {', '.join(asked)}: "
+            f"«@qwen закинь {asked[0]} в накат»",
             once=f"ride:{post['version']}:ask",
         )
     if not ctx.dry_run:
@@ -179,7 +179,7 @@ def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "") -> st
     link = f"[!{iid}]({mr.get('web_url', '')})" if mr.get("web_url") else f"!{iid}"
     what = desc or mr.get("title", "")
     lines = [f"Докинул {link} ({key}): {what}"]
-    checks = ["сборка adcu и тесты на ветке накатки", "чужие ноды atom_app и пины не тронуты"]
+    checks = ["сборка adcu и тесты на ветке наката", "чужие ноды atom_app и пины не тронуты"]
     if r.get("nodes"):
         checks.append("меняются ноды: " + ", ".join(r["nodes"]))
     if r.get("pins"):
@@ -199,7 +199,7 @@ def run_merge(ctx, p: dict) -> dict:
     if left < BUILD_MIN / 2:
         ctx.report(
             key,
-            f"❗ накатка {post['version']}: дедлайн через {int(left)} мин — {key} не докинул",
+            f"❗ накат {post['version']}: дедлайн через {int(left)} мин — {key} не докинул",
             once=f"ride:{post['version']}:{key}:late",
         )
         return {"refused": "дедлайн"}
@@ -220,11 +220,11 @@ def run_merge(ctx, p: dict) -> dict:
                 f"докинул в {post['branch']}, коммит {r['sha']} — ответил в треде бота",
                 root_id=to.get("root"),
             )
-        units.event(ctx.ledger, key, "накатка", f"в {post['branch']} ({r['sha']})", "", dry=ctx.dry_run)
+        units.event(ctx.ledger, key, "накат", f"в {post['branch']} ({r['sha']})", "", dry=ctx.dry_run)
     else:
         why = r.get("refused") or ("dry" if r.get("dry") else "?")
-        if why.startswith("конфликт со сборкой накатки") and key.split("-")[0].isalpha():
-            # код MR конфликтует с веткой накатки: решает сессия задачи — она знает свою правку; следующая
+        if why.startswith("конфликт со сборкой наката") and key.split("-")[0].isalpha():
+            # код MR конфликтует с веткой наката: решает сессия задачи — она знает свою правку; следующая
             # попытка (тот же пост, пока не вышел дедлайн) снова идёт кодом с теми же проверками
             from .open_items import RESUME_KIND
 
@@ -234,7 +234,7 @@ def run_merge(ctx, p: dict) -> dict:
                 f"{key}@ride:{post['version']}",
                 {
                     "ticket": key,
-                    "request": f"докинь изменения задачи в ветку накатки {post['branch']} adcu и собери: при слиянии "
+                    "request": f"докинь изменения задачи в ветку наката {post['branch']} adcu и собери: при слиянии "
                     f"{mr['id'].rsplit('/', 1)[-1]} {why}. Разреши конфликт в ветке задачи (MR), не трогая чужое, "
                     "сборка и тесты — verify; потом оркестратор повторит слияние с проверками.",
                 },

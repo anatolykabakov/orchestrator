@@ -145,10 +145,10 @@ class TestFacts(unittest.TestCase):
             [],
             ["!2914 ivan.shevtsov: parking_node 5.1.0 — конфликт с веткой"],
         )
-        self.assertIn("Коммиты master, которых нет в ветке (20) — в накатку НЕ попадут", text)
+        self.assertIn("Коммиты master, которых нет в ветке (20) — в накат НЕ попадут", text)
         self.assertIn("- … ещё 5", text)
         self.assertIn("Открытые MR в ветку (ещё НЕ влиты — их изменений в ветке нет):\n- !2914", text)
-        self.assertNotIn("прошлая накатка", text)
+        self.assertNotIn("прошлый накат", text)
 
     def test_chat_prompt_gets_facts_from_thread_root(self):
         ctx = mock.Mock()

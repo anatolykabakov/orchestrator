@@ -180,7 +180,7 @@ def _ver(branch: str) -> tuple[int, ...] | None:
 
 
 def previous(branches: list[str], branch: str) -> str:
-    """Прошлая накатка: наибольшая test/Г.Н.N меньше текущей (ветки с суффиксом — не накатки)."""
+    """Прошлый накат: наибольшая test/Г.Н.N меньше текущей (ветки с суффиксом — не накаты)."""
     cur = _ver(branch)
     older = [b for b in branches if cur and _ver(b) and _ver(b) < cur]
     return max(older, key=_ver) if older else ""
@@ -214,11 +214,11 @@ def render_facts(
 ) -> str:
     """Блок фактов о накатной ветке для промпта чата (сравнение посчитано кодом — модели только пересказать)."""
     return (
-        f"# НАКАТНАЯ ВЕТКА {branch} (adcu_soc_sw) — факты из git/GitLab на сейчас. «Что в ветке» отвечай по ним: что едет, что из master не едет, чем отличается от прошлой накатки, какие MR ещё не влиты (и конфликтуют ли)\n"
+        f"# НАКАТНАЯ ВЕТКА {branch} (adcu_soc_sw) — факты из git/GitLab на сейчас. «Что в ветке» отвечай по ним: что едет, что из master не едет, чем отличается от прошлого наката, какие MR ещё не влиты (и конфликтуют ли)\n"
         f"Коммиты ветки, которых нет в master ({len(ahead)}):\n{_lines(ahead, 15)}\n"
-        f"Коммиты master, которых нет в ветке ({len(behind)}) — в накатку НЕ попадут:\n{_lines(behind, 15)}\n"
+        f"Коммиты master, которых нет в ветке ({len(behind)}) — в накат НЕ попадут:\n{_lines(behind, 15)}\n"
         f"Пины conanfile: текущий master → ветка:\n{_lines(vs_master, 30)}\n"
-        + (f"Пины conanfile: прошлая накатка {prev} → ветка:\n{_lines(vs_prev, 30)}\n" if prev else "")
+        + (f"Пины conanfile: прошлый накат {prev} → ветка:\n{_lines(vs_prev, 30)}\n" if prev else "")
         + f"Открытые MR в ветку (ещё НЕ влиты — их изменений в ветке нет):\n{_lines(mrs, 15)}"
     )
 
@@ -519,8 +519,8 @@ def merge_mr(ctx, branch: str, mr: dict, ref: str = "") -> dict:
         conflicted = _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split()
         if [f for f in conflicted if f != LOCK]:
             _git(wt.path, "merge", "--abort")
-            return {"refused": "конфликт со сборкой накатки: " + ", ".join(conflicted[:8])}
-        if LOCK in conflicted:  # лок — перегенерировать по слитому conanfile (база — лок накатки)
+            return {"refused": "конфликт со сборкой наката: " + ", ".join(conflicted[:8])}
+        if LOCK in conflicted:  # лок — перегенерировать по слитому conanfile (база — лок наката)
             _git(wt.path, "checkout", "--ours", LOCK)
             ok, log = check_graph(wt.path, out=os.path.join(wt.path, LOCK))
             if not ok:
@@ -538,7 +538,7 @@ def merge_mr(ctx, branch: str, mr: dict, ref: str = "") -> dict:
             return {"refused": "слияние задевает чужое: " + "; ".join(foreign[:6])}
         if not build_ok(ctx.settings, PROJECT, wt.path, ctx.log, require=True):
             _git(wt.path, "reset", "-q", "--hard", head0)
-            return {"refused": "сборка или тесты adcu на слиянии красные — накатку не трогаю"}
+            return {"refused": "сборка или тесты adcu на слиянии красные — накат не трогаю"}
         nodes = sorted(touched_nodes(before["main"], after["main"]))
         pins = pin_diff(before["conanfile"], after["conanfile"])
         ride = {"id": f"{PROJECT}@{branch}", "project": PROJECT, "branch": branch}

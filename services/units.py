@@ -38,7 +38,7 @@ _KEYS = {
     "prereqs": "task.{u}.prereqs",  # прежние пререквизиты — переносятся в open (care/open_items.select)
     "open": "task.{u}.open",
     "aw": "aw.{u}",  # AW-миграция: нода, эпик, вердикт гейта ADAS-52330 (inbox/aw, care/open_items)
-    "ride": "ride.{u}",  # накатка: want (катать в ближайшую), mr, desc, owner, done — версии (care/ride_bot)
+    "ride": "ride.{u}",  # накат: want (катать в ближайший накат), mr, desc, owner, done — версии (care/ride_bot)
     "ride_checklist": "ride.{u}.checklist",  # чек-лист заезда (care/ride_checklist)
     "ride_result": "ride.{u}.result",  # разбор бэга по чек-листу
     "bag_gate": "ride.{u}.bags",  # проверка на свежих бегах до наката (care/bag_gate)
