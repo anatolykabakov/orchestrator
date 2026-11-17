@@ -66,7 +66,13 @@ def take_task(ctx, msg, arg: str, send) -> dict:
             jira.assign(key, identity.login())
         except Exception:  # noqa: BLE001 — назначу руками
             pass
-        units.put(ctx.ledger, key, "aw", {"node": p["var"], "epic": epic.get("key", "")}, dry=ctx.dry_run)
+        units.put(
+            ctx.ledger,
+            key,
+            "aw",
+            {"node": p["var"], "epic": epic.get("key", ""), "package": default_package(p)},
+            dry=ctx.dry_run,
+        )
         out.append(f"{p['var']}: [{key}]({identity.jira_url()}/browse/{key}) под {epic.get('key', 'без эпика')}")
     send(ctx, msg, "Задачи AW-миграции:\n" + "\n".join(f"- {x}" for x in out))
     return {"post": msg["post_id"], "aw_tasks": out}
@@ -85,12 +91,37 @@ def request_impl(p: dict, test: str) -> str:
     )
 
 
+def default_package(p: dict) -> str:
+    """Каталог пакета ноды внутри adcu по умолчанию: app/atom/<ключ конфига или имя без _node>."""
+    return "app/atom/" + (p.get("key") or re.sub(r"_?(aw_)?node_?$", "", p["var"]))
+
+
+def _is_epic(ctx, key: str) -> bool:
+    try:
+        rows = ctx.services.jira.search(f"key = {key}", limit=1)
+    except Exception:  # noqa: BLE001 — не узнали тип — считаем задачей
+        return False
+    return bool(rows) and str(rows[0].get("type", "")).lower() in ("epic", "эпик")
+
+
 def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task) -> dict:
-    """«aw_migrate»: задача миграции в работу — task с паспортом; гейт — пункт open_items aw_gate."""
+    """«aw_migrate»: задача миграции в работу — ступень 1 формулы (контракт-тест); гейты — пункты open_items.
+    Дали эпик «AW-миграция: X» — в работу берётся не он, а задача под ним (aw_task): эпик — контейнер (ADAS-52330)."""
     from ..care import open_items
 
     found = re.search(r"[A-Z][A-Z0-9]+-\d+", arg or "")
     key = found.group(0) if found else tgt.get("ticket", "")
+    if key and _is_epic(ctx, key):
+        name = next(iter(_names(arg)), "") or (units.get(ctx.ledger, key, "aw") or {}).get("node", "")
+        made = take_task(ctx, msg, name, send) if name else {}
+        new = [k for x in made.get("aw_tasks", []) for k in re.findall(r"\[([A-Z][A-Z0-9]+-\d+)\]", x)]
+        if not new:
+            send(ctx, msg, f"{key} — эпик: работаю по задаче под ним, а её завести не вышло — назови ноду")
+            return {"refused": arg}
+        for item in open_items.open_list(ctx.ledger, key):  # прежние пункты эпика — теперь у задачи
+            if item["kind"] in ("aw_contract", "aw_gate"):
+                open_items.close(ctx, key, item["id"], f"работа — в задаче {new[0]}")
+        key, arg = new[0], f"{new[0]} {name}"
     card = units.get(ctx.ledger, key, "aw") if key else {}
     name = (card or {}).get("node") or next(iter(_names(arg)), "")
     if not (key and name):
@@ -101,7 +132,13 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task) -> dict:
     if not p:
         send(ctx, msg, f"ноды «{name}» в atom_app нет (или adcu не получил)")
         return {"refused": arg}
-    units.put(ctx.ledger, key, "aw", {**(card or {}), "node": p["var"], "stage": "contract"}, dry=ctx.dry_run)
+    units.put(
+        ctx.ledger,
+        key,
+        "aw",
+        {"package": default_package(p), **(card or {}), "node": p["var"], "stage": "contract"},
+        dry=ctx.dry_run,
+    )
     open_items.add(
         ctx,
         key,

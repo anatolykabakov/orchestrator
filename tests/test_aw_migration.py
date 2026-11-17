@@ -500,3 +500,59 @@ class TestBagGate(unittest.TestCase):
             (BG.replay_flag("parking_node", "aps", flags), BG.replay_flag("rc_node", "rc", flags)), ("parking", "")
         )
         self.assertIn("выходы ноды 2/2", BG.render("ADAS-7", "rc_node", res))
+
+
+class TestMigrateEpic(unittest.TestCase):
+    def test_epic_becomes_task_under_it(self):
+        from orchestrator.agents.inbox import aw as AW
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        jira = SimpleNamespace(
+            search=lambda jql, limit=1: (
+                [{"key": "ADAS-52366", "type": "Epic"}] if "52366" in jql else [{"key": "ADAS-9", "type": "Task"}]
+            )
+        )
+        ctx = Context(Settings({}), SimpleNamespace(jira=jira), led, Logger(quiet=True), dry_run=False, run_id="r")
+        OI.add(ctx, "ADAS-52366", "aw_gate", "rc_node", "старый гейт", owner=OI.DAEMON)
+        sent, queued = [], []
+        pas = {
+            "var": "rc_node",
+            "class": "rc::RCNode",
+            "key": "rc",
+            "calls": [],
+            "default": True,
+            "line": 1,
+            "ref": "a",
+            "dir": "d",
+            "files": [],
+            "lines_of_code": 1,
+            "threads": 0,
+            "tests": [],
+            "inputs": [],
+            "topics": [],
+            "registered": False,
+            "inherits_aw": False,
+            "bridges": [],
+        }
+        with (
+            mock.patch.object(
+                AW, "take_task", return_value={"aw_tasks": ["rc_node: [ADAS-9](u) под ADAS-52366"]}
+            ) as tt,
+            mock.patch.object(A, "fetch", return_value=object()),
+            mock.patch.object(A, "passport", return_value=pas),
+        ):
+            r = AW.take_migrate(
+                ctx,
+                {"post_id": "p"},
+                "ADAS-52366 rc",
+                {},
+                lambda c, m, t: sent.append(t),
+                lambda c, m, k, req: queued.append((k, req)),
+            )
+        tt.assert_called_once()
+        self.assertEqual(r["aw_migrate"], "ADAS-9")
+        self.assertEqual(queued[0][0], "ADAS-9")
+        self.assertIn("СТУПЕНЬ 1", queued[0][1])
+        self.assertEqual(units.get(led, "ADAS-9", "aw")["package"], "app/atom/rc")
+        self.assertEqual([p["kind"] for p in OI.open_list(led, "ADAS-52366")], [])  # старый гейт эпика закрыт
+        self.assertEqual([p["kind"] for p in OI.open_list(led, "ADAS-9")], ["aw_contract"])
