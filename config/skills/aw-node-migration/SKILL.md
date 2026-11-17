@@ -12,6 +12,21 @@ description: Перевод ноды atom_app (adcu_soc_sw) с легаси-ци
 1 контракт-тест → 2 реализация → 3 реплей на свежих бегах → 4 накат через бота → 5 анализ бегов. Ступени 1–2 —
 разными заданиями: сначала только тест, потом нода. Гейты между ступенями проверяет оркестратор кодом.
 
+## Три MR: пакет + adcu + replay
+Переезд по шаблону sea / blis / rcta / ta / tsr / ahb — три репо (подробно — ROADMAP, «Шаблон переезда»):
+- **пакет** `<нода>`: `conan/conanfile.py` (опции build_aw_node, build_testing, enable_debug_topics; requires
+  adas-spec, appware ^2.7, metrics_helpers), `include/atom/<нода>/node.h` (`AWNodeConfig` с топиками и протоколами +
+  `AWNode : atom::metrics::MeteredNode`), `src/`, `config/<нода>.json`, `tests/node_test.cpp` (ScopedAwManager +
+  CaptureNode), общий CI. Образец раскладки — копируй с sea или ta, не придумывай;
+- **adcu** (образец — TA, 0ec2359b3): удалить код ноды, тесты, сабмодуль; пакет в conanfile + lock (канал
+  `@atom/mr-N` на время MR); `makeNodes()` — `AWNodeConfig` (IVI, debug — ITC) + `AddNode`; хендлеры и `Start()` из
+  цикла — вон; контракт-тест полного цикла — здесь;
+- **replay** (образец — ADAS-48508): пакет в conanfile + lock; `src/replay.cpp` — флаг `enable_<нода>_node` и
+  `AddNode` с `AWNodeConfig` (ITC); путь конфига в `main.cpp` / `utils.cpp`; `tests/node_run_config.json`,
+  `tests/share/atom/<пакет>/…`; интеграционный тест — `tests/zmq_can_feed.py` + `tests/test_on_off_mqtt.py`.
+Репы ещё нет — каталог `atom_app/<нода>/` с той же раскладкой, перенос в репу потом без переписывания (но в replay
+такая нода не попадёт).
+
 ## Контракт-тест (ступень 1)
 Образец — `tests/adapter/da_full_cycle_test.cpp`: одни сценарии параметром по двум сборкам (`GraphKind::Bridge` —
 легаси, `GraphKind::AwNodes` — AW), расхождение — падение одного параметра.

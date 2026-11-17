@@ -22,8 +22,9 @@ BAG_KIND = "bags.gate"
 HARNESS: set[str] = set()  # ноды, для которых офлайн-сравнение уже прогнано автоматически (пока — ни одной)
 
 
-def replay_flags() -> list[str]:
-    """Ноды, которые replay (adas/replay master) запускает вживую — флаги node_run_config (клон демона)."""
+def replay_flags(mr: str = "") -> list[str]:
+    """Ноды, которые replay запускает вживую — флаги node_run_config (клон демона): master или MR replay задачи
+    («!N» — ступень 3 прогоняется сразу, до мержа replay)."""
     import json
     import os
     import subprocess
@@ -31,8 +32,16 @@ def replay_flags() -> list[str]:
     from ...services.replay_tool import node_flags
 
     base = os.path.expanduser("~/atom/.orc/replay")
+    ref = "origin/master"
+    if mr.strip("!").isdigit():
+        n = mr.strip("!")
+        subprocess.run(
+            ["git", "-C", base, "fetch", "-q", "origin", f"+refs/merge-requests/{n}/head:refs/orc-aw/replay-{n}"],
+            capture_output=True,
+        )
+        ref = f"refs/orc-aw/replay-{n}"
     out = subprocess.run(
-        ["git", "-C", base, "show", "origin/master:config/node_run_config.json"], capture_output=True, text=True
+        ["git", "-C", base, "show", f"{ref}:config/node_run_config.json"], capture_output=True, text=True
     ).stdout
     try:
         return node_flags(json.loads(out))
@@ -141,7 +150,8 @@ def run(ctx, p: dict) -> dict:
             }
         )
     p_node = aw_migration.nodes(aw_migration.fetch(ctx, "master").show(aw_migration.MAIN)).get(node, {})
-    out = evaluate(per_bag, node, replay_flag(node, p_node.get("key", ""), replay_flags()))
+    replay_mr = (units.get(ctx.ledger, key, "aw") or {}).get("replay_mr", "")
+    out = evaluate(per_bag, node, replay_flag(node, p_node.get("key", ""), replay_flags(replay_mr)))
     units.put(ctx.ledger, key, "bag_gate", out, dry=ctx.dry_run)
     text = render(key, node, out)
     if out["ready"]:

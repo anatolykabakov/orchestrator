@@ -269,7 +269,7 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
             ctx,
             unit,
             f"aw.impl:{node}",
-            aw.request_impl(pas, c["tests"][0]),
+            aw.request_impl({**pas, "package": card.get("package", "")}, c["tests"][0]),
         )
         add(
             ctx,

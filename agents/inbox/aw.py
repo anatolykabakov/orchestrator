@@ -79,7 +79,10 @@ def request_contract(p: dict) -> str:
 
 def request_impl(p: dict, test: str) -> str:
     """Ступень 2: AW-нода до зелёного AW-параметра; тест — только список параметров (aw.md, impl)."""
-    return prompts.render("aw.impl", var=p["var"], cls=p["class"], test=test, passport=aw_migration.render_passport(p))
+    pkg = (p.get("package") or "").strip() or "(репы пакета ещё нет)"
+    return prompts.render(
+        "aw.impl", var=p["var"], cls=p["class"], test=test, package=pkg, passport=aw_migration.render_passport(p)
+    )
 
 
 def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task) -> dict:
