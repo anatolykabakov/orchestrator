@@ -37,12 +37,13 @@ class Call:
 
 @dataclass
 class Capability:
+    """Строки промпта — не здесь: config/prompts/actions.md, секция <name> (действие чата) и step_<name> (шаг «до
+    закрытия»); нет секции — возможность не показывается модели на этом входе."""
+
     name: str
     autonomy: str
-    hint: str = ""  # строка промпта чата: формат действия и когда его брать ("" — не действие чата)
     runners: dict[str, Callable] = field(default_factory=dict)  # вход → fn(ctx, Call) → dict
     check: Callable | None = None  # fn(ctx, Call) → "" | причина отказа (без побочных эффектов)
-    step_hint: str = ""  # для шагов «до закрытия»: что делает и какой arg
 
 
 _CAPS: dict[str, Capability] = {}
@@ -69,14 +70,27 @@ def names(where: str) -> tuple[str, ...]:
     return tuple(n for n, s in _CAPS.items() if where in s.runners)
 
 
+def _prompt(section: str) -> str:
+    from . import prompts
+
+    try:
+        return prompts.render(f"actions.{section}")
+    except KeyError:
+        return ""
+
+
 def hints(where: str = "mm") -> str:
+    """Строки действий для промпта чата — из config/prompts/actions.md, в порядке регистрации."""
     load()
-    return "\n".join(s.hint for s in _CAPS.values() if where in s.runners and s.hint)
+    return "\n".join(t for t in (_prompt(n) for n, s in _CAPS.items() if where in s.runners) if t)
 
 
 def step_hints() -> str:
+    """Возможности для шагов «до закрытия» (close_plan): секции step_<имя>."""
     load()
-    return "\n".join(f"- {s.name}: {s.step_hint}" for s in _CAPS.values() if "step" in s.runners and s.step_hint)
+    return "\n".join(
+        f"- {n}: {t}" for n, s in _CAPS.items() if "step" in s.runners for t in [_prompt(f"step_{n}")] if t
+    )
 
 
 def can(ctx, name: str, call: Call, where: str = "mm") -> tuple[str, str]:

@@ -11,14 +11,7 @@ from __future__ import annotations
 import re
 
 from ...services import aw_migration, identity, units
-
-DOD = """h3. DoD (критерий ADAS-52330, проверяет оркестратор кодом)
-# Класс наследует {{atom::aw::node::Node}}.
-# Нода зарегистрирована через {{aw_manager->AddNode(...)}} в {{makeNodes()}}.
-# В легаси-цикле не осталось ручных вызовов ноды ({{Start()}}, {{Process()}}, BSW/Fuze-хендлеры).
-# Мост-шим, если заводился ради ноды, удалён.
-# Нода запускается в replay: флаг в node_run_config и маршруты в topics.json (adas/replay) — сравнение на бегах.
-# Поведение на машине не изменилось — чек-лист заезда закрыт (через накатного бота)."""
+from .. import prompts
 
 
 def _names(arg: str) -> list[str]:
@@ -44,6 +37,7 @@ def take_task(ctx, msg, arg: str, send) -> dict:
         return {"refused": arg}
     main = src.show(aw_migration.MAIN)
     jira, out = ctx.services.jira, []
+    dod = prompts.text("aw.dod")  # DoD формулы миграции — Jira wiki, без подстановок
     for name in names:
         p = aw_migration.passport(src, name, main=main)
         if not p:
@@ -59,7 +53,7 @@ def take_task(ctx, msg, arg: str, send) -> dict:
             " (хвосты)" if g["verdict"] == "tails" else ""
         )
         desc = (
-            f"Эпик: {epic.get('key', '—')}. ROADMAP AW-миграции (ADAS-52330).\n\n{DOD}\n\n"
+            f"Эпик: {epic.get('key', '—')}. ROADMAP AW-миграции (ADAS-52330).\n\n{dod}\n\n"
             "h3. Паспорт ноды (кодом, adcu master)\n{noformat}\n" + aw_migration.render_passport(p) + "\n{noformat}"
         )
         if ctx.dry_run:
@@ -78,19 +72,14 @@ def take_task(ctx, msg, arg: str, send) -> dict:
     return {"post": msg["post_id"], "aw_tasks": out}
 
 
-def request(p: dict) -> str:
-    """Задание кодеру: паспорт, скилл, правила S3, гейт."""
-    return (
-        f"AW-миграция ноды {p['var']} ({p['class']}) atom_app adcu_soc_sw по ROADMAP ADAS-52330. Открой скилл "
-        "aw-node-migration и сделай по нему.\n"
-        "1. План: КАЖДЫЙ вызов из паспорта ниже закрыть — заменить подпиской / публикацией или удалить с причиной.\n"
-        "2. Код: одна нода — один MR; только перенос, без изменения поведения; файлы ноды, atomApptoCAN_node.{h,cpp}, "
-        "конфиги, тесты ноды. Другие ноды не трогать — в накат оркестратор кладёт только правку, где меняется "
-        "ровно эта нода.\n"
-        "3. Сборка и тесты — verify adcu перед push.\n"
-        "После push оркестратор проверит критерий ADAS-52330 кодом (паспорт на MR); красный — доделать.\n\n"
-        + aw_migration.render_passport(p)
-    )
+def request_contract(p: dict) -> str:
+    """Ступень 1: только контракт-тест полного цикла, легаси-параметр (config/prompts/aw.md, contract)."""
+    return prompts.render("aw.contract", var=p["var"], cls=p["class"], passport=aw_migration.render_passport(p))
+
+
+def request_impl(p: dict, test: str) -> str:
+    """Ступень 2: AW-нода до зелёного AW-параметра; тест — только список параметров (aw.md, impl)."""
+    return prompts.render("aw.impl", var=p["var"], cls=p["class"], test=test, passport=aw_migration.render_passport(p))
 
 
 def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task) -> dict:
@@ -109,21 +98,22 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task) -> dict:
     if not p:
         send(ctx, msg, f"ноды «{name}» в atom_app нет (или adcu не получил)")
         return {"refused": arg}
-    units.put(ctx.ledger, key, "aw", {**(card or {}), "node": p["var"]}, dry=ctx.dry_run)
+    units.put(ctx.ledger, key, "aw", {**(card or {}), "node": p["var"], "stage": "contract"}, dry=ctx.dry_run)
     open_items.add(
         ctx,
         key,
-        "aw_gate",
+        "aw_contract",
         p["var"],
-        f"гейт ADAS-52330: {p['var']} мигрирована (кодом по MR)",
+        f"ступень 1: контракт-тест полного цикла {p['var']} (legacy зелёный)",
         owner=open_items.DAEMON,
         src="aw_migrate",
     )
-    queue_task(ctx, msg, key, request(p))
+    queue_task(ctx, msg, key, request_contract(p))
     send(
         ctx,
         msg,
-        f"взял {key}: {p['var']} → AW по паспорту ({len(p['calls'])} вызовов из цикла); гейт проверю кодом после push",
+        f"взял {key}: {p['var']} → AW по формуле — сначала контракт-тест полного цикла (legacy), потом реализация "
+        f"до зелёного aw-параметра; {len(p['calls'])} вызовов из цикла по паспорту, гейты — кодом",
     )
     return {"post": msg["post_id"], "aw_migrate": key, "node": p["var"]}
 

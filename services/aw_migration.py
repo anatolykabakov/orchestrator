@@ -400,3 +400,65 @@ def epic_map(rows: list[dict], epics: list[dict]) -> dict[str, dict]:
         for h in hits:  # «AW-миграция: DFL» — три ноды dfl_rscl / dfl_rscr / dfl_rmc
             out.setdefault(h["var"], {"key": e["key"], "status": e.get("status", "")})
     return out
+
+
+# --- контракт-тест полного цикла (формула миграции, ступени 1–2) -------------------------------------------------
+# Образец — tests/adapter/da_full_cycle_test.cpp: одни сценарии параметром по двум сборкам (GraphKind::Bridge —
+# легаси, GraphKind::AwNodes — AW). Ступень 1 — тест только с легаси-параметром (контракт поведения, зелёный);
+# ступень 2 — в тест добавляется AW-параметр, остальное не меняется.
+
+_INST = re.compile(r"INSTANTIATE_TEST_SUITE_P\s*\((.*?)\)\s*;", re.S)
+_LEGACY = re.compile(r"\b(Legacy|Bridge|Tw|LegacyNode)\b")
+_AW = re.compile(r"\b(Aw|AwNode|AwNodes|Appware)\b")
+_PARAM_LINE = re.compile(
+    r"INSTANTIATE_TEST_SUITE_P|::testing::Values|Values\(|GraphKind|Legacy|Bridge|\bAw\w*\b|^\s*[),;]*\s*$"
+)
+
+
+def contract_params(text: str) -> dict:
+    """Параметры контракт-теста по INSTANTIATE_TEST_SUITE_P: {legacy, aw, instantiated}."""
+    inst = " ".join(m.group(1) for m in _INST.finditer(text))
+    return {"instantiated": bool(inst), "legacy": bool(_LEGACY.search(inst)), "aw": bool(_AW.search(inst))}
+
+
+def contract_tests(src, p: dict) -> list[str]:
+    """Тесты полного цикла ноды в tests/: упоминают класс (или ключ) ноды и параметризованы (INSTANTIATE)."""
+    short = p["class"].split("::")[-1]
+    names = {short, p["var"]} | ({p["key"]} if p.get("key") else set())
+    hits = set()
+    for n in names:
+        hits |= {f for f in src.grep(rf"\b{re.escape(n)}\b", "tests") if f.endswith((".cpp", ".cc"))}
+    return sorted(f for f in hits if "INSTANTIATE_TEST_SUITE_P" in src.show(f))
+
+
+def test_drift(src, path: str, base: str) -> list[str]:
+    """Изменения теста после коммита контракта, кроме списка параметров (ступень 2 тест не переписывает)."""
+    out = src._git("diff", "-U0", base, src.ref, "--", path)
+    changed = [ln[1:] for ln in out.splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+    return [ln.strip() for ln in changed if ln.strip() and not _PARAM_LINE.search(ln)]
+
+
+def contract(src, p: dict, base: str = "") -> dict:
+    """Состояние контракта ноды на ref: {tests, legacy, aw, drift}."""
+    tests = contract_tests(src, p)
+    params = {"legacy": False, "aw": False}
+    for f in tests:
+        c = contract_params(src.show(f))
+        params = {k: params[k] or c[k] for k in params}
+    drift = [d for f in tests for d in test_drift(src, f, base)] if base and tests else []
+    return {"tests": tests, **params, "drift": drift[:8]}
+
+
+def full_gate(p: dict, c: dict) -> dict:
+    """Гейт ступени 2: критерий ADAS-52330 + контракт-тест с обоими параметрами, тест не переписан."""
+    g = gate(p)
+    items = g["items"] + [
+        (
+            "контракт-тест полного цикла: AW-параметр (легаси — если оставлен переключатель)",
+            bool(c["tests"]) and c["aw"],
+            ", ".join(c["tests"]) or "нет теста",
+        ),
+        ("тест после контракта менялся только списком параметров", not c["drift"], "; ".join(c["drift"][:3])),
+    ]
+    ok = all(i[1] for i in items)
+    return {**g, "items": items, "ok": ok}

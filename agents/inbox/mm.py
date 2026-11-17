@@ -947,6 +947,8 @@ chat = registry.pipeline(
 
 # --- возможности чата (agents/capabilities): порядок регистрации = порядок строк в промпте chat.mm -------------------------
 def _register() -> None:
+    """Возможности чата. Строки промпта — config/prompts/actions.md (секция = имя возможности, step_<имя> — для
+    шагов «до закрытия»); здесь — только рамка, проверка и исполнители."""
     from .. import capabilities as caps
     from . import ride_pin
 
@@ -955,23 +957,14 @@ def _register() -> None:
         S(
             "ticket",
             "new_ticket",
-            '- `{"ticket": "<что оформить>"}` — просят завести/оформить задачу: тикет Jira из этого треда.',
             {mm: lambda ctx, c: _make_ticket(ctx, c.msg, f"{c.query}\n\n(что оформить: {c.arg})")},
         )
     )
-    caps.register(
-        S(
-            "do",
-            "task_my_ticket",
-            '- `{"do": "<ключ тикета>"}` — просят выполнить задачу Jira (правки, MR по репам); `"new"` — заведённую этим же блоком.',
-            {mm: _do},
-        )
-    )
+    caps.register(S("do", "task_my_ticket", {mm: _do}))
     caps.register(
         S(
             "fix",
             "fix_my_mr",
-            '- `{"fix": "<что поправить, в !N>"}` — правка в моём MR (блок «Связано с» или названный — у задачи с\n  несколькими MR назови его: «в !182»): правку, сборку и push сделает оркестратор, коммит придёт сюда. Сам код не\n  правь. Просят доделать задачу целиком (новые шаги, несколько реп) — `do`, а не `fix`.',
             {
                 mm: lambda ctx, c: _take_fix(ctx, c.msg, c.arg, c.tgt),
                 "gl": lambda ctx, c: _gitlab().fix_in_thread(ctx, c),
@@ -983,76 +976,31 @@ def _register() -> None:
         S(
             "pin",
             "ride_pin",
-            '- `{"pin": "<test/… или temp/… ветка> <имя/версия@atom/канал> …"}` — закинуть пакет(ы) в накатную ветку adcu\n  (заезд): меняется только conanfile, зависимые пины оркестратор добавит сам. Это не правка MR пакета — не `fix`.\n  Ветку бери из сообщения или треда.',
             {mm: lambda ctx, c: _take_pin(ctx, c.msg, c.arg), "step": ride_pin.pin_step},
             check=ride_pin.check_pin,
-            step_hint="пакет в накатную ветку adcu; arg — «<test/… ветка> <имя/версия@atom/канал>»",
         )
     )
     caps.register(
         S(
             "ride_update",
             "ride_update",
-            ride_pin.UPDATE_HINT,
             {mm: lambda ctx, c: _take_ride_update(ctx, c.msg, c.arg), "step": ride_pin.update_step},
             check=ride_pin.check_update,
-            step_hint="влить master в накатную ветку adcu (пины ветки сохраняются); arg — ветка test/…",
         )
     )
-    caps.register(
-        S(
-            "aw_task",
-            "new_ticket",
-            '- `{"aw_task": "<нода[, нода]>"}` — завести задачи AW-миграции нод atom_app (rc, blackbox, radar…): '
-            "под эпиком ноды, на меня, с паспортом и DoD критерия ADAS-52330.",
-            {mm: lambda ctx, c: _aw().take_task(ctx, c.msg, c.arg, _send)},
-        )
-    )
+    caps.register(S("aw_task", "new_ticket", {mm: lambda ctx, c: _aw().take_task(ctx, c.msg, c.arg, _send)}))
     caps.register(
         S(
             "aw_migrate",
             "task_my_ticket",
-            '- `{"aw_migrate": "<ADAS-N> [нода]"}` — сделать AW-миграцию по задаче: паспорт ноды, план, код, '
-            "сборка, MR; гейт ADAS-52330 оркестратор проверит кодом после push.",
             {mm: lambda ctx, c: _aw().take_migrate(ctx, c.msg, c.arg, c.tgt, _send, queue_task)},
         )
     )
-    caps.register(
-        S(
-            "ride_check",
-            "read",
-            '- `{"ride_check": "<ADAS-N> <BAG_…>"}` — разобрать бэг заезда по чек-листу задачи AW-миграции: '
-            "записалось ли всё нужное; ручные пункты — владельцу.",
-            {mm: lambda ctx, c: _aw().take_ride_check(ctx, c.msg, c.arg, c.tgt, _send)},
-        )
-    )
-    caps.register(
-        S(
-            "ride_merge",
-            "ride_merge",
-            '- `{"ride_merge": "<ADAS-N или !N>"}` — мой MR adcu в накат («закинь ADAS-N в накат / на машину»): '
-            "оркестратор вольёт его в ветку накатного бота, проверив сборку adcu, тесты и что чужое не тронуто; "
-            "поста бота нет — докинет в ближайший. Пакет в ветку — `pin`, не это.",
-            {mm: lambda ctx, c: _take_ride_merge(ctx, c.msg, c.arg, c.tgt)},
-        )
-    )
-    caps.register(
-        S(
-            "wait",
-            "answer",
-            '- `{"wait": "<чего ждёт задача>"}` — задача разговора ждёт: мержа / релиза (!N), пина пакета, заезда, ответа\n  человека — оркестратор проследит и продолжит задачу; `{"unwait": "<чего дождались>"}` — это уже есть.',
-            {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, True, c.new)},
-        )
-    )
-    caps.register(S("unwait", "answer", "", {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, False, c.new)}))
-    caps.register(
-        S(
-            "background",
-            "read",
-            '- `{"background": "<что сделать>"}` — долгая работа без задачи Jira (разбор бегов, сборка, прогоны, много\n  файлов/логов): не начинай её сейчас, её сделают в этом треде отдельным ходом, итог — сюда.',
-            {mm: lambda ctx, c: _take_work(ctx, c.msg, c.arg)},
-        )
-    )
+    caps.register(S("ride_check", "read", {mm: lambda ctx, c: _aw().take_ride_check(ctx, c.msg, c.arg, c.tgt, _send)}))
+    caps.register(S("ride_merge", "ride_merge", {mm: lambda ctx, c: _take_ride_merge(ctx, c.msg, c.arg, c.tgt)}))
+    caps.register(S("wait", "answer", {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, True, c.new)}))
+    caps.register(S("unwait", "answer", {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, False, c.new)}))
+    caps.register(S("background", "read", {mm: lambda ctx, c: _take_work(ctx, c.msg, c.arg)}))
     caps.register(S("answer", "answer"))  # ответ фактами (политика act: answer) — не действие блока
 
 

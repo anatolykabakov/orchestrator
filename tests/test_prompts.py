@@ -20,6 +20,13 @@ def _used_names() -> set[str]:
     names |= set(re.findall(r'(?:render|text)\(\s*"([\w.]+)"', open(prompts.__file__, encoding="utf-8").read()))
     for f in glob.glob(os.path.join(prompts._DIR, "*.md")):
         names |= set(re.findall(r"\{p\[([\w.]+)\]\}", open(f, encoding="utf-8").read()))
+    # строки действий реестра возможностей: actions.<имя> и actions.step_<имя> (agents/capabilities)
+    from orchestrator.agents import capabilities as caps
+
+    caps.load()
+    names |= {f"actions.{n}" for n in caps._CAPS} | {
+        f"actions.step_{n}" for n, c in caps._CAPS.items() if "step" in c.runners
+    }
     return names
 
 
@@ -32,7 +39,9 @@ class TestPromptFiles(unittest.TestCase):
         }
         used = _used_names()
         self.assertEqual(defined - used, set(), "мёртвые секции в config/prompts")
-        self.assertEqual(used - defined, set(), "ссылки на несуществующие секции")
+        # возможность без строки в actions.md — не показывается модели отдельно (unwait — в строке wait, answer — не блок)
+        missing = {u for u in used - defined if not u.startswith("actions.")}
+        self.assertEqual(missing, set(), "ссылки на несуществующие секции")
 
     def test_unknown_prompt_names_file_and_section(self):
         with self.assertRaisesRegex(KeyError, "секции 'nope'.*review.md"):

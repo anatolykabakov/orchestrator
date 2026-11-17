@@ -314,12 +314,6 @@ def check_update(ctx, c) -> str:
     return ""
 
 
-UPDATE_HINT = (
-    '- `{"ride_update": "<test/… или temp/… ветка>"}` — влить свежий master в накатную ветку adcu (ветка отстала от '
-    "master): пины ветки сохраняются, конфликт conan.lock оркестратор решит сам, конфликт в коде — к людям."
-)
-
-
 def _git(path: str, *a):
     return subprocess.run(["git", "-C", path, *a], capture_output=True, text=True)
 

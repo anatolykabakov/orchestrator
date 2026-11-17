@@ -401,9 +401,17 @@ class TestGateItem(unittest.TestCase):
         )
         self.ctx.report = lambda *a, **k: None
 
-    def test_gate_green_marks_ride_and_blocks_close(self):
-        OI.add(self.ctx, "ADAS-7", "aw_gate", "rc_node", "гейт", owner=OI.DAEMON)
-        self.assertEqual(CL.aw_blockers(self.ctx, "ADAS-7"), ["гейт"])
+    def _check(self, pas, con, head="c0ffee"):
+        src = SimpleNamespace(ref="refs/x", _git=lambda *a: head)
+        with (
+            mock.patch.object(A, "fetch", return_value=src),
+            mock.patch.object(A, "passport", return_value=pas),
+            mock.patch.object(A, "contract", return_value=con),
+            mock.patch.object(RC, "recorder_configs", return_value={}),
+        ):
+            OI.check(self.ctx, {"unit": "ADAS-7"})
+
+    def test_formula_contract_then_impl_then_bags(self):
         red = {
             "var": "rc_node",
             "calls": [{"line": 1, "method": "Start", "func": "Start", "kind": "lifecycle"}],
@@ -411,24 +419,55 @@ class TestGateItem(unittest.TestCase):
             "inherits_aw": False,
             "bridges": [],
             "class": "rc::RCNode",
+            "topics": [],
+            "inputs": [],
+            "key": "rc",
+            "default": True,
+            "line": 9,
+            "ref": "abc",
+            "dir": "app",
+            "files": [],
+            "lines_of_code": 222,
+            "threads": 1,
+            "tests": [],
         }
-        with mock.patch.object(A, "fetch", return_value=object()), mock.patch.object(A, "passport", return_value=red):
-            OI.check(self.ctx, {"unit": "ADAS-7"})
-        self.assertTrue(OI.open_list(self.led, "ADAS-7"))
-        green = {**red, "calls": [], "registered": True, "inherits_aw": True, "topics": [], "inputs": []}
-        with (
-            mock.patch.object(A, "fetch", return_value=object()),
-            mock.patch.object(A, "passport", return_value=green),
-            mock.patch.object(RC, "recorder_configs", return_value={}),
-        ):
-            OI.check(self.ctx, {"unit": "ADAS-7"})
+        OI.add(self.ctx, "ADAS-7", "aw_contract", "rc_node", "ступень 1", owner=OI.DAEMON)
+        self.assertEqual(CL.aw_blockers(self.ctx, "ADAS-7"), [])  # контракт — не блокер закрытия, гейт — да
+        self._check(red, {"tests": [], "legacy": False, "aw": False, "drift": []})
+        self.assertEqual({p["kind"] for p in OI.open_list(self.led, "ADAS-7")}, {"aw_contract"})  # теста нет — ждём
+        self._check(red, {"tests": ["tests/adapter/rc_full_cycle_test.cpp"], "legacy": True, "aw": False, "drift": []})
+        self.assertEqual({p["kind"] for p in OI.open_list(self.led, "ADAS-7")}, {"aw_gate"})  # ступень 2
+        q = self.led.work_items("queued")
+        self.assertEqual([w["kind"] for w in q], ["task.resume"])
+        self.assertIn("СТУПЕНЬ 2", q[0]["payload"])
+        self.assertEqual(units.get(self.led, "ADAS-7", "aw")["contract_sha"], "c0ffee")
+        green = {**red, "calls": [], "registered": True, "inherits_aw": True}
+        self._check(green, {"tests": ["t.cpp"], "legacy": True, "aw": True, "drift": ["EXPECT_EQ(state, 1);"]})
+        self.assertEqual({p["kind"] for p in OI.open_list(self.led, "ADAS-7")}, {"aw_gate"})  # тест переписан — красный
+        self._check(green, {"tests": ["t.cpp"], "legacy": True, "aw": True, "drift": []})
         kinds = {p["kind"] for p in OI.open_list(self.led, "ADAS-7")}
         self.assertEqual(kinds, {"ride_check"})  # гейт закрыт, заезд — ждёт
         ride = units.get(self.led, "ADAS-7", "ride")
         self.assertFalse(ride.get("want"))  # накат дорогой: сначала свежие беги
-        self.assertEqual([w["kind"] for w in self.led.work_items("queued")], ["bags.gate"])
+        self.assertIn("bags.gate", [w["kind"] for w in self.led.work_items("queued")])
         self.assertIn("Чек-лист заезда — rc_node", units.get(self.led, "ADAS-7", "ride_checklist")["text"])
         self.assertEqual(len(CL.aw_blockers(self.ctx, "ADAS-7")), 1)
+
+    def test_contract_params_and_full_gate(self):
+        t = "INSTANTIATE_TEST_SUITE_P(Rc, RcFixture, ::testing::Values(GraphKind::Bridge));"
+        self.assertEqual(A.contract_params(t), {"instantiated": True, "legacy": True, "aw": False})
+        t2 = t.replace("GraphKind::Bridge)", "GraphKind::Bridge, GraphKind::AwNodes)")
+        self.assertTrue(A.contract_params(t2)["aw"])
+        p = {
+            "var": "rc_node",
+            "class": "rc::RCNode",
+            "calls": [],
+            "registered": True,
+            "inherits_aw": True,
+            "bridges": [],
+        }
+        self.assertTrue(A.full_gate(p, {"tests": ["t"], "legacy": True, "aw": True, "drift": []})["ok"])
+        self.assertFalse(A.full_gate(p, {"tests": [], "legacy": False, "aw": False, "drift": []})["ok"])
 
 
 class TestBagGate(unittest.TestCase):

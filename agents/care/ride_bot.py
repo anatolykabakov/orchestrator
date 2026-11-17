@@ -19,6 +19,7 @@ import time
 
 from ...core import ForEach, Produce, registry
 from ...services import units
+from .. import prompts
 from ..inbox import queue
 
 RIDE_KIND = "ride.merge"
@@ -234,9 +235,9 @@ def run_merge(ctx, p: dict) -> dict:
                 f"{key}@ride:{post['version']}",
                 {
                     "ticket": key,
-                    "request": f"докинь изменения задачи в ветку наката {post['branch']} adcu и собери: при слиянии "
-                    f"{mr['id'].rsplit('/', 1)[-1]} {why}. Разреши конфликт в ветке задачи (MR), не трогая чужое, "
-                    "сборка и тесты — verify; потом оркестратор повторит слияние с проверками.",
+                    "request": prompts.render(
+                        "aw.ride_conflict", branch=post["branch"], mr=mr["id"].rsplit("/", 1)[-1], why=why
+                    ),
                 },
             )
             why += " — отдал сессии задачи разрешить конфликт"
