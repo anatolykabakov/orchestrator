@@ -116,7 +116,7 @@ def mark_sent(ctx, sid: str, kinds) -> None:
 def rules(ctx, sid: str, name: str, title: str) -> tuple[str, list[str]]:
     """Правила хода (секция name) целиком или ссылка «как выше». → (блок, [name] если целиком)."""
     if _need_full(ctx, sid, name):
-        return block(text(name)), [name]
+        return block(render(name)), [name]  # render — с фрагментами {p[…]} (session.code_comments)
     return block(render("session.rules_ref", title=title)), []
 
 

@@ -103,7 +103,7 @@ def task_busy(ctx, ticket: str) -> bool:
 def work_prompt(prefix: str, label: str, mr: dict | None, tasks: str, repo) -> str:
     """Ход работы (тот же, что для комментариев Jira): правка в чекауте MR или работа на чтение."""
     where = (
-        prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo, rules=prompts.text("gitlab_comments.fix_rules"))
+        prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo, rules=prompts.render("gitlab_comments.fix_rules"))
         if repo is not None
         else prompts.text("jira_comments.work_read")
     )
