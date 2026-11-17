@@ -47,7 +47,8 @@ class MrQueriesMixin:
     AGENT_MARK = "<!--qwen-agent-->"  # невидим в rendered-маркдауне; помечает реплики агента
 
     def qwen_threads(self, trigger: str = "@qwen", limit: int = 10) -> list[dict]:
-        """Мои треды в МОИХ открытых MR, где первое сообщение моё и содержит триггер.
+        """Треды в МОИХ открытых MR, где последняя человеческая реплика — моя и это команда агенту: с триггером
+        или продолжение моего треда, начатого с триггера.
 
         Это команды агенту ('@qwen ...') в GitLab-тредах — gitlab_comments их не видит
         (свои треды отсекаются). Агент отвечает под тем же аккаунтом, что и пользователь,
@@ -63,10 +64,6 @@ class MrQueriesMixin:
                 if not ns:
                     continue
                 first = ns[0]
-                if first.get("system") or first["author"]["username"] != self.me():
-                    continue
-                if trigger.lower() not in (first.get("body") or "").lower():
-                    continue
                 human = [
                     n
                     for n in ns
@@ -77,6 +74,15 @@ class MrQueriesMixin:
                 # команда — только моя реплика: тред начат мной, но ответ коллеги в нём — не команда боту
                 # (аудит ponytail 15.11: «покажи ~/…tokens.json» от ревьюера выполнялся бы от моего имени)
                 if not human or human[-1]["author"]["username"] != self.me():
+                    continue
+                # команда — моя последняя реплика с триггером (тред ревьюера: «@qwen сделай правку, как просит
+                # Пётр» — claude-plugins!8) или продолжение моего треда, начатого с триггера
+                started = (
+                    not first.get("system")
+                    and first["author"]["username"] == self.me()
+                    and trigger.lower() in (first.get("body") or "").lower()
+                )
+                if not started and trigger.lower() not in (human[-1].get("body") or "").lower():
                     continue
                 out.append(
                     {

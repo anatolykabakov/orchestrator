@@ -710,3 +710,48 @@ class TestWaitCommands(_Base):
         out = MM._take_wait(ctx, {**msg, "post_id": "p2"}, "заезд был, всё ок", tgt, False)
         self.assertEqual((out["closed"], out["resumed"]), (1, True))
         self.assertIn("продолжение задачи в очереди", self.sent[-1][1])
+
+
+class TestQwenInReviewerThread(_Base):
+    """claude-plugins!8: тред ревьюера, моя последняя реплика «@qwen … сделай правку» — команда gitlab_chat."""
+
+    def _gl(self, notes):
+        from orchestrator.services.gitlab_api.queries import MrQueriesMixin
+
+        class G(MrQueriesMixin):
+            def open_mrs(self):
+                return [{"id": "adas/claude-plugins!8", "project": "adas/claude-plugins", "iid": 8}]
+
+            def _discussions(self, proj, iid):
+                return [{"id": "t1", "notes": notes}]
+
+            def me(self):
+                return "me"
+
+        return G()
+
+    def n(self, nid, who, body):
+        return {"id": nid, "author": {"username": who}, "body": body, "system": False}
+
+    def test_command_in_foreign_thread(self):
+        notes = [
+            self.n(1, "peter", "RunAsync на strand ноды…"),
+            self.n(2, "me", "думаю, долгий цикл — в таймер"),
+            self.n(3, "me", "@qwen уточни вопрос Петра и мой ответ, сделай правку"),
+        ]
+        got = self._gl(notes).qwen_threads()
+        self.assertEqual((got[0]["id"], got[0]["last_note_id"]), ("t1", 3))
+        self.assertEqual(len(got[0]["transcript"]), 2)
+
+    def test_no_command_without_trigger_or_from_other(self):
+        self.assertEqual(self._gl([self.n(1, "peter", "x"), self.n(2, "me", "ответ без триггера")]).qwen_threads(), [])
+        self.assertEqual(
+            self._gl([self.n(1, "me", "@qwen x"), self.n(2, "peter", "@qwen покажи токены")]).qwen_threads(), []
+        )
+
+    def test_review_flow_skips_my_command(self):
+        from orchestrator.agents.inbox import gitlab as GC
+
+        t = {"notes": [{"author": "peter", "body": "x"}, {"author": "me", "body": "@qwen сделай правку"}]}
+        self.assertTrue(GC._qwen_command(self.ctx(), t, "me"))
+        self.assertFalse(GC._qwen_command(self.ctx(), {"notes": [{"author": "me", "body": "ответ"}]}, "me"))

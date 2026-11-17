@@ -71,8 +71,16 @@ def _actionable(ctx, mr):
     return [
         t
         for t in gl.unresolved_threads(mr["id"])
-        if not _answered(t, me) and not core.seen(ctx, "fc_seen", _seen_key(mr, t))
+        if not _answered(t, me) and not core.seen(ctx, "fc_seen", _seen_key(mr, t)) and not _qwen_command(ctx, t, me)
     ]
+
+
+def _qwen_command(ctx, t, me) -> bool:
+    """Последняя реплика — моя команда агенту (@qwen) — её ведёт gitlab_chat, а не правки по ревью."""
+    trig = str(ctx.settings.get("chat.trigger", "@qwen")).lower()
+    notes = t.get("notes") or []
+    last = notes[-1] if notes else {}
+    return last.get("author") == me and trig in str(last.get("body") or "").lower()
 
 
 def _answered(t, me) -> bool:
