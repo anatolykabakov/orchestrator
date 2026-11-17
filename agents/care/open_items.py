@@ -417,6 +417,14 @@ def _run_daemon(ctx, unit: str) -> int:
         for st in ("queued", "running")
         for w in ctx.ledger.work_items(st)
     )
+    # работа по задаче только что закончилась — шаги «до закрытия» ещё по старому состоянию (ADAS-51478: шаг
+    # «прогнать реплей» остался после сделанного реплея); ждём пересчёта close_plan
+    busy = busy or any(
+        w["kind"] in (RESUME_KIND, "task.run")
+        and w["key"].startswith(unit)
+        and time.time() - float(w.get("updated") or 0) < 6 * 3600
+        for w in ctx.ledger.work_items("done", limit=200)
+    )
     for p in rows:
         if p.get("closed_at") or p["owner"] != DAEMON or not p.get("task") or busy:
             continue

@@ -113,6 +113,13 @@ class TestOpenItems(unittest.TestCase):
         self.check()
         self.assertEqual(OI.open_list(self.led, "ADAS-1"), [])  # без проверки — истёк
 
+    def test_no_daemon_step_right_after_task(self):
+        wid = self.led.work_enqueue("task.resume", "ADAS-9@x", "{}")
+        self.led.work_finish(wid, "done")
+        OI.sync_steps(self.ctx, "ADAS-9", [{"who": "демон", "what": "x", "auto": True, "task": "x"}])
+        OI.check(self.ctx, {"unit": "ADAS-9"})
+        self.assertEqual(self.led.work_items("queued"), [])
+
     def test_daemon_steps_off_by_autonomy(self):
         ctx = Context(
             Settings({"autonomy": {"self_steps": {"other": "ask"}}}),
