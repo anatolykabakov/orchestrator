@@ -993,7 +993,7 @@ def _register() -> None:
         S(
             "aw_migrate",
             "task_my_ticket",
-            {mm: lambda ctx, c: _aw().take_migrate(ctx, c.msg, c.arg, c.tgt, _send, queue_task)},
+            {mm: lambda ctx, c: _aw().take_migrate(ctx, c.msg, c.arg, c.tgt, _send, queue_task, c.new)},
         )
     )
     caps.register(S("ride_check", "read", {mm: lambda ctx, c: _aw().take_ride_check(ctx, c.msg, c.arg, c.tgt, _send)}))

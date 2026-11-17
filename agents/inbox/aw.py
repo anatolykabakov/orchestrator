@@ -75,7 +75,9 @@ def take_task(ctx, msg, arg: str, send) -> dict:
         )
         out.append(f"{p['var']}: [{key}]({identity.jira_url()}/browse/{key}) под {epic.get('key', 'без эпика')}")
     send(ctx, msg, "Задачи AW-миграции:\n" + "\n".join(f"- {x}" for x in out))
-    return {"post": msg["post_id"], "aw_tasks": out}
+    made = [k for x in out for k in re.findall(r"\[([A-Z][A-Z0-9]+-\d+)\]", x)]
+    # ticket — для цепочки в одном блоке («заведи и сделай»: aw_task, затем aw_migrate new / без ключа)
+    return {"post": msg["post_id"], "aw_tasks": out, **({"ticket": made[0]} if made else {})}
 
 
 def request_contract(p: dict) -> str:
@@ -104,13 +106,37 @@ def _is_epic(ctx, key: str) -> bool:
     return bool(rows) and str(rows[0].get("type", "")).lower() in ("epic", "эпик")
 
 
-def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task) -> dict:
+def _task_of(ctx, name: str) -> str:
+    """Открытая задача AW-миграции ноды из карточек (aw.node), не эпик и не закрытая (тикет — в Jira)."""
+    for key, card in units.scan(ctx.ledger, "aw").items():
+        if not isinstance(card, dict) or not card.get("node"):
+            continue
+        n = card["node"].lower()
+        q = name.lower()
+        if (n == q or re.sub(r"_?(aw_)?node_?$", "", n) == q) and not _is_epic(ctx, key):
+            rows = ctx.services.jira.search(f"key = {key}", limit=1) if hasattr(ctx.services.jira, "search") else []
+            if rows and rows[0].get("status_category") != "done":
+                return key
+    return ""
+
+
+def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "") -> dict:
     """«aw_migrate»: задача миграции в работу — ступень 1 формулы (контракт-тест); гейты — пункты open_items.
     Дали эпик «AW-миграция: X» — в работу берётся не он, а задача под ним (aw_task): эпик — контейнер (ADAS-52330)."""
     from ..care import open_items
 
     found = re.search(r"[A-Z][A-Z0-9]+-\d+", arg or "")
-    key = found.group(0) if found else tgt.get("ticket", "")
+    key = found.group(0) if found else ""
+    if not key and (arg or "").split()[:1] == ["new"]:
+        key = new
+    name0 = next(iter(_names(arg.replace("new", ""))), "")
+    if not key and name0:  # «сделай AW-миграцию RC» без ключа: открытая задача ноды или новая под эпиком
+        key = _task_of(ctx, name0)
+        if not key:
+            made = take_task(ctx, msg, name0, send)
+            key = made.get("ticket", "")
+        arg = f"{key} {name0}" if key else arg
+    key = key or tgt.get("ticket", "")
     if key and _is_epic(ctx, key):
         name = next(iter(_names(arg)), "") or (units.get(ctx.ledger, key, "aw") or {}).get("node", "")
         made = take_task(ctx, msg, name, send) if name else {}

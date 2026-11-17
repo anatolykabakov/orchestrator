@@ -556,3 +556,48 @@ class TestMigrateEpic(unittest.TestCase):
         self.assertEqual(units.get(led, "ADAS-9", "aw")["package"], "app/atom/rc")
         self.assertEqual([p["kind"] for p in OI.open_list(led, "ADAS-52366")], [])  # старый гейт эпика закрыт
         self.assertEqual([p["kind"] for p in OI.open_list(led, "ADAS-9")], ["aw_contract"])
+
+    def test_no_key_creates_task_then_stage1(self):
+        from orchestrator.agents.inbox import aw as AW
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        jira = SimpleNamespace(
+            search=lambda jql, limit=1: [{"key": "ADAS-9", "type": "Task", "status_category": "new"}]
+        )
+        ctx = Context(Settings({}), SimpleNamespace(jira=jira), led, Logger(quiet=True), dry_run=False, run_id="r")
+        pas = {
+            "var": "rc_node",
+            "class": "rc::RCNode",
+            "key": "rc",
+            "calls": [],
+            "default": True,
+            "line": 1,
+            "ref": "a",
+            "dir": "d",
+            "files": [],
+            "lines_of_code": 1,
+            "threads": 0,
+            "tests": [],
+            "inputs": [],
+            "topics": [],
+            "registered": False,
+            "inherits_aw": False,
+            "bridges": [],
+        }
+        queued = []
+
+        def made(ctx_, msg, name, send):
+            units.put(led, "ADAS-9", "aw", {"node": "rc_node", "package": "app/atom/rc"})
+            return {"aw_tasks": ["rc_node: [ADAS-9](u)"], "ticket": "ADAS-9"}
+
+        with (
+            mock.patch.object(AW, "take_task", side_effect=made) as tt,
+            mock.patch.object(A, "fetch", return_value=object()),
+            mock.patch.object(A, "passport", return_value=pas),
+        ):
+            r = AW.take_migrate(ctx, {"post_id": "p"}, "rc", {}, lambda *a: None, lambda c, m, k, req: queued.append(k))
+            r2 = AW.take_migrate(
+                ctx, {"post_id": "p"}, "rc", {}, lambda *a: None, lambda c, m, k, req: queued.append(k)
+            )
+        self.assertEqual((r["aw_migrate"], r2["aw_migrate"]), ("ADAS-9", "ADAS-9"))
+        tt.assert_called_once()  # второй раз задача уже есть — не заводим дубль
