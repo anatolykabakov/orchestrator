@@ -47,6 +47,13 @@ description: Перевод ноды atom_app (adcu_soc_sw) с легаси-ци
 одновременно (взаимоисключение, как у DA). Ключ должен быть в шипаемом `node_run_config.json`, иначе нода
 недостижима (так было с `da_appware`). Маленьким нодам (RC, BlackBox) переключатель не нужен.
 
+## Replay — пятый пункт DoD
+Нода должна запускаться в replay (`adas/replay`): флаг в `config/node_run_config.json` и маршруты её входов и
+выходов в `config/topics.json` (бег → ITC). Тогда сравнение «запись (легаси) против live=<нода>» на свежих бегах —
+до наката, и тот же реплей на беге заезда — после. Нода внутри adcu (не в пакете) в replay не собирается — сначала
+свой conan-пакет (DMS — adcu!2807, FCW — fcw!1). В replay уже: ahb, blis, ldw, lmb, localization, parking, rcta,
+sea, ta, tlr, tsr, navigation.
+
 ## Тесты
 Только в существующей системе adcu: `tests/<нода>` (есть у pmb_node, fcw, cbd, tsr, tlr, dof_navigation_bridge,
 adapter). Нет каталога — сборки хватает; поведение сверяется по бэгам (чек-лист заезда).

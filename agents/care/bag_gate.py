@@ -19,7 +19,35 @@ from ...services import units
 from ..inbox import queue
 
 BAG_KIND = "bags.gate"
-HARNESS: set[str] = set()  # ноды atom_app с офлайн-харнессом (бег → нода legacy / AW → сравнение выходов)
+HARNESS: set[str] = set()  # ноды, для которых офлайн-сравнение уже прогнано автоматически (пока — ни одной)
+
+
+def replay_flags() -> list[str]:
+    """Ноды, которые replay (adas/replay master) запускает вживую — флаги node_run_config (клон демона)."""
+    import json
+    import os
+    import subprocess
+
+    from ...services.replay_tool import node_flags
+
+    base = os.path.expanduser("~/atom/.orc/replay")
+    out = subprocess.run(
+        ["git", "-C", base, "show", "origin/master:config/node_run_config.json"], capture_output=True, text=True
+    ).stdout
+    try:
+        return node_flags(json.loads(out))
+    except ValueError:
+        return []
+
+
+def replay_flag(var: str, key: str, flags: list[str]) -> str:
+    """Флаг replay для ноды atom_app: ключ конфига или имя переменной без _node (parking_node → parking)."""
+    import re
+
+    for c in (key, re.sub(r"_?(aw_)?node_?$", "", var)):
+        if c in flags:
+            return c
+    return ""
 
 
 def pick(rows: list[dict], cls: str, n: int = 3, min_s: int = 120) -> list[dict]:
@@ -35,18 +63,23 @@ def pick(rows: list[dict], cls: str, n: int = 3, min_s: int = 120) -> list[dict]
     return sorted(ok, key=lambda r: r.get("record_date", ""), reverse=True)[:n]
 
 
-def evaluate(per_bag: list[dict], node: str) -> dict:
-    """Итог по бегам: базовая линия есть, если хоть в одном беге все выходы ноды на месте."""
+def evaluate(per_bag: list[dict], node: str, flag: str = "") -> dict:
+    """Итог по бегам: базовая линия есть, если хоть в одном беге все выходы ноды на месте. Офлайн-сравнение —
+    реплей: «запись» (выход легаси из бега) против «live=<флаг>» (нода считает на входах бега)."""
     full = [b for b in per_bag if b["outputs_total"] and b["outputs_present"] == b["outputs_total"]]
-    offline = node in HARNESS
-    return {
-        "bags": per_bag,
-        "baseline": bool(full),
-        "offline": (
-            "ok" if offline and full else ("нет харнесса для ноды atom_app" if not offline else "нет базовой линии")
-        ),
-        "ready": offline and bool(full),
-    }
+    done = node in HARNESS
+    if not flag:
+        offline = (
+            "ноды нет в replay — подключить: флаг в node_run_config и маршруты входов/выходов в topics.json "
+            "(MR в adas/replay)"
+        )
+    elif not full:
+        offline = f"в replay есть (live={flag}), но в бегах нет выходов ноды — сравнивать не с чем (рекордер)"
+    elif done:
+        offline = "ok"
+    else:
+        offline = f"replay_ab на {full[0]['bag']}: запись против live={flag} — прогнать на стенде с версией из MR"
+    return {"bags": per_bag, "baseline": bool(full), "replay": flag, "offline": offline, "ready": done and bool(full)}
 
 
 def render(key: str, node: str, res: dict) -> str:
@@ -107,7 +140,8 @@ def run(ctx, p: dict) -> dict:
                 "outputs_total": len(res["present"]) + len(res["missing"]),
             }
         )
-    out = evaluate(per_bag, node)
+    p_node = aw_migration.nodes(aw_migration.fetch(ctx, "master").show(aw_migration.MAIN)).get(node, {})
+    out = evaluate(per_bag, node, replay_flag(node, p_node.get("key", ""), replay_flags()))
     units.put(ctx.ledger, key, "bag_gate", out, dry=ctx.dry_run)
     text = render(key, node, out)
     if out["ready"]:

@@ -451,9 +451,13 @@ class TestBagGate(unittest.TestCase):
         self.assertEqual([r["bag_name"] for r in BG.pick(rows, "parking")], ["B1"])  # парковке — с тегом
         per = [{"bag": "B3", "vehicle": "pt", "date": "2026-11-17", "outputs_present": 2, "outputs_total": 2}]
         res = BG.evaluate(per, "rc_node")
-        self.assertEqual(
-            (res["baseline"], res["ready"], res["offline"]), (True, False, "нет харнесса для ноды atom_app")
-        )
+        self.assertEqual((res["baseline"], res["ready"]), (True, False))
+        self.assertIn("ноды нет в replay — подключить", res["offline"])
+        self.assertIn("replay_ab на B3: запись против live=tsr", BG.evaluate(per, "tsr_node", "tsr")["offline"])
         with mock.patch.object(BG, "HARNESS", {"rc_node"}):
-            self.assertTrue(BG.evaluate(per, "rc_node")["ready"])
+            self.assertTrue(BG.evaluate(per, "rc_node", "rc")["ready"])
+        flags = ["lmb", "localization", "parking", "tsr"]
+        self.assertEqual(
+            (BG.replay_flag("parking_node", "aps", flags), BG.replay_flag("rc_node", "rc", flags)), ("parking", "")
+        )
         self.assertIn("выходы ноды 2/2", BG.render("ADAS-7", "rc_node", res))

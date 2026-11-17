@@ -38,6 +38,33 @@ LIVE = {
     "localization": {"localization": True},
 }
 RECORDED = {"lmb": False, "lanes_from_recorded_lmb": True, "localization": False}
+# флаги node_run_config, которые не ноды (плеер, запись, часы, симуляция) — live ими не бывает
+INFRA = {
+    "bag_player",
+    "rerun",
+    "plotjuggler",
+    "m_thread",
+    "step_clock",
+    "realtime_clock",
+    "vehicle_sim",
+    "vehicle_sim_kinematic",
+    "scenario_driver",
+    "j3_h265_decoder",
+    "tap",
+    "log",
+    "lanes_from_recorded_lmb",
+    "uss_pmb_mock",
+    "navigation",
+}
+
+
+def node_flags(cfg: dict) -> list[str]:
+    """Ноды, которые стенд replay умеет запускать вживую: булевы флаги node_run_config, кроме инфраструктуры
+    (README replay: lmb, localization, parking, tsr, tlr, sea, ldw, ta, blis, rcta, ahb, …). Новая нода
+    появляется здесь, как только её флаг добавили в replay — обёртку менять не нужно."""
+    return sorted(k for k, v in cfg.items() if isinstance(v, bool) and k not in INFRA)
+
+
 # колонки по умолчанию для A/B по live-модулю
 FOCUS = {
     # host — полосы LMB (VisionLaneMarkList), lmbh — его LocalMap.host_lane (дуга + far-horizon сегмент,
@@ -368,9 +395,10 @@ def run(
     if not binary.exists():
         return f"стенда {stand_id} нет или не собран; есть:\n{stands()}"
     mods = [m.strip() for m in live.split(",") if m.strip()]
-    bad = [m for m in mods if m not in LIVE]
+    flags = node_flags(json.loads((d / "config/node_run_config.json").read_text()))
+    bad = [m for m in mods if m not in LIVE and m not in flags]
     if bad:
-        return f"live: {', '.join(bad)} — не знаю; можно: {', '.join(LIVE)}"
+        return f"live: {', '.join(bad)} — в этом стенде replay такой ноды нет; можно: {', '.join(sorted(set(LIVE) | set(flags)))}"
     store = _store(root)
     zone = _zone_s(store, bag)
     start_ms = store.start_ms(bag)
@@ -402,7 +430,7 @@ def run(
     cfg = json.loads((d / "config/node_run_config.json").read_text())
     cfg.update(RECORDED)
     for m in mods:
-        cfg.update(LIVE[m])
+        cfg.update(LIVE.get(m) or {m: True})  # новая нода — просто её флаг; выход остальных — из записи
     cfg.update({"navigation": True, "plotjuggler": True, "rerun": rrd, "j3_h265_decoder": rrd})
     calib_args, calib_name = [], "по умолчанию replay (PT-1011)"
     if calib:
@@ -797,8 +825,13 @@ def ab(
 ) -> str:
     mods = [m.strip() for m in live.split(",") if m.strip()]
     if not mods:
-        return "live: какой модуль проверяем (lmb, localization) — он работает вживую, остальное из записи"
+        return "live: какую ноду проверяем (флаг node_run_config стенда: lmb, localization, tsr, sea, …) — она вживую, остальное из записи"
     columns = columns or ",".join(FOCUS.get(m, "") for m in mods)
+    if not columns.strip(","):
+        return (
+            f"columns: какие колонки сравнивать для {live} — колонки выхода ноды в CSV прогона "
+            "(replay_read по прогону покажет заголовок); для lmb / localization есть по умолчанию"
+        )
     runs = {}
     for label, sid, lv in (("запись", a, ""), ("A", a, live), ("B", b, live)):
         s = run(root, sid, bag, t0, t1, lv, lead_s=lead_s, rrd=rrd and label != "запись", calib=calib)
