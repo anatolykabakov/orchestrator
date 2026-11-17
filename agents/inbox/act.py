@@ -38,7 +38,14 @@ def normalize(d: dict) -> dict:
     }
 
 
-ACTION = {"answer": "answer", "read": "read", "fix": "fix_my_mr", "task": "task_my_ticket", "ticket": "new_ticket"}
+# решение политики → возможность реестра (agents/capabilities): рамки автономии берутся из её записи
+CAPABILITY = {"answer": "answer", "read": "background", "fix": "fix", "task": "do", "ticket": "ticket"}
+
+
+def _row(verdict: str) -> str:
+    from .. import capabilities as caps
+
+    return caps.get(CAPABILITY[verdict]).autonomy
 
 
 def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work: bool = True) -> dict:
@@ -58,19 +65,20 @@ def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work:
         return to_human("модель не дала текста")
     if v in ("fix", "read", "task") and not can_work:
         return to_human("режим «только ответы»")
-    if v == "fix" and not (mr and mr.get("mine") is True):  # неизвестно чей — не мой
+    if v == "fix" and not (mr and mr.get("mine") is True):  # неизвестно чей — не мой (как check_fix возможности fix)
         return to_human("правка вне моего MR")
     if v == "task":
         if not ticket or not mine_ticket(ctx, ticket):
             return to_human("задача не по моему тикету")
         if not owner and task_busy(ctx, ticket):
             return to_human(f"по {ticket} уже стоит задача из упоминания")
-    if v in ACTION:
-        m = autonomy.mode(ctx, ACTION[v], owner)
+    if v in CAPABILITY:
+        row = _row(v)
+        m = autonomy.mode(ctx, row, owner)
         if m == "off":
             d.update(verdict="ignore")
         elif m == "ask":
-            return to_human(f"по рамкам автономии решаешь ты ({ACTION[v]}): {(d['task'] or d['reply'])[:100]}")
+            return to_human(f"по рамкам автономии решаешь ты ({row}): {(d['task'] or d['reply'])[:100]}")
         elif m == "notify":
             d["notify"] = True
     return d

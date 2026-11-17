@@ -696,26 +696,49 @@ def _chat(ctx, item, stack):
 
 
 def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
-    """Блок действий в ответе (inbox/mm.actions): fix — правка в этом моём MR (очередь work — сборка, push), итог
-    ответом в этот тред GitLab. Прочие действия в треде MR не выполняем — остаётся текст."""
-    from . import act
+    """Блок действий в ответе (inbox/mm.actions) через реестр возможностей (agents/capabilities, вход gl): сейчас это
+    fix — правка в этом моём MR (очередь work — сборка, push), итог ответом в этот тред GitLab. Действия без
+    исполнителя для треда MR не выполняем — остаётся текст. Несколько одинаковых — одним заданием."""
+    from .. import capabilities as caps
     from .mm import actions
 
     text, acts, _ = actions(answer)
-    fixes = [a["fix"] for a in acts if "fix" in a]
-    if not fixes:
+    lead = text + "\n\n" if text else ""
+    args: dict[str, list[str]] = {}
+    for a in acts:
+        ((k, v),) = a.items()
+        if k in caps.names("gl"):
+            args.setdefault(k, []).append(v)
+    if not args:
         return text or answer
-    if mr.get("mine") is not True:
-        return (text + "\n\n" if text else "") + "правку в чужом MR не беру — это решает автор"
+    notes = []
+    for k, vs in args.items():
+        call = caps.Call(arg="; ".join(vs), owner=True, mr=mr, item=item, skey=skey, ticket=ticket)
+        mode, why = caps.can(ctx, k, call, "gl")
+        notes.append(caps.run(ctx, k, call, "gl").get("note", "") if mode in ("auto", "notify") else why)
+    return lead + "\n".join(n for n in notes if n)
+
+
+def fix_in_thread(ctx, c) -> dict:
+    """Возможность fix из треда MR: задание work, итог — ответом в этот тред."""
+    from . import act
+
     act.queue_work(
         ctx,
-        f"gl:{_chat_key(item)}",
-        [{"n": 1, "task": "; ".join(fixes), "to": act.to_gl(mr["id"], item["id"])}],
-        skey=skey,
-        ticket=ticket,
-        mr=mr,
+        f"gl:{_chat_key(c.item)}",
+        [{"n": 1, "task": c.arg, "to": act.to_gl(c.mr["id"], c.item["id"])}],
+        skey=c.skey,
+        ticket=c.ticket,
+        mr=c.mr,
     )
-    return (text + "\n\n" if text else "") + "взял правку — коммит пришлю ответом в этот тред"
+    return {"note": "взял правку — коммит пришлю ответом в этот тред"}
+
+
+def check_fix(ctx, c) -> str:
+    """Правка — только в моём MR (fail-closed: mine должен быть True)."""
+    if c.mr is not None and c.mr.get("mine") is not True:
+        return "правку в чужом MR не беру — это решает автор"
+    return ""
 
 
 @registry.agent("gitlab_chat.report")

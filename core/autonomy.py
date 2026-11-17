@@ -15,21 +15,26 @@ from __future__ import annotations
 MODES = ("auto", "notify", "ask", "off")
 
 DEFAULTS: dict[str, dict[str, str]] = {
-    "answer": {"owner": "auto", "other": "auto"},  # ответ фактами в тред / тикет
-    "read": {"owner": "auto", "other": "auto"},  # работа на чтение: беги, CI, код → итог
-    "fix_my_mr": {"owner": "auto", "other": "notify"},  # правка в моём MR (сборка, push)
-    "task_my_ticket": {"owner": "auto", "other": "notify"},  # пайплайн task по моему тикету
-    "new_ticket": {"owner": "auto", "other": "ask"},  # завести тикет на меня
+    # ответ фактами в тред / тикет
+    "answer": {"owner": "auto", "other": "auto"},
+    # работа на чтение: беги, CI, код → итог
+    "read": {"owner": "auto", "other": "auto"},
+    # правка в моём MR (сборка, push)
+    "fix_my_mr": {"owner": "auto", "other": "notify"},
+    # пайплайн task по моему тикету
+    "task_my_ticket": {"owner": "auto", "other": "notify"},
+    # завести тикет на меня
+    "new_ticket": {"owner": "auto", "other": "ask"},
+    # перезапуск джобы / пайплайна
     "retry_ci": {"owner": "auto", "other": "auto"},
-    "self_steps": {
-        "owner": "notify",
-        "other": "notify",
-    },  # демон сам берёт свои шаги «до закрытия» (+ строка мне)  # перезапуск джобы / пайплайна
+    # демон сам берёт свои шаги «до закрытия» (+ строка мне)
+    "self_steps": {"owner": "notify", "other": "notify"},
+    # вернуть пин сабмодуля как в target
     "pin_rollback": {"owner": "ask", "other": "ask"},
-    "ride_pin": {
-        "owner": "auto",
-        "other": "ask",
-    },  # пин пакета в накатную ветку adcu (только conanfile, граф conan)  # вернуть пин сабмодуля как в target
+    # пин пакета в накатную ветку adcu (только conanfile, граф conan)
+    "ride_pin": {"owner": "auto", "other": "ask"},
+    # влить master в накатную ветку adcu (пины ветки сохраняются, конфликт в коде — к людям)
+    "ride_update": {"owner": "auto", "other": "ask"},
     "merge": {"owner": "ask", "other": "ask"},
     "force_push": {"owner": "ask", "other": "ask"},
     "close_ticket": {"owner": "ask", "other": "ask"},

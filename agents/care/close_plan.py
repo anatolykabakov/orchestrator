@@ -212,6 +212,8 @@ def model_step(ctx, t: dict) -> list[dict]:
     if not ctx.dry_run:
         ctx.ledger.set_state("close_plan.model_calls", json.dumps({"day": day, "n": budget["n"] + 1}))
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    from .. import capabilities as caps
+
     data, _ = engine(ctx, "close_plan").run_json(
         prompts.render(
             "close_plan.next",
@@ -220,6 +222,7 @@ def model_step(ctx, t: dict) -> list[dict]:
             status=t.get("status", ""),
             desc=(t.get("description") or "(пусто)")[:3000],
             card=units.hint(ctx.ledger, t["key"]) or "(пусто)",
+            caps=caps.step_hints() or "(нет)",
         ),
         cwd=workspace(ctx),
         agent=READER,
@@ -230,7 +233,11 @@ def model_step(ctx, t: dict) -> list[dict]:
         who = s.get("who") if s.get("who") in (ME, DAEMON, OTHERS) else ME
         if str(s.get("what") or "").strip():
             what = " ".join(str(s["what"]).split())[:200]
-            steps.append({"who": who, "what": what, **({"auto": True, "task": what} if who == DAEMON else {})})
+            step = {"who": who, "what": what, **({"auto": True, "task": what} if who == DAEMON else {})}
+            cap = str(s.get("cap") or "").strip()
+            if who == DAEMON and cap in caps.names("step"):  # шаг — возможность: делает код, не ход модели
+                step.update(cap=cap, arg=" ".join(str(s.get("arg") or "").split())[:300])
+            steps.append(step)
     steps = steps[:3]
     units.put(ctx.ledger, t["key"], "close_model", {"sig": sig, "steps": steps}, dry=ctx.dry_run)
     return steps

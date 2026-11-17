@@ -64,6 +64,8 @@ def add(
     src: str = "",
     link: str = "",
     task: str = "",
+    cap: str = "",
+    arg: str = "",
     blocks: bool = False,
 ) -> dict | None:
     """Новый пункт (тот же kind+ref+owner открытый — не дублируем, обновляем текст). → запись или None."""
@@ -90,6 +92,7 @@ def add(
         "link": link,
         "since": time.time(),
         "task": task,
+        **({"cap": cap, "arg": arg} if cap else {}),
         "blocks": blocks,
         "tries": 0,
     }
@@ -226,6 +229,8 @@ def sync_steps(ctx, unit: str, steps: list[dict]) -> None:
             owner=who,
             src="close_plan",
             task=s.get("task", "") if s.get("auto") else "",
+            cap=s.get("cap", "") if s.get("auto") else "",
+            arg=s.get("arg", ""),
         )
     for p in open_list(ctx.ledger, unit):
         if p["kind"] == "step" and (p["ref"], p["owner"]) not in want:
@@ -426,13 +431,16 @@ def _run_daemon(ctx, unit: str) -> int:
         for w in ctx.ledger.work_items("done", limit=200)
     )
     for p in rows:
-        if p.get("closed_at") or p["owner"] != DAEMON or not p.get("task") or busy:
+        if p.get("closed_at") or p["owner"] != DAEMON or not (p.get("task") or p.get("cap")) or busy:
             continue
         if time.time() - p.get("tried_at", 0) < 86400:
             continue
         if p.get("tries", 0) >= 2:
             p.update(owner=ME, what=f"{p['what']} (демон не справился за 2 попытки)")
             changed = True
+            continue
+        if p.get("cap"):  # шаг — возможность реестра: делает код (проверка, рамки), без хода модели
+            changed, n = True, n + _run_cap(ctx, unit, p)
             continue
         wid = queue.enqueue(
             ctx,
@@ -448,6 +456,26 @@ def _run_daemon(ctx, unit: str) -> int:
     if changed:
         _save(ctx, unit, rows)
     return n
+
+
+def _run_cap(ctx, unit: str, p: dict) -> int:
+    """Шаг «демон» с возможностью (agents/capabilities, вход step): рамки — строка возможности для «не моей
+    просьбы» (инициатива демона); нельзя — пункт переходит ко мне с причиной; сделано — пункт закрыт."""
+    from .. import capabilities as caps
+
+    p.update(tries=p.get("tries", 0) + 1, tried_at=time.time())
+    call = caps.Call(arg=p.get("arg", ""), owner=False, unit=unit)
+    mode, why = caps.can(ctx, p["cap"], call, "step")
+    if mode not in ("auto", "notify"):
+        p.update(owner=ME, what=f"{p['what']} — {why}")
+        return 0
+    r = caps.run(ctx, p["cap"], call, "step")
+    if r.get("ok") or r.get("dry"):
+        p.update(closed_at=time.time(), note=f"сделано: {p['cap']}")
+        return 1
+    if r.get("refused"):
+        p.update(owner=ME, what=f"{p['what']} — не вышло: {str(r['refused'])[:160]}")
+    return 0
 
 
 def _nudge(ctx, unit: str) -> None:

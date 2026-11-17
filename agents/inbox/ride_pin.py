@@ -91,15 +91,19 @@ def dependent(log: str, conanfile: str, base_log: str = "") -> tuple[list[str], 
     return [v[0] for v in want.values() if len(v) == 1], [r for v in want.values() if len(v) > 1 for r in v]
 
 
-def check_graph(path: str, timeout: int = 900) -> tuple[bool, str]:
-    """Граф conan ветки: generate_conan_lockfile во временный файл (conan.lock ветки не меняем) → (ok, лог)."""
+LOCK = "conan/conan.lock"
+
+
+def check_graph(path: str, out: str = "", timeout: int = 900) -> tuple[bool, str]:
+    """Граф conan ветки: generate_conan_lockfile (база — conan.lock ветки) → (ok, лог). out пусто — во временный
+    файл (лок ветки не меняем), иначе — записать лок туда."""
     with tempfile.TemporaryDirectory(prefix="ride_pin.") as tmp:
-        out = os.path.join(tmp, "check.lock")
-        cmd = f"source script/conan.sh >/dev/null 2>&1; generate_conan_lockfile conan conan/conan.lock {out} 2>&1"
+        dest = out or os.path.join(tmp, "check.lock")
+        cmd = f"source script/conan.sh >/dev/null 2>&1; generate_conan_lockfile conan {LOCK} {dest} 2>&1"
         r = subprocess.run(
             ["bash", "-c", cmd],
             cwd=path,
-            env={**os.environ, "PROJECT_ROOT": path},
+            env={**os.environ, "PROJECT_ROOT": path, "CONAN_OUTPUT_DIR": tmp},
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -287,3 +291,143 @@ def facts(ctx, branch: str) -> str:
         pin_diff(conanfile("prev"), conanfile("ride")) if prev else [],
         mrs,
     )
+
+
+# --- умения: проверки без побочных эффектов, шаги демона, обновление ветки от master ---------------------------
+
+
+def check_pin(ctx, c) -> str:
+    """Проверка «pin» до действия: пакет назван полным ref'ом; названная ветка — накатная (ветку из треда ищет run)."""
+    text = f"{c.arg} {(c.msg or {}).get('text', '')}"
+    if not refs_of(c.arg) and not refs_of(text):
+        return "нет пакета в виде `имя/версия@user/канал`"
+    named = re.search(r"(?<![\w.-])[\w.-]+/[\w./-]*\d", c.arg)
+    if not branch_of(text) and named and not refs_of(named.group(0) + "@x/y"):
+        return "ветка не накатная: пиную только в test/… и temp/… adcu"
+    return ""
+
+
+def check_update(ctx, c) -> str:
+    """Проверка «ride_update»: названа ветка — она накатная."""
+    if re.search(r"\b(?:feature|fix|orc|master|main)/?", c.arg) and not branch_of(c.arg):
+        return "обновляю от master только накатные ветки test/… и temp/… adcu"
+    return ""
+
+
+UPDATE_HINT = (
+    '- `{"ride_update": "<test/… или temp/… ветка>"}` — влить свежий master в накатную ветку adcu (ветка отстала от '
+    "master): пины ветки сохраняются, конфликт conan.lock оркестратор решит сам, конфликт в коде — к людям."
+)
+
+
+def _git(path: str, *a):
+    return subprocess.run(["git", "-C", path, *a], capture_output=True, text=True)
+
+
+def own_pins(base_cf: str, branch_cf: str) -> list[str]:
+    """Пины, которые ветка поменяла относительно точки ответвления (их при слиянии master оставляем)."""
+    base = pinned(base_cf)
+    return [ref for name, ref in pinned(branch_cf).items() if base.get(name) != ref]
+
+
+def kept_over_master(own: list[str], master_cf: str) -> list[str]:
+    """Пины master, которые перебивает ветка → «пакет: в master X, в ветке оставлен Y»."""
+    m = pinned(master_cf)
+    return [
+        f"{_name(r)}: в master {m[_name(r)].split('/', 1)[1]}, в ветке оставлен {r.split('/', 1)[1]}"
+        for r in own
+        if _name(r) in m and m[_name(r)] != r
+    ]
+
+
+def update(ctx, branch: str, ref: str) -> dict:
+    """Слить master в накатную ветку: merge --no-ff; конфликт только в conanfile / conan.lock — conanfile master +
+    пины ветки, лок перегенерировать (он же проверка графа); конфликт в коде — отказ. Push без force (слияние
+    поверх ветки). → {"ok", "sha", "commits", "kept"} | {"refused"} | {"dry"}."""
+    from ...services.repo import repo_lock
+    from .. import work
+    from ..taskctx import lockdir
+
+    git = ctx.services.git
+    if not git:
+        return {"refused": "нет git-сервиса"}
+    with repo_lock(lockdir(ctx), PROJECT):
+        wt = git.worktree_at_branch(PROJECT, branch, "master", name="ride-update-" + branch)
+        if not wt:
+            return {"refused": f"ветки {branch} в adcu нет (или fetch упал)"}
+        with git.temporary(wt):
+            behind = int(_git(wt.path, "rev-list", "--count", "HEAD..origin/master").stdout.strip() or 0)
+            if not behind:
+                return {"refused": "ветка уже содержит master"}
+            mb = _git(wt.path, "merge-base", "HEAD", "origin/master").stdout.strip()
+            path = os.path.join(wt.path, CONANFILE)
+            with open(path, encoding="utf-8") as f:
+                own = own_pins(_git(wt.path, "show", f"{mb}:{CONANFILE}").stdout, f.read())
+            master_cf = _git(wt.path, "show", f"origin/master:{CONANFILE}").stdout
+            _git(wt.path, "merge", "--no-ff", "--no-commit", "origin/master")
+            conflicted = _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split()
+            code = [f for f in conflicted if f not in (CONANFILE, LOCK)]
+            if code:
+                _git(wt.path, "merge", "--abort")
+                return {"refused": "конфликт в коде, решают люди: " + ", ".join(code[:8])}
+            for f in set(conflicted) & {CONANFILE, LOCK}:
+                _git(wt.path, "checkout", "--theirs", f)  # версия master; пины ветки — ниже
+            with open(path, encoding="utf-8") as f:
+                text, _, missing = apply(f.read(), own)
+            if missing:
+                _git(wt.path, "merge", "--abort")
+                return {"refused": "в master пакета больше нет, а ветка его пинует: " + ", ".join(missing)}
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            ok, log = check_graph(wt.path, out=os.path.join(wt.path, LOCK))
+            if not ok:
+                _git(wt.path, "merge", "--abort")
+                return {"refused": "граф conan после слияния не собрался: " + _tail(log)}
+            _git(wt.path, "add", CONANFILE, LOCK)
+            r = _git(wt.path, "commit", "--no-verify", "-q", "-m", f"Merge master into {branch}")
+            if r.returncode != 0:
+                return {"refused": "коммит слияния не прошёл: " + (r.stderr or r.stdout)[:200]}
+            mr = {"id": f"{PROJECT}@{branch}", "project": PROJECT, "branch": branch}
+            pushed = work.push(ctx, mr, wt, "push ride update", ref=ref)
+            kept = kept_over_master(own, master_cf)
+            if pushed is None:
+                return {"dry": True, "commits": behind, "kept": kept}
+            if not pushed:
+                return {"refused": f"push в {branch} отклонён (ветку двигали — повтори)"}
+            return {"ok": True, "sha": git.rev_parse(wt.path, "HEAD")[:9], "commits": behind, "kept": kept}
+
+
+def update_text(branch: str, r: dict) -> str:
+    """Итог обновления ветки — человеку."""
+    if r.get("refused"):
+        return f"не обновил {branch} от master: {r['refused']}"
+    kept = "".join(f"\n- {k}" for k in r.get("kept") or [])
+    verb = "Влил бы (dry)" if r.get("dry") else "Влил"
+    head = f"{verb} master в `{branch}` ({r.get('commits', 0)} коммитов из master), граф conan собрался"
+    sha = f", коммит {r['sha']}" if r.get("sha") else ""
+    return head + sha + (f". Пины ветки оставлены поверх master:{kept}" if kept else ".")
+
+
+def _step_branch_refs(c) -> tuple[str, list[str]]:
+    return branch_of(c.arg), refs_of(c.arg)
+
+
+def pin_step(ctx, c) -> dict:
+    """Шаг демона «pin»: итог строкой мне (ctx.report по единице работы)."""
+    branch, refs = _step_branch_refs(c)
+    if not (branch and refs):
+        return {"refused": "в шаге нет ветки test/… и пакета"}
+    r = pin(ctx, branch, refs, ref=f"{PROJECT}@{branch}")
+    done = ", ".join(r.get("done") or [])
+    ctx.report(c.unit, f"не закинул в {branch}: {r['refused']}" if r.get("refused") else f"закинул в {branch}: {done}")
+    return r
+
+
+def update_step(ctx, c) -> dict:
+    """Шаг демона «ride_update»: итог строкой мне."""
+    branch = branch_of(c.arg)
+    if not branch:
+        return {"refused": "в шаге нет ветки test/…"}
+    r = update(ctx, branch, ref=f"{PROJECT}@{branch}")
+    ctx.report(c.unit, update_text(branch, r))
+    return r

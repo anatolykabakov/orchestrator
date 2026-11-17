@@ -294,6 +294,44 @@ def _create_mr(a):
     return str(_gl().create_mr(a["project"], a["source"], a["target"], a.get("title", ""), a.get("description", "")))
 
 
+def _orc_ctx():
+    """Лёгкий контекст оркестратора для тулз возможностей: настройки демона, GitLab, ledger (путь — для локов репы,
+    общих с демоном). Лог молчит — stdout занят протоколом MCP."""
+    from types import SimpleNamespace
+
+    from orchestrator.services.orc_state import ledger_path
+
+    quiet = SimpleNamespace(info=lambda *a, **k: None, warn=lambda *a, **k: None, debug=lambda *a, **k: None)
+    return SimpleNamespace(
+        settings=identity.settings(),
+        services=SimpleNamespace(gitlab=_gl(), git=None, jira=None, mattermost=None),
+        log=quiet,
+        ledger=SimpleNamespace(path=ledger_path()),
+        dry_run=True,
+    )
+
+
+def _ride_branch(a):
+    from orchestrator.agents.inbox import ride_pin
+
+    branch = ride_pin.branch_of(a.get("branch", ""))
+    if not branch:
+        return "нужна накатная ветка adcu: test/Г.Н.N или temp/…"
+    return ride_pin.facts(_orc_ctx(), branch) or f"ветки {branch} в adcu нет (или fetch упал)"
+
+
+def _can_do(a):
+    from orchestrator.agents import capabilities as caps
+
+    name, arg = a.get("action", ""), a.get("arg", "")
+    mode, why = caps.can(_orc_ctx(), name, caps.Call(arg=arg, owner=a.get("owner", "yes") != "no"), "mm")
+    if mode in ("auto", "notify"):
+        return f"можно: «{name}» пройдёт проверку и рамки ({mode})" + (
+            " — с отчётом владельцу" if mode == "notify" else ""
+        )
+    return f"нельзя: {why}"
+
+
 _STR = {"type": "string"}
 TOOLS = {
     "ci_health": (
@@ -433,6 +471,21 @@ TOOLS = {
         "Чем занят демон: задания work (идут и в очереди), джобы, которые идут сейчас, и последний прогон "
         "каждой джобы со статусом.",
         lambda a: __import__("orchestrator.services.orc_state", fromlist=["queue"]).queue(),
+    ),
+    "ride_branch": (
+        {"branch": _STR},
+        ["branch"],
+        "Накатная ветка adcu (test/… | temp/…) фактами: коммиты против master в обе стороны (что едет, что из master "
+        "не едет), пины conanfile против master и прошлой накатки, открытые MR в ветку с конфликтом. «Что в ветке / "
+        "чем отличается» — отсюда, не руками.",
+        _ride_branch,
+    ),
+    "can_do": (
+        {"action": _STR, "arg": _STR, "owner": _STR},
+        ["action"],
+        "Пройдёт ли действие блока actions (ticket, do, fix, pin, ride_update, wait, background) — проверка кодом и "
+        "рамки автономии, без побочных эффектов. owner=no — просит не владелец. Сомневаешься — спроси до блока.",
+        _can_do,
     ),
     "create_mr": (
         {"project": _STR, "source": _STR, "target": _STR, "title": _STR, "description": _STR},

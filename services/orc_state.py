@@ -89,6 +89,11 @@ def status(ticket: str = "", led=None) -> str:
             out += ["", "Рамки автономии (auto — сам, notify — сам + отчёт, ask — спросить):"] + [
                 "  " + ln for ln in autonomy.table(SimpleNamespace(settings=st))
             ]
+            from ..agents import capabilities as caps
+
+            out += ["", "Возможности по просьбе (вход: mm — чат, gl — тред MR, step — шаг до закрытия):"] + [
+                "  " + ln for ln in caps.table(SimpleNamespace(settings=st))
+            ]
         except Exception:  # noqa: BLE001 — без настроек — таблица по умолчанию
             out += ["", "Рамки автономии:"] + ["  " + ln for ln in autonomy.table(None)]
         import time

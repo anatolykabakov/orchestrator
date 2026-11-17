@@ -168,7 +168,6 @@ REVIEW_CMD = re.compile(
 
 
 _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-ACTION_KEYS = ("ticket", "do", "fix", "pin", "background", "wait", "unwait")
 MAX_ACTIONS = 3
 
 
@@ -177,6 +176,9 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
     Действия — последний блок ```json {"actions": [{"ticket": …}, {"do": "KEY"|"new"}, {"background": …}]}```
     в конце ответа: текст остаётся текстом (длинный markdown в JSON-строке qwen ломает), JSON — только короткие
     действия. Несколько в одном ходе — составные просьбы («заведи и сделай»)."""
+    from .. import capabilities as caps
+
+    keys = caps.names("mm")
     for m in reversed(list(_ACT_BLOCK.finditer(text))):
         rest = (text[: m.start()] + text[m.end() :]).strip()
         try:
@@ -189,7 +191,7 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
             continue
         acts = []
         for a in data.get("actions") or []:
-            k = next((k for k in ACTION_KEYS if isinstance(a, dict) and str(a.get(k) or "").strip()), "")
+            k = next((k for k in keys if isinstance(a, dict) and str(a.get(k) or "").strip()), "")
             if k:
                 acts.append({k: " ".join(str(a[k]).split())})
         return rest, acts[:MAX_ACTIONS], False
@@ -197,50 +199,28 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
 
 
 def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | None = None) -> dict:
-    """Действия по порядку (проверки — в коде: мой тикет, мой MR, рамки автономии), потом текст в тред.
-    «do: new» — ключ тикета, заведённого этим же ходом. Сбой до первого сделанного — исключение (повтор хода
+    """Действия по порядку через реестр возможностей (agents/capabilities: проверки — в коде, рамки автономии), потом текст в
+    тред. «do: new» — ключ тикета, заведённого этим же блоком. Сбой до первого сделанного — исключение (повтор хода
     через chat_attempts); после — ошибка в тред, сделанное не повторяется."""
-    from ...core import autonomy
+    from .. import capabilities as caps
 
     out = {"post": msg["post_id"], "actions": []}
     new = ""
-    need = {
-        "ticket": "new_ticket",
-        "do": "task_my_ticket",
-        "fix": "fix_my_mr",
-        "pin": "ride_pin",
-        "background": "read",
-        "wait": "answer",
-        "unwait": "answer",
-    }
     for a in acts:
         ((k, v),) = a.items()
-        if not autonomy.does(ctx, need[k], owner=True):  # рамки автономии: это действие решаешь ты сам
-            _send(ctx, msg, f"не делаю «{k}»: по рамкам автономии ({need[k]}) это решаешь ты")
+        call = caps.Call(arg=v, owner=True, msg=msg, tgt=tgt or {}, query=query, new=new, out=out)
+        mode, why = caps.can(ctx, k, call, "mm")
+        if mode in ("ask", "off"):  # рамки автономии: это действие решаешь ты сам
+            _send(ctx, msg, f"не делаю «{k}»: {why}")
             out["actions"].append({k: {"refused": "autonomy"}})
             continue
+        if mode == "no":
+            _send(ctx, msg, f"не делаю «{k}»: {why}")
+            out["actions"].append({k: {"refused": why}})
+            continue
         try:
-            if k == "ticket":
-                r = _make_ticket(ctx, msg, f"{query}\n\n(что оформить: {v})")
-                new = r.get("ticket") or new
-            elif k == "do":
-                key = new if v.lower() == "new" else v
-                if key:
-                    r = _take_task(ctx, msg, key)
-                elif ctx.dry_run and "draft" in out:  # dry: тикет — черновик, ключа нет; живьём взяли бы его
-                    ctx.log.info(f"[dry] would take new ticket «{out['draft'][:60]}» в работу")
-                    r = {"dry_take": "new"}
-                else:
-                    _send(ctx, msg, "не беру: тикет этим ходом не заведён — не знаю, какую задачу")
-                    r = {"refused": v}
-            elif k in ("wait", "unwait"):
-                r = _take_wait(ctx, msg, v, tgt or {}, k == "wait", new)
-            elif k == "fix":
-                r = _take_fix(ctx, msg, v, tgt or {})
-            elif k == "pin":
-                r = _take_pin(ctx, msg, v)
-            else:
-                r = _take_work(ctx, msg, v)
+            r = caps.run(ctx, k, call, "mm")
+            new = r.get("ticket") or new
         except Exception as e:
             if not out["actions"]:
                 raise
@@ -253,6 +233,18 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
         out["chars"] = _reply(ctx, msg, text)
     core.mark(ctx, "chat", msg["post_id"])
     return out
+
+
+def _do(ctx, c) -> dict:
+    """«do»: задача Jira в работу; «new» — тикет, заведённый этим же блоком."""
+    key = c.new if c.arg.lower() == "new" else c.arg
+    if key:
+        return _take_task(ctx, c.msg, key)
+    if ctx.dry_run and "draft" in c.out:  # dry: тикет — черновик, ключа нет; живьём взяли бы его
+        ctx.log.info(f"[dry] would take new ticket «{c.out['draft'][:60]}» в работу")
+        return {"dry_take": "new"}
+    _send(ctx, c.msg, "не беру: тикет этим ходом не заведён — не знаю, какую задачу")
+    return {"refused": c.arg}
 
 
 def _thread_block(ctx, msg) -> str:
@@ -336,6 +328,8 @@ def answer(ctx, msg, query: str) -> dict:
         from ..care.close import close_by_command
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, close_by_command(ctx, close.group(1).upper()))}
+    from .. import capabilities as caps
+
     tgt = _target(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу
     ticket = resolve_ticket(ctx, query) or tgt.get("ticket", "")  # тикет → подсказать контекст задачи
     prompt = prompts.render(
@@ -343,6 +337,7 @@ def answer(ctx, msg, query: str) -> dict:
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
         thread=_thread_block(ctx, msg),
         where=prompts.block(tgt.get("where", "")) + _ride_facts(ctx, msg, query),
+        actions=caps.hints("mm"),
         query=query,
     )
     text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if tgt.get("warm") else None))
@@ -605,6 +600,27 @@ def _take_pin(ctx, msg, what: str) -> dict:
     return {"post": msg["post_id"], "pin": branch, **{k: v for k, v in r.items() if k != "done"}}
 
 
+def _take_ride_update(ctx, msg, what: str) -> dict:
+    """«ride_update»: влить master в накатную ветку (ride_pin.update); ветка — из действия, сообщения или треда."""
+    from . import ride_pin
+
+    texts = [what, msg.get("text", "")]
+    if not ride_pin.branch_of(*texts):
+        mm = getattr(ctx.services, "mattermost", None)
+        try:
+            texts += [p["text"] for p in (mm.thread(root_of(msg)) if hasattr(mm, "thread") else [])]
+        except Exception as e:  # noqa: BLE001
+            ctx.log.info(f"chat: тред {root_of(msg)} не прочитан ({type(e).__name__})")
+    branch = ride_pin.branch_of(*texts)
+    if not branch:
+        _send(ctx, msg, "не обновляю: не нашёл накатную ветку (test/… или temp/…)")
+        return {"refused": what}
+    r = ride_pin.update(ctx, branch, ref=f"{ride_pin.PROJECT}@{branch}")
+    _send(ctx, msg, ride_pin.update_text(branch, r))
+    core.mark(ctx, "chat", msg["post_id"])
+    return {"post": msg["post_id"], "ride_update": branch, **{k: v for k, v in r.items() if k != "kept"}}
+
+
 def queue_task(ctx, msg, key: str, request: str):
     """Задание task.run по тикету с готовым запросом (упоминание: «<автор> в треде просит: …»); итог — в тред."""
     return queue.enqueue(
@@ -864,3 +880,86 @@ chat = registry.pipeline(
         report,
     ],
 )
+
+
+# --- возможности чата (agents/capabilities): порядок регистрации = порядок строк в промпте chat.mm -------------------------
+def _register() -> None:
+    from .. import capabilities as caps
+    from . import ride_pin
+
+    S, mm = caps.Capability, "mm"
+    caps.register(
+        S(
+            "ticket",
+            "new_ticket",
+            '- `{"ticket": "<что оформить>"}` — просят завести/оформить задачу: тикет Jira из этого треда.',
+            {mm: lambda ctx, c: _make_ticket(ctx, c.msg, f"{c.query}\n\n(что оформить: {c.arg})")},
+        )
+    )
+    caps.register(
+        S(
+            "do",
+            "task_my_ticket",
+            '- `{"do": "<ключ тикета>"}` — просят выполнить задачу Jira (правки, MR по репам); `"new"` — заведённую этим же блоком.',
+            {mm: _do},
+        )
+    )
+    caps.register(
+        S(
+            "fix",
+            "fix_my_mr",
+            '- `{"fix": "<что поправить, в !N>"}` — правка в моём MR (блок «Связано с» или названный — у задачи с\n  несколькими MR назови его: «в !182»): правку, сборку и push сделает оркестратор, коммит придёт сюда. Сам код не\n  правь. Просят доделать задачу целиком (новые шаги, несколько реп) — `do`, а не `fix`.',
+            {
+                mm: lambda ctx, c: _take_fix(ctx, c.msg, c.arg, c.tgt),
+                "gl": lambda ctx, c: _gitlab().fix_in_thread(ctx, c),
+            },
+            check=lambda ctx, c: _gitlab().check_fix(ctx, c),
+        )
+    )
+    caps.register(
+        S(
+            "pin",
+            "ride_pin",
+            '- `{"pin": "<test/… или temp/… ветка> <имя/версия@atom/канал> …"}` — закинуть пакет(ы) в накатную ветку adcu\n  (заезд): меняется только conanfile, зависимые пины оркестратор добавит сам. Это не правка MR пакета — не `fix`.\n  Ветку бери из сообщения или треда.',
+            {mm: lambda ctx, c: _take_pin(ctx, c.msg, c.arg), "step": ride_pin.pin_step},
+            check=ride_pin.check_pin,
+            step_hint="пакет в накатную ветку adcu; arg — «<test/… ветка> <имя/версия@atom/канал>»",
+        )
+    )
+    caps.register(
+        S(
+            "ride_update",
+            "ride_update",
+            ride_pin.UPDATE_HINT,
+            {mm: lambda ctx, c: _take_ride_update(ctx, c.msg, c.arg), "step": ride_pin.update_step},
+            check=ride_pin.check_update,
+            step_hint="влить master в накатную ветку adcu (пины ветки сохраняются); arg — ветка test/…",
+        )
+    )
+    caps.register(
+        S(
+            "wait",
+            "answer",
+            '- `{"wait": "<чего ждёт задача>"}` — задача разговора ждёт: мержа / релиза (!N), пина пакета, заезда, ответа\n  человека — оркестратор проследит и продолжит задачу; `{"unwait": "<чего дождались>"}` — это уже есть.',
+            {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, True, c.new)},
+        )
+    )
+    caps.register(S("unwait", "answer", "", {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, False, c.new)}))
+    caps.register(
+        S(
+            "background",
+            "read",
+            '- `{"background": "<что сделать>"}` — долгая работа без задачи Jira (разбор бегов, сборка, прогоны, много\n  файлов/логов): не начинай её сейчас, её сделают в этом треде отдельным ходом, итог — сюда.',
+            {mm: lambda ctx, c: _take_work(ctx, c.msg, c.arg)},
+        )
+    )
+    caps.register(S("answer", "answer"))  # ответ фактами (политика act: answer) — не действие блока
+
+
+def _gitlab():
+    from . import gitlab
+
+    return gitlab
+
+
+_register()
