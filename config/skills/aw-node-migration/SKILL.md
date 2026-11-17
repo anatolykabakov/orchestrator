@@ -26,7 +26,8 @@ conan/conanfile.py (adcu)         self.requires(f"<нода>/{self.version}@atom
 script/conan.sh                   перед conan install: conan export app/atom/*/ (только рецепт; бинарник собирает
                                   обычный conan install --build=missing)
 ```
-Никакого `add_subdirectory`: прод, replay и тесты берут ноду пакетом; конфиг раскладывает `atom_assets` в
+Replay пока не подключаем в задаче миграции (решение 18.11): главная проверка — контракт-тест полного цикла и
+нодовый тест; пакет в replay выкладывается вручную позже. Никакого `add_subdirectory`: прод и тесты берут ноду пакетом; конфиг раскладывает `atom_assets` в
 `share/atom/<нода>`; на master `upload_conan_deps` выгружает пакет вместе с остальными. Вынос в свою репу потом —
 перенос каталога и канал `atom/stable`, потребители не меняются.
 
