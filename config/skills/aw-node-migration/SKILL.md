@@ -48,7 +48,9 @@ script/conan.sh                   функция export_inrepo_packages: conan e
                                   Пакетов репы в закоммиченном conan.lock НЕТ: inrepo_lockfile после экспорта
                                   дописывает их точную ссылку из кэша (#rev%timestamp, conan list …#latest →
                                   conan lock add) во временную копию lock — её берут generate (итог — conan lock
-                                  remove --requires="*@atom/adcu"), check и install. Иначе lock устаревает после
+                                  remove --requires="*@atom/adcu"), check и КАЖДЫЙ conan install (install_conan_deps
+                                  ×3, upload_conan_deps) явным --lockfile: без него conan сам берёт conan/conan.lock
+                                  рядом с рецептом — «not in lockfile». Иначе lock устаревает после
                                   любой правки пакета (ревизия — хеш исходников, стиль CI Robot), а метка времени
                                   меняется на каждый export и строгий atom:lock check не проходит (ADAS-54976)
 conan/conan.lock                  НЕ править и не коммитить: lock в MR пишет CI-джоба conan-lock-update (коммит
