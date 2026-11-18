@@ -9,8 +9,10 @@ _COMPILER_ERR = re.compile(r"[\w./-]+\.(?:hpp|cpp|h|c|cc|cxx):\d+:\d+: (?:fatal 
 # прочие признаки падения кода (не инфраструктуры): сборка ninja/make остановилась на ошибке, тесты упали
 _CODE_FAIL = re.compile(
     r"ninja: build stopped: subcommand failed|make(?:\[\d+\])?: \*\*\* .*Error|"
-    r"\d+% tests passed, \d+ tests? failed|FAILED: .*\.(?:o|obj)\b|undefined reference to",
-    re.I,
+    r"\d+% tests passed, \d+ tests? failed|FAILED: .*\.(?:o|obj)\b|undefined reference to|"
+    # скрипт проверки упал в своём коде (dataset_check в local_map_builder!186: нет модуля биндингов)
+    r"^(?:ModuleNotFoundError|ImportError|SyntaxError|NameError|AttributeError|TypeError|KeyError|AssertionError): ",
+    re.I | re.M,
 )
 
 

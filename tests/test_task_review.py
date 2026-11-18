@@ -71,6 +71,26 @@ class TestTaskReview(unittest.TestCase):
             run_id="r1",
         )
 
+    def test_queued_work_runs_through_work_execute(self):
+        # 18.11: _run_queued звал удалённый inbox.jira._do_work — ImportError на каждом задании
+        from unittest import mock
+
+        ctx = self._ctx(Eng({}))
+        reports = []
+        ctx.report = lambda target, text, once="": reports.append(text)
+        p = {"ticket": "ADAS-7", "mr": _mr(1, "opened"), "tasks": [[1, {"task": "доки параметров"}]]}
+        done = {1: {"summary": "доки", "result": ""}}
+        with (
+            mock.patch.object(R.work, "foreign_recent", return_value=[]),
+            mock.patch.object(R, "open_task_session", return_value=("ses", "")),
+            mock.patch.object(R, "save_session"),
+            mock.patch.object(R.work, "execute", return_value=(done, {}, "abc1234", True, "ses", False)) as ex,
+        ):
+            got = R._run_queued(ctx, p)
+        self.assertEqual(got, {"ticket": "ADAS-7", "done": 1, "left": 0})
+        self.assertIn("доки параметров", ex.call_args[0][4]("repo"))
+        self.assertTrue(any("дописал" in t for t in reports))
+
     def test_verify_drops_gaps_without_ticket_quote(self):
         gaps = [
             {"quote": "актуализировать существующую доку по appware", "missing": "нет docs", "mr": "a/aw!1"},

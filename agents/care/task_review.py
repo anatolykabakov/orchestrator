@@ -421,8 +421,7 @@ def run_queued(ctx, p) -> dict:
 
 
 def _run_queued(ctx, p) -> dict:
-    from ..inbox import core
-    from ..inbox.jira import _do_work
+    from ..inbox import act, core
 
     key, mr = p["ticket"], p["mr"]
     works = [(int(n), v) for n, v in p["tasks"]]
@@ -439,7 +438,17 @@ def _run_queued(ctx, p) -> dict:
     eng = engine(ctx, "jira_comments")  # движок сессии задачи — тот же, что у её work из Jira
     skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
     sid, prefix = open_task_session(ctx, skey, key, None, "taskreview-ctx", eng=eng)
-    done, skipped, sha, pushed, sid, bad = _do_work(ctx, eng, sid, key, works, mr, prefix)
+    tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)
+    done, skipped, sha, pushed, sid, bad = work.execute(
+        ctx,
+        eng,
+        sid,
+        mr,
+        lambda repo: act.work_prompt(prefix, key, mr, tasks, repo),
+        "taskreview",
+        lambda d: "fix: " + "; ".join(x["summary"] for x in d.values())[:200] + f" ({key})",
+        ns=[n for n, _ in works],
+    )
     if sid and not ctx.dry_run:
         save_session(ctx, skey, sid, "taskreview", eng)
     if bad:
