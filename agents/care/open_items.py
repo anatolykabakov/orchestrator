@@ -233,6 +233,9 @@ def sync_steps(ctx, unit: str, steps: list[dict]) -> None:
 
 
 # --- проверка ------------------------------------------------------------------------------------------------
+INFRA_HOLD_S = 2 * 3600  # после сбоя инфраструктуры — пауза до повтора (чинит человек; попытка не засчитана)
+
+
 def _aw_busy(ctx, unit: str) -> bool:
     """Над задачей уже работают: задание по ней в очереди или идёт (task.run / task.resume)."""
     return any(
@@ -278,6 +281,13 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
             return ""
         tries = dict(card.get("tries") or {})
         n = tries.get(red["id"], 0)
+        bad = units.get(ctx.ledger, unit, "infra") or {}
+        if n and bad.get("at", 0) > card.get("queued_at", 0):  # прошлая попытка упала на инфраструктуре
+            if time.time() - bad["at"] < INFRA_HOLD_S:
+                return ""  # мне уже написано (task.infra); ждём починки, попытку не тратим
+            n -= 1  # не засчитываем и пробуем снова
+            tries[red["id"]] = n
+            card = {**card, "queued_at": time.time()}
         if n >= 2:
             ctx.report(
                 unit,
@@ -303,8 +313,9 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
             contract_sha=card.get("contract_sha", ""),
             detail=red["detail"],
         )
-        _queue_stage(ctx, unit, f"aw.{red['id']}:{n}", req)
-        nxt = {**card, "tries": {**tries, red["id"]: n + 1}}
+        runs = int(card.get("runs", 0)) + 1  # ключ задания уникален на запуск: очередь не повторяет (kind, key)
+        _queue_stage(ctx, unit, f"aw.{red['id']}:{n}.{runs}", req)
+        nxt = {**card, "tries": {**tries, red["id"]: n + 1}, "queued_at": time.time(), "runs": runs}
         if red["id"] == "contract_bus":  # контракт переписывается через адаптер — новый базис для drift
             nxt.pop("contract_sha", None)
         units.put(ctx.ledger, unit, "aw", nxt, dry=ctx.dry_run)

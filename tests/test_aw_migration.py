@@ -483,6 +483,22 @@ class TestGateItem(unittest.TestCase):
         self.assertIn("bags.gate", [w["kind"] for w in self.led.work_items("queued")])
         self.assertIn("Чек-лист заезда — rc_node", units.get(self.led, "ADAS-7", "ride_checklist")["text"])
 
+    def test_infra_failure_not_counted(self):
+        OI.add(self.ctx, "ADAS-7", "aw_formula", "rc_node", "формула", owner=OI.DAEMON)
+        self._run(self._items(contract=True))  # → рецепт impl, попытка 1
+        for w in self._queued():
+            self.led.work_finish(w["id"], "done")
+        units.put(self.led, "ADAS-7", "infra", {"why": "lock не перегенерировался", "at": time.time() + 1})
+        self._run(self._items(contract=True))  # сбой инфраструктуры свежий — ждём починки, не тратим попытку
+        self.assertEqual(self._queued(), [])
+        at = time.time() - OI.INFRA_HOLD_S - 1
+        units.put(self.led, "ADAS-7", "infra", {"why": "lock", "at": at})
+        card = units.get(self.led, "ADAS-7", "aw")
+        units.put(self.led, "ADAS-7", "aw", {**card, "queued_at": at - 10})
+        self._run(self._items(contract=True))  # пауза вышла — повтор без счёта
+        self.assertEqual(len(self._queued()), 1)
+        self.assertEqual(units.get(self.led, "ADAS-7", "aw")["tries"]["criterion"], 1)
+
     def test_formula_gate_orders_contract_first(self):
         p = {
             "var": "rc_node",
@@ -525,6 +541,20 @@ class TestGateItem(unittest.TestCase):
         self.assertEqual(A.bus_entry(src, tests), [])  # через SimulatedVehicle — полный цикл
         self.assertEqual(A.test_split(src, "app/atom/rc", tests), [])
         self.assertEqual(A.test_split(src, "app/common/x", tests), [])  # нода ещё не пакетом
+
+    def test_legacy_left_and_include_drift(self):
+        legacy = ["app/x/rc_node.cpp", "app/x/rc_node.h"]
+        files = {"app/x/rc_node.cpp": "x", "app/x/rc_node.h": "x"}
+        users = {"main": []}
+        src = SimpleNamespace(show=lambda f: files.get(f, ""), grep=lambda pat, path: users["main"])
+        self.assertEqual(A.legacy_left(src, {}, legacy), legacy)  # никто не подключает — мёртвый код
+        users["main"] = ["app/x/atomApptoCAN_node.h"]
+        self.assertEqual(A.legacy_left(src, {}, legacy), [])  # переключатель legacy / aw — живой
+        files.clear()
+        self.assertEqual(A.legacy_left(src, {}, legacy), [])  # удалены
+        diff = '-#include "rc_node.h"\n+#include "atom/rc/node.h"\n+    EXPECT_TRUE(x);\n'
+        src = SimpleNamespace(_git=lambda *a: diff, ref="r")
+        self.assertEqual(A.test_drift(src, "t.cpp", "base"), ["EXPECT_TRUE(x);"])  # include — не дрейф
 
     def test_contract_params_and_full_gate(self):
         t = "INSTANTIATE_TEST_SUITE_P(Rc, RcFixture, ::testing::Values(GraphKind::Bridge));"

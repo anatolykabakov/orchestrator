@@ -497,6 +497,9 @@ _PARAM_LINE = re.compile(
 )
 
 
+_INCLUDE = re.compile(r"\s*#\s*include\s")
+
+
 def contract_params(text: str) -> dict:
     """Параметры контракт-теста по INSTANTIATE_TEST_SUITE_P: {legacy, aw, instantiated}."""
     inst = " ".join(m.group(1) for m in _INST.finditer(text))
@@ -517,7 +520,8 @@ def test_drift(src, path: str, base: str) -> list[str]:
     """Изменения теста после коммита контракта, кроме списка параметров (ступень 2 тест не переписывает)."""
     out = src._git("diff", "-U0", base, src.ref, "--", path)
     changed = [ln[1:] for ln in out.splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
-    return [ln.strip() for ln in changed if ln.strip() and not _PARAM_LINE.search(ln)]
+    # #include — пути после переезда в пакет (rc_node.h → atom/rc/node.h), не переписывание сценариев
+    return [ln.strip() for ln in changed if ln.strip() and not _PARAM_LINE.search(ln) and not _INCLUDE.match(ln)]
 
 
 def contract(src, p: dict, base: str = "") -> dict:
@@ -599,6 +603,24 @@ def test_split(src, package: str, tests: list[str]) -> list[str]:
     return out
 
 
+def legacy_left(src, p: dict, legacy: list[str]) -> list[str]:
+    """Легаси-файлы ноды остались в MR, а их заголовки никто в app/ не подключает (ADAS-54976: песочница не дала
+    git rm, criterion был зелёным) → мёртвый код. Переключатель legacy / aw (заголовок подключён) — не мёртвый.
+    Класс из паспорта не годится: на ветке MR паспорт уже про AW-ноду."""
+    left = [f for f in legacy if src.show(f)]
+    if not left:
+        return []
+    headers = [os.path.basename(f) for f in legacy if f.endswith((".h", ".hpp"))]
+    users = {
+        f
+        for h in headers
+        for f in src.grep(rf'#[[:space:]]*include[[:space:]]*[<"]([[:alnum:]_./-]*/)?{re.escape(h)}[>"]', "app")  # ERE (git grep -E)
+        if f not in legacy
+    }
+    used = bool(users)
+    return [] if used else left
+
+
 def formula_gate(src, p: dict, card: dict) -> list[dict]:
     """Пункты формулы по фактам MR, по порядку: [{id, ok, detail, recipe}]. Рецепт — секция aw.md."""
     c = contract(src, p, card.get("contract_sha", ""))
@@ -614,6 +636,7 @@ def formula_gate(src, p: dict, card: dict) -> list[dict]:
     )
     layout_ok = p.get("dir", "").startswith("app/atom/") or not p.get("files")
     bus_bad = bus_entry(src, c["tests"])
+    left = legacy_left(src, p, legacy_files) if moved else []
     package = card.get("package", "") or "/".join(p.get("dir", "").split("/")[:3])  # app/atom/<нода>
     split_bad = test_split(src, package, c["tests"])
     items = [
@@ -623,7 +646,13 @@ def formula_gate(src, p: dict, card: dict) -> list[dict]:
             "detail": ", ".join(c["tests"]) or "нет контракт-теста",
             "recipe": "contract_oracle" if moved else "contract",
         },
-        {"id": "contract_bus", "ok": not bus_bad, "detail": "; ".join(bus_bad), "recipe": "contract_bus"},
+        # ступень 1 (нода не переехала) — заново рецепт contract (вход через адаптер в нём же); после — с оракулом
+        {
+            "id": "contract_bus",
+            "ok": not bus_bad,
+            "detail": "; ".join(bus_bad),
+            "recipe": "contract_bus" if moved else "contract",
+        },
         {
             "id": "criterion",
             "ok": moved,
@@ -631,6 +660,12 @@ def formula_gate(src, p: dict, card: dict) -> list[dict]:
             "recipe": "impl",
         },
         {"id": "layout", "ok": layout_ok, "detail": p.get("dir", ""), "recipe": "layout"},
+        {
+            "id": "legacy_gone",
+            "ok": not left,
+            "detail": "остались неиспользуемые легаси-файлы: " + ", ".join(left),
+            "recipe": "legacy_rm",
+        },
         {"id": "aw_param", "ok": c["aw"], "detail": "AW-параметра в INSTANTIATE нет", "recipe": "impl"},
         {
             "id": "drift",

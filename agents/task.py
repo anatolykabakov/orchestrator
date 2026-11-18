@@ -25,12 +25,13 @@ import hashlib
 import os
 import re
 import subprocess
+import time
 from contextlib import ExitStack
 
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services import units
 from ..services.disclosure import role_of
-from ..services.repo import discard, dry_patch, land_check, last_build_log, save_patch
+from ..services.repo import discard, dry_patch, land_check, last_build_log, save_patch, stage_all
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work
 
@@ -488,10 +489,25 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                 eng=eng,
             )
 
+        def fix_gate(repo, wt, why):
+            """Гейт формулы AW до push красный → один ход «доделай» в той же сессии (config/prompts/aw.md fix_gate)."""
+            nonlocal sid
+            _, sid = _turn(
+                ctx,
+                prompts.render("aw.fix_gate", repo=repo_dir(ctx, wt), why=why),
+                sid=sid,
+                agent=DEV,
+                tag="fixgate",
+                eng=eng,
+            )
+
         for repo in repos:
             wt, branch, mr_ref = co[repo]
             if wt:
-                _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, bases[repo], fix=fix_red)
+                _land(
+                    ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, bases[repo],
+                    fix=fix_red, fix_gate=fix_gate,
+                )
     return results, sid
 
 
@@ -518,7 +534,50 @@ def red_excerpt(log: str, limit: int = 120) -> str:
     return "\n".join(out[-limit:]) or "\n".join(lines[-40:])
 
 
-def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, base=None, fix=None):
+# Сбой инфраструктуры, не модели: lock/экспорт пакетов, песочница хода (ADAS-54976: две из трёх попыток ступени 2
+# ушли на lock — гейт формулы чуть не написал «не выходит» про кодера, который был ни при чём)
+INFRA = re.compile(
+    r"lock не перегенерировался|Lockfile check failed|not in lockfile|песочниц|conan export",
+    re.I,
+)
+
+
+def infra(ctx, key: str, why: str) -> None:
+    """Сбой инфраструктуры по задаче → units.infra (гейт формулы не засчитывает попытку) и мне с причиной."""
+    units.put(ctx.ledger, key, "infra", {"why": why[:400], "at": time.time()}, dry=ctx.dry_run)
+    ctx.report(key, f"❗ к тебе: {key} — инфраструктура, не модель: {why[:300]}", once=f"infra:{key}:{why[:80]}")
+
+
+# пункты гейта формулы AW, которые видны по самой правке — проверяются до push (дешевле нового задания после)
+GATE_LOCAL = ("contract_bus", "criterion", "legacy_gone", "aw_param", "drift", "test_split")
+
+
+def aw_gate_local(ctx, key: str, repo: str, wt: str) -> str:
+    """AW-задача: гейт формулы по локальной правке (снимок рабочего дерева коммитом без HEAD) → красное или ''."""
+    from ..services import aw_migration
+
+    card = units.get(ctx.ledger, key, "aw") or {}
+    if repo != aw_migration.PROJECT or not card.get("node"):
+        return ""
+    try:
+        stage_all(wt)
+        tree = subprocess.run(["git", "-C", wt, "write-tree"], capture_output=True, text=True).stdout.strip()
+        snap = subprocess.run(
+            ["git", "-C", wt, "commit-tree", tree, "-p", "HEAD", "-m", "aw gate snapshot"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        subprocess.run(["git", "-C", wt, "reset", "-q"], capture_output=True)
+        src = aw_migration.Src(wt, snap)
+        pas = aw_migration.passport(src, card["node"]) if snap else None
+        items = aw_migration.formula_gate(src, pas, card) if pas else []
+    except Exception as e:  # noqa: BLE001 — гейт до push вспомогательный: после push его повторит open_items
+        ctx.log.info(f"task {key}: гейт до push не посчитан ({type(e).__name__}: {e})")
+        return ""
+    return "; ".join(f"{i['id']}: {i['detail'][:200]}" for i in items if not i["ok"] and i["id"] in GATE_LOCAL)
+
+
+def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, base=None, fix=None, fix_gate=None):
     """Правка одной репы → стиль → сборка → коммит+push+MR (live) | патч (dry). Пишет статусы в results."""
     mine = [n for n, r in enumerate(results, 1) if r["repo"] == repo]
     done = [n for n in mine if n in addressed]
@@ -530,6 +589,8 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
     for n in mine:
         if n in skipped:
             results[n - 1]["status"] = f"пропущен: {skipped[n]}"
+            if INFRA.search(str(skipped[n])):
+                infra(ctx, key, f"{repo}: пропущен пункт — {skipped[n]}")
         elif n not in addressed:
             results[n - 1]["status"] = "кодер не отчитался"
     if not done:
@@ -556,6 +617,15 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         ctx.log.info(f"[dry] {repo}: правка → {dest}; сборка {'КРАСНАЯ' if why else 'зелёная'}")
         mark("dry: сборка красная" if why else "dry: сборка зелёная", done)
         return
+    if not why and fix_gate is not None:
+        gate = aw_gate_local(ctx, key, repo, wt)
+        if gate:  # один ход починки по гейту формулы — до push, в той же сессии
+            ctx.log.info(f"task {key} / {repo}: гейт формулы до push красный — {gate[:300]} — ход починки")
+            fix_gate(repo, wt, gate)
+            why = land_check(ctx.settings, repo, wt, ctx.log)
+            left = "" if why else aw_gate_local(ctx, key, repo, wt)
+            if left:
+                ctx.log.info(f"task {key} / {repo}: гейт до push всё ещё красный ({left[:200]}) — пушу, рецепт поставит гейт")
     if why.startswith("сборка красная") and fix is not None:
         # один ход починки: ADAS-52713 — упали тесты, которые кодер сам же дописал; это чинится, а не к человеку
         ctx.log.info(f"task {key} / {repo}: {why} — ход починки")
@@ -571,6 +641,8 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
             except Exception:  # noqa: BLE001 — патч вспомогательный, откат важнее
                 pass
         _discard(wt)
+        if INFRA.search(why):
+            infra(ctx, key, f"{repo}: {why}")
         why = why if "не пушу" in why else f"{why} — не пушу"
         mark(why + (f"; патч правки: {dest}" if dest else ""), done)
         return

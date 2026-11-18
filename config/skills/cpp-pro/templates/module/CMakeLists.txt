@@ -1,27 +1,50 @@
-# Шаблон модуля. Замени `module` на имя своего модуля (каталог include/module тоже).
-cmake_minimum_required(VERSION 3.14)
-project(module CXX)
+# Шаблон модуля-пакета — паттерн sea / blis / tsr / tlr. Замени `module` на имя модуля (каталог include/module тоже,
+# имя в conan/conanfile.py — то же). Сборка через conan: conan build conan -o build_testing=True ...
+cmake_minimum_required(VERSION 3.16)
+project(module LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-add_compile_options(-Wall -Wextra)
 
-find_package(GTest REQUIRED)
-# find_package(Eigen3 REQUIRED)   # раскомментируй, если нужна Eigen
-enable_testing()
-include(GoogleTest)
+option(BUILD_TESTING "Build tests" OFF)
+option(USE_ASAN "Use address sanitizer" OFF)
+option(BUILD_EXAMPLES "Build usage examples (examples/)" OFF)
+option(BUILD_PYTHON_BINDINGS "Build the pybind11 module (python/)" OFF)
 
-# Вариант А: обычный класс (есть .cpp)
-add_library(module_lib src/module.cpp)
-target_include_directories(module_lib PUBLIC include)
-# target_link_libraries(module_lib PUBLIC Eigen3::Eigen)
+if(USE_ASAN)
+  add_compile_options(-fsanitize=address -g -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address)
+endif()
 
-add_executable(run_tests tests/module_test.cpp)
-target_link_libraries(run_tests PRIVATE module_lib GTest::gtest_main)
-gtest_discover_tests(run_tests)
+# Зависимости — find_package по тем, что в requirements() рецепта
+find_package(Eigen3 REQUIRED CONFIG)
+find_package(nlohmann_json REQUIRED CONFIG)
 
-# Вариант Б: header-only/шаблонный класс — БЕЗ add_library:
-#   add_executable(run_tests tests/module_test.cpp)
-#   target_include_directories(run_tests PRIVATE include)
-#   target_link_libraries(run_tests PRIVATE GTest::gtest_main)
-#   gtest_discover_tests(run_tests)
+add_subdirectory(src)
+
+if(BUILD_TESTING)
+  include(CTest)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
+
+if(BUILD_EXAMPLES)
+  add_subdirectory(examples)
+endif()
+
+if(BUILD_PYTHON_BINDINGS)
+  add_subdirectory(python)
+endif()
+
+# Конфиг модуля — в пакет, share/atom/<module>/ (у потребителя его раскладывает деплоер atom_assets).
+# Нет конфига — убери каталог config/ и этот install.
+install(
+  DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/config/
+  DESTINATION share/atom/${PROJECT_NAME}
+)
+
+install(
+  EXPORT ${PROJECT_NAME}Config
+  NAMESPACE ${PROJECT_NAME}::
+  DESTINATION lib/cmake/${PROJECT_NAME}
+)

@@ -26,8 +26,10 @@ description: Перевод ноды atom_app (adcu_soc_sw) с легаси-ци
 разными заданиями: сначала только тест, потом нода. Гейты между ступенями проверяет оркестратор кодом.
 
 ## Нода в app/atom (по умолчанию) — пакет внутри adcu
-Каталог `app/atom/<нода>/` — полноценный conan-пакет (раскладка sea / ta), adcu и replay берут его **как остальные
-пакеты** — через `requires` в conanfile:
+Каталог `app/atom/<нода>/` — полноценный conan-пакет, adcu и replay берут его **как остальные пакеты** — через
+`requires` в conanfile. Раскладку не придумывать: шаблон — скилл cpp-pro, `templates/module` (README, рецепт,
+CMake, тесты GTest/GMock, слои чистой архитектуры); готовый пакет внутри adcu — `app/atom/rc` (ADAS-54976, !2918).
+Отличия от шаблона — ниже:
 ```
 app/atom/<нода>/conanfile.py      name=<нода>, version="0.0.0" (фиксированная: ревизию держит lock), user/channel
                                   atom/adcu, exports_sources;

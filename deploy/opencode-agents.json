@@ -102,7 +102,9 @@
           "runbook-appware": "allow",
           "runbook-ldw": "allow",
           "runbook-local_map_builder": "allow",
-          "runbook-navigation": "allow"
+          "runbook-navigation": "allow",
+          "aw-node-migration": "allow",
+          "appware-migration": "allow"
         }
       }
     },
@@ -210,7 +212,14 @@
           "runbook-appware": "allow",
           "runbook-ldw": "allow",
           "runbook-local_map_builder": "allow",
-          "runbook-navigation": "allow"
+          "runbook-navigation": "allow",
+          "aw-node-migration": "allow",
+          "appware-migration": "allow"
+        },
+        "external_directory": {
+          "*": "deny",
+          "/workspace/atom/orchestrator/config/skills/**": "allow",
+          "/home/gmktec/atom/orchestrator/config/skills/**": "allow"
         }
       }
     },
