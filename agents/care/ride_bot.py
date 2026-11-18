@@ -259,6 +259,8 @@ def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "", mrs: 
         checks.append("меняются ноды: " + ", ".join(r["nodes"]))
     if r.get("pins"):
         checks.append("пины: " + "; ".join(r["pins"]))
+    if r.get("resolved"):
+        checks.append("конфликт с правками дня разрешён только в накате (MR не менялся): " + ", ".join(r["resolved"]))
     lines.append("Проверено: " + "; ".join(checks) + f". Коммит {r.get('sha', '')}.")
     if checklist:
         lines.append(checklist)
@@ -287,7 +289,25 @@ def run_merge(ctx, p: dict) -> dict:
         prep = ride_prep.prepared(ctx, key, w) if made.get("ok") else {}
         if not prep:
             return made  # причина уже у тебя (ride_prep.fail)
-    r = pick(ctx, post["branch"], prep, ref=f"{key} → {post['branch']}")
+    resolve = None
+    if minutes_left(post["ts"], post["deadline"]) >= 2 * BUILD_MIN:  # разрешение + сборка — успеваем
+
+        def resolve(path: str, files: list[str]) -> None:
+            """Конфликт с чужими правками дня — ход сессии задачи в чекауте ветки наката (MR не трогается)."""
+            from ..taskctx import coder_turn, engine, repo_dir, task_session
+
+            eng = engine(ctx, "task")
+            rd = repo_dir(ctx, path)
+            prompt = prompts.render(
+                "task.ride_conflict",
+                branch=post["branch"],
+                key=key,
+                files="\n".join(f"- {rd}/{f}" for f in files),
+                repo_dir=rd,
+            )
+            coder_turn(ctx, prompt, key=key, sid=task_session(ctx, key, eng), repo_path=path, tag="ride-conflict", eng=eng)
+
+    r = pick(ctx, post["branch"], prep, ref=f"{key} → {post['branch']}", resolve=resolve)
     if r.get("ok"):
         card = units.get(ctx.ledger, key, "ride") or {}
         units.put(
@@ -307,22 +327,5 @@ def run_merge(ctx, p: dict) -> dict:
         units.event(ctx.ledger, key, "накат", f"в {post['branch']} ({r['sha']})", "", dry=ctx.dry_run)
     else:
         why = r.get("refused") or ("dry" if r.get("dry") else "?")
-        if why.startswith("конфликт со сборкой наката") and key.split("-")[0].isalpha():
-            # код MR конфликтует с веткой наката: решает сессия задачи — она знает свою правку; следующая
-            # попытка (тот же пост, пока не вышел дедлайн) снова идёт кодом с теми же проверками
-            from .open_items import RESUME_KIND
-
-            queue.enqueue(
-                ctx,
-                RESUME_KIND,
-                f"{key}@ride:{post['version']}",
-                {
-                    "ticket": key,
-                    "request": prompts.render(
-                        "aw.ride_conflict", branch=post["branch"], mr=mr["id"].rsplit("/", 1)[-1], why=why
-                    ),
-                },
-            )
-            why += " — отдал сессии задачи разрешить конфликт"
         ctx.report(key, f"❗ к тебе: {key} не докинул в {post['branch']}: {why}", once=f"ride:{post['version']}:{key}")
     return r

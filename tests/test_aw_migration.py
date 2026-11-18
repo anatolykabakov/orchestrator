@@ -4,6 +4,7 @@ open_items и jira_close."""
 
 import contextlib
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -283,6 +284,72 @@ class TestPick(unittest.TestCase):
         self.assertIn("конфликт", r["refused"])
         push.assert_not_called()
         self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), head)
+
+    def _day_change(self, main_from: str, main_to: str = "", cf: str = ""):
+        """Чужая правка дня в ветке наката (не в master)."""
+        with open(os.path.join(self.wt, A.MAIN)) as f:
+            t = f.read()
+        with open(os.path.join(self.wt, A.MAIN), "w") as f:
+            f.write(t.replace(main_from, main_to) if main_to else t)
+        if cf:
+            with open(os.path.join(self.wt, RP.CONANFILE), "w") as f:
+                f.write(cf)
+        _git(self.wt, "commit", "-qam", "чужая правка дня")
+        return _git(self.wt, "rev-parse", "HEAD")
+
+    def test_conflict_resolved_only_in_ride(self):
+        self._day_change("rc_node->Handle_FT_DBC_VehicleData(data);", "rc_node->Other(data);")
+        seen = []
+
+        def resolve(path, files):  # «модель»: убирает маркеры, оставляя чужую строку
+            seen.append(files)
+            f = os.path.join(path, A.MAIN)
+            text = open(f).read()
+            # совмещает: чужая строка дня остаётся, своя правка — рядом
+            text = re.sub(r"<<<<<<< [^\n]*\n(.*?)=======\n.*?>>>>>>> [^\n]*\n", r"\1// rc: подписка\n", text, flags=re.S)
+            open(f, "w").write(text)
+
+        with (
+            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.work.push", return_value=True) as push,
+        ):
+            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep(), resolve=resolve)
+        self.assertTrue(r.get("ok"), r)
+        self.assertEqual(seen, [[A.MAIN]])
+        self.assertEqual(r["resolved"], [A.MAIN])
+        push.assert_called_once()
+        merged = _git(self.wt, "show", f"HEAD:{A.MAIN}")
+        self.assertIn("rc_node->Other(data);", merged)  # чужое на месте
+        self.assertIn("// rc: подписка", merged)  # своё тоже
+        self.assertIn("rc_node->Handle_FT_DBC_VehicleData", _git(self.origin, "show", f"orc/rc~1:{A.MAIN}"))
+
+    def test_conflict_markers_left_or_scope_refused(self):
+        head = self._day_change("rc_node->Handle_FT_DBC_VehicleData(data);", "rc_node->Other(data);")
+        with mock.patch("orchestrator.agents.work.push") as push:
+            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep(), resolve=lambda path, files: None)
+            self.assertIn("маркеры остались", r["refused"])
+
+            def wide(path, files):  # разрешил, но заодно полез в чужой файл
+                f = os.path.join(path, A.MAIN)
+                open(f, "w").write(re.sub(r"<{7}.*?>{7}[^\n]*\n", "", open(f).read(), flags=re.S))
+                open(os.path.join(path, "other.txt"), "w").write("x")
+
+            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep(), resolve=wide)
+            self.assertIn("вышла за файлы коммита", r["refused"])
+        push.assert_not_called()
+        self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), head)
+
+    def test_pin_conflict_not_for_model(self):
+        _git(self.origin, "checkout", "-q", "orc/rc")
+        with open(os.path.join(self.origin, RP.CONANFILE), "w") as f:
+            f.write('self.requires("nav/3@atom/mr-1")\n')
+        _git(self.origin, "commit", "-qam", "пин nav")
+        _git(self.origin, "checkout", "-q", "master")
+        self._day_change("", cf='self.requires("nav/2@atom/mr-9")\n')
+        called = []
+        r = RP.pick(self._ctx(), "test/2026.48.2", self._prep(), resolve=lambda p, f: called.append(f))
+        self.assertIn("конфликт пинов", r["refused"])
+        self.assertEqual(called, [])
 
     def test_already_in_ride(self):
         with (

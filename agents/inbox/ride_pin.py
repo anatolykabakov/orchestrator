@@ -440,14 +440,28 @@ def foreign_changes(ride_before: dict, ride_after: dict, mr_base: dict, mr_head:
     return out
 
 
+_MARKER = re.compile(r"^(<{7}|>{7}|={7})( |$)", re.M)
+
+
+def _read(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 _LOCK_DEPS = re.compile(r"(^|/)conanfile\.py$|^script/conan\.sh$")  # как services/repo.needs_lock_update
 
 
-def pick(ctx, branch: str, prep: dict, ref: str = "") -> dict:
+def pick(ctx, branch: str, prep: dict, ref: str = "", resolve=None) -> dict:
     """Коммит подготовки наката (care/ride_prep: ветка от master — squash MR adcu + пины пакетов задачи, собрана) —
     одним коммитом в накатную ветку бота. До push: конфликт в коде — отказ; conan.lock — ветки наката,
     перегенерирован по её графу; «чужое не тронуто» (относительно базы подготовки); сборка adcu + тесты на
-    результате. → {"ok", "sha", "nodes", "pins"} | {"refused"} | {"dry"}."""
+    результате. Конфликт в коде с чужими правками дня — resolve(path, файлы) (ход сессии задачи) разрешает его
+    только здесь, в копии для наката: MR не трогается; правка — только в файлах коммита и конфликтных, без маркеров,
+    дальше те же проверки. Конфликт в conanfile (чужой пин того же пакета) — не модели: отказ.
+    → {"ok", "sha", "nodes", "pins", "resolved"} | {"refused"} | {"dry"}."""
     from ...services.repo import build_ok, repo_lock
     from .. import work
     from ..taskctx import lockdir
@@ -480,9 +494,20 @@ def pick(ctx, branch: str, prep: dict, ref: str = "") -> dict:
 
         _git(wt.path, "cherry-pick", "--no-commit", sha)
         conflicted = [f for f in _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split() if f != LOCK]
-        if conflicted:
-            return back("конфликт со сборкой наката: " + ", ".join(conflicted[:8]))
         touched = _git(wt.path, "diff", "--name-only", sha + "^", sha).stdout.split()
+        if conflicted and (resolve is None or CONANFILE in conflicted):
+            what = "конфликт пинов с веткой наката" if CONANFILE in conflicted else "конфликт со сборкой наката"
+            return back(f"{what}: " + ", ".join(conflicted[:8]))
+        if conflicted:
+            resolve(wt.path, conflicted)
+            left = [f for f in conflicted if _MARKER.search(_read(os.path.join(wt.path, f)))]
+            if left:
+                return back("модель не разрешила конфликт (маркеры остались): " + ", ".join(left[:8]))
+            _git(wt.path, "add", "-A")
+            extra = sorted(set(_git(wt.path, "diff", "--cached", "--name-only", "HEAD").stdout.split()) - set(touched))
+            extra = [f for f in extra if f not in conflicted and f != LOCK]
+            if extra:
+                return back("при разрешении конфликта правка вышла за файлы коммита: " + ", ".join(extra[:8]))
         if LOCK in touched or any(_LOCK_DEPS.search(f) for f in touched):
             # лок подготовки — от графа master; в ветке наката свой граф: её лок, перегенерированный по слитому
             _git(wt.path, "checkout", head0, "--", LOCK)
@@ -509,4 +534,10 @@ def pick(ctx, branch: str, prep: dict, ref: str = "") -> dict:
             return {"dry": True, "nodes": nodes, "pins": pins}
         if not pushed:
             return {"refused": f"push в {branch} отклонён (ветку двигали — повтори)"}
-        return {"ok": True, "sha": git.rev_parse(wt.path, "HEAD")[:9], "nodes": nodes, "pins": pins}
+        return {
+            "ok": True,
+            "sha": git.rev_parse(wt.path, "HEAD")[:9],
+            "nodes": nodes,
+            "pins": pins,
+            "resolved": conflicted,
+        }
