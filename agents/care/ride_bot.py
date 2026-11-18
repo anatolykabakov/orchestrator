@@ -1,4 +1,8 @@
-"""Накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои готовые MR adcu — в ветку наката, с проверками.
+"""Накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои готовые работы — MR в ветку наката, с проверками.
+
+18.11: в ветку наката сами не пушим — работа одним проверенным коммитом уходит в свою ветку `orc/ride-<версия>-<тикет>`
+и MR в `test/Г.НН.Д`; в описании MR и в треде бота коротко: что меняется, есть ли конфликты, что совмещено в один
+пакет. Вливает владелец наката.
 
 Бот (`ride_bot.author`, по умолчанию cp_adasbot-bot) по рабочим дням постит в канал сборок (`ride_bot.channel`):
 ветку `test/Г.НН.Д` adcu_soc_sw, дедлайн («до 16:30 МСК»), упоминания владельцев доменов; в треде — описание
@@ -282,26 +286,29 @@ ride_bot = registry.pipeline("ride_bot", [Produce(lambda ctx: None), poll, ForEa
 
 
 def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "", mrs: list[str] | None = None) -> str:
-    """Ответ в тред бота: что докинуто (одним коммитом — все MR работы) и чем проверено."""
-    iid = mr["id"].rsplit("!", 1)[-1]
-    link = f"[!{iid}]({mr.get('web_url', '')})" if mr.get("web_url") else f"!{iid}"
+    """Коротко для MR в накат и треда бота: что меняется, конфликты, что совмещено в один пакет, чем проверено."""
     what = desc or mr.get("title", "")
-    lines = [f"Докинул {', '.join(mrs) if mrs and len(mrs) > 1 else link} ({key}): {what}"]
-    checks = [
-        "сборка adcu и тесты на ветке наката",
-        "чужие ноды atom_app и пины не тронуты",
-    ]
+    link = f" — {r['mr_url']}" if r.get("mr_url") else ""
+    lines = [f"{key}: {what} ({', '.join(mrs or r.get('mrs') or [])}){link}"]
+    change = []
     if r.get("nodes"):
-        checks.append("меняются ноды: " + ", ".join(r["nodes"]))
+        change.append("ноды " + ", ".join(r["nodes"]))
     if r.get("pins"):
-        checks.append("пины: " + "; ".join(r["pins"]))
-    if r.get("resolved"):
-        checks.append("конфликт с правками дня разрешён только в накате (MR не менялся): " + ", ".join(r["resolved"]))
-    if r.get("combined"):
-        checks.append(
-            "собрано вместе с уже залитыми сегодня: " + "; ".join(f"{n} (был {t})" for n, t in r["combined"].items())
+        change.append("пины " + "; ".join(r["pins"]))
+    lines.append("Что меняется: " + ("; ".join(change) or "код MR"))
+    lines.append(
+        "Конфликты: "
+        + (
+            "с правками дня в " + ", ".join(r["resolved"]) + " — разрешены только в накате, MR не менялся"
+            if r.get("resolved")
+            else "нет"
         )
-    lines.append("Проверено: " + "; ".join(checks) + f". Коммит {r.get('sha', '')}.")
+    )
+    if r.get("combined"):
+        lines.append(
+            "Совмещено в один пакет: " + "; ".join(f"{n} — уже залитый {t} + мой MR" for n, t in r["combined"].items())
+        )
+    lines.append(f"Проверено: сборка adcu и тесты на ветке наката, чужие ноды и пины не тронуты. Коммит {r.get('sha', '')}.")
     if checklist:
         lines.append(checklist)
     return "\n".join(lines)
@@ -342,23 +349,41 @@ def run_merge(ctx, p: dict) -> dict:
     r = ride_work(
         ctx, post["branch"], w, key, ref=f"{key} → {post['branch']}", resolve=resolve, supersede=w.get("combined") or {}
     )
-    if r.get("ok"):
+    if r.get("ok"):  # MR в ветку наката (сами не пушим, 18.11): описание — тот же короткий текст
+        gl = ctx.services.gitlab
+        title = f"{key}: {p.get('desc') or w.get('title') or mr.get('title', '')} → накат {post['version']}"[:250]
+        mid = gl.create_mr(ride_project(), r["source"], post["branch"], title, ride_text(r, mr, key, p.get("desc", "")))
+        if not mid:
+            from urllib.parse import quote
+
+            got = gl.cli.json(
+                "GET",
+                f"/api/v4/projects/{gl._enc(ride_project())}/merge_requests?state=opened"
+                f"&source_branch={quote(r['source'], safe='')}&target_branch={quote(post['branch'], safe='')}",
+            ) or []
+            mid = f"{ride_project()}!{got[0]['iid']}" if got else ""
+        if not mid:
+            ctx.report(key, f"❗ к тебе: накат {post['version']}: ветка {r['source']} запушена, MR не открылся")
+            return {"refused": "MR не открылся", **r}
+        host = str(getattr(gl, "host", "")).rstrip("/")
+        r["mr"] = mid
+        r["mr_url"] = f"{host}/{ride_project()}/-/merge_requests/{mid.rsplit('!', 1)[-1]}" if host else mid
         card = units.get(ctx.ledger, key, "ride") or {}
         units.put(
             ctx.ledger, key, "ride", {**card, "done": (card.get("done") or []) + [post["version"]]}, dry=ctx.dry_run
         )
         checklist = (units.get(ctx.ledger, key, "ride_checklist") or {}).get("text", "")
-        text = ride_text(r, mr, key, p.get("desc", ""), checklist, r.get("mrs") or [])
+        text = ride_text(r, mr, key, p.get("desc", ""), checklist)
         mm = ctx.services.mattermost
         mm.reply(post["channel_id"], text, root_id=post["post_id"])
         to = p.get("reply_to") or {}
         if to.get("channel"):
             mm.reply(
                 to["channel"],
-                f"докинул в {post['branch']}, коммит {r['sha']} — ответил в треде бота",
+                f"открыл MR в {post['branch']}: {r['mr_url']} — ответил в треде бота",
                 root_id=to.get("root"),
             )
-        units.event(ctx.ledger, key, "накат", f"в {post['branch']} ({r['sha']})", "", dry=ctx.dry_run)
+        units.event(ctx.ledger, key, "накат", f"MR в {post['branch']}: {r['mr']}", "", dry=ctx.dry_run)
     else:
         why = r.get("refused") or ("dry" if r.get("dry") else "?")
         ctx.report(key, f"❗ к тебе: {key} не докинул в {post['branch']}: {why}", once=f"ride:{post['version']}:{key}")

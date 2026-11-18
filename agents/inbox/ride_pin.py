@@ -460,9 +460,9 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
     (+ зависимые) → конфликт в коде с правками дня — resolve(path, файлы) (ход сессии задачи; MR не трогается),
     правка — только в файлах MR и конфликтных, без маркеров; конфликт в conanfile (чужой пин) — отказ →
     lock ветки, перегенерированный по её графу → «чужое не тронуто» → сборка adcu + тесты → один коммит
-    `ADAS-N: … (MR…)` → push без force. → {"ok", "sha", "nodes", "pins", "resolved", "mrs"} | {"refused"} | {"dry"}."""
+    `ADAS-N: … (MR…)` в своей ветке `orc/ride-<версия>-<тикет>` — в ветку наката сами не пушим (18.11), MR в неё
+    открывает ride_bot. → {"ok", "source", "sha", "nodes", "pins", "resolved", "mrs", "combined"} | {"refused"} | {"dry"}."""
     from ...services.repo import build_ok, git_authurl, git_net, lock_dep, repo_lock
-    from .. import work as W
     from ..taskctx import lockdir
 
     git = ctx.services.git
@@ -564,19 +564,22 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
             return back("сборка или тесты adcu на ветке наката красные — накат не трогаю")
         nodes = sorted(touched_nodes(before["main"], after["main"]))
         pins = pin_diff(before["conanfile"], after["conanfile"])
-        ride = {"id": f"{PROJECT}@{branch}", "project": PROJECT, "branch": branch}
-        pushed = W.push(ctx, ride, wt, "push ride work", ref=ref or ride["id"])
-        if pushed is None:
-            _git(wt.path, "reset", "-q", "--hard", head0)
-            return {"dry": True, "nodes": nodes, "pins": pins}
-        if not pushed:
-            return {"refused": f"push в {branch} отклонён (ветку двигали — повтори)"}
-        return {
-            "ok": True,
-            "sha": git.rev_parse(wt.path, "HEAD")[:9],
+        sha = git.rev_parse(wt.path, "HEAD")
+        out = {
+            "sha": sha[:9],
             "nodes": nodes,
             "pins": pins or pins_done,
             "resolved": conflicted,
             "mrs": names,
             "combined": supersede or {},
         }
+        _git(wt.path, "reset", "-q", "--hard", head0)  # в ветку наката сами не пушим (18.11): MR в неё
+        if ctx.dry_run:
+            return {"dry": True, **out}
+        # своя ветка под MR в накат: перезаписываем (+) — она только наша и только под этот MR
+        src = f"orc/ride-{branch.split('/', 1)[-1]}-{key}"
+        remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
+        p = git_net(["git", "-C", wt.path, "push", remote, f"+{sha}:refs/heads/{src}"], log=ctx.log, what=f"push {src}")
+        if p.returncode != 0:
+            return {"refused": f"push ветки {src} не прошёл: {(p.stderr or p.stdout)[-160:]}"}
+        return {"ok": True, "source": src, **out}

@@ -246,6 +246,14 @@ class TestRideWork(unittest.TestCase):
 
     WORK = {"adcu": {"id": "adas/mw/adcu/adcu_soc_sw!3000", "iid": 3000}, "pkgs": [], "title": "ADAS-7: RC → AW"}
 
+    def _src(self, key="ADAS-7") -> str:
+        """Ветка под MR в накат на remote (сами в ветку наката не пушим)."""
+        return f"orc/ride-2026.48.2-{key}"
+
+    def _ride_untouched(self):
+        self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), _git(self.wt, "rev-parse", "origin/test/2026.48.2"))
+        self.assertEqual(_git(self.origin, "rev-parse", "test/2026.48.2"), _git(self.wt, "rev-parse", "HEAD"))
+
     def _ride(self, **kw):
         _git(self.origin, "update-ref", "refs/merge-requests/3000/head", "orc/rc")  # MR мог получить новый коммит
         return RP.ride_work(self._ctx(), "test/2026.48.2", self.WORK, "ADAS-7", **kw)
@@ -259,10 +267,13 @@ class TestRideWork(unittest.TestCase):
         self.assertTrue(r.get("ok"), r)
         self.assertEqual(r["nodes"], ["rc_node"])
         build.assert_called_once()
-        push.assert_called_once()
-        self.assertNotIn("Handle_FT_DBC_VehicleData", _git(self.wt, "show", f"HEAD:{A.MAIN}"))
-        self.assertEqual(_git(self.wt, "rev-list", "--count", "origin/test/2026.48.2..HEAD").strip(), "1")  # один коммит
-        self.assertTrue(_git(self.wt, "log", "-1", "--format=%s").startswith("ADAS-7: RC → AW (adcu_soc_sw!3000)"))
+        push.assert_not_called()  # в ветку наката сами не пушим
+        self._ride_untouched()
+        src = self._src()
+        self.assertEqual(r["source"], src)
+        self.assertNotIn("Handle_FT_DBC_VehicleData", _git(self.origin, "show", f"{src}:{A.MAIN}"))
+        self.assertEqual(_git(self.origin, "rev-list", "--count", f"test/2026.48.2..{src}").strip(), "1")  # один коммит
+        self.assertTrue(_git(self.origin, "log", "-1", "--format=%s", src).startswith("ADAS-7: RC → AW (adcu_soc_sw!3000)"))
 
     def test_red_build_not_pushed(self):
         with (
@@ -320,8 +331,8 @@ class TestRideWork(unittest.TestCase):
         self.assertTrue(r.get("ok"), r)
         self.assertEqual(seen, [[A.MAIN]])
         self.assertEqual(r["resolved"], [A.MAIN])
-        push.assert_called_once()
-        merged = _git(self.wt, "show", f"HEAD:{A.MAIN}")
+        push.assert_not_called()
+        merged = _git(self.origin, "show", f"{self._src()}:{A.MAIN}")
         self.assertIn("rc_node->Other(data);", merged)  # чужое на месте
         self.assertIn("// rc: подписка", merged)  # своё тоже
         self.assertIn("rc_node->Handle_FT_DBC_VehicleData", _git(self.origin, "show", f"master:{A.MAIN}"))
@@ -372,7 +383,8 @@ class TestRideWork(unittest.TestCase):
         self.assertTrue(r.get("ok"), r)
         self.assertEqual(r["pins"], ["nav: 1@atom/stable → 9@atom/mr-182"])
         graph.assert_called_once()  # lock — по графу ветки наката
-        self.assertEqual(_git(self.wt, "log", "-1", "--format=%s").strip(), "ADAS-8: lmb (nav!182)")
+        self.assertEqual(_git(self.origin, "log", "-1", "--format=%s", self._src("ADAS-8")).strip(), "ADAS-8: lmb (nav!182)")
+        self._ride_untouched()
 
     def test_day_pin_of_someone_else_not_overwritten(self):
         # Иван поставил в ветку наката свой nav — наша работа с пином nav не перетирает его, а отказывает
@@ -415,7 +427,9 @@ class TestRideWork(unittest.TestCase):
         ):
             self._ride()
             r = self._ride()
-        self.assertIn("уже есть", r["refused"])
+        self.assertTrue(r.get("ok"), r)  # повтор — та же ветка под MR перезаписывается, ветка наката не тронута
+        self._ride_untouched()
+        self.assertEqual(_git(self.origin, "rev-list", "--count", f"test/2026.48.2..{self._src()}").strip(), "1")
 
 
 POST = "🤖 **Сборка на накат (2026.48.2)**\n**Ветка:** https://gl/adcu/-/tree/test/2026.48.2\nзалить в ветку до **16:30 МСК**."
@@ -469,6 +483,37 @@ class TestRideBot(unittest.TestCase):
         self.assertEqual(out["queued"], [])  # ни ждущая, ни её соперник
         self.assertEqual(self.led.work_items("queued"), [])
         self.assertFalse([r for r in self.reports if "какую катать" in r])  # выбор уже сделан пометкой
+
+    def test_merge_opens_mr_with_short_note(self):
+        # 18.11: в ветку наката сами не пушим — MR в неё; описание и тред бота: что меняется, конфликты, совмещено
+        created = []
+        gl = SimpleNamespace(
+            host="https://gl",
+            create_mr=lambda project, src, target, title, desc: created.append((src, target, title, desc)) or f"{project}!77",
+        )
+        ctx = self.ctx()
+        ctx.services.gitlab = gl
+        replies = []
+        self.mm.reply = lambda ch, text, root_id=None: replies.append(text)
+        post = {**RB.parse(POST), "post_id": "p1", "channel_id": "c", "ts": time.time()}
+        res = {
+            "ok": True, "source": "orc/ride-2026.48.2-ADAS-1", "sha": "abc123456", "nodes": ["rc_node"],
+            "pins": ["navigation: 0.16.0@atom/stable → 0.16.0-194-gf00ba7f@atom/temp"], "resolved": ["a.cpp"],
+            "mrs": ["adcu_soc_sw!3000", "navigation!418"],
+            "combined": {"navigation": "navigation/0.16.0-193-g4495d66@atom/temp"},
+        }
+        with (
+            mock.patch.object(RB, "minutes_left", return_value=120),
+            mock.patch("orchestrator.agents.inbox.ride_pin.ride_work", return_value=dict(res)),
+        ):
+            r = RB.run_merge(ctx, {"post": post, "key": "ADAS-1", "mr": {"id": "x!1"}, "desc": "RC → AW", "work": {}})
+        self.assertEqual(r["mr"], "adas/mw/adcu/adcu_soc_sw!77")
+        src, target, title, desc = created[0]
+        self.assertEqual((src, target), ("orc/ride-2026.48.2-ADAS-1", "test/2026.48.2"))
+        self.assertIn("накат 2026.48.2", title)
+        for part in ("Что меняется: ноды rc_node", "Конфликты: с правками дня в a.cpp", "Совмещено в один пакет: navigation"):
+            self.assertIn(part, desc)
+        self.assertIn("https://gl/adas/mw/adcu/adcu_soc_sw/-/merge_requests/77", replies[0])  # тред бота — со ссылкой
 
     def test_parse_and_deadline(self):
         self.assertEqual(RB.parse(POST), {"version": "2026.48.2", "branch": "test/2026.48.2", "deadline": "16:30"})
