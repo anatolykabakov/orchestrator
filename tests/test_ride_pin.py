@@ -205,6 +205,12 @@ class TestRideWorks(unittest.TestCase):
         conanfile = '"local_map_builder/0.4.14@atom/stable"\n"adas-spec/1.26.5@atom/stable"\n'
         ws = RP.works(ctx, conanfile)
         self.assertEqual(sorted(ws), ["ADAS-1", "ADAS-2", "ADAS-4"])
+        mrs.append(mr("g/navigation", 418, "ADAS-1", status="running"))  # пакет работы ещё не опубликован
+        conanfile += '"navigation/0.16.0@atom/stable"\n'
+        self.assertNotIn("ADAS-1", RP.works(ctx, conanfile))  # без него работа неполная — ждёт
+        self.assertIn("418", RP.works(ctx, conanfile, include_blocked=True)["ADAS-1"]["blocked"])
+        mrs.pop()
+        conanfile = conanfile.replace('"navigation/0.16.0@atom/stable"\n', "")
         self.assertEqual(sorted(RP.refs_of(ws["ADAS-1"])), [
             "adas-spec/1.26.5-5-g5853c01@atom/mr-159", "local_map_builder/0.4.14-8-g85ad024@atom/mr-182",
         ])

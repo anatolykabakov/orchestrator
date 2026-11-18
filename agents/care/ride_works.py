@@ -3,7 +3,8 @@
 целевая сборка одна — на ветке наката, перед push (inbox/ride_pin.ride_work, на пост бота — care/ride_bot).
 
 Готова: MR не Draft, без конфликтов; adcu — пайплайн зелёный (AW-задача — ещё и гейт формулы); пакет, который adcu
-пинует в conanfile, — сборка MR опубликована (`@atom/mr-N`). MR adcu не готов — ждёт вся работа.
+пинует в conanfile, — сборка MR опубликована (`@atom/mr-N`). Любой MR работы не готов (adcu или пакета) — ждёт
+вся работа, иначе в накат ушла бы её часть.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from ...services import units
 _KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 
 
-def works(ctx, conanfile: str) -> dict[str, dict]:
+def works(ctx, conanfile: str, include_blocked: bool = False) -> dict[str, dict]:
     """Мои готовые MR по работам: {тикет: {"adcu": MR|None, "pkgs": [{mr, refs}], "title"}}."""
     from ...services.aw_migration import PROJECT
     from ..inbox import ride_pin
@@ -40,14 +41,17 @@ def works(ctx, conanfile: str) -> dict[str, dict]:
                     "гейт формулы не зелёный" if aw and aw.get("gate") != "green" else f"пайплайн {status or '—'}"
                 )
             continue
-        if status not in ("success", "manual") or not getattr(gl, "published", None):
-            continue
-        refs = [p["ref"] for p in gl.published(m["id"], names) if ride_pin._name(p["ref"]) in pinned]
+        dep = m["project"].rsplit("/", 1)[-1] in pinned  # репа пакета, который adcu пинует (navigation, LMB, …)
+        refs = []
+        if status in ("success", "manual") and getattr(gl, "published", None):
+            refs = [p["ref"] for p in gl.published(m["id"], names) if ride_pin._name(p["ref"]) in pinned]
         if refs:
             w["pkgs"].append({"mr": m, "refs": refs})
             w["title"] = w["title"] or m.get("title", "")
+        elif dep:  # MR пакета работы ещё без сборки — без него работа неполная (navigation!418, 18.11)
+            w["blocked"] = f"{m['id'].rsplit('/', 1)[-1]}: пакет MR ещё не опубликован (пайплайн {status or '—'})"
     # работа без готового — не работа; MR adcu не готов — вся работа ждёт (пины без кода ноды не катаем)
-    return {k: w for k, w in out.items() if (w["adcu"] or w["pkgs"]) and not w.get("blocked")}
+    return {k: w for k, w in out.items() if (w["adcu"] or w["pkgs"]) and (include_blocked or not w.get("blocked"))}
 
 
 def mrs_of(w: dict) -> list[dict]:

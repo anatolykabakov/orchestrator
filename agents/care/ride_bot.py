@@ -146,9 +146,14 @@ def one(ctx, post: dict) -> dict:
     try:  # мои готовые работы сверх помеченных — тем же путём, одним коммитом в ветку наката
         from . import ride_works
 
-        ws = ride_works.works(ctx, master_conanfile(ctx))
+        all_ws = ride_works.works(ctx, master_conanfile(ctx), include_blocked=True)
+        ws = {k: w for k, w in all_ws.items() if not w.get("blocked")}
         clash = ride_works.clashes(ws)
-        flagged = {c["key"] for c in cands}
+        waiting = [c for c in cands if all_ws.get(c["key"], {}).get("blocked")]
+        for c in waiting:  # помеченное, но часть работы ещё не готова — ждёт (пост смотрится каждый тик)
+            ctx.log.info(f"ride_bot: {c['key']} ждёт — {all_ws[c['key']]['blocked']}")
+        cands = [c for c in cands if c not in waiting]
+        flagged = {c["key"] for c in cands} | {c["key"] for c in waiting}
         for c in cands:  # помеченное мной — работа как есть (даже если «не готово» по правилам)
             c["work"] = ws.get(c["key"]) or {
                 "adcu": c["mr"] if c["mr"].get("project") == ride_project() else None,
