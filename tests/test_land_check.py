@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services.repo import land_check
+from orchestrator.services.repo import land_check, save_patch
 
 
 def _git(wt, *a):
@@ -19,6 +19,19 @@ class LandCheckTest(unittest.TestCase):
                 f.write("v1\n")
         _git(self.wt, "add", "-A")
         _git(self.wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+
+    def test_save_patch_keeps_checkout(self):
+        # патч сохраняется ДО land_check (тот откатывает чекаут): новые файлы — в патче и на месте
+        os.makedirs(os.path.join(self.wt, "pkg"))
+        with open(os.path.join(self.wt, "pkg", "new.h"), "w") as f:
+            f.write("x\n")
+        dest = os.path.join(self.wt, "..", os.path.basename(self.wt) + ".patch")
+        save_patch(self.wt, dest)
+        with open(dest) as f:
+            self.assertIn("pkg/new.h", f.read())
+        self.assertTrue(os.path.exists(os.path.join(self.wt, "pkg", "new.h")))
+        st = subprocess.run(["git", "-C", self.wt, "status", "--porcelain"], capture_output=True, text=True).stdout
+        self.assertIn("?? pkg/", st)  # не застейджено
 
     def test_lock_edit_is_rolled_back(self):
         for name in ("conan.lock", "a.cpp"):

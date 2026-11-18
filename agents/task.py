@@ -30,7 +30,7 @@ from contextlib import ExitStack
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services import units
 from ..services.disclosure import role_of
-from ..services.repo import discard, dry_patch, land_check, last_build_log
+from ..services.repo import discard, dry_patch, land_check, last_build_log, save_patch
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work
 
@@ -540,6 +540,12 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
     if not _git(wt, "status", "--porcelain").strip():
         mark("кодер отчитался, но файлы не изменены", done)
         return
+    # патч — до land_check: он сам откатывает чекаут на красном lock (ADAS-54976: патч правки пустой, работа пропала)
+    red = os.path.join(tracedir(ctx), f"oc-taskred-{key}-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
+    try:
+        save_patch(wt, red)
+    except Exception:  # noqa: BLE001 — патч вспомогательный
+        red = ""
     why = land_check(ctx.settings, repo, wt, ctx.log)  # lock-файлы → стиль → сборка
     if why.startswith("кодер правил lock"):
         mark(why, done)
@@ -558,15 +564,18 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         why = again if not again else f"{again} (после хода починки)"
     if why:
         # правка не теряется: патч — в трассы до отката (ADAS-52713: navigation красная, дифф пропал)
-        dest = os.path.join(tracedir(ctx), f"oc-taskred-{key}-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
-        try:
-            dry_patch(wt, dest)
-        except Exception:  # noqa: BLE001 — патч вспомогательный, откат важнее
-            dest = ""
+        dest = red
+        if dest and _git(wt, "status", "--porcelain").strip():  # после хода починки — свежая правка
+            try:
+                save_patch(wt, dest)
+            except Exception:  # noqa: BLE001 — патч вспомогательный, откат важнее
+                pass
         _discard(wt)
         why = why if "не пушу" in why else f"{why} — не пушу"
         mark(why + (f"; патч правки: {dest}" if dest else ""), done)
         return
+    if red and os.path.exists(red):
+        os.remove(red)  # зелёная — патч не нужен
     title = (
         results[done[0] - 1]["title"] or results[done[0] - 1]["action"][:60]
         if len(done) == 1

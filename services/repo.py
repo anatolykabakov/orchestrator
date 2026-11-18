@@ -582,6 +582,15 @@ def build_configured(settings, project: str) -> bool:
     return os.path.isfile(script) or bool(isinstance(builds, dict) and builds.get(project))
 
 
+def save_patch(wt: str, dest: str) -> None:
+    """Правка (с новыми файлами) → патч в dest; чекаут не трогается."""
+    stage_all(wt)
+    patch = subprocess.run(["git", "-C", wt, "diff", "--cached"], capture_output=True, text=True).stdout
+    subprocess.run(["git", "-C", wt, "reset", "-q"], capture_output=True)
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(patch)
+
+
 def dry_patch(wt: str, dest: str) -> None:
     """dry: правка → патч в dest, чекаут откатан."""
     stage_all(wt)
