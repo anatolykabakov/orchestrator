@@ -453,28 +453,29 @@ def _read(path: str) -> str:
 
 
 
-def pick(ctx, branch: str, prep: dict, ref: str = "", resolve=None) -> dict:
-    """Коммит подготовки наката (care/ride_prep: ветка от master — squash MR adcu + пины пакетов задачи, собрана) —
-    одним коммитом в накатную ветку бота. До push: конфликт в коде — отказ; conan.lock — ветки наката,
-    перегенерирован по её графу; «чужое не тронуто» (относительно базы подготовки); сборка adcu + тесты на
-    результате. Конфликт в коде с чужими правками дня — resolve(path, файлы) (ход сессии задачи) разрешает его
-    только здесь, в копии для наката: MR не трогается; правка — только в файлах коммита и конфликтных, без маркеров,
-    дальше те же проверки. Конфликт в conanfile (чужой пин того же пакета) — не модели: отказ.
-    → {"ok", "sha", "nodes", "pins", "resolved"} | {"refused"} | {"dry"}."""
-    from ...services.repo import build_ok, lock_dep, repo_lock
-    from .. import work
+def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=None) -> dict:
+    """Работа (тикет: MR adcu + MR пакетов) — одним коммитом прямо в накатную ветку бота, одна сборка.
+
+    В чекауте ветки наката: squash MR adcu (его conan.lock не берём) → пины опубликованных сборок пакетов
+    (+ зависимые) → конфликт в коде с правками дня — resolve(path, файлы) (ход сессии задачи; MR не трогается),
+    правка — только в файлах MR и конфликтных, без маркеров; конфликт в conanfile (чужой пин) — отказ →
+    lock ветки, перегенерированный по её графу → «чужое не тронуто» → сборка adcu + тесты → один коммит
+    `ADAS-N: … (MR…)` → push без force. → {"ok", "sha", "nodes", "pins", "resolved", "mrs"} | {"refused"} | {"dry"}."""
+    from ...services.repo import build_ok, git_authurl, git_net, lock_dep, repo_lock
+    from .. import work as W
     from ..taskctx import lockdir
 
     git = ctx.services.git
     if not git:
         return {"refused": "нет git-сервиса"}
+    adcu = work.get("adcu")
+    refs = [r for p in work.get("pkgs") or [] for r in p["refs"]]
+    mrs = ([adcu] if adcu else []) + [p["mr"] for p in work.get("pkgs") or []]
+    names = [m["id"].rsplit("/", 1)[-1] for m in mrs]
     with repo_lock(lockdir(ctx), PROJECT):
         wt = git.prepared_checkout(PROJECT, branch)
         if not wt:
             return {"refused": f"ветки {branch} в adcu нет (или fetch упал)"}
-        sha = prep["sha"]
-        if _git(wt.path, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
-            return {"refused": f"коммита подготовки {sha[:9]} нет в клоне — подготовь заново"}
 
         def version(r: str) -> dict:
             from ...services.aw_migration import MAIN
@@ -487,39 +488,65 @@ def pick(ctx, branch: str, prep: dict, ref: str = "", resolve=None) -> dict:
         before, head0 = version("HEAD"), _git(wt.path, "rev-parse", "HEAD").stdout.strip()
 
         def back(why: str) -> dict:
-            _git(wt.path, "cherry-pick", "--abort")
+            _git(wt.path, "merge", "--abort")
             _git(wt.path, "reset", "-q", "--hard", head0)
             return {"refused": why}
 
-        _git(wt.path, "cherry-pick", "--no-commit", sha)
-        conflicted = [f for f in _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split() if f != LOCK]
-        touched = _git(wt.path, "diff", "--name-only", sha + "^", sha).stdout.split()
-        if conflicted and (resolve is None or CONANFILE in conflicted):
-            what = "конфликт пинов с веткой наката" if CONANFILE in conflicted else "конфликт со сборкой наката"
-            return back(f"{what}: " + ", ".join(conflicted[:8]))
-        if conflicted:
-            resolve(wt.path, conflicted)
-            left = [f for f in conflicted if _MARKER.search(_read(os.path.join(wt.path, f)))]
-            if left:
-                return back("модель не разрешила конфликт (маркеры остались): " + ", ".join(left[:8]))
-            _git(wt.path, "add", "-A")
-            extra = sorted(set(_git(wt.path, "diff", "--cached", "--name-only", "HEAD").stdout.split()) - set(touched))
-            extra = [f for f in extra if f not in conflicted and f != LOCK]
-            if extra:
-                return back("при разрешении конфликта правка вышла за файлы коммита: " + ", ".join(extra[:8]))
-        if LOCK in touched or any(lock_dep(wt.path, f) for f in touched):
-            # лок подготовки — от графа master; в ветке наката свой граф: её лок, перегенерированный по слитому
-            _git(wt.path, "checkout", head0, "--", LOCK)
+        touched, conflicted, mr_base, mr_head = [], [], before, before
+        if adcu:
+            iid = adcu["iid"]
+            mref = f"refs/orc-ride/mr-{iid}"
+            remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
+            f = git_net(
+                ["git", "-C", wt.path, "fetch", "-q", remote, f"+refs/merge-requests/{iid}/head:{mref}"],
+                log=ctx.log,
+                what=f"fetch !{iid}",
+            )
+            if f.returncode != 0:
+                return {"refused": f"ветку MR !{iid} не получил"}
+            if not int(_git(wt.path, "rev-list", "--count", f"HEAD..{mref}").stdout.strip() or 0):
+                return {"refused": "MR уже в накатной ветке"}
+            mb = _git(wt.path, "merge-base", "HEAD", mref).stdout.strip()
+            touched = _git(wt.path, "diff", "--name-only", mb, mref).stdout.split()
+            mr_base, mr_head = version(mb), version(mref)
+            _git(wt.path, "merge", "--squash", mref)
+            conflicted = [f for f in _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split() if f != LOCK]
+            _git(wt.path, "checkout", head0, "--", LOCK)  # lock — ветки наката (перегенерируется ниже), не из MR
+            if conflicted and (resolve is None or CONANFILE in conflicted):
+                what = "конфликт пинов с веткой наката" if CONANFILE in conflicted else "конфликт со сборкой наката"
+                return back(f"{what}: " + ", ".join(conflicted[:8]))
+            if conflicted:
+                resolve(wt.path, conflicted)
+                left = [f for f in conflicted if _MARKER.search(_read(os.path.join(wt.path, f)))]
+                if left:
+                    return back("модель не разрешила конфликт (маркеры остались): " + ", ".join(left[:8]))
+        pins_done = []
+        if refs:
+            r = apply_pins(wt.path, refs)
+            if "refused" in r and "уже стоят" not in r["refused"]:
+                return back("пины: " + r["refused"])
+            pins_done = r.get("done", [])
+            touched.append(CONANFILE)
+        _git(wt.path, "add", "-A")
+        changed = _git(wt.path, "diff", "--cached", "--name-only", "HEAD").stdout.split()
+        extra = [f for f in changed if f not in touched and f not in conflicted and f != LOCK]
+        if extra:
+            return back("правка вышла за файлы MR: " + ", ".join(extra[:8]))
+        if not [f for f in changed if f != LOCK]:
+            return back("в ветке наката это уже есть — нечего докидывать")
+        if any(lock_dep(wt.path, f) for f in changed):
             ok, log = check_graph(wt.path, out=os.path.join(wt.path, LOCK))
             if not ok:
                 return back("граф conan на ветке наката не собрался: " + _tail(log))
             _git(wt.path, "add", LOCK)
-        msg = _git(wt.path, "log", "-1", "--format=%B", sha).stdout.strip() + f"\n\n(подготовка наката {sha[:9]})"
-        r = _git(wt.path, "commit", "--no-verify", "-q", "-m", msg)
-        if r.returncode != 0:
-            return back("коммит не прошёл (пустой — уже в ветке?): " + (r.stderr or r.stdout)[:200])
+        title = re.sub(rf"^\s*{re.escape(key)}\s*[:\-—]\s*", "", work.get("title", "")).strip() or key
+        msg = f"{key}: {title} ({', '.join(names)})" + (f"\n\nПины: {', '.join(refs)}" if refs else "")
+        c = _git(wt.path, "commit", "--no-verify", "-q", "-m", msg)
+        if c.returncode != 0:
+            return back("коммит не прошёл: " + (c.stderr or c.stdout)[:200])
         after = version("HEAD")
-        foreign = foreign_changes(before, after, version(sha + "^"), version(sha))
+        own = {"main": mr_head["main"], "conanfile": after["conanfile"]}  # пины коммита — наши (MR + пины работы)
+        foreign = foreign_changes(before, after, {**mr_base, "conanfile": before["conanfile"]}, own)
         if foreign:
             return back("коммит задевает чужое: " + "; ".join(foreign[:6]))
         if not build_ok(ctx.settings, PROJECT, wt.path, ctx.log, require=True):
@@ -527,7 +554,7 @@ def pick(ctx, branch: str, prep: dict, ref: str = "", resolve=None) -> dict:
         nodes = sorted(touched_nodes(before["main"], after["main"]))
         pins = pin_diff(before["conanfile"], after["conanfile"])
         ride = {"id": f"{PROJECT}@{branch}", "project": PROJECT, "branch": branch}
-        pushed = work.push(ctx, ride, wt, "push ride pick", ref=ref or ride["id"])
+        pushed = W.push(ctx, ride, wt, "push ride work", ref=ref or ride["id"])
         if pushed is None:
             _git(wt.path, "reset", "-q", "--hard", head0)
             return {"dry": True, "nodes": nodes, "pins": pins}
@@ -537,6 +564,7 @@ def pick(ctx, branch: str, prep: dict, ref: str = "", resolve=None) -> dict:
             "ok": True,
             "sha": git.rev_parse(wt.path, "HEAD")[:9],
             "nodes": nodes,
-            "pins": pins,
+            "pins": pins or pins_done,
             "resolved": conflicted,
+            "mrs": names,
         }

@@ -53,13 +53,6 @@ jobs:
 
   # накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои MR adcu, помеченные «катать» (ride.want), — в ветку наката
   # после сборки adcu + тестов и проверки «чужое не тронуто»; итог — в тред бота (care/ride_bot, ROADMAP AW S8)
-  # накат заранее: мои готовые работы (MR adcu + MR пакетов тикета) → один собранный коммит от master (care/ride_prep)
-  ride-prep:
-    pipeline: ride_prep
-    trigger:
-      interval: 30m
-    dry_run: false
-
   ride-bot:
     pipeline: ride_bot
     trigger:

@@ -196,8 +196,8 @@ def _git(cwd, *a):
     return r.stdout
 
 
-class TestPick(unittest.TestCase):
-    """Коммит подготовки наката — в ветку бота на живом git: проверки до push."""
+class TestRideWork(unittest.TestCase):
+    """Работа одним коммитом прямо в ветку наката на живом git: проверки до push."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -216,6 +216,7 @@ class TestPick(unittest.TestCase):
             MAIN.replace("rc_node->Handle_FT_DBC_VehicleData(data);", ""), 'self.requires("nav/1@atom/stable")\n'
         )
         _git(self.origin, "commit", "-qam", "rc: подписка вместо хендлера")
+        _git(self.origin, "update-ref", "refs/merge-requests/3000/head", "orc/rc")
         _git(self.origin, "checkout", "-q", "master")
         self.wt = os.path.join(self.tmp, "wt")
         subprocess.run(["git", "clone", "-q", "-b", "test/2026.48.2", self.origin, self.wt], check=True)
@@ -243,30 +244,32 @@ class TestPick(unittest.TestCase):
             run_id="r",
         )
 
-    def _prep(self) -> dict:
-        """Коммит подготовки: правка MR одним коммитом от master (ветка orc/rc здесь — ровно такая)."""
-        _git(self.wt, "fetch", "-q", "origin", "orc/rc")
-        return {"sha": _git(self.wt, "rev-parse", "FETCH_HEAD").strip()}
+    WORK = {"adcu": {"id": "adas/mw/adcu/adcu_soc_sw!3000", "iid": 3000}, "pkgs": [], "title": "ADAS-7: RC → AW"}
 
-    def test_pick_after_build_and_foreign_check(self):
+    def _ride(self, **kw):
+        _git(self.origin, "update-ref", "refs/merge-requests/3000/head", "orc/rc")  # MR мог получить новый коммит
+        return RP.ride_work(self._ctx(), "test/2026.48.2", self.WORK, "ADAS-7", **kw)
+
+    def test_ride_after_build_and_foreign_check(self):
         with (
             mock.patch("orchestrator.services.repo.build_ok", return_value=True) as build,
             mock.patch("orchestrator.agents.work.push", return_value=True) as push,
         ):
-            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep())
+            r = self._ride()
         self.assertTrue(r.get("ok"), r)
         self.assertEqual(r["nodes"], ["rc_node"])
         build.assert_called_once()
         push.assert_called_once()
         self.assertNotIn("Handle_FT_DBC_VehicleData", _git(self.wt, "show", f"HEAD:{A.MAIN}"))
         self.assertEqual(_git(self.wt, "rev-list", "--count", "origin/test/2026.48.2..HEAD").strip(), "1")  # один коммит
+        self.assertTrue(_git(self.wt, "log", "-1", "--format=%s").startswith("ADAS-7: RC → AW (adcu_soc_sw!3000)"))
 
     def test_red_build_not_pushed(self):
         with (
             mock.patch("orchestrator.services.repo.build_ok", return_value=False),
             mock.patch("orchestrator.agents.work.push") as push,
         ):
-            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep())
+            r = self._ride()
         self.assertIn("сборка или тесты adcu", r["refused"])
         push.assert_not_called()
         self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), _git(self.wt, "rev-parse", "origin/test/2026.48.2"))
@@ -280,7 +283,7 @@ class TestPick(unittest.TestCase):
         _git(self.wt, "commit", "-qam", "чужая правка в накате")
         head = _git(self.wt, "rev-parse", "HEAD")
         with mock.patch("orchestrator.agents.work.push") as push:
-            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep())
+            r = self._ride()
         self.assertIn("конфликт", r["refused"])
         push.assert_not_called()
         self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), head)
@@ -313,7 +316,7 @@ class TestPick(unittest.TestCase):
             mock.patch("orchestrator.services.repo.build_ok", return_value=True),
             mock.patch("orchestrator.agents.work.push", return_value=True) as push,
         ):
-            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep(), resolve=resolve)
+            r = self._ride(resolve=resolve)
         self.assertTrue(r.get("ok"), r)
         self.assertEqual(seen, [[A.MAIN]])
         self.assertEqual(r["resolved"], [A.MAIN])
@@ -321,12 +324,12 @@ class TestPick(unittest.TestCase):
         merged = _git(self.wt, "show", f"HEAD:{A.MAIN}")
         self.assertIn("rc_node->Other(data);", merged)  # чужое на месте
         self.assertIn("// rc: подписка", merged)  # своё тоже
-        self.assertIn("rc_node->Handle_FT_DBC_VehicleData", _git(self.origin, "show", f"orc/rc~1:{A.MAIN}"))
+        self.assertIn("rc_node->Handle_FT_DBC_VehicleData", _git(self.origin, "show", f"master:{A.MAIN}"))
 
     def test_conflict_markers_left_or_scope_refused(self):
         head = self._day_change("rc_node->Handle_FT_DBC_VehicleData(data);", "rc_node->Other(data);")
         with mock.patch("orchestrator.agents.work.push") as push:
-            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep(), resolve=lambda path, files: None)
+            r = self._ride(resolve=lambda path, files: None)
             self.assertIn("маркеры остались", r["refused"])
 
             def wide(path, files):  # разрешил, но заодно полез в чужой файл
@@ -334,8 +337,8 @@ class TestPick(unittest.TestCase):
                 open(f, "w").write(re.sub(r"<{7}.*?>{7}[^\n]*\n", "", open(f).read(), flags=re.S))
                 open(os.path.join(path, "other.txt"), "w").write("x")
 
-            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep(), resolve=wide)
-            self.assertIn("вышла за файлы коммита", r["refused"])
+            r = self._ride(resolve=wide)
+            self.assertIn("вышла за файлы MR", r["refused"])
         push.assert_not_called()
         self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), head)
 
@@ -347,18 +350,38 @@ class TestPick(unittest.TestCase):
         _git(self.origin, "checkout", "-q", "master")
         self._day_change("", cf='self.requires("nav/2@atom/mr-9")\n')
         called = []
-        r = RP.pick(self._ctx(), "test/2026.48.2", self._prep(), resolve=lambda p, f: called.append(f))
+        r = self._ride(resolve=lambda p, f: called.append(f))
         self.assertIn("конфликт пинов", r["refused"])
         self.assertEqual(called, [])
+
+    def test_package_only_work_pins(self):
+        # работа только из MR пакетов (LMB + adas-spec): пины в conanfile ветки наката, lock по её графу, один коммит
+        def pins(path, refs):
+            with open(os.path.join(path, RP.CONANFILE), "w") as f:
+                f.write('self.requires("nav/9@atom/mr-182")\n')
+            return {"done": ["nav/1@atom/stable → nav/9@atom/mr-182"]}
+
+        work = {"adcu": None, "pkgs": [{"mr": {"id": "g/nav!182"}, "refs": ["nav/9@atom/mr-182"]}], "title": "ADAS-8: lmb"}
+        with (
+            mock.patch.object(RP, "apply_pins", side_effect=pins),
+            mock.patch.object(RP, "check_graph", return_value=(True, "")) as graph,
+            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.work.push", return_value=True),
+        ):
+            r = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8")
+        self.assertTrue(r.get("ok"), r)
+        self.assertEqual(r["pins"], ["nav: 1@atom/stable → 9@atom/mr-182"])
+        graph.assert_called_once()  # lock — по графу ветки наката
+        self.assertEqual(_git(self.wt, "log", "-1", "--format=%s").strip(), "ADAS-8: lmb (nav!182)")
 
     def test_already_in_ride(self):
         with (
             mock.patch("orchestrator.services.repo.build_ok", return_value=True),
             mock.patch("orchestrator.agents.work.push", return_value=True),
         ):
-            RP.pick(self._ctx(), "test/2026.48.2", self._prep())
-            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep())
-        self.assertIn("пустой", r["refused"])
+            self._ride()
+            r = self._ride()
+        self.assertIn("уже есть", r["refused"])
 
 
 POST = "🤖 **Сборка на накат (2026.48.2)**\n**Ветка:** https://gl/adcu/-/tree/test/2026.48.2\nзалить в ветку до **16:30 МСК**."

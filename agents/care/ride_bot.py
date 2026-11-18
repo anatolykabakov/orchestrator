@@ -4,15 +4,15 @@
 ветку `test/Г.НН.Д` adcu_soc_sw, дедлайн («до 16:30 МСК»), упоминания владельцев доменов; в треде — описание
 изменения 1–2 предложения. Это основной путь на машину (ROADMAP AW-миграции, S8).
 
-Кроме помеченных — мои готовые работы (care/ride_prep, 18.11): тикет → MR adcu (squash) и MR пакетов (пины
-сборок `@atom/mr-N`), подготовленные заранее одним собранным коммитом от master. На пост — этот коммит в ветку бота
-(ride_pin.pick: cherry-pick, лок ветки по её графу, «чужое не тронуто», сборка перед push). Пакет в нескольких
-работах — не катаю сам, спрашиваю какую.
+Кроме помеченных — мои готовые работы (care/ride_works, 18.11): тикет → MR adcu (squash) и MR пакетов (пины
+сборок `@atom/mr-N`). Пост бота появляется заранее — работа идёт прямо в ветку наката одним коммитом, одна сборка
+(ride_pin.ride_work: конфликт с правками дня — модель, lock ветки по её графу, «чужое не тронуто», сборка перед push).
+Пакет в нескольких работах — не катаю сам, спрашиваю какую.
 
 Кандидат в накат — мой открытый MR adcu, который я пометил «катать» (карточка работы `ride.want`: «@qwen закинь
 ADAS-N в накат», когда поста ещё нет). На новый пост: рамки `ride_auto` (инициатива демона) — auto / notify:
-задание ride.merge в очередь; ask — строка мне с командой. Задание (ride_prep → ride_pin.pick) до push проверяет: перенос
-коммита подготовки без конфликтов в коде, «чужое не тронуто» (меняются только ноды atom_app и пины самого MR), сборка adcu + тесты;
+задание ride.merge в очередь; ask — строка мне с командой. Задание (ride_pin.ride_work) до push проверяет: squash MR
+и пины без конфликтов в коде (с правками дня — разрешает модель), «чужое не тронуто» (меняются только ноды atom_app и пины самого MR), сборка adcu + тесты;
 успело до дедлайна — ответ в тред бота (что докинуто, проверки, чек-лист заезда), не успело — мне.
 """
 
@@ -140,22 +140,22 @@ def one(ctx, post: dict) -> dict:
 
     left = minutes_left(post["ts"], post["deadline"])
     cands = candidates(ctx, post["version"])
-    try:  # мои готовые работы сверх помеченных: подготовленные заранее (ride_prep) — тем же коммитом
-        from . import ride_prep
+    try:  # мои готовые работы сверх помеченных — тем же путём, одним коммитом в ветку наката
+        from . import ride_works
 
-        ws = ride_prep.works(ctx, master_conanfile(ctx))
-        clash = ride_prep.clashes({k: w for k, w in ws.items() if ride_prep.prepared(ctx, k, w)})
+        ws = ride_works.works(ctx, master_conanfile(ctx))
+        clash = ride_works.clashes(ws)
         flagged = {c["key"] for c in cands}
         for c in cands:  # помеченное мной — работа как есть (даже если «не готово» по правилам)
             c["work"] = ws.get(c["key"]) or {
-                "adcu": c["mr"] if c["mr"].get("project") == ride_prep_project() else None,
+                "adcu": c["mr"] if c["mr"].get("project") == ride_project() else None,
                 "pkgs": [],
                 "title": c.get("desc", ""),
             }
         for key, w in ws.items():
-            if key in flagged or not ride_prep.prepared(ctx, key, w) or any(key in ks for ks in clash.values()):
+            if key in flagged or any(key in ks for ks in clash.values()):
                 continue
-            mr = ride_prep.mrs_of(w)[0]
+            mr = ride_works.mrs_of(w)[0]
             cands.append({"key": key, "mr": mr, "desc": w.get("title", ""), "owner": False, "work": w})
         if clash:
             ctx.report(
@@ -174,18 +174,6 @@ def one(ctx, post: dict) -> dict:
         )
 
     go = [c for c in cands if mode(c) in ("auto", "notify")]
-    if left < 2 * BUILD_MIN:  # без подготовки — две сборки (от master и на ветке наката): не успеть — только готовое
-        from . import ride_prep
-
-        slow = [c for c in go if not ride_prep.prepared(ctx, c["key"], c.get("work") or {})]
-        if slow and left >= BUILD_MIN:
-            go = [c for c in go if c not in slow]
-            ctx.report(
-                "ride-bot",
-                f"накат {post['version']}: до дедлайна {int(left)} мин — неподготовленное не успеть собрать дважды, "
-                f"не докидываю: {', '.join(c['key'] for c in slow)}",
-                once=f"ride:{post['version']}:slow",
-            )
     queued, asked = [], [c["key"] for c in cands if c not in go]
     if cands and left < BUILD_MIN:
         ctx.report(
@@ -225,7 +213,7 @@ def master_conanfile(ctx) -> str:
     return src.show("conan/conanfile.py") if src else ""
 
 
-def ride_prep_project() -> str:
+def ride_project() -> str:
     from ...services.aw_migration import PROJECT
 
     return PROJECT
@@ -251,7 +239,6 @@ def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "", mrs: 
     what = desc or mr.get("title", "")
     lines = [f"Докинул {', '.join(mrs) if mrs and len(mrs) > 1 else link} ({key}): {what}"]
     checks = [
-        "собрано заранее от master",
         "сборка adcu и тесты на ветке наката",
         "чужие ноды atom_app и пины не тронуты",
     ]
@@ -269,7 +256,7 @@ def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "", mrs: 
 
 @queue.handler(RIDE_KIND)
 def run_merge(ctx, p: dict) -> dict:
-    from ..inbox.ride_pin import pick
+    from ..inbox.ride_pin import ride_work
 
     post, mr, key = p["post"], p["mr"], p["key"]
     left = minutes_left(post["ts"], post["deadline"])
@@ -280,15 +267,6 @@ def run_merge(ctx, p: dict) -> dict:
             once=f"ride:{post['version']}:{key}:late",
         )
         return {"refused": "дедлайн"}
-    from . import ride_prep
-
-    w = p.get("work") or {"adcu": mr if mr.get("project") == ride_prep_project() else None, "pkgs": [], "title": ""}
-    prep = ride_prep.prepared(ctx, key, w)
-    if not prep:  # не подготовлено заранее (помечено поздно / heads сменились) — готовлю сейчас, от master
-        made = ride_prep.run_prepare(ctx, {"key": key, "work": w})
-        prep = ride_prep.prepared(ctx, key, w) if made.get("ok") else {}
-        if not prep:
-            return made  # причина уже у тебя (ride_prep.fail)
     resolve = None
     if minutes_left(post["ts"], post["deadline"]) >= 2 * BUILD_MIN:  # разрешение + сборка — успеваем
 
@@ -307,14 +285,15 @@ def run_merge(ctx, p: dict) -> dict:
             )
             coder_turn(ctx, prompt, key=key, sid=task_session(ctx, key, eng), repo_path=path, tag="ride-conflict", eng=eng)
 
-    r = pick(ctx, post["branch"], prep, ref=f"{key} → {post['branch']}", resolve=resolve)
+    w = p.get("work") or {"adcu": mr if mr.get("project") == ride_project() else None, "pkgs": [], "title": ""}
+    r = ride_work(ctx, post["branch"], w, key, ref=f"{key} → {post['branch']}", resolve=resolve)
     if r.get("ok"):
         card = units.get(ctx.ledger, key, "ride") or {}
         units.put(
             ctx.ledger, key, "ride", {**card, "done": (card.get("done") or []) + [post["version"]]}, dry=ctx.dry_run
         )
         checklist = (units.get(ctx.ledger, key, "ride_checklist") or {}).get("text", "")
-        text = ride_text(r, mr, key, p.get("desc", ""), checklist, prep.get("mrs") or [])
+        text = ride_text(r, mr, key, p.get("desc", ""), checklist, r.get("mrs") or [])
         mm = ctx.services.mattermost
         mm.reply(post["channel_id"], text, root_id=post["post_id"])
         to = p.get("reply_to") or {}

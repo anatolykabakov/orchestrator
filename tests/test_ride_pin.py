@@ -171,7 +171,7 @@ class TestRideWorks(unittest.TestCase):
     def test_works_group_and_clash(self):
         from types import SimpleNamespace
 
-        from orchestrator.agents.care import ride_prep as RP
+        from orchestrator.agents.care import ride_works as RP
         from orchestrator.core.ledger import Ledger
         from orchestrator.services import units
 
@@ -210,8 +210,3 @@ class TestRideWorks(unittest.TestCase):
         ])
         self.assertEqual(ws["ADAS-4"]["adcu"]["iid"], 8)
         self.assertEqual(RP.clashes(ws), {"local_map_builder": ["ADAS-1", "ADAS-2"]})
-        self.assertEqual(RP.prepared(ctx, "ADAS-4", ws["ADAS-4"]), {})
-        units.put(led, "ADAS-4", "ride", {"prep": {"ok": True, "sig": RP.sig(ws["ADAS-4"]), "sha": "abc"}})
-        self.assertEqual(RP.prepared(ctx, "ADAS-4", ws["ADAS-4"])["sha"], "abc")
-        mrs[4]["sha"] = "new"  # новый head — подготовка устарела
-        self.assertEqual(RP.prepared(ctx, "ADAS-4", RP.works(ctx, conanfile)["ADAS-4"]), {})
