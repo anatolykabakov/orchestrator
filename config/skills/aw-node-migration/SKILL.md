@@ -16,15 +16,19 @@ description: Перевод ноды atom_app (adcu_soc_sw) с легаси-ци
 Каталог `app/atom/<нода>/` — полноценный conan-пакет (раскладка sea / ta), adcu и replay берут его **как остальные
 пакеты** — через `requires` в conanfile:
 ```
-app/atom/<нода>/conanfile.py      name=<нода>, версия = версия adcu, user/channel atom/adcu, exports_sources;
+app/atom/<нода>/conanfile.py      name=<нода>, version="0.0.0" (фиксированная: ревизию держит lock), user/channel
+                                  atom/adcu, exports_sources;
                                   package() — cmake.install(); package_info() — libs, includedirs
 app/atom/<нода>/CMakeLists.txt    цели ноды; install(TARGETS …); конфиг —
                                   install(DIRECTORY config/ DESTINATION share/atom/<нода>)  (деплоер atom_assets)
 app/atom/<нода>/include/atom/<нода>/node.h   AWNodeConfig + AWNode
 app/atom/<нода>/src/, config/<нода>.json (если у ноды есть конфиг), tests/ (нодовый тест)
-conan/conanfile.py (adcu)         self.requires(f"<нода>/{self.version}@atom/adcu") — рядом с sea и др.; lock
-script/conan.sh                   перед conan install: conan export app/atom/*/ (только рецепт; бинарник собирает
-                                  обычный conan install --build=missing)
+conan/conanfile.py (adcu)         self.requires("<нода>/0.0.0@atom/adcu") — рядом с sea и др.
+script/conan.sh                   функция export_inrepo_packages: conan export app/atom/*/ --user atom --channel adcu
+                                  (только рецепт); её вызывают И generate_conan_lockfile, И conan install — иначе lock
+                                  не найдёт пакет; бинарник собирает обычный install --build=missing
+conan/conan.lock                  НЕ править: оркестратор перегенерирует его скриптом (config/lock), увидев правку
+                                  conanfile / conan.sh (иначе сборка: «not in lockfile requires»)
 ```
 Replay пока не подключаем в задаче миграции (решение 18.11): главная проверка — контракт-тест полного цикла и
 нодовый тест; пакет в replay выкладывается вручную позже. Никакого `add_subdirectory`: прод и тесты берут ноду пакетом; конфиг раскладывает `atom_assets` в

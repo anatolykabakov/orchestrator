@@ -528,6 +528,16 @@ def touched_locks(wt: str) -> list[str]:
     return [ln[3:].strip() for ln in out.splitlines() if ln[3:].strip().endswith(".lock")]
 
 
+_DEPS = re.compile(r"(^|/)conanfile\.py$|^script/conan\.sh$")
+
+
+def needs_lock_update(wt: str) -> bool:
+    """Правка кодера меняет зависимости (conanfile.py репы или пакета в ней, script/conan.sh) — lock устарел.
+    18.11, ADAS-54976: requires("rc/…@atom/adcu") без перегенерации lock — сборка adcu упала «not in lockfile»."""
+    out = _run(["git", "-C", wt, "status", "--porcelain"]).stdout
+    return any(_DEPS.search(ln[3:].strip().split(" -> ")[-1]) for ln in out.splitlines())
+
+
 def discard(wt: str, ref: str = "HEAD") -> None:
     """Откатить рабочее дерево к ref целиком: правки и новые файлы (stage_all, затем reset --hard) и
     подмодули — на коммиты ref. Единственный способ отката правки кодера (раньше — 11 копий, и сброс
@@ -544,6 +554,11 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
     if locks:  # lock — только скрипт/CI
         discard(wt, "HEAD")
         return f"кодер правил lock-файл ({', '.join(locks)}) — откатил"
+    if needs_lock_update(wt):  # правка зависимостей (conanfile / conan.sh / рецепт пакета в репе) — lock скриптом
+        regen = lock_update(project, wt, log)
+        if regen is False:
+            discard(wt, "HEAD")
+            return "lock не перегенерировался после правки conanfile (config/lock) — откатил"
     precommit_fix(wt, log=log)  # стиль — до сборки, чтобы собиралось то, что уйдёт в пуш; не блокирует
     from .clang_format import format_changed
 

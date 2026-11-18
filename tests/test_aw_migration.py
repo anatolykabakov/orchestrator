@@ -667,3 +667,22 @@ class TestPassportFacts(unittest.TestCase):
         self.assertEqual(
             A.include_dirs(src, ["app/x/atom_app/rc.cpp"], tree), (["app/x", "app/x/atom_app"], ["ft_osa.h"])
         )
+
+
+class TestLockUpdate(unittest.TestCase):
+    def test_deps_change_triggers_lock(self):
+        from orchestrator.services import repo as R
+
+        d = tempfile.mkdtemp()
+        _git(d, "init", "-q")
+        os.makedirs(os.path.join(d, "conan"))
+        os.makedirs(os.path.join(d, "app/atom/rc"))
+        for f in ("conan/conanfile.py", "app/atom/rc/conanfile.py", "x.cpp"):
+            open(os.path.join(d, f), "w").write("a\n")
+        _git(d, "add", "-A")
+        _git(d, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+        self.assertFalse(R.needs_lock_update(d))
+        open(os.path.join(d, "x.cpp"), "w").write("b\n")
+        self.assertFalse(R.needs_lock_update(d))  # код — не зависимости
+        open(os.path.join(d, "app/atom/rc/conanfile.py"), "w").write("b\n")
+        self.assertTrue(R.needs_lock_update(d))  # рецепт пакета в репе
