@@ -569,6 +569,36 @@ def oracle_matches(src, oracle: list[str], legacy: list[str], base_ref: str) -> 
     return out + [f"нет копии {m}" for m in missing]
 
 
+# CAN-вход в обход адаптера: тест сам публикует POD CAN-кадра в топик ноды — это нодовый тест, не полный цикл
+_CAN_POD = re.compile(r"atom/messages/pod/vehicle/atom/can/|impl_type_ft_dbc_|FT_DBC_\w+\s*\{")
+_BUS_ADAPTER = re.compile(r"bsw_aw_adapter|BswAwAdapter|CanArbitrator|SimulatedVehicle|simulated_vehicle")
+_TEST_NAME = re.compile(r"^\s*TEST(?:_F|_P)?\(\s*\w+\s*,\s*(\w+)\s*\)", re.M)
+
+
+def bus_entry(src, tests: list[str]) -> list[str]:
+    """Контракт-тесты, которые кормят ноду CAN-кадром мимо BSW-адаптера (ADAS-54976: POD bd в ITC напрямую)."""
+    out = []
+    for f in tests:
+        text = src.show(f)
+        if _CAN_POD.search(text) and not _BUS_ADAPTER.search(text):
+            out.append(f"{f}: CAN-вход мимо BSW-адаптера / SimulatedVehicle")
+    return out
+
+
+def test_split(src, package: str, tests: list[str]) -> list[str]:
+    """Нодовый тест пакета не повторяет контракт-тест и живёт в пакете → нарушения."""
+    if not package.startswith("app/atom/"):
+        return []
+    pkg = [f for f in src.files(f"{package}/tests") if f.endswith((".cpp", ".cc"))]
+    full = {n for f in tests for n in _TEST_NAME.findall(src.show(f))}
+    same = sorted({n for f in pkg for n in _TEST_NAME.findall(src.show(f))} & full)
+    out = [f"сценарии и в {package}/tests, и в контракт-тесте: {', '.join(same)}"] if same else []
+    cmake = src.show("tests/CMakeLists.txt")
+    if f"{package}/tests" in cmake:
+        out.append(f"tests/CMakeLists.txt adcu собирает тест из {package}/tests — нодовый тест гоняет сборка пакета")
+    return out
+
+
 def formula_gate(src, p: dict, card: dict) -> list[dict]:
     """Пункты формулы по фактам MR, по порядку: [{id, ok, detail, recipe}]. Рецепт — секция aw.md."""
     c = contract(src, p, card.get("contract_sha", ""))
@@ -583,6 +613,9 @@ def formula_gate(src, p: dict, card: dict) -> list[dict]:
         or (c["legacy"] and bool(oracle) and not oracle_bad)  # нода уже переехала: легаси — оракул из master
     )
     layout_ok = p.get("dir", "").startswith("app/atom/") or not p.get("files")
+    bus_bad = bus_entry(src, c["tests"])
+    package = card.get("package", "") or "/".join(p.get("dir", "").split("/")[:3])  # app/atom/<нода>
+    split_bad = test_split(src, package, c["tests"])
     items = [
         {
             "id": "contract",
@@ -590,6 +623,7 @@ def formula_gate(src, p: dict, card: dict) -> list[dict]:
             "detail": ", ".join(c["tests"]) or "нет контракт-теста",
             "recipe": "contract_oracle" if moved else "contract",
         },
+        {"id": "contract_bus", "ok": not bus_bad, "detail": "; ".join(bus_bad), "recipe": "contract_bus"},
         {
             "id": "criterion",
             "ok": moved,
@@ -604,6 +638,7 @@ def formula_gate(src, p: dict, card: dict) -> list[dict]:
             "detail": "; ".join((c["drift"] + oracle_bad)[:3]),
             "recipe": "contract_fix",
         },
+        {"id": "test_split", "ok": not split_bad, "detail": "; ".join(split_bad), "recipe": "test_split"},
     ]
     return items
 

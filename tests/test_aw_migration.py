@@ -500,6 +500,32 @@ class TestGateItem(unittest.TestCase):
         self.assertEqual(A.first_red(items)["recipe"], "contract_oracle")  # нода уже переехала — контракт с оракулом
         self.assertFalse([i for i in items if i["id"] == "layout"][0]["ok"])  # не в app/atom
 
+    def test_bus_entry_and_test_split(self):
+        # ADAS-54976: полный цикл кормил ноду POD-кадром мимо адаптера и повторял сценарии node_test пакета
+        texts = {
+            "tests/adapter/rc_full_cycle_test.cpp": "#include <atom/messages/pod/vehicle/atom/can/bd.pod.h>\n"
+            "TEST_P(RcFullCycleFixture, IviOffReturnsFromPrepareToOff)\nTEST_P(RcFullCycleFixture, KeepsOff)\n",
+            "app/atom/rc/tests/node_test.cpp": "TEST_F(RcNodeTest, IviOffReturnsFromPrepareToOff)\nTEST_F(RcNodeTest, Edge)\n",
+            "tests/CMakeLists.txt": "add_executable(rc_node_test_exe ${PROJECT_SOURCE_DIR}/app/atom/rc/tests/node_test.cpp)",
+        }
+        src = SimpleNamespace(
+            show=lambda f: texts.get(f, ""),
+            files=lambda path: [f for f in texts if f.startswith(path + "/")],
+        )
+        tests = ["tests/adapter/rc_full_cycle_test.cpp"]
+        self.assertTrue(A.bus_entry(src, tests))
+        split = A.test_split(src, "app/atom/rc", tests)
+        self.assertIn("IviOffReturnsFromPrepareToOff", split[0])
+        self.assertNotIn("Edge", split[0])
+        self.assertIn("tests/CMakeLists.txt", split[1])
+        texts["tests/adapter/rc_full_cycle_test.cpp"] = texts["tests/adapter/rc_full_cycle_test.cpp"].replace(
+            "#include <atom/messages", '#include "simulated_vehicle.hpp"\n#include <atom/messages'
+        ).replace("IviOffReturnsFromPrepareToOff", "IviOffViaCan")
+        texts["tests/CMakeLists.txt"] = ""
+        self.assertEqual(A.bus_entry(src, tests), [])  # через SimulatedVehicle — полный цикл
+        self.assertEqual(A.test_split(src, "app/atom/rc", tests), [])
+        self.assertEqual(A.test_split(src, "app/common/x", tests), [])  # нода ещё не пакетом
+
     def test_contract_params_and_full_gate(self):
         t = "INSTANTIATE_TEST_SUITE_P(Rc, RcFixture, ::testing::Values(GraphKind::Bridge));"
         self.assertEqual(A.contract_params(t), {"instantiated": True, "legacy": True, "aw": False})

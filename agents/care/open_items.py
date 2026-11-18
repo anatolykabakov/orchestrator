@@ -263,7 +263,8 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
     card = units.get(ctx.ledger, unit, "aw") or {}
     items = aw_migration.formula_gate(src, pas, card)
     c_item = items[0]
-    if c_item["ok"] and not card.get("contract_sha"):  # контракт впервые зелёный — фиксируем его sha
+    bus_ok = next((i["ok"] for i in items if i["id"] == "contract_bus"), True)
+    if c_item["ok"] and bus_ok and not card.get("contract_sha"):  # контракт впервые зелёный — фиксируем его sha
         card = {
             **card,
             "contract_sha": src._git("rev-parse", src.ref).strip(),
@@ -303,7 +304,10 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
             detail=red["detail"],
         )
         _queue_stage(ctx, unit, f"aw.{red['id']}:{n}", req)
-        units.put(ctx.ledger, unit, "aw", {**card, "tries": {**tries, red["id"]: n + 1}}, dry=ctx.dry_run)
+        nxt = {**card, "tries": {**tries, red["id"]: n + 1}}
+        if red["id"] == "contract_bus":  # контракт переписывается через адаптер — новый базис для drift
+            nxt.pop("contract_sha", None)
+        units.put(ctx.ledger, unit, "aw", nxt, dry=ctx.dry_run)
         units.event(ctx.ledger, unit, "формула", f"пункт «{red['id']}» → рецепт {red['recipe']}", "", dry=ctx.dry_run)
         return ""
     if not (units.get(ctx.ledger, unit, "ride") or {}).get("mr"):

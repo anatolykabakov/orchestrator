@@ -8,6 +8,19 @@ description: Перевод ноды atom_app (adcu_soc_sw) с легаси-ци
 > Ориентир, не истина. При расхождении с кодом — верь коду ветки.
 > ROADMAP и критерий: инициатива ADAS-52330. Статус всех нод — MCP `aw_status`.
 
+## Референс пакета — скилл appware-migration
+Шаблоны и API — не придумывать и не искать grep'ом, а брать из скилла **appware-migration** (копия из репы appware,
+эталон — репа `ahb`):
+- «Reference templates»: `conan/conanfile.py`, `CMakeLists.txt`, `tests/CMakeLists.txt`, `include/atom/<x>/node.h`,
+  `src/node.cpp` — копировать и переименовывать `myfeature`;
+- «Consumer integration (in adcu_soc_sw)» — как adcu подключает пакет и создаёт ноду в `makeNodes()`;
+- «Appware & ADAS SPEC API reference»: `Node`, `Publisher`, `AppContext`, `ExecutionManager`, `.cfg` (маршрутизация
+  MQTT/ITC), POD vs proto и `GenerateTopic` — для кода ноды и для обвязки контракт-теста;
+- «Definition of done» и «Anti-patterns».
+Отличия для пакета внутри adcu (`app/atom/<нода>`): `version = "0.0.0"`, канал `atom/adcu` (не `x.y.z@atom/stable`),
+рецепт экспортирует `script/conan.sh` (`export_inrepo_packages`), CI — общий пайплайн adcu, а не свой
+`.gitlab-ci.yml`; «мигрировать за один MR» из appware-migration — у нас формула: контракт → реализация → накат.
+
 ## Формула миграции
 1 контракт-тест → 2 реализация → 3 реплей на свежих бегах → 4 накат через бота → 5 анализ бегов. Ступени 1–2 —
 разными заданиями: сначала только тест, потом нода. Гейты между ступенями проверяет оркестратор кодом.
@@ -55,7 +68,9 @@ Replay пока не подключаем в задаче миграции (ре
 легаси, `GraphKind::AwNodes` — AW), расхождение — падение одного параметра.
 - В одном процессе: боевая сборка ноды, `atom::aw::execution_manager`, BSW AW-адаптер, `SimulatedVehicle`
   (`tests/adapter/simulated_vehicle.hpp`); кадровый цикл — AW-нода с таймером (`FrameLoopNode` в образце).
-- Входы — как на машине: CAN-кадры через топики BSW-адаптера, кадры камер — `CameraFrameAdapter`, J3 — `J3Adapter`.
+- Входы — как на машине: сырые CAN-кадры `FT_DBC_*` через BSW-адаптер, кадры камер — `CameraFrameAdapter`, J3 —
+  `J3Adapter`. POD кадра прямо в топик ноды — это нодовый тест, не полный цикл: гейт `contract_bus` красный
+  (ADAS-54976: `rc_full_cycle_test` и `node_test` пакета гоняли одно и то же).
 - Выход — где его видит машина: исходящий кадр (`CanArbitrator::Fill`), MQTT `/assist/...`, ITC-топик.
 - Сценарии — из паспорта: каждый вызов `Handle_*` — вход, каждая публикация — выход; плюс крайние случаи.
 - Проверять только входы и выходы на шине, не внутренности ноды (иначе тест повторит реализацию легаси).
@@ -112,9 +127,16 @@ Replay пока не подключаем в задаче миграции (ре
 свой conan-пакет (DMS — adcu!2807, FCW — fcw!1). В replay уже: ahb, blis, ldw, lmb, localization, parking, rcta,
 sea, ta, tlr, tsr, navigation.
 
-## Тесты
-Только в существующей системе adcu: `tests/<нода>` (есть у pmb_node, fcw, cbd, tsr, tlr, dof_navigation_bridge,
-adapter). Нет каталога — сборки хватает; поведение сверяется по бэгам (чек-лист заезда).
+## Тесты — два уровня, без повторов
+| Уровень | Где | Что проверяет | Чем гоняется |
+|---|---|---|---|
+| нодовый | `app/atom/<нода>/tests/` пакета (`ScopedAwManager` + `CaptureNode`, как `node_test` у sea) | логика ноды: переходы, граничные значения, частоты публикации | сборка пакета (`build_testing`); в `tests/CMakeLists.txt` adcu НЕ подключать |
+| контракт (полный цикл) | `tests/adapter/<нода>_full_cycle_test.cpp` adcu | связка с машиной: CAN-кадр → BSW-адаптер → нода из `makeNodes` → `/assist/...` / исходящий кадр; `legacy` (оракул) \| `aw` | ctest adcu (verify) |
+
+Сценарий с тем же смыслом — только на одном уровне (гейт `test_split`). Легаси ушёл из прода — легаси-параметр
+контракта остаётся на оракуле (`tests/<нода>/legacy/`, побайтно из master), иначе сверять AW-ноду не с чем.
+У ноды без пакета (ещё в atom_app) юнит-тесты — `tests/<нода>` adcu (есть у pmb_node, fcw, cbd, tsr, tlr,
+dof_navigation_bridge, adapter); нет каталога — сборки хватает, поведение сверяется по бэгам (чек-лист заезда).
 
 ## Записать в бег
 Топик ноды попадёт в бэг, только если (1) atom_addon выводит его наружу (ITC → ZMQ/MQTT, eng-профиль) и (2) он
