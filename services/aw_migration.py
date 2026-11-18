@@ -593,17 +593,15 @@ def bus_entry(src, tests: list[str]) -> list[str]:
 
 
 def test_split(src, package: str, tests: list[str]) -> list[str]:
-    """Нодовый тест пакета не повторяет контракт-тест и живёт в пакете → нарушения."""
+    """Нодовый тест пакета не повторяет сценарии контракт-теста → нарушения."""
     if not package.startswith("app/atom/"):
         return []
     pkg = [f for f in src.files(f"{package}/tests") if f.endswith((".cpp", ".cc"))]
     full = {n for f in tests for n in _TEST_NAME.findall(src.show(f))}
     same = sorted({n for f in pkg for n in _TEST_NAME.findall(src.show(f))} & full)
-    out = [f"сценарии и в {package}/tests, и в контракт-тесте: {', '.join(same)}"] if same else []
-    cmake = src.show("tests/CMakeLists.txt")
-    if f"{package}/tests" in cmake:
-        out.append(f"tests/CMakeLists.txt adcu собирает тест из {package}/tests — нодовый тест гоняет сборка пакета")
-    return out
+    # у пакета внутри adcu своего CI нет: его нодовый тест гоняет ctest adcu (tests/CMakeLists.txt) — это не
+    # дублирование, а единственное место запуска (18.11, !2918: rc_node_test убрали из TEST_TARGETS — не гонялся нигде)
+    return [f"сценарии и в {package}/tests, и в контракт-тесте: {', '.join(same)}"] if same else []
 
 
 def legacy_left(src, p: dict, legacy: list[str]) -> list[str]:

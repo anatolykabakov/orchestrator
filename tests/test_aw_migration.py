@@ -732,7 +732,7 @@ class TestGateItem(unittest.TestCase):
         split = A.test_split(src, "app/atom/rc", tests)
         self.assertIn("IviOffReturnsFromPrepareToOff", split[0])
         self.assertNotIn("Edge", split[0])
-        self.assertIn("tests/CMakeLists.txt", split[1])
+        self.assertEqual(len(split), 1)  # тест пакета в ctest adcu — не нарушение: у пакета в adcu своего CI нет
         texts["tests/adapter/rc_full_cycle_test.cpp"] = texts["tests/adapter/rc_full_cycle_test.cpp"].replace(
             "#include <atom/messages", '#include "simulated_vehicle.hpp"\n#include <atom/messages'
         ).replace("IviOffReturnsFromPrepareToOff", "IviOffViaCan")

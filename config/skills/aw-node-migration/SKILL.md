@@ -144,7 +144,7 @@ sea, ta, tlr, tsr, navigation.
 ## Тесты — два уровня, без повторов
 | Уровень | Где | Что проверяет | Чем гоняется |
 |---|---|---|---|
-| нодовый | `app/atom/<нода>/tests/` пакета (`ScopedAwManager` + `CaptureNode`, как `node_test` у sea) | логика ноды: переходы, граничные значения, частоты публикации | сборка пакета (`build_testing`); в `tests/CMakeLists.txt` adcu НЕ подключать |
+| нодовый | `app/atom/<нода>/tests/` пакета (`ScopedAwManager` + `CaptureNode`, как `node_test` у sea) | логика ноды: переходы, граничные значения, частоты публикации | ctest adcu: цель в `tests/CMakeLists.txt` и `TEST_TARGETS` — у пакета внутри adcu своего CI нет (отдельная репа — её CI) |
 | контракт (полный цикл) | `tests/adapter/<нода>_full_cycle_test.cpp` adcu | связка с машиной: CAN-кадр → BSW-адаптер → нода из `makeNodes` → `/assist/...` / исходящий кадр; `legacy` (оракул) \| `aw` | ctest adcu (verify) |
 
 Сценарий с тем же смыслом — только на одном уровне (гейт `test_split`). Легаси ушёл из прода — легаси-параметр
