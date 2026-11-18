@@ -342,7 +342,7 @@ ROADMAP перевода atom_app на Appware — `~/atom/aw_migration_roadmap.
   (`care/ride_checklist`: «записать» — из паспорта и конфигов рекордера atomset_engine_v2, «проверить» — по классу
   ноды) и пометка «катать»; `jira_close` не закрывает задачу при открытых `aw_gate` / `ride_check`;
 - накатный бот (`care/ride_bot`, джоба `ride-bot`): реакция на пост `cp_adasbot-bot` «Сборка на накат (Г.НН.Д)» —
-  помеченные «катать» MR сливаются в `test/Г.НН.Д` заданием `ride.merge` (`ride_pin.merge_mr`): конфликт в коде —
+  помеченные «катать» MR сливаются в `test/Г.НН.Д` заданием `ride.merge` (коммит подготовки `care/ride_prep` → `ride_pin.pick`): конфликт в коде —
   отказ и запрос в сессию задачи; «чужое не тронуто» (меняются только ноды atom_app и пины самого MR); сборка adcu +
   тесты (verify) до дедлайна; push без force; ответ в тред бота с проверками и чек-листом. Рамки: `ride_merge` (я —
   auto), `ride_auto` (инициатива демона — notify).

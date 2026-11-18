@@ -195,8 +195,8 @@ def _git(cwd, *a):
     return r.stdout
 
 
-class TestMergeMr(unittest.TestCase):
-    """Слияние моего MR в ветку наката на живом git: проверки до push."""
+class TestPick(unittest.TestCase):
+    """Коммит подготовки наката — в ветку бота на живом git: проверки до push."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -242,56 +242,56 @@ class TestMergeMr(unittest.TestCase):
             run_id="r",
         )
 
-    MR = {"id": "adas/mw/adcu/adcu_soc_sw!3000", "branch": "orc/rc", "target": "master", "title": "RC → AW"}
+    def _prep(self) -> dict:
+        """Коммит подготовки: правка MR одним коммитом от master (ветка orc/rc здесь — ровно такая)."""
+        _git(self.wt, "fetch", "-q", "origin", "orc/rc")
+        return {"sha": _git(self.wt, "rev-parse", "FETCH_HEAD").strip()}
 
-    def test_merges_after_build_and_foreign_check(self):
+    def test_pick_after_build_and_foreign_check(self):
         with (
             mock.patch("orchestrator.services.repo.build_ok", return_value=True) as build,
             mock.patch("orchestrator.agents.work.push", return_value=True) as push,
         ):
-            r = RP.merge_mr(self._ctx(), "test/2026.48.2", self.MR)
+            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep())
         self.assertTrue(r.get("ok"), r)
         self.assertEqual(r["nodes"], ["rc_node"])
         build.assert_called_once()
         push.assert_called_once()
         self.assertNotIn("Handle_FT_DBC_VehicleData", _git(self.wt, "show", f"HEAD:{A.MAIN}"))
+        self.assertEqual(_git(self.wt, "rev-list", "--count", "origin/test/2026.48.2..HEAD").strip(), "1")  # один коммит
 
     def test_red_build_not_pushed(self):
         with (
             mock.patch("orchestrator.services.repo.build_ok", return_value=False),
             mock.patch("orchestrator.agents.work.push") as push,
         ):
-            r = RP.merge_mr(self._ctx(), "test/2026.48.2", self.MR)
+            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep())
         self.assertIn("сборка или тесты adcu", r["refused"])
         push.assert_not_called()
         self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), _git(self.wt, "rev-parse", "origin/test/2026.48.2"))
 
-    def test_foreign_change_blocks(self):
-        # в ветке наката ALR уже поправлен иначе — слияние MR (который ALR не трогает) не должно его менять
-        _git(self.origin, "checkout", "-q", "orc/rc")
-        with open(os.path.join(self.origin, A.MAIN)) as f:
+    def test_code_conflict_refused(self):
+        # в ветке наката ту же строку уже поправили иначе — конфликт в коде: не катаю, ветка как была
+        with open(os.path.join(self.wt, A.MAIN)) as f:
             t = f.read()
-        with open(os.path.join(self.origin, A.MAIN), "w") as f:
-            f.write(t.replace("alr_node->Handle_FT_DBC_Chassis_TX_ADC(data);", ""))
-        _git(self.origin, "commit", "-qam", "MR заодно тронул ALR")
-        _git(self.origin, "checkout", "-q", "master")
-        with (
-            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
-            mock.patch("orchestrator.agents.work.push") as push,
-        ):
-            r = RP.merge_mr(self._ctx(), "test/2026.48.2", {**self.MR})
-        # MR трогает и rc, и alr — это его правка, не чужое; чужое — то, что меняется сверх MR
-        self.assertTrue(r.get("ok") or "чужое" in r.get("refused", ""), r)
+        with open(os.path.join(self.wt, A.MAIN), "w") as f:
+            f.write(t.replace("rc_node->Handle_FT_DBC_VehicleData(data);", "rc_node->Other(data);"))
+        _git(self.wt, "commit", "-qam", "чужая правка в накате")
+        head = _git(self.wt, "rev-parse", "HEAD")
+        with mock.patch("orchestrator.agents.work.push") as push:
+            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep())
+        self.assertIn("конфликт", r["refused"])
+        push.assert_not_called()
+        self.assertEqual(_git(self.wt, "rev-parse", "HEAD"), head)
 
     def test_already_in_ride(self):
         with (
             mock.patch("orchestrator.services.repo.build_ok", return_value=True),
             mock.patch("orchestrator.agents.work.push", return_value=True),
         ):
-            RP.merge_mr(self._ctx(), "test/2026.48.2", self.MR)
-            _git(self.wt, "push", "-q", "origin", "HEAD:test/2026.48.2")
-            r = RP.merge_mr(self._ctx(), "test/2026.48.2", self.MR)
-        self.assertEqual(r, {"refused": "MR уже в накатной ветке"})
+            RP.pick(self._ctx(), "test/2026.48.2", self._prep())
+            r = RP.pick(self._ctx(), "test/2026.48.2", self._prep())
+        self.assertIn("пустой", r["refused"])
 
 
 POST = "🤖 **Сборка на накат (2026.48.2)**\n**Ветка:** https://gl/adcu/-/tree/test/2026.48.2\nзалить в ветку до **16:30 МСК**."

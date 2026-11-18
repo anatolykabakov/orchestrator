@@ -159,10 +159,10 @@ def run(ctx, p: dict) -> dict:
         if mr:
             ride_bot.want(ctx, key, mr, mr.get("title", ""), owner=False)
         ctx.report(key, text + "\n→ в ближайший накат")
-    else:
+    else:  # не вопрос: готовую работу катит подготовка наката (care/ride_prep) — здесь только что не проверено
         ctx.report(
             key,
-            f"❗ к тебе: {text}\nНа свежих бегах не проверено до конца — накат дорогой: катать? «@qwen закинь {key} в накат»",
+            f"{text}\nНа свежих бегах проверено не всё — в отчёт заезда; накат — когда работа соберётся (ride_prep)",
             once=f"bag_gate:{key}:{out['offline']}",
         )
     return out
