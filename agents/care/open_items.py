@@ -253,7 +253,7 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
     from ...services import aw_migration
     from .. import prompts
     from ..inbox import aw
-    from . import bag_gate, ride_checklist
+    from . import bag_gate, ride_bot, ride_checklist
 
     gl = ctx.services.gitlab
     mrs = [m for m in gl.mrs_for_ticket(unit, repo=aw_migration.PROJECT) if m.get("mine") is True]
@@ -321,12 +321,17 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
         units.put(ctx.ledger, unit, "aw", nxt, dry=ctx.dry_run)
         units.event(ctx.ledger, unit, "формула", f"пункт «{red['id']}» → рецепт {red['recipe']}", "", dry=ctx.dry_run)
         return ""
-    if not (units.get(ctx.ledger, unit, "ride") or {}).get("mr"):
+    ride = units.get(ctx.ledger, unit, "ride") or {}
+    if not ride.get("gate_green"):
         ride_checklist.make(ctx, unit, pas)  # чек-лист уйдёт с коммитом в тред бота
         # накат — дорогой ресурс: сначала свежие беги (bag_gate), «катать» — только если там проверено
-        units.put(ctx.ledger, unit, "ride", {"mr": mrs[0], "desc": mrs[0].get("title", "")}, dry=ctx.dry_run)
+        ride = {**ride, "mr": mrs[0], "desc": mrs[0].get("title", ""), "gate_green": time.time()}
+        units.put(ctx.ledger, unit, "ride", ride, dry=ctx.dry_run)
         bag_gate.queue_gate(ctx, unit, node, mrs[0])
         add(ctx, unit, "ride_check", node, f"заезд {node} по чек-листу: записать и проверить", owner=ME, src="aw")
+        if ride.get("when_ready") and not ride.get("want"):  # ты просил «катать, когда будет готов»
+            ride_bot.want(ctx, unit, mrs[0], mrs[0].get("title", ""), owner=True)
+            ctx.report(unit, f"{unit}: формула зелёная — {mrs[0]['id'].rsplit('/', 1)[-1]} в ближайший накат (ты просил)")
     return f"формула зелёная на {mrs[0]['id'].rsplit('/', 1)[-1]} — дальше свежие беги и накат"
 
 

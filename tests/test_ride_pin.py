@@ -163,3 +163,55 @@ class TestFacts(unittest.TestCase):
         with mock.patch.object(RP, "facts") as facts:
             self.assertEqual(MM._ride_facts(ctx, {**msg, "root_id": "", "post_id": "r1"}, "что нового"), "")
         facts.assert_not_called()
+
+
+class TestRideWorks(unittest.TestCase):
+    """18.11: накат — работами (тикет: MR adcu + MR пакетов в любых репах), один собранный коммит от master."""
+
+    def test_works_group_and_clash(self):
+        from types import SimpleNamespace
+
+        from orchestrator.agents.care import ride_prep as RP
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.services import units
+
+        def mr(pid, iid, key, status="success", **kw):
+            return {"id": f"{pid}!{iid}", "project": pid, "iid": iid, "mine": True, "draft": False, "sha": f"s{iid}",
+                    "has_conflicts": False, "pipeline": {"status": status}, "title": f"{key}: x", **kw}
+
+        adcu = "adas/mw/adcu/adcu_soc_sw"
+        mrs = [
+            mr("g/lmb", 182, "ADAS-1", status="manual"),  # кросс-репо: LMB + adas-spec одной работы
+            mr("g/spec", 159, "ADAS-1"),
+            mr("g/lmb", 150, "ADAS-2"),  # тот же пакет в другой работе — конфликт
+            mr(adcu, 7, "ADAS-3"),  # AW-задача: гейт не зелёный — ждёт
+            mr(adcu, 8, "ADAS-4"),
+            mr("g/dms", 4, "ADAS-5", draft=True),
+            mr("g/other", 5, "ADAS-6"),  # adcu этот пакет не пинует
+        ]
+        pubs = {
+            "g/lmb!182": [{"ref": "local_map_builder/0.4.14-8-g85ad024@atom/mr-182"}],
+            "g/spec!159": [{"ref": "adas-spec/1.26.5-5-g5853c01@atom/mr-159"}],
+            "g/lmb!150": [{"ref": "local_map_builder/0.4.14-13-gc460602@atom/mr-150"}],
+            "g/other!5": [{"ref": "other/1.0.0@atom/mr-5"}],
+        }
+        gl = SimpleNamespace(open_mrs=lambda _p=None: mrs, published=lambda mid, names: pubs.get(mid, []))
+        led = Ledger()
+        units.put(led, "ADAS-3", "aw", {"gate": "drift"})
+        ctx = SimpleNamespace(
+            services=SimpleNamespace(gitlab=gl), settings=SimpleNamespace(get=lambda k, d=None: d), ledger=led,
+            dry_run=False,
+        )
+        conanfile = '"local_map_builder/0.4.14@atom/stable"\n"adas-spec/1.26.5@atom/stable"\n'
+        ws = RP.works(ctx, conanfile)
+        self.assertEqual(sorted(ws), ["ADAS-1", "ADAS-2", "ADAS-4"])
+        self.assertEqual(sorted(RP.refs_of(ws["ADAS-1"])), [
+            "adas-spec/1.26.5-5-g5853c01@atom/mr-159", "local_map_builder/0.4.14-8-g85ad024@atom/mr-182",
+        ])
+        self.assertEqual(ws["ADAS-4"]["adcu"]["iid"], 8)
+        self.assertEqual(RP.clashes(ws), {"local_map_builder": ["ADAS-1", "ADAS-2"]})
+        self.assertEqual(RP.prepared(ctx, "ADAS-4", ws["ADAS-4"]), {})
+        units.put(led, "ADAS-4", "ride", {"prep": {"ok": True, "sig": RP.sig(ws["ADAS-4"]), "sha": "abc"}})
+        self.assertEqual(RP.prepared(ctx, "ADAS-4", ws["ADAS-4"])["sha"], "abc")
+        mrs[4]["sha"] = "new"  # новый head — подготовка устарела
+        self.assertEqual(RP.prepared(ctx, "ADAS-4", RP.works(ctx, conanfile)["ADAS-4"]), {})

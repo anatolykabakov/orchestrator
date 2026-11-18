@@ -621,6 +621,9 @@ def _take_ride_update(ctx, msg, what: str) -> dict:
     return {"post": msg["post_id"], "ride_update": branch, **{k: v for k, v in r.items() if k != "kept"}}
 
 
+WHEN_READY = re.compile(r"когда\s+(?:будет\s+|станет\s+)?готов|как\s+(?:только\s+)?(?:будет\s+)?готов|после\s+гейта", re.I)
+
+
 def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
     """«ride_merge»: мой MR adcu — в ветку накатного бота (care/ride_bot). Пост есть и до дедлайна успеваем —
     задание сейчас; иначе — пометка «катать в ближайший накат», джоба ride-bot докинет на следующий пост."""
@@ -632,6 +635,11 @@ def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
         return {"refused": what}
     found = re.search(r"[A-Z][A-Z0-9]+-\d+", f"{what} {mr.get('title', '')}")
     key = tgt.get("ticket") or (found.group(0) if found else mr["id"])
+    if WHEN_READY.search(f"{what} {msg.get('text', '')}"):  # «…в накат, когда будет готов»
+        ride_bot.when_ready(ctx, key, mr, mr.get("title", ""))
+        _send(ctx, msg, f"{key}: катаю, когда гейт формулы позеленеет — {mr['id'].rsplit('/', 1)[-1]} в ближайший накат")
+        core.mark(ctx, "chat", msg["post_id"])
+        return {"post": msg["post_id"], "ride_when_ready": key}
     post = ride_bot.latest_post(ctx)
     c = {"key": key, "mr": mr, "desc": mr.get("title", ""), "owner": True}
     bg = units.get(ctx.ledger, key, "bag_gate") or {}

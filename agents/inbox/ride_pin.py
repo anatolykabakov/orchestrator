@@ -116,6 +116,40 @@ def _tail(log: str, n: int = 3) -> str:
     return " | ".join(lines[-n:])[:300]
 
 
+def apply_pins(path: str, refs: list[str]) -> dict:
+    """Пины в conanfile чекаута path: граф до правки → правка → граф (+ зависимые пины, один раунд).
+    → {"done": [...]} | {"refused": причина}. Без коммита: его делает вызывающий (pin — в ветку, подготовка наката)."""
+    cf = os.path.join(path, CONANFILE)
+    with open(cf, encoding="utf-8") as f:
+        text = f.read()
+    text, done, missing = apply(text, refs)
+    if missing:
+        return {"refused": "в conanfile нет требования: " + ", ".join(missing)}
+    if not done:
+        return {"refused": "эти пины в ветке уже стоят"}
+    base_ok, base_log = check_graph(path)
+    if not base_ok:
+        return {"refused": "граф conan ветки не собирается и до правки: " + _tail(base_log)}
+    with open(cf, "w", encoding="utf-8") as f:
+        f.write(text)
+    ok, log = check_graph(path)
+    extra, ambiguous = dependent(log, text, base_log) if ok else ([], [])
+    if ambiguous:
+        return {"refused": "пакет требует разные версии: " + ", ".join(ambiguous)}
+    if extra:
+        text, more, _ = apply(text, extra)
+        done += more
+        with open(cf, "w", encoding="utf-8") as f:
+            f.write(text)
+        ok, log = check_graph(path)
+        left, _ = dependent(log, text, base_log) if ok else ([], [])
+        if left:
+            return {"refused": "после зависимых пинов граф всё ещё перебивает: " + ", ".join(left)}
+    if not ok:
+        return {"refused": "граф conan не собрался: " + _tail(log)}
+    return {"done": done}
+
+
 def pin(ctx, branch: str, refs: list[str], ref: str) -> dict:
     """Пины в ветку: граф до правки → правка conanfile → граф (+ зависимые пины, один раунд) → коммит → push.
     → {"ok": True, "sha", "done": [...]} или {"refused": причина}."""
@@ -131,34 +165,10 @@ def pin(ctx, branch: str, refs: list[str], ref: str) -> dict:
         if not wt:
             return {"refused": f"ветки {branch} в adcu нет (или fetch упал)"}
         with git.temporary(wt):
-            path = os.path.join(wt.path, CONANFILE)
-            with open(path, encoding="utf-8") as f:
-                text = f.read()
-            text, done, missing = apply(text, refs)
-            if missing:
-                return {"refused": "в conanfile нет требования: " + ", ".join(missing)}
-            if not done:
-                return {"refused": "эти пины в ветке уже стоят"}
-            base_ok, base_log = check_graph(wt.path)
-            if not base_ok:
-                return {"refused": "граф conan ветки не собирается и до правки: " + _tail(base_log)}
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(text)
-            ok, log = check_graph(wt.path)
-            extra, ambiguous = dependent(log, text, base_log) if ok else ([], [])
-            if ambiguous:
-                return {"refused": "пакет требует разные версии: " + ", ".join(ambiguous)}
-            if extra:
-                text, more, _ = apply(text, extra)
-                done += more
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(text)
-                ok, log = check_graph(wt.path)
-                left, _ = dependent(log, text, base_log) if ok else ([], [])
-                if left:
-                    return {"refused": "после зависимых пинов граф всё ещё перебивает: " + ", ".join(left)}
-            if not ok:
-                return {"refused": "граф conan не собрался: " + _tail(log)}
+            r = apply_pins(wt.path, refs)
+            if "refused" in r:
+                return r
+            done = r["done"]
             files = work.commit(ctx, wt, f"Pin {', '.join(refs)} for {branch}")
             if files != [CONANFILE]:
                 return {"refused": "правка вышла за conanfile: " + ", ".join(files)}
@@ -428,6 +438,78 @@ def foreign_changes(ride_before: dict, ride_after: dict, mr_base: dict, mr_head:
     out = [f"нода {v}: меняется, а MR её не трогает" for v in sorted(got_nodes - own_nodes)]
     out += [f"пин {p}: меняется, а MR его не трогает" for p in sorted(got_pins - own_pins)]
     return out
+
+
+_LOCK_DEPS = re.compile(r"(^|/)conanfile\.py$|^script/conan\.sh$")  # как services/repo.needs_lock_update
+
+
+def pick(ctx, branch: str, prep: dict, ref: str = "") -> dict:
+    """Коммит подготовки наката (care/ride_prep: ветка от master — squash MR adcu + пины пакетов задачи, собрана) —
+    одним коммитом в накатную ветку бота. До push: конфликт в коде — отказ; conan.lock — ветки наката,
+    перегенерирован по её графу; «чужое не тронуто» (относительно базы подготовки); сборка adcu + тесты на
+    результате. → {"ok", "sha", "nodes", "pins"} | {"refused"} | {"dry"}."""
+    from ...services.repo import build_ok, repo_lock
+    from .. import work
+    from ..taskctx import lockdir
+
+    git = ctx.services.git
+    if not git:
+        return {"refused": "нет git-сервиса"}
+    with repo_lock(lockdir(ctx), PROJECT):
+        wt = git.prepared_checkout(PROJECT, branch)
+        if not wt:
+            return {"refused": f"ветки {branch} в adcu нет (или fetch упал)"}
+        sha = prep["sha"]
+        if _git(wt.path, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+            return {"refused": f"коммита подготовки {sha[:9]} нет в клоне — подготовь заново"}
+
+        def version(r: str) -> dict:
+            from ...services.aw_migration import MAIN
+
+            return {
+                "main": _git(wt.path, "show", f"{r}:{MAIN}").stdout,
+                "conanfile": _git(wt.path, "show", f"{r}:{CONANFILE}").stdout,
+            }
+
+        before, head0 = version("HEAD"), _git(wt.path, "rev-parse", "HEAD").stdout.strip()
+
+        def back(why: str) -> dict:
+            _git(wt.path, "cherry-pick", "--abort")
+            _git(wt.path, "reset", "-q", "--hard", head0)
+            return {"refused": why}
+
+        _git(wt.path, "cherry-pick", "--no-commit", sha)
+        conflicted = [f for f in _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split() if f != LOCK]
+        if conflicted:
+            return back("конфликт со сборкой наката: " + ", ".join(conflicted[:8]))
+        touched = _git(wt.path, "diff", "--name-only", sha + "^", sha).stdout.split()
+        if LOCK in touched or any(_LOCK_DEPS.search(f) for f in touched):
+            # лок подготовки — от графа master; в ветке наката свой граф: её лок, перегенерированный по слитому
+            _git(wt.path, "checkout", head0, "--", LOCK)
+            ok, log = check_graph(wt.path, out=os.path.join(wt.path, LOCK))
+            if not ok:
+                return back("граф conan на ветке наката не собрался: " + _tail(log))
+            _git(wt.path, "add", LOCK)
+        msg = _git(wt.path, "log", "-1", "--format=%B", sha).stdout.strip() + f"\n\n(подготовка наката {sha[:9]})"
+        r = _git(wt.path, "commit", "--no-verify", "-q", "-m", msg)
+        if r.returncode != 0:
+            return back("коммит не прошёл (пустой — уже в ветке?): " + (r.stderr or r.stdout)[:200])
+        after = version("HEAD")
+        foreign = foreign_changes(before, after, version(sha + "^"), version(sha))
+        if foreign:
+            return back("коммит задевает чужое: " + "; ".join(foreign[:6]))
+        if not build_ok(ctx.settings, PROJECT, wt.path, ctx.log, require=True):
+            return back("сборка или тесты adcu на ветке наката красные — накат не трогаю")
+        nodes = sorted(touched_nodes(before["main"], after["main"]))
+        pins = pin_diff(before["conanfile"], after["conanfile"])
+        ride = {"id": f"{PROJECT}@{branch}", "project": PROJECT, "branch": branch}
+        pushed = work.push(ctx, ride, wt, "push ride pick", ref=ref or ride["id"])
+        if pushed is None:
+            _git(wt.path, "reset", "-q", "--hard", head0)
+            return {"dry": True, "nodes": nodes, "pins": pins}
+        if not pushed:
+            return {"refused": f"push в {branch} отклонён (ветку двигали — повтори)"}
+        return {"ok": True, "sha": git.rev_parse(wt.path, "HEAD")[:9], "nodes": nodes, "pins": pins}
 
 
 def merge_mr(ctx, branch: str, mr: dict, ref: str = "") -> dict:

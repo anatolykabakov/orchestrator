@@ -4,6 +4,11 @@
 ветку `test/Г.НН.Д` adcu_soc_sw, дедлайн («до 16:30 МСК»), упоминания владельцев доменов; в треде — описание
 изменения 1–2 предложения. Это основной путь на машину (ROADMAP AW-миграции, S8).
 
+Кроме помеченных — мои готовые работы (care/ride_prep, 18.11): тикет → MR adcu (squash) и MR пакетов (пины
+сборок `@atom/mr-N`), подготовленные заранее одним собранным коммитом от master. На пост — этот коммит в ветку бота
+(ride_pin.pick: cherry-pick, лок ветки по её графу, «чужое не тронуто», сборка перед push). Пакет в нескольких
+работах — не катаю сам, спрашиваю какую.
+
 Кандидат в накат — мой открытый MR adcu, который я пометил «катать» (карточка работы `ride.want`: «@qwen закинь
 ADAS-N в накат», когда поста ещё нет). На новый пост: рамки `ride_auto` (инициатива демона) — auto / notify:
 задание ride.merge в очередь; ask — строка мне с командой. Задание (ride_pin.merge_mr) до push проверяет: слияние
@@ -86,6 +91,12 @@ def want(ctx, key: str, mr: dict, desc: str = "", owner: bool = True) -> None:
     )
 
 
+def when_ready(ctx, key: str, mr: dict, desc: str = "") -> None:
+    """«Катать, когда будет готов»: гейт формулы AW позеленеет — open_items поставит ride.want (owner — я)."""
+    card = units.get(ctx.ledger, key, "ride") or {}
+    units.put(ctx.ledger, key, "ride", {**card, "when_ready": True, "mr": mr, "desc": desc}, dry=ctx.dry_run)
+
+
 def candidates(ctx, version: str) -> list[dict]:
     """Работы с ride.want, ещё не накатанные в эту версию: [{key, mr, desc}]."""
     out = []
@@ -101,7 +112,14 @@ def queue_merge(ctx, post: dict, c: dict, reply_to: dict | None = None) -> int |
         ctx,
         RIDE_KIND,
         f"{post['version']}:{c['mr']['id']}",
-        {"post": post, "key": c["key"], "mr": c["mr"], "desc": c.get("desc", ""), "reply_to": reply_to or {}},
+        {
+            "post": post,
+            "key": c["key"],
+            "mr": c["mr"],
+            "desc": c.get("desc", ""),
+            "work": c.get("work") or {},
+            "reply_to": reply_to or {},
+        },
     )
 
 
@@ -122,6 +140,33 @@ def one(ctx, post: dict) -> dict:
 
     left = minutes_left(post["ts"], post["deadline"])
     cands = candidates(ctx, post["version"])
+    try:  # мои готовые работы сверх помеченных: подготовленные заранее (ride_prep) — тем же коммитом
+        from . import ride_prep
+
+        ws = ride_prep.works(ctx, master_conanfile(ctx))
+        clash = ride_prep.clashes({k: w for k, w in ws.items() if ride_prep.prepared(ctx, k, w)})
+        flagged = {c["key"] for c in cands}
+        for c in cands:  # помеченное мной — работа как есть (даже если «не готово» по правилам)
+            c["work"] = ws.get(c["key"]) or {
+                "adcu": c["mr"] if c["mr"].get("project") == ride_prep_project() else None,
+                "pkgs": [],
+                "title": c.get("desc", ""),
+            }
+        for key, w in ws.items():
+            if key in flagged or not ride_prep.prepared(ctx, key, w) or any(key in ks for ks in clash.values()):
+                continue
+            mr = ride_prep.mrs_of(w)[0]
+            cands.append({"key": key, "mr": mr, "desc": w.get("title", ""), "owner": False, "work": w})
+        if clash:
+            ctx.report(
+                "ride-bot",
+                f"❗ к тебе: накат {post['version']} — один пакет в нескольких работах, какую катать? "
+                + "; ".join(f"{n}: {', '.join(ks)}" for n, ks in clash.items())
+                + " — «@qwen закинь ADAS-N в накат»",
+                once=f"ride:{post['version']}:clash",
+            )
+    except Exception as e:  # noqa: BLE001 — без списка работ — как раньше, по пометкам
+        ctx.log.info(f"ride_bot: готовые работы не посчитаны ({type(e).__name__}: {e})")
 
     def mode(c) -> str:  # попросил я — рамка ride_merge (я); пометил демон сам — ride_auto (инициатива)
         return (
@@ -129,6 +174,18 @@ def one(ctx, post: dict) -> dict:
         )
 
     go = [c for c in cands if mode(c) in ("auto", "notify")]
+    if left < 2 * BUILD_MIN:  # без подготовки — две сборки (от master и на ветке наката): не успеть — только готовое
+        from . import ride_prep
+
+        slow = [c for c in go if not ride_prep.prepared(ctx, c["key"], c.get("work") or {})]
+        if slow and left >= BUILD_MIN:
+            go = [c for c in go if c not in slow]
+            ctx.report(
+                "ride-bot",
+                f"накат {post['version']}: до дедлайна {int(left)} мин — неподготовленное не успеть собрать дважды, "
+                f"не докидываю: {', '.join(c['key'] for c in slow)}",
+                once=f"ride:{post['version']}:slow",
+            )
     queued, asked = [], [c["key"] for c in cands if c not in go]
     if cands and left < BUILD_MIN:
         ctx.report(
@@ -161,6 +218,19 @@ def one(ctx, post: dict) -> dict:
     return {"version": post["version"], "queued": queued, "asked": asked, "left_min": int(left)}
 
 
+def master_conanfile(ctx) -> str:
+    from ...services import aw_migration
+
+    src = aw_migration.fetch(ctx, "master")
+    return src.show("conan/conanfile.py") if src else ""
+
+
+def ride_prep_project() -> str:
+    from ...services.aw_migration import PROJECT
+
+    return PROJECT
+
+
 @registry.agent("ride_bot.report")
 def report(ctx, results):
     results = [r for r in results if r]
@@ -174,13 +244,17 @@ ride_bot = registry.pipeline("ride_bot", [Produce(lambda ctx: None), poll, ForEa
 # --- задание ride.merge -----------------------------------------------------------------------------------------
 
 
-def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "") -> str:
-    """Ответ в тред бота: что докинуто и чем проверено."""
+def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "", mrs: list[str] | None = None) -> str:
+    """Ответ в тред бота: что докинуто (одним коммитом — все MR работы) и чем проверено."""
     iid = mr["id"].rsplit("!", 1)[-1]
     link = f"[!{iid}]({mr.get('web_url', '')})" if mr.get("web_url") else f"!{iid}"
     what = desc or mr.get("title", "")
-    lines = [f"Докинул {link} ({key}): {what}"]
-    checks = ["сборка adcu и тесты на ветке наката", "чужие ноды atom_app и пины не тронуты"]
+    lines = [f"Докинул {', '.join(mrs) if mrs and len(mrs) > 1 else link} ({key}): {what}"]
+    checks = [
+        "собрано заранее от master",
+        "сборка adcu и тесты на ветке наката",
+        "чужие ноды atom_app и пины не тронуты",
+    ]
     if r.get("nodes"):
         checks.append("меняются ноды: " + ", ".join(r["nodes"]))
     if r.get("pins"):
@@ -193,7 +267,7 @@ def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "") -> st
 
 @queue.handler(RIDE_KIND)
 def run_merge(ctx, p: dict) -> dict:
-    from ..inbox.ride_pin import merge_mr
+    from ..inbox.ride_pin import pick
 
     post, mr, key = p["post"], p["mr"], p["key"]
     left = minutes_left(post["ts"], post["deadline"])
@@ -204,14 +278,23 @@ def run_merge(ctx, p: dict) -> dict:
             once=f"ride:{post['version']}:{key}:late",
         )
         return {"refused": "дедлайн"}
-    r = merge_mr(ctx, post["branch"], mr, ref=f"{key} → {post['branch']}")
+    from . import ride_prep
+
+    w = p.get("work") or {"adcu": mr if mr.get("project") == ride_prep_project() else None, "pkgs": [], "title": ""}
+    prep = ride_prep.prepared(ctx, key, w)
+    if not prep:  # не подготовлено заранее (помечено поздно / heads сменились) — готовлю сейчас, от master
+        made = ride_prep.run_prepare(ctx, {"key": key, "work": w})
+        prep = ride_prep.prepared(ctx, key, w) if made.get("ok") else {}
+        if not prep:
+            return made  # причина уже у тебя (ride_prep.fail)
+    r = pick(ctx, post["branch"], prep, ref=f"{key} → {post['branch']}")
     if r.get("ok"):
         card = units.get(ctx.ledger, key, "ride") or {}
         units.put(
             ctx.ledger, key, "ride", {**card, "done": (card.get("done") or []) + [post["version"]]}, dry=ctx.dry_run
         )
         checklist = (units.get(ctx.ledger, key, "ride_checklist") or {}).get("text", "")
-        text = ride_text(r, mr, key, p.get("desc", ""), checklist)
+        text = ride_text(r, mr, key, p.get("desc", ""), checklist, prep.get("mrs") or [])
         mm = ctx.services.mattermost
         mm.reply(post["channel_id"], text, root_id=post["post_id"])
         to = p.get("reply_to") or {}
