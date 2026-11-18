@@ -40,6 +40,9 @@ app/atom/<нода>/include/atom/<нода>/node.h   AWNodeConfig + AWNode
 app/atom/<нода>/src/, config/<нода>.json (если у ноды есть конфиг), tests/ (нодовый тест)
 conan/conanfile.py (adcu)         self.requires("<нода>/0.0.0@atom/adcu") — рядом с sea и др.
 script/conan.sh                   функция export_inrepo_packages: conan export app/atom/*/ --user atom --channel adcu
+                                  — из временной копии каталога ВНЕ git: хук conan-config hook_atom_git_metadata
+                                  иначе включает revision_mode=scm (ревизия = коммит; незакоммиченная правка —
+                                  «dirty repository» при локальной сборке); вне git — hash, ревизия = содержимое
                                   (только рецепт); её вызывают И generate_conan_lockfile, И conan install — иначе lock
                                   не найдёт пакет; бинарник собирает обычный install --build=missing
                                   Пакетов репы в закоммиченном conan.lock НЕТ: inrepo_lockfile после экспорта
