@@ -532,10 +532,24 @@ _DEPS = re.compile(r"(^|/)conanfile\.py$|^script/conan\.sh$")
 
 
 def needs_lock_update(wt: str) -> bool:
-    """Правка кодера меняет зависимости (conanfile.py репы или пакета в ней, script/conan.sh) — lock устарел.
+    """Правка кодера меняет зависимости (conanfile.py репы или пакета в ней, script/conan.sh, исходники пакета в
+    репе) — lock устарел.
     18.11, ADAS-54976: requires("rc/…@atom/adcu") без перегенерации lock — сборка adcu упала «not in lockfile»."""
-    out = _run(["git", "-C", wt, "status", "--porcelain"]).stdout
-    return any(_DEPS.search(ln[3:].strip().split(" -> ")[-1]) for ln in out.splitlines())
+    out = _run(["git", "-C", wt, "status", "--porcelain", "-uall"]).stdout
+    return any(lock_dep(wt, ln[3:].strip().split(" -> ")[-1]) for ln in out.splitlines())
+
+
+_INREPO = re.compile(r"^app/atom/([^/]+)/")
+
+
+def lock_dep(wt: str, path: str) -> bool:
+    """Файл влияет на lock: conanfile.py / script/conan.sh — или исходник пакета внутри репы (app/atom/<x>/ с
+    conanfile.py): ревизия такого рецепта — хеш исходников (revision_mode hash), lock держит её, и без перегенерации
+    сборка берёт из кэша СТАРУЮ ревизию — verify проверяет не тот код (ADAS-54976, 18.11)."""
+    if _DEPS.search(path):
+        return True
+    m = _INREPO.match(path)
+    return bool(m) and os.path.isfile(os.path.join(wt, "app", "atom", m.group(1), "conanfile.py"))
 
 
 def discard(wt: str, ref: str = "HEAD") -> None:

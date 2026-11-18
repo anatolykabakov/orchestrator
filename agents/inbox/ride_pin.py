@@ -451,7 +451,6 @@ def _read(path: str) -> str:
         return ""
 
 
-_LOCK_DEPS = re.compile(r"(^|/)conanfile\.py$|^script/conan\.sh$")  # как services/repo.needs_lock_update
 
 
 def pick(ctx, branch: str, prep: dict, ref: str = "", resolve=None) -> dict:
@@ -462,7 +461,7 @@ def pick(ctx, branch: str, prep: dict, ref: str = "", resolve=None) -> dict:
     только здесь, в копии для наката: MR не трогается; правка — только в файлах коммита и конфликтных, без маркеров,
     дальше те же проверки. Конфликт в conanfile (чужой пин того же пакета) — не модели: отказ.
     → {"ok", "sha", "nodes", "pins", "resolved"} | {"refused"} | {"dry"}."""
-    from ...services.repo import build_ok, repo_lock
+    from ...services.repo import build_ok, lock_dep, repo_lock
     from .. import work
     from ..taskctx import lockdir
 
@@ -508,7 +507,7 @@ def pick(ctx, branch: str, prep: dict, ref: str = "", resolve=None) -> dict:
             extra = [f for f in extra if f not in conflicted and f != LOCK]
             if extra:
                 return back("при разрешении конфликта правка вышла за файлы коммита: " + ", ".join(extra[:8]))
-        if LOCK in touched or any(_LOCK_DEPS.search(f) for f in touched):
+        if LOCK in touched or any(lock_dep(wt.path, f) for f in touched):
             # лок подготовки — от графа master; в ветке наката свой граф: её лок, перегенерированный по слитому
             _git(wt.path, "checkout", head0, "--", LOCK)
             ok, log = check_graph(wt.path, out=os.path.join(wt.path, LOCK))

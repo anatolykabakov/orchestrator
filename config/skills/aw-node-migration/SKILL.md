@@ -42,8 +42,13 @@ conan/conanfile.py (adcu)         self.requires("<нода>/0.0.0@atom/adcu") �
 script/conan.sh                   функция export_inrepo_packages: conan export app/atom/*/ --user atom --channel adcu
                                   (только рецепт); её вызывают И generate_conan_lockfile, И conan install — иначе lock
                                   не найдёт пакет; бинарник собирает обычный install --build=missing
+                                  generate_conan_lockfile после экспорта убирает пакеты репы из базового lock:
+                                  conan lock remove --requires="*@atom/adcu" (ревизия — хеш исходников, после любой
+                                  правки, в т.ч. стиля от CI Robot, старой ревизии нет — генерация падала «not
+                                  resolved», ADAS-54976)
 conan/conan.lock                  НЕ править: оркестратор перегенерирует его скриптом (config/lock), увидев правку
-                                  conanfile / conan.sh (иначе сборка: «not in lockfile requires»)
+                                  conanfile / conan.sh / исходников app/atom/<нода> (иначе сборка: «not in lockfile
+                                  requires», или — хуже — из кэша берётся СТАРАЯ ревизия пакета)
 ```
 Replay пока не подключаем в задаче миграции (решение 18.11): главная проверка — контракт-тест полного цикла и
 нодовый тест; пакет в replay выкладывается вручную позже. Никакого `add_subdirectory`: прод и тесты берут ноду пакетом; конфиг раскладывает `atom_assets` в

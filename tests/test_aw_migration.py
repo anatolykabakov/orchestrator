@@ -807,5 +807,12 @@ class TestLockUpdate(unittest.TestCase):
         self.assertFalse(R.needs_lock_update(d))
         open(os.path.join(d, "x.cpp"), "w").write("b\n")
         self.assertFalse(R.needs_lock_update(d))  # код — не зависимости
+        os.makedirs(os.path.join(d, "app/atom/rc/src"))
+        open(os.path.join(d, "app/atom/rc/src/node.cpp"), "w").write("b\n")
+        self.assertTrue(R.needs_lock_update(d))  # исходник пакета в репе: ревизия рецепта — хеш исходников
+        os.remove(os.path.join(d, "app/atom/rc/src/node.cpp"))
+        os.makedirs(os.path.join(d, "app/atom/adapter"))
+        open(os.path.join(d, "app/atom/adapter/a.cpp"), "w").write("b\n")
+        self.assertFalse(R.needs_lock_update(d))  # app/atom без conanfile — не пакет
         open(os.path.join(d, "app/atom/rc/conanfile.py"), "w").write("b\n")
         self.assertTrue(R.needs_lock_update(d))  # рецепт пакета в репе
