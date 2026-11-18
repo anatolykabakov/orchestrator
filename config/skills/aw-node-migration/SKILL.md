@@ -48,8 +48,9 @@ script/conan.sh                   функция export_inrepo_packages: conan e
                                   remove --requires="*@atom/adcu"), check и install. Иначе lock устаревает после
                                   любой правки пакета (ревизия — хеш исходников, стиль CI Robot), а метка времени
                                   меняется на каждый export и строгий atom:lock check не проходит (ADAS-54976)
-conan/conan.lock                  НЕ править: оркестратор перегенерирует его скриптом (config/lock), увидев правку
-                                  conanfile / conan.sh (иначе сборка: «not in lockfile requires»)
+conan/conan.lock                  НЕ править и не коммитить: lock в MR пишет CI-джоба conan-lock-update (коммит
+                                  CI Robot); оркестратор перегенерирует его скриптом (config/lock) только для
+                                  локальной сборки перед push и в коммит не кладёт
 ```
 Replay пока не подключаем в задаче миграции (решение 18.11): главная проверка — контракт-тест полного цикла и
 нодовый тест; пакет в replay выкладывается вручную позже. Никакого `add_subdirectory`: прод и тесты берут ноду пакетом; конфиг раскладывает `atom_assets` в

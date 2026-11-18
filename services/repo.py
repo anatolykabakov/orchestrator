@@ -561,14 +561,26 @@ def discard(wt: str, ref: str = "HEAD") -> None:
     reset_submodules(wt)
 
 
+LOCK_BY_CI = ("adas/mw/adcu/adcu_soc_sw",)  # в CI есть conan-lock-update (.gitlab/conan_lock.yml)
+
+
+def lock_by_ci(settings) -> tuple[str, ...]:
+    """Проекты, где lock в MR пишет CI-джоба conan-lock-update (settings `lock_ci_update`, иначе LOCK_BY_CI)."""
+    got = settings.get("lock_ci_update", None) if settings is not None else None
+    return tuple(got) if got else LOCK_BY_CI
+
+
 def land_check(settings, project: str, wt: str, log=None) -> str:
     """Общий шлюз перед коммитом правки модели (gitlab_comments, task): lock-файлы → стиль репы → сборка.
-    → '' — можно коммитить; иначе причина (правка уже откатана). Чекаут с непустой правкой."""
+    → '' — можно коммитить; иначе причина (правка уже откатана). Чекаут с непустой правкой.
+    Правка зависимостей: lock перегенерируется скриптом только для локальной сборки и в коммит не идёт — lock в MR
+    пишет CI-джоба conan-lock-update."""
     locks = touched_locks(wt)
     if locks:  # lock — только скрипт/CI
         discard(wt, "HEAD")
         return f"кодер правил lock-файл ({', '.join(locks)}) — откатил"
-    if needs_lock_update(wt):  # правка зависимостей (conanfile / conan.sh / рецепт пакета в репе) — lock скриптом
+    regen = None
+    if needs_lock_update(wt):  # правка зависимостей — lock скриптом, но ТОЛЬКО для локальной сборки (см. ниже)
         regen = lock_update(project, wt, log)
         if regen is False:
             discard(wt, "HEAD")
@@ -580,7 +592,14 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
     if not build_configured(settings, project):
         log and log.info(f"build-gate не настроен для {project} — НЕ пушу (verify обязателен)")
         return f"нет verify для {project} (config/verify) — не пушу"
-    if not build_ok(settings, project, wt, log, require=True):
+    ok = build_ok(settings, project, wt, log, require=True)
+    if regen and project in lock_by_ci(settings):
+        # lock в коммит не кладём: его пишет CI-джоба conan-lock-update (коммит CI Robot) — один источник lock;
+        # перегенерированный нужен был только чтобы строгий install собрал правку локально (18.11).
+        # Репы без такой джобы (replay, LMB) — lock коммитится как раньше, иначе их CI «not in lockfile»
+        for f in touched_locks(wt):
+            _run(["git", "-C", wt, "checkout", "HEAD", "--", f])
+    if not ok:
         why = red_reason(last_build_log(project))
         path = _LAST_LOG.get(project, "")
         return "сборка красная" + (f" — {why}" if why else "") + (f" (лог: {path})" if path else "")
