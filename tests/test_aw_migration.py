@@ -374,6 +374,18 @@ class TestRideWork(unittest.TestCase):
         graph.assert_called_once()  # lock — по графу ветки наката
         self.assertEqual(_git(self.wt, "log", "-1", "--format=%s").strip(), "ADAS-8: lmb (nav!182)")
 
+    def test_day_pin_of_someone_else_not_overwritten(self):
+        # Иван поставил в ветку наката свой nav — наша работа с пином nav не перетирает его, а отказывает
+        self._day_change("", cf='self.requires("nav/7@atom/temp")\n')
+        work = {"adcu": None, "pkgs": [{"mr": {"id": "g/nav!418"}, "refs": ["nav/9@atom/mr-418"]}], "title": "ADAS-8: x"}
+        with mock.patch.object(RP, "apply_pins") as pins, mock.patch("orchestrator.agents.work.push") as push:
+            _git(self.wt, "update-ref", "refs/remotes/origin/master", _git(self.origin, "rev-parse", "master").strip())
+            r = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8")
+        self.assertIn("уже поставлен другим", r["refused"])
+        self.assertIn("nav/7@atom/temp", r["refused"])
+        pins.assert_not_called()
+        push.assert_not_called()
+
     def test_already_in_ride(self):
         with (
             mock.patch("orchestrator.services.repo.build_ok", return_value=True),

@@ -522,6 +522,13 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
                     return back("модель не разрешила конфликт (маркеры остались): " + ", ".join(left[:8]))
         pins_done = []
         if refs:
+            # пин, который сегодня уже поставил кто-то другой (в ветке наката ≠ master), не перетираем:
+            # 18.11 Иван залил navigation@temp в 2026.47.3, а работа ADAS-52713 пинует navigation@mr-418
+            master_cf = _git(wt.path, "show", f"origin/master:{CONANFILE}").stdout
+            day = {n: v for n, v in pinned(before["conanfile"]).items() if master_cf and pinned(master_cf).get(n) != v}
+            taken = [f"{n}: в ветке {day[n]}" for n in sorted({_name(r) for r in refs}) if n in day]
+            if taken:
+                return back("пин уже поставлен другим в ветке наката — " + "; ".join(taken))
             r = apply_pins(wt.path, refs)
             if "refused" in r and "уже стоят" not in r["refused"]:
                 return back("пины: " + r["refused"])
