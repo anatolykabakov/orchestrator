@@ -574,8 +574,11 @@ def oracle_matches(src, oracle: list[str], legacy: list[str], base_ref: str) -> 
 
 
 # CAN-вход в обход адаптера: тест сам публикует POD CAN-кадра в топик ноды — это нодовый тест, не полный цикл
-_CAN_POD = re.compile(r"atom/messages/pod/vehicle/atom/can/|impl_type_ft_dbc_|FT_DBC_\w+\s*\{")
-_BUS_ADAPTER = re.compile(r"bsw_aw_adapter|BswAwAdapter|CanArbitrator|SimulatedVehicle|simulated_vehicle")
+# сырой кадр FT_DBC_* (impl_type_ft_dbc_*) — правильный вход, его разбирает адаптер; плохо — POD кадра в топик ноды
+_CAN_POD = re.compile(r"atom/messages/pod/vehicle/atom/can/")
+_BUS_ADAPTER = re.compile(
+    r"bsw_aw_adapter|BswAwAdapter|can_adapter|CANAdapter|CanArbitrator|SimulatedVehicle|simulated_vehicle"
+)
 _TEST_NAME = re.compile(r"^\s*TEST(?:_F|_P)?\(\s*\w+\s*,\s*(\w+)\s*\)", re.M)
 
 
