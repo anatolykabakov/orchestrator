@@ -128,8 +128,11 @@ def queue_merge(ctx, post: dict, c: dict, reply_to: dict | None = None) -> int |
 
 @registry.agent("ride_bot.poll")
 def poll(ctx, _p):
+    """Пост наката — на каждом тике до дедлайна, не один раз: работа может стать готовой позже поста
+    (18.11: пакет navigation!418 публиковался после поста 2026.47.3). Повторов нет: задание наката уникально
+    по (версия, MR), строки мне — once."""
     post = latest_post(ctx)
-    if not post or ctx.ledger.done("ride_bot", post["post_id"]):
+    if not post or minutes_left(post["ts"], post["deadline"]) <= 0:
         return []
     return [post]
 
@@ -201,8 +204,6 @@ def one(ctx, post: dict) -> dict:
             f"«@qwen закинь {asked[0]} в накат»",
             once=f"ride:{post['version']}:ask",
         )
-    if not ctx.dry_run:
-        ctx.ledger.mark("ride_bot", post["post_id"])
     return {"version": post["version"], "queued": queued, "asked": asked, "left_min": int(left)}
 
 

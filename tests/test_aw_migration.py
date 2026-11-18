@@ -429,7 +429,12 @@ class TestRideBot(unittest.TestCase):
         self.assertEqual(sorted(out["queued"]), ["ADAS-1", "ADAS-2"])  # ride_merge(я)=auto, ride_auto=notify
         self.assertEqual([w["kind"] for w in self.led.work_items("queued")], [RB.RIDE_KIND] * 2)
         self.assertIn("проверяю и докидываю", self.reports[-1])
-        self.assertEqual(RB.poll(ctx, None), [])  # пост отмечен
+        with mock.patch.object(RB, "minutes_left", return_value=120):
+            self.assertEqual(len(RB.poll(ctx, None)), 1)  # пост смотрится каждый тик до дедлайна
+            RB.one(ctx, RB.latest_post(ctx))
+        self.assertEqual(len(self.led.work_items("queued")), 2)  # но задания наката не дублируются
+        with mock.patch.object(RB, "minutes_left", return_value=0):
+            self.assertEqual(RB.poll(ctx, None), [])  # дедлайн прошёл
 
     def test_late_and_ask(self):
         ctx = self.ctx({"autonomy": {"ride_auto": {"other": "ask"}}})
