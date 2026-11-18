@@ -411,6 +411,31 @@ class TestRideBot(unittest.TestCase):
         c.report = lambda target, text, once="": self.reports.append(text)
         return c
 
+    def test_flagged_waiting_work_blocks_rival(self):
+        # 18.11: ADAS-52713 (LMB !182) помечена и ждёт navigation!418; ADAS-52774 (LMB !150) — тот же пакет: не катить
+        from orchestrator.agents.care import ride_works as RW
+
+        lmb = lambda iid: {"mr": {"id": f"g/lmb!{iid}"}, "refs": [f"local_map_builder/0.4.14-{iid}@atom/mr-{iid}"]}
+        all_ws = {
+            "ADAS-1": {"adcu": None, "pkgs": [lmb(182)], "title": "a", "blocked": "navigation!418: не опубликован"},
+            "ADAS-2": {"adcu": None, "pkgs": [lmb(150)], "title": "b"},
+        }
+        ctx = self.ctx()
+        RB.want(ctx, "ADAS-1", {"id": "g/lmb!182"}, "a", owner=True)
+        with (
+            mock.patch.object(RB, "minutes_left", return_value=120),
+            mock.patch.object(RB, "master_conanfile", return_value=""),
+            mock.patch.object(
+                RW, "works", side_effect=lambda c, cf, include_blocked=False: {
+                    k: w for k, w in all_ws.items() if include_blocked or not w.get("blocked")
+                }
+            ),
+        ):
+            out = RB.one(ctx, RB.latest_post(ctx))
+        self.assertEqual(out["queued"], [])  # ни ждущая, ни её соперник
+        self.assertEqual(self.led.work_items("queued"), [])
+        self.assertFalse([r for r in self.reports if "какую катать" in r])  # выбор уже сделан пометкой
+
     def test_parse_and_deadline(self):
         self.assertEqual(RB.parse(POST), {"version": "2026.48.2", "branch": "test/2026.48.2", "deadline": "16:30"})
         self.assertIsNone(RB.parse("просто текст"))

@@ -148,7 +148,9 @@ def one(ctx, post: dict) -> dict:
 
         all_ws = ride_works.works(ctx, master_conanfile(ctx), include_blocked=True)
         ws = {k: w for k, w in all_ws.items() if not w.get("blocked")}
-        clash = ride_works.clashes(ws)
+        # конфликт — по всем работам, и ожидающим тоже: 18.11 ADAS-52713 ждала navigation!418, выпала из проверки,
+        # и ADAS-52774 (тот же LMB) пошла в накат «без соперника»
+        clash = ride_works.clashes(all_ws)
         waiting = [c for c in cands if all_ws.get(c["key"], {}).get("blocked")]
         for c in waiting:  # помеченное, но часть работы ещё не готова — ждёт (пост смотрится каждый тик)
             ctx.log.info(f"ride_bot: {c['key']} ждёт — {all_ws[c['key']]['blocked']}")
@@ -160,8 +162,11 @@ def one(ctx, post: dict) -> dict:
                 "pkgs": [],
                 "title": c.get("desc", ""),
             }
+        # в конфликте с помеченной мной работой побеждает она: остальные не катятся и вопроса нет
+        clash = {n: ks for n, ks in clash.items() if not set(ks) & flagged}
+        rivals = {k for c in cands + waiting for ks in ride_works.clashes(all_ws).values() if c["key"] in ks for k in ks}
         for key, w in ws.items():
-            if key in flagged or any(key in ks for ks in clash.values()):
+            if key in flagged or key in rivals or any(key in ks for ks in clash.values()):
                 continue
             mr = ride_works.mrs_of(w)[0]
             cands.append({"key": key, "mr": mr, "desc": w.get("title", ""), "owner": False, "work": w})
