@@ -604,70 +604,105 @@ def test_split(src, package: str, tests: list[str]) -> list[str]:
     return [f"сценарии и в {package}/tests, и в контракт-тесте: {', '.join(same)}"] if same else []
 
 
-def legacy_left(src, p: dict, legacy: list[str]) -> list[str]:
-    """Легаси-файлы ноды остались в MR, а их заголовки никто в app/ не подключает (ADAS-54976: песочница не дала
-    git rm, criterion был зелёным) → мёртвый код. Переключатель legacy / aw (заголовок подключён) — не мёртвый.
-    Класс из паспорта не годится: на ветке MR паспорт уже про AW-ноду."""
-    left = [f for f in legacy if src.show(f)]
-    if not left:
-        return []
-    headers = [os.path.basename(f) for f in legacy if f.endswith((".h", ".hpp"))]
-    users = {
-        f
-        for h in headers
-        for f in src.grep(rf'#[[:space:]]*include[[:space:]]*[<"]([[:alnum:]_./-]*/)?{re.escape(h)}[>"]', "app")  # ERE (git grep -E)
-        if f not in legacy
-    }
-    used = bool(users)
-    return [] if used else left
+def _factory(text: str, key: str) -> str:
+    """Текст фабрики makeNodeFromConfigOrDefault(confDoc, "<key>", …) — до следующей фабрики."""
+    m = re.search(rf'makeNodeFromConfigOrDefault\(\s*confDoc\s*,\s*"{re.escape(key)}"', text)
+    if not m:
+        return ""
+    ends = [i for i in (text.find("makeNodeFromConfigOrDefault(", m.end()), text.find("});", m.end())) if i > 0]
+    return text[m.start() : min(ends) if ends else len(text)]
+
+
+def switch_gate(src, var: str) -> dict:
+    """Переезд с переключателем, как DA (18.11): легаси-нода не тронута — фабрика `<ключ>_legacy` (по умолчанию
+    false), AW-нода рядом — фабрика `<ключ>` (по умолчанию true), AW не строится, если построен легаси.
+    → {ok, items: [(пункт, ok, деталь)], aw: паспорт AW-ноды | None, legacy: узел легаси | None, base}."""
+    text = src.show(MAIN)
+    allnodes = nodes(text)
+    cur = find(allnodes, var) or {}
+    key = cur.get("key", "")
+    base = key[: -len("_legacy")] if key.endswith("_legacy") else key
+    is_aw = lambda n: n.get("registered") and not n.get("calls")  # noqa: E731
+    legacy = cur if cur and not is_aw(cur) else None
+    aw_node = next(
+        (n for n in allnodes.values() if n["var"] != (legacy or {}).get("var") and n["key"] == base and is_aw(n)),
+        cur if cur and is_aw(cur) else None,
+    )
+    pa = passport(src, aw_node["var"]) if aw_node else None
+    items = [
+        (
+            "AW-нода: наследует atom::aw::node::Node, AddNode в makeNodes()",
+            bool(pa and pa["registered"] and pa["inherits_aw"]),
+            pa["class"] if pa else "AW-ноды рядом с легаси нет",
+        ),
+        (
+            "AW-нода: 0 ручных вызовов из легаси-цикла",
+            bool(pa) and not pa["calls"],
+            ", ".join(f"{c['method']}:{c['line']}" for c in (pa or {}).get("calls", [])[:8]),
+        ),
+        (
+            f'AW-нода за ключом "{base}", по умолчанию true',
+            bool(aw_node) and aw_node["key"] == base and aw_node["default"] is True,
+            f'{(aw_node or {}).get("key", "")}={(aw_node or {}).get("default")}',
+        ),
+        (
+            f'легаси-нода не тронута, за ключом "{base}_legacy", по умолчанию false',
+            bool(legacy) and legacy["key"] == f"{base}_legacy" and legacy["default"] is False,
+            f'{(legacy or {}).get("var", "легаси-ноды нет")} {(legacy or {}).get("key", "")}={(legacy or {}).get("default")}',
+        ),
+        (
+            "взаимоисключение: фабрика AW не строит ноду, если построен легаси",
+            bool(legacy) and bool(re.search(rf"\b{re.escape((legacy or {}).get('var', '#'))}\b", _factory(text, base))),
+            "",
+        ),
+        ("мост-шим удалён", bool(pa) and not pa["bridges"], ", ".join((pa or {}).get("bridges", []))),
+    ]
+    return {"ok": all(i[1] for i in items), "items": items, "aw": pa, "legacy": legacy, "base": base}
 
 
 def formula_gate(src, p: dict, card: dict) -> list[dict]:
-    """Пункты формулы по фактам MR, по порядку: [{id, ok, detail, recipe}]. Рецепт — секция aw.md."""
+    """Пункты формулы по фактам MR, по порядку: [{id, ok, detail, recipe}]. Рецепт — секция aw.md.
+    Один MR: контракт → AW-нода рядом с нетронутым легаси (переключатель `<ключ>_legacy`, по умолчанию AW) →
+    контракт legacy | aw на настоящем легаси. Удаление легаси — позже, после чистых заездов (open_items)."""
     c = contract(src, p, card.get("contract_sha", ""))
-    g = gate(p)
-    moved = g["ok"]  # критерий ADAS-52330 по паспорту
+    sw = switch_gate(src, card.get("node") or p["var"])
+    moved = sw["ok"]
+    pa = sw["aw"] or p
     oracle = oracle_files(src, p)
     legacy_files, base = card.get("legacy_files") or [], card.get("legacy_sha", "")
     oracle_bad = oracle_matches(src, oracle, legacy_files, base) if oracle and legacy_files and base else []
-    contract_ok = bool(c["tests"]) and (
-        (c["legacy"] and not moved)  # ступень 1: легаси-параметр на живой легаси-ноде
-        or bool(card.get("contract_sha"))  # контракт был зафиксирован раньше
-        or (c["legacy"] and bool(oracle) and not oracle_bad)  # нода уже переехала: легаси — оракул из master
-    )
-    layout_ok = p.get("dir", "").startswith("app/atom/") or not p.get("files")
+    contract_ok = bool(c["tests"]) and (c["legacy"] or bool(card.get("contract_sha")))
+    gone = sw["aw"] is not None and sw["legacy"] is None  # легаси уже удалён (старая схема) — сверка оракулом
+    layout_ok = pa.get("dir", "").startswith("app/atom/") or not pa.get("files")
     bus_bad = bus_entry(src, c["tests"])
-    left = legacy_left(src, p, legacy_files) if moved else []
-    package = card.get("package", "") or "/".join(p.get("dir", "").split("/")[:3])  # app/atom/<нода>
+    package = card.get("package", "") or "/".join(pa.get("dir", "").split("/")[:3])  # app/atom/<нода>
     split_bad = test_split(src, package, c["tests"])
     items = [
         {
             "id": "contract",
             "ok": contract_ok,
             "detail": ", ".join(c["tests"]) or "нет контракт-теста",
-            "recipe": "contract_oracle" if moved else "contract",
+            "recipe": "contract_oracle" if gone else "contract",
         },
-        # ступень 1 (нода не переехала) — заново рецепт contract (вход через адаптер в нём же); после — с оракулом
         {
             "id": "contract_bus",
             "ok": not bus_bad,
             "detail": "; ".join(bus_bad),
-            "recipe": "contract_bus" if moved else "contract",
+            "recipe": "contract_bus" if sw["aw"] else "contract",
         },
         {
             "id": "criterion",
             "ok": moved,
-            "detail": "; ".join(f"{w}: {d}" for w, ok, d in g["items"] if not ok),
+            "detail": "; ".join(f"{w}: {d}" if d else w for w, ok, d in sw["items"] if not ok),
             "recipe": "impl",
         },
-        {"id": "layout", "ok": layout_ok, "detail": p.get("dir", ""), "recipe": "layout"},
+        {"id": "layout", "ok": layout_ok, "detail": pa.get("dir", ""), "recipe": "layout"},
         {
-            "id": "legacy_gone",
-            "ok": not left,
-            "detail": "остались неиспользуемые легаси-файлы: " + ", ".join(left),
-            "recipe": "legacy_rm",
+            "id": "aw_param",
+            "ok": c["aw"] and c["legacy"],
+            "detail": "в INSTANTIATE нужны оба параметра: legacy (настоящий легаси через переключатель) и aw",
+            "recipe": "impl",
         },
-        {"id": "aw_param", "ok": c["aw"], "detail": "AW-параметра в INSTANTIATE нет", "recipe": "impl"},
         {
             "id": "drift",
             "ok": not c["drift"] and not oracle_bad,

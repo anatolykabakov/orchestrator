@@ -335,6 +335,67 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
     return f"формула зелёная на {mrs[0]['id'].rsplit('/', 1)[-1]} — дальше свежие беги и накат"
 
 
+def _clean_ride(ctx, unit: str, node: str, res: dict) -> None:
+    """Чистый заезд AW-ноды: счётчик в карточке; мало (aw.clean_rides, 3) или рано (aw.legacy_days, 14 дней от
+    первого) — следующий заезд по чек-листу; хватает — пункт «удалить легаси» (18.11: один проезд — не показатель)."""
+    card = units.get(ctx.ledger, unit, "aw") or {}
+    rides = [r for r in card.get("clean_rides") or [] if r.get("bag") != res.get("bag")] + [
+        {"bag": res.get("bag", ""), "at": time.time()}
+    ]
+    units.put(ctx.ledger, unit, "aw", {**card, "clean_rides": rides}, dry=ctx.dry_run)
+    need = int(ctx.settings.get("aw.clean_rides", 3))
+    days = float(ctx.settings.get("aw.legacy_days", 14))
+    if len(rides) >= need and time.time() - rides[0]["at"] >= days * 86400:
+        add(ctx, unit, "aw_legacy_rm", node, f"удалить легаси {node}: {len(rides)} чистых заездов", owner=DAEMON, src="aw")
+    else:
+        add(  # ref с номером заезда: текущий пункт ещё открыт, тот же ref его бы обновил, а не завёл следующий
+            ctx, unit, "ride_check", f"{node}#{len(rides) + 1}",
+            f"заезд {node} по чек-листу ({len(rides) + 1}/{need}; легаси — не раньше {days:g} дн. от первого)",
+            owner=ME, src="aw",
+        )
+
+
+def _aw_legacy_rm(ctx, unit: str, node: str) -> str:
+    """N чистых заездов → рецепт aw.legacy_rm в сессию задачи; легаси-ноды (фабрики `<ключ>_legacy`) нет — закрыт."""
+    from ...services import aw_migration
+    from .. import prompts
+
+    gl = ctx.services.gitlab
+    mrs = [m for m in gl.mrs_for_ticket(unit, repo=aw_migration.PROJECT) if m.get("mine") is True]
+    src = aw_migration.fetch(ctx, "!" + mrs[0]["id"].rsplit("!", 1)[-1] if mrs else "master")
+    if src is None:
+        return ""
+    sw = aw_migration.switch_gate(src, node)
+    if sw["legacy"] is None:
+        return "легаси удалён, тест паритета — только aw"
+    if _aw_busy(ctx, unit):
+        return ""
+    card = units.get(ctx.ledger, unit, "aw") or {}
+    n = int((card.get("tries") or {}).get("legacy_rm", 0))
+    if n >= 2:
+        ctx.report(unit, f"❗ к тебе: {unit} — легаси {node} не удалился за 2 попытки", once=f"aw:{unit}:legacy_rm")
+        return ""
+    rides = card.get("clean_rides") or []
+    req = prompts.render(
+        "aw.legacy_rm",
+        var=node,
+        base=sw["base"],
+        legacy=", ".join(card.get("legacy_files") or []) or "(файлы легаси-ноды — см. паспорт)",
+        test=card.get("contract_test", ""),
+        rides=f"{len(rides)} заездов: " + ", ".join(r.get("bag", "") for r in rides),
+    )
+    runs = int(card.get("runs", 0)) + 1
+    _queue_stage(ctx, unit, f"aw.legacy_rm:{n}.{runs}", req)
+    units.put(
+        ctx.ledger,
+        unit,
+        "aw",
+        {**card, "tries": {**(card.get("tries") or {}), "legacy_rm": n + 1}, "runs": runs, "queued_at": time.time()},
+        dry=ctx.dry_run,
+    )
+    return ""
+
+
 def _queue_stage(ctx, unit: str, tag: str, request: str) -> None:
     """Следующая ступень формулы — в сессию задачи (task.resume, итог — в тикет и мне)."""
     from ..inbox import queue
@@ -438,7 +499,12 @@ def check_one(ctx, unit: str, p: dict) -> str:
             return _aw_check(ctx, unit, p, t, ref)
         if t == "ride_check":  # разбор бэга по чек-листу (возможность ride_check) — запись полная
             res = units.get(ctx.ledger, unit, "ride_result") or {}
-            return f"заезд разобран: {res.get('bag', '')}, запись полная" if res.get("ok") else ""
+            if not res.get("ok"):
+                return ""
+            _clean_ride(ctx, unit, ref.split("#")[0], res)
+            return f"заезд разобран: {res.get('bag', '')}, запись полная"
+        if t == "aw_legacy_rm":  # легаси удалён (после N чистых заездов)
+            return _aw_legacy_rm(ctx, unit, ref.split("#")[0])
         if t == "mention":
             mm = ctx.services.mattermost
             me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""

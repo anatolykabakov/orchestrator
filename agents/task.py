@@ -549,7 +549,7 @@ def infra(ctx, key: str, why: str) -> None:
 
 
 # пункты гейта формулы AW, которые видны по самой правке — проверяются до push (дешевле нового задания после)
-GATE_LOCAL = ("contract_bus", "criterion", "legacy_gone", "aw_param", "drift", "test_split")
+GATE_LOCAL = ("contract_bus", "criterion", "aw_param", "drift", "test_split")
 
 
 def aw_gate_local(ctx, key: str, repo: str, wt: str) -> str:

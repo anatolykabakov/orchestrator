@@ -97,6 +97,19 @@ class TestCombineGit(unittest.TestCase):
         ent = RC.entry(self._ctx(), "ADAS-1", RC.ckey("2026.47.3", item))
         self.assertEqual(ent["status"], "pushed")
 
+    def test_their_build_already_contains_mr(self):
+        # Иван сам собрал «его коммит + мой MR» — совмещать нечего, их пин и есть совмещение
+        _git(self.origin, "checkout", "-q", "temp/ivan")
+        for c in _git(self.origin, "rev-list", "--reverse", "dev..mr418").split():
+            _git(self.origin, "cherry-pick", c)
+        their = _git(self.origin, "rev-parse", "HEAD")
+        _git(self.origin, "checkout", "-q", "dev")
+        r, item = self._run(their)
+        self.assertEqual(r, {"ok": True, "same": True})
+        ent = RC.entry(self._ctx(), "ADAS-1", RC.ckey("2026.47.3", item))
+        self.assertEqual((ent["status"], ent["ref"]), ("published", item["their"]))
+        self.assertNotIn("temp/ride-2026.47.3-ADAS-1-navigation", _git(self.origin, "branch"))
+
     def test_conflict_reported_not_pushed(self):
         _git(self.origin, "checkout", "-q", "temp/ivan")
         their = self._commit("ours.txt", "ivan's version\n", "ivan touched the same file")

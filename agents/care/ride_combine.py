@@ -119,6 +119,13 @@ def run_combine(ctx, p: dict) -> dict:
         commits = _git(base, "rev-list", "--reverse", "--no-merges", f"{mb}..{mref}").stdout.split()
         if not commits:
             return fail("в MR нет своих коммитов")
+        # их сборка уже содержит мой MR (те же патчи, git cherry «-»): совмещать нечего — их пин и есть совмещение
+        # (18.11: Иван собрал navigation regroll = его 4495d66 + navigation!418 сам)
+        cherry = _git(base, "cherry", their_sha, mref, mb).stdout.split("\n")
+        if commits and all(ln.startswith("-") for ln in cherry if ln.strip()):
+            _save(ctx, unit, k, {"status": "published", "ref": item["their"], "project": project, "same": True})
+            ctx.report(unit, f"накат {post['version']}: {who} — их сборка уже содержит мой MR, беру её как есть")
+            return {"ok": True, "same": True}
         with tempfile.TemporaryDirectory(prefix="ride-combine.") as tmp:
             wt = os.path.join(tmp, "wt")
             if _git(base, "worktree", "add", "-q", "--detach", wt, their_sha).returncode != 0:

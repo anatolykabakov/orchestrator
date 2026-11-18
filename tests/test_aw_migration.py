@@ -698,6 +698,32 @@ class TestGateItem(unittest.TestCase):
         self.assertEqual(len(self._queued()), 1)
         self.assertEqual(units.get(self.led, "ADAS-7", "aw")["tries"]["criterion"], 1)
 
+    def test_clean_rides_then_legacy_removed(self):
+        # один заезд — не показатель: после N чистых заездов (и не раньше срока) — рецепт удаления легаси
+        self.ctx.settings = Settings({"aw": {"clean_rides": 2, "legacy_days": 0}})
+        OI.add(self.ctx, "ADAS-7", "ride_check", "rc_node", "заезд", owner=OI.ME)
+        state = {"legacy": {"var": "rc_node"}}
+        src = SimpleNamespace()
+        with (
+            mock.patch.object(A, "fetch", return_value=src),
+            mock.patch.object(A, "switch_gate", side_effect=lambda s, v: {"legacy": state["legacy"], "base": "rc"}),
+        ):
+            units.put(self.led, "ADAS-7", "ride_result", {"ok": True, "bag": "BAG_1"})
+            OI.check(self.ctx, {"unit": "ADAS-7"})  # 1/2 — следующий заезд
+            kinds = [p["kind"] for p in OI.open_list(self.led, "ADAS-7")]
+            self.assertEqual(kinds, ["ride_check"])
+            units.put(self.led, "ADAS-7", "ride_result", {"ok": True, "bag": "BAG_2"})
+            OI.check(self.ctx, {"unit": "ADAS-7"})  # 2/2 → удалить легаси
+            OI.check(self.ctx, {"unit": "ADAS-7"})
+            q = self._queued()
+            self.assertEqual(len(q), 1)
+            self.assertIn("легаси больше не нужен", q[0]["payload"])
+            self.assertIn("BAG_1", q[0]["payload"])
+            self.led.work_finish(q[0]["id"], "done")
+            state["legacy"] = None
+            OI.check(self.ctx, {"unit": "ADAS-7"})
+        self.assertEqual(OI.open_list(self.led, "ADAS-7"), [])
+
     def test_formula_gate_orders_contract_first(self):
         p = {
             "var": "rc_node",
@@ -712,7 +738,7 @@ class TestGateItem(unittest.TestCase):
         src = SimpleNamespace(files=lambda path: [], show=lambda f: "", _git=lambda *a: "")
         with mock.patch.object(A, "contract", return_value={"tests": [], "legacy": False, "aw": False, "drift": []}):
             items = A.formula_gate(src, p, {})
-        self.assertEqual(A.first_red(items)["recipe"], "contract_oracle")  # нода уже переехала — контракт с оракулом
+        self.assertEqual(A.first_red(items)["recipe"], "contract")  # теста паритета нет — сначала он, на легаси
         self.assertFalse([i for i in items if i["id"] == "layout"][0]["ok"])  # не в app/atom
 
     def test_bus_entry_and_test_split(self):
@@ -741,19 +767,41 @@ class TestGateItem(unittest.TestCase):
         self.assertEqual(A.test_split(src, "app/atom/rc", tests), [])
         self.assertEqual(A.test_split(src, "app/common/x", tests), [])  # нода ещё не пакетом
 
-    def test_legacy_left_and_include_drift(self):
-        legacy = ["app/x/rc_node.cpp", "app/x/rc_node.h"]
-        files = {"app/x/rc_node.cpp": "x", "app/x/rc_node.h": "x"}
-        users = {"main": []}
-        src = SimpleNamespace(show=lambda f: files.get(f, ""), grep=lambda pat, path: users["main"])
-        self.assertEqual(A.legacy_left(src, {}, legacy), legacy)  # никто не подключает — мёртвый код
-        users["main"] = ["app/x/atomApptoCAN_node.h"]
-        self.assertEqual(A.legacy_left(src, {}, legacy), [])  # переключатель legacy / aw — живой
-        files.clear()
-        self.assertEqual(A.legacy_left(src, {}, legacy), [])  # удалены
+    def test_include_not_drift(self):
         diff = '-#include "rc_node.h"\n+#include "atom/rc/node.h"\n+    EXPECT_TRUE(x);\n'
         src = SimpleNamespace(_git=lambda *a: diff, ref="r")
         self.assertEqual(A.test_drift(src, "t.cpp", "base"), ["EXPECT_TRUE(x);"])  # include — не дрейф
+
+    def test_switch_gate_like_da(self):
+        # легаси не тронут за "rc_legacy"=false, AW рядом за "rc"=true и не строится при легаси
+        main = """
+void atomApptoCAN_node::makeNodes() {
+    makeNodeFromConfigOrDefault(confDoc, "rc_legacy", false, [this] () {
+        this->rc_node = std::make_unique<rc::RCNode>();
+    });
+    makeNodeFromConfigOrDefault(confDoc, "rc", true, [this] () -> bool {
+        if (this->rc_node != nullptr) { return false; }
+        this->rc_aw_node = std::make_unique<atom::rc::AWNode>(ctx, cfg);
+        this->aw_manager->AddNode(this->rc_aw_node.get());
+        return true;
+    });
+}
+void atomApptoCAN_node::Start() { if (rc_node) { rc_node->Start(); } }
+"""
+        files = {A.MAIN: main}
+        src = SimpleNamespace(show=lambda f: files.get(f, ""))
+        aw_pass = {"var": "rc_aw_node", "class": "atom::rc::AWNode", "registered": True, "inherits_aw": True,
+                   "calls": [], "bridges": [], "dir": "app/atom/rc/include/atom/rc", "files": ["x"]}
+        with mock.patch.object(A, "passport", return_value=aw_pass):
+            sw = A.switch_gate(src, "rc_node")
+            self.assertTrue(sw["ok"], sw["items"])
+            self.assertEqual((sw["legacy"]["var"], sw["base"]), ("rc_node", "rc"))
+            files[A.MAIN] = main.replace("if (this->rc_node != nullptr) { return false; }", "")
+            sw = A.switch_gate(src, "rc_node")
+            self.assertFalse(sw["ok"])  # обе ноды могут работать одновременно
+            self.assertIn("взаимоисключение", [w for w, ok, d in sw["items"] if not ok][0])
+            files[A.MAIN] = main.replace('"rc_legacy", false', '"rc_legacy", true')
+            self.assertFalse(A.switch_gate(src, "rc_node")["ok"])  # по умолчанию должен быть AW
 
     def test_contract_params_and_full_gate(self):
         t = "INSTANTIATE_TEST_SUITE_P(Rc, RcFixture, ::testing::Values(GraphKind::Bridge));"

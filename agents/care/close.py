@@ -141,7 +141,7 @@ def aw_blockers(ctx, key: str) -> list[str]:
     from . import open_items
 
     return [
-        p["what"] for p in open_items.open_list(ctx.ledger, key) if p["kind"] in ("aw_formula", "aw_gate", "ride_check")
+        p["what"] for p in open_items.open_list(ctx.ledger, key) if p["kind"] in ("aw_formula", "aw_gate", "ride_check", "aw_legacy_rm")
     ]
 
 
