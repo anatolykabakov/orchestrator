@@ -123,5 +123,33 @@ class TestDiff(unittest.TestCase):
         self.assertAlmostEqual(d2["n/DaDebug/da_status"]["first"] - 1790673667.0, 4.0, delta=0.11)
 
 
+class TestAbTriggers(unittest.TestCase):
+    """A/B, где условие сравнения не случилось (DA не рулил, вход не терялся), — не «B не отличается»."""
+
+    def _ab(self, lat_max):
+        def run(root, sid, bag, t0, t1, live, **kw):
+            return f"прогон {sid}-{live or 'rec'}: ок"
+
+        def stats(rid, columns, t0, t1):
+            return {
+                "navigation/DaDebug/lat_active": {"n": 10, "min": 0, "max": lat_max, "med": 0},
+                "lmb/LocalMap/input_status": {"n": 10, "min": 1, "max": 1, "med": 1},
+            }
+
+        with (
+            mock.patch.object(R, "run", side_effect=run),
+            mock.patch.object(R, "column_stats", side_effect=stats),
+            mock.patch.object(R, "diff", return_value={}),
+        ):
+            return R.ab("/r", "BAG_X", "10:00:00", "10:00:10", "sa", "sb", "lmb", columns="x")
+
+    def test_dormant_conditions_flagged(self):
+        out = self._ab(0)
+        self.assertIn("❗ условие не воспроизвелось", out)
+        self.assertIn("DA в окне ни разу не рулил", out)
+        self.assertIn("input_status в окне не менялся", out)
+        self.assertNotIn("ни разу не рулил", self._ab(1))
+
+
 if __name__ == "__main__":
     unittest.main()

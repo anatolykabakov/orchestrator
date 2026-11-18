@@ -70,9 +70,18 @@ FOCUS = {
     # host — полосы LMB (VisionLaneMarkList), lmbh — его LocalMap.host_lane (дуга + far-horizon сегмент,
     # ADAS-52774), j3 — сырой J3 на тех же входах: докуда видно на самом деле
     "lmb": "lmb/probe/j3_*_range_m,lmb/probe/host_*_range_m,lmb/probe/lmbh_*_range_m,lmb/probe/host_*_y_at_30,"
-    "lmb/probe/lmbh_*_y_at_60,ACCPlannerState/cipv_id,DaDebug/cipv_distance_m",
+    "lmb/probe/lmbh_*_y_at_60,ACCPlannerState/cipv_id,DaDebug/cipv_distance_m,DaDebug/lat_active,"
+    "LocalMap/input_status",
     "localization": "localization/fused/velocity/x,localization/fused/position/*",
 }
+# Условие, без которого сравнение по live-модулю ничего не доказывает: колонка (маска) → (не сработало?, текст).
+# 18.11, A/B LMB!182: во всех окнах DA не рулил и input_status ни разу не «потерян» — «B не отличается от A»
+# читалось как «регресса нет».
+TRIGGERS = {
+    "DaDebug/lat_active": (lambda st: st.get("max") == 0, "DA в окне ни разу не рулил (lat_active = 0)"),
+    "LocalMap/input_status": (lambda st: st.get("min") == st.get("max"), "input_status в окне не менялся"),
+}
+RUN_WAIT_S = 1800
 CAMERA = ["/J3/debug/ZMQ/camera", "/J3/debug/ZMQ/camera_meta"]  # для rrd: кадр J3 с наложением линий
 HEAVY = re.compile(r"image|rgb|h265|raw2rgb|camera_frame|lidar|point_cloud|ParkingMap|uss", re.I)
 _STAMP = re.compile(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]")
@@ -446,10 +455,15 @@ def run(
     out.mkdir(parents=True, exist_ok=True)
     (out / "node_run_config.json").write_text(json.dumps(cfg, indent=2))
     lock = open(STANDS / f"{stand_id}.run.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return f"стенд {stand_id} занят другим прогоном — повтори позже"
+    waited = time.time()
+    while True:  # стенд занят другим прогоном (параллельные A/B на одном стенде) — ждём очереди
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if time.time() - waited > RUN_WAIT_S:
+                return f"стенд {stand_id} занят другим прогоном дольше {RUN_WAIT_S // 60} мин — повтори позже"
+            time.sleep(5)
     from .heavy import slot
 
     t_wall = time.time()
@@ -867,6 +881,18 @@ def ab(
         )
     else:
         lines.append(f"✓ гейт: A повторяет запись по {', '.join(rec_cols)}")
+    dormant = [
+        f"{text} (A и B)"
+        for mask, (idle, text) in TRIGGERS.items()
+        for c in cols
+        if c.removesuffix("/value").endswith(mask)
+        and all(st[k].get(c, {}).get("n") and idle(st[k][c]) for k in ("A", "B"))
+    ]
+    if dormant:
+        lines.append(
+            "❗ условие не воспроизвелось: " + "; ".join(dormant) + " — совпадение B с A ничего не доказывает, "
+            "нужно окно, где это происходит"
+        )
     lines.append(f"B отличается от A (медианы): {', '.join(moved)}" if moved else "B не отличается от A по медианам")
     lines.append("")
     lines.append("Покадрово B против A:")
