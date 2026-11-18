@@ -1,6 +1,6 @@
 ---
 name: runbook-appware
-description: Карта репы appware (фреймворк нод ADAS на C++17): execution manager и пулы потоков, нода (таймеры, подписки, параметры, aw::per), messaging (ITC/ZMQ/MQTT, QoS), Health Monitor и метрики нод, сборка, версии. Открой, когда задача или MR касаются appware или поведения нод, таймеров, публикации, тайминга на ADCU.
+description: Карта репы appware (фреймворк нод ADAS на C++17) — навигатор по её docs/ и что кусается на ADCU: execution manager и пулы потоков, нода (таймеры, подписки, параметры, aw::per), messaging (ITC/ZMQ/MQTT, QoS), Health Monitor и метрики нод, сборка, версии. Открой, когда задача или MR касаются appware или поведения нод, таймеров, публикации, тайминга на ADCU.
 ---
 
 # appware — рунбук
@@ -8,6 +8,23 @@ description: Карта репы appware (фреймворк нод ADAS на C+
 > Ориентир, не истина: сверено с master 08412f38. При расхождении с кодом — верь коду и скажи об этом.
 > Первоисточник в репе — `AGENTS.md` (корень и по каталогам) и `docs/` (архитектура, ADR); читай их по
 > пути к файлам, которые трогаешь.
+
+## Что читать по вопросу (документация репы, master dc414833)
+| Вопрос | Документ |
+|---|---|
+| написать ноду с нуля, pub/sub, таймеры по шагам | `docs/tutorials/01-hello-node.md` … `05-timers.md`, `06-multi-node-app.md` |
+| конфиг `.cfg`: протоколы, маршрутизация, пулы, `renaming_rules` | `docs/configuration.md`, `docs/tutorials/07-config-and-routing.md`, ADR-AW-009 |
+| тест ноды (`ScopedAwManager`, захват публикаций) | `docs/tutorials/10-testing-your-node.md`, ADR-AW-007 |
+| перевод легаси-ноды на appware: порядок и DoD | `docs/migration/Appware Migration User Guide.md`, `docs/migration/checklist.md`, скилл репы `.claude/skills/appware-migration` |
+| QoS и переход на него | `docs/user-guide/qos.md`, `qos-migration.md`, `docs/tutorials/17-qos.md` |
+| MQTT: retain, hello / last will, accessible MQTT | `docs/user-guide/mqtt-retain-migration.md`, `mqtt-hello-and-last-will.md`, `accessible-mqtt.md` |
+| health monitor, логирование, персистентность, ошибки | `docs/user-guide/{health-monitor,logging,persistence,error-handling}.md` |
+| потоки, жизненный цикл ноды, messaging изнутри | `docs/architecture/{threading-model,node-lifecycle,messaging}.md` |
+| сигнатуры API | `docs/api-reference.md`, заголовки `src/aw-cpp/include/aw/` |
+| симптом → причина | `docs/troubleshooting.md` |
+| сборка, подключение пакетом, окружение разработчика | `docs/getting-started/{building,using-as-dependency}.md`, скилл репы `.claude/skills/cpp-dev-env` |
+
+Ниже — то, чего в docs нет или что легко пропустить: где в коде и как ведёт себя на ADCU.
 
 ## Что это
 C++17-фреймворк асинхронных распределённых приложений: ноды на strand'ах `boost::asio`, messaging

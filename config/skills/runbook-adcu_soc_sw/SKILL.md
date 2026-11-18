@@ -1,6 +1,6 @@
 ---
 name: runbook-adcu_soc_sw
-description: Карта репы adcu_soc_sw (ADCU, TI TDA4VH): atom_app и ноды, потоки и планирование, топики в бэгах, сборка бэга и версии пакетов (conan, lock), сборка/тесты, грабли appware 2.7. Открой, когда задача или MR касаются adcu_soc_sw.
+description: Карта репы adcu_soc_sw (ADCU, TI TDA4VH) — навигатор по готовой документации (doc/claude_generated, doc/mqtt, docs appware) и дельта после миграции на AW: слой нод atom_app (makeNodes, легаси-цикл, BSW/камерный/J3-адаптеры), пакеты в репе (app/atom, conan, lock), тесты полного цикла, IVI/MQTT, потоки, топики в бэгах, версии. Открой, когда задача или MR касаются adcu_soc_sw.
 ---
 
 # adcu_soc_sw (ADCU, TI TDA4VH) — рунбук
@@ -11,6 +11,64 @@ description: Карта репы adcu_soc_sw (ADCU, TI TDA4VH): atom_app и но
 > Справочник по нодам `atom_app` ДО миграции (TW, в т.ч. старый `da_node`) — `docs/atom/<нода>.md` в ветке
 > `ai-docs` (MR !1317, март 2026, не влит; в master нет): `gitlab_file` с ref `ai-docs`.
 
+## Что читать по вопросу (сначала документ, потом код)
+Дистиллят v3 (`doc/claude_generated/adcu_soc_sw/`, июль 2026) — ДО миграции на AW: устройство платформы, сборки и
+диагностики верно; про слой нод atom_app — смотри дельту ниже.
+
+| Вопрос | Документ |
+|---|---|
+| карта репы, сборочные системы, тулчейны, компоненты | `doc/claude_generated/adcu_soc_sw/00_repo_map.md` |
+| слои, зависимости, god-модули, точки отказа | `doc/claude_generated/adcu_soc_sw/10_architecture.md` |
+| boot, процессы, потоки, периоды, IPC, память | `doc/claude_generated/adcu_soc_sw/20_runtime_model.md` |
+| сенсорные цепочки, пороги устаревания, дедлайны | `doc/claude_generated/adcu_soc_sw/30_sensors_and_chains.md` |
+| DTC, дебаунс, логирование | `doc/claude_generated/adcu_soc_sw/40_diagnostics_logging.md` |
+| что едет в образ, профили сборки, автозапуск | `doc/claude_generated/adcu_soc_sw/50_build_deploy_image.md` |
+| известные находки и открытые вопросы «только на плате» | `doc/claude_generated/FINDINGS.md`, `doc/claude_generated/NEEDS_LIVE.md` |
+| MQTT на ADCU: брокер, отладка | `doc/mqtt/HowToMQTT.md`, `doc/mqtt/Troubleshooting.md` |
+| appware: ноды, pub/sub, таймеры, QoS, `.cfg`, тесты нод, миграция | скилл runbook-appware → `docs/` репы appware |
+| пере-дистилляция репы (обновить v3) | `doc/claude_generated/PROMPT_full_rescan.md` — протокол ре-скана |
+
+## Слой нод atom_app после миграции на AW (дельты нет в v3)
+- `app/common/src/TDA4VH/A72/atom_app/atomApptoCAN_node.cpp` — сборка процесса `atom_app`:
+  - `makeNodes()` — каждая нода создаётся в лямбде `makeNodeFromConfigOrDefault(confDoc, "<ключ>", <по умолчанию>,
+    …)`; AW-нода регистрируется `aw_manager->AddNode(...)`; `aw_manager->Startup()` — в `Start()`;
+  - легаси-цикл: `Start()` (ручные `->Start()` нод), `Process()`, хендлеры BSW/Fuze: `FT_DBC_*_Recv`,
+    `FT_DBC_Chassis_ADC23_Rx_Tx`, `*_ImplReceived` (J3 `S_Vision*`, GNSS, IMU, USS, радары `FT_FVC3_*`),
+    камеры `*CameraImage_Received`. Нода мигрирована, когда здесь не осталось её ручных вызовов (критерий ADAS-52330);
+  - статус всех нод кодом — MCP `aw_status`, по ноде — `aw_node_passport`.
+- `app/atom/adapter/` — AW-адаптеры: `bsw_aw_adapter.h` (вход: CAN-кадры `FT_DBC_*`, радары `FT_TDA4_*Radar*`,
+  IMU, GNSS, USS → поды adas-spec на ITC; выход: `Fill(*Tx)` в исходящие кадры), `can_adapter.h`,
+  `can_arbitrator.h` (кто пишет в общий TX-кадр), `camera_frame_adapter.h` (`CameraFrame` zero-copy через
+  `FrameManager`, кабинная — `DccCameraFrameTopic`), `j3_adapter.h` (`CamObjectsList`, `VisionLaneMarkList`, TSR/TLR,
+  freespace), `dof_adapter.h`, `dtc_adapter.h`, `gnss_adapter.h`, `imu_adapter.h`, `radar_adapter.h`,
+  `uss_adapter.h`, `uss_pmb_aw_bridge.h` (мост USS/PMB → parking_node).
+- Конфиг нод: какие включены — `addon*/atom/etc/node_run_config.json` в репе atom_addon (сабмодуль
+  `depend/atom_addon`), переопределение при сборке — `script/override_node_run_config.py` (`BUILD_NODE_RUN_CONFIG`);
+  appware-конфиг процесса — `addon*/atom/etc/aw/config.atom_app.cfg` (пулы потоков `<pool>_thread_parameters` +
+  `<pool>_nodes`, `renaming_rules`, debug fan-out ITC → TCP_ZMQ в eng-профиле `addon/`).
+- Пакеты функций (sea, blis, rcta, tsr, tlr, ahb, ta, ldw, lmb, navigation, parking_node, dms…) — conan-зависимости
+  в `conan/conanfile.py`; нода создаётся в `makeNodes()` с `AWNodeConfig` (IVI и debug — ITC внутри atom_app).
+- Нода внутри репы пакетом (схема переезда, пилот RC ADAS-54976 / !2918; на master 64b523dc5 ещё нет):
+  `app/atom/<нода>/` (раскладка — шаблон cpp-pro `templates/module`), подключается как остальные —
+  `requires("<нода>/0.0.0@atom/adcu")`; рецепты `app/atom/*/` экспортирует `script/conan.sh` перед lock и install.
+
+## Тесты
+- Каталоги `tests/<модуль>/` (AHB, FuSa, adapter, cbd, fcw, pmb_node, tlr, tsr, dof_navigation_bridge,
+  mqtt_topic_routing, sys_metrics, …), регистрация — `tests/CMakeLists.txt`; запуск — `./apmhelper.sh -b tests`,
+  `ctest --test-dir out/tests --output-on-failure`.
+- Полный цикл: `tests/adapter/da_full_cycle_test.cpp` — боевая сборка + AW execution manager + `CanArbitrator` +
+  `SimulatedVehicle` (`tests/adapter/simulated_vehicle.hpp`), одни сценарии параметром по двум сборкам
+  (`GraphKind`) — образец контракт-теста переезда (скилл aw-node-migration).
+- Нодовые тесты пакетов (у sea / tsr): `ScopedAwManager` + `CaptureNode` + `AppContext("<имя>", nullopt)`, IVI в ITC.
+
+## IVI и MQTT
+- Публикации ADCU в `/assist/...` — профиль шины `app/common/src/TDA4VH/A72/common/aw_mqtt_bus.h` (QoS 1, retain,
+  без дублей), обёртка `common/aw_publisher.h`; снаружи топик — `vehicle/<VIN>/assist/...` (`renaming_rules`).
+- Тип сообщения топика — `VehicleAssist<Путь в CamelCase>` в adas-spec `messages/vehicle/atom/vehicle_api.proto`
+  (`/assist/remoteControlParking/availableState` → `VehicleAssistRemoteControlParkingAvailableState`).
+- Чтобы топик попал в бэг: вывод из ITC (eng `config.atom_app.cfg`) + ключ в конфиге рекордера
+  atomset_engine_v2 `atomset_engine/configs/base/*.json` (подмножество `adas_full.json`).
+
 ## Где что
 - **A72/Linux** — ADAS-приложения (~19 процессов под execution-manager), **R5F** — сенсоры/CAN (FreeRTOS),
   **C7X** — TIDL. Карта и сборки — `doc/claude_generated/adcu_soc_sw/00_repo_map.md`.
@@ -19,8 +77,6 @@ description: Карта репы adcu_soc_sw (ADCU, TI TDA4VH): atom_app и но
     (`create_instance`, ~:2830-2860 на ветке !2841); crash_handler только здесь.
   - `da_node.cpp` — DA/ACC на TW-мосте (tinyware). **В !2841 удалён**: DA/ACC/Control/Planner — appware-ноды
     пакета navigation (`src/adas_bridge/src/nodes/*` в репе navigation).
-- `app/atom/adapter/` — адаптеры AW (`AppContext`): `can_adapter.cpp` (шасси ↔ POD), `can_arbitrator`, `bsw_aw`,
-  `dof`, `dtc`, `imu`, `j3`, `rcta`, `sea`.
 - `app/common/src/TDA4VH/R5F3_0/init/safety_node.cpp` — safety на R5F; DBC-код `.../dbcCode/Chassis/`.
 - `app/common/src/TDA4VH/A72/sys_metrics/` — метрики CPU: `LinuxStats` (по потокам `atom_app` и `bev`,
   1 Гц, config `linux_stats/node/configs/sys_metrics_linux_stats_config.json`), `PerfStats` (SoC).
@@ -57,8 +113,11 @@ description: Карта репы adcu_soc_sw (ADCU, TI TDA4VH): atom_app и но
   parking_node, …) и `conan/conan.lock` — `git_read show <commit>:conan/conanfile.py` или `gitlab_file` по ref.
   Пины вида `navigation/0.14.1-20-geebca02@atom/mr-254` — `g<hash>` = коммит в репе пакета (сборка MR —
   merge-ref `refs/merge-requests/<iid>/merge`, его может не быть в ветке).
-- **Lockfile** правит CI: джоба «Update conan lockfile via CI» (`.gitlab/conan_lock.yml`,
-  `script/conan.sh` → `generate_conan_lockfile`/`check_conan_lockfile`). В `.gitattributes`
+- **Lockfile** руками не правится: CI-джобы `.conan_lock_check` / `.conan_lock_update` (`.gitlab/conan_lock.yml`,
+  `script/conan.sh` → `generate_conan_lockfile` / `check_conan_lockfile`); оркестратор после правки conanfile
+  перегенерирует его скриптом `config/lock/adas__mw__adcu__adcu_soc_sw.sh`. Функции `script/conan.sh`:
+  `install_conan_deps` (install + деплоеры `runtime_deploy`, `atom_assets`), `generate_conan_lockfile`,
+  `check_conan_lockfile`, `upload_conan_deps` (master / теги), `build_conan_lock_graph_args`. В `.gitattributes`
   `conan.lock merge=binary` — при конфликте git молча оставляет одну сторону.
 - **Сборка/тесты (как CI `.unit_tests`):** `./apmhelper.sh -b all`, `./apmhelper.sh -b tests`,
   `ctest --test-dir out/tests --output-on-failure`. В релиз едет legacy Make (tinyconcerto), CMake-подсистемы
