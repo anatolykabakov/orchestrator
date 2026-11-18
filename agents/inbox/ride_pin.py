@@ -453,7 +453,7 @@ def _read(path: str) -> str:
 
 
 
-def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=None) -> dict:
+def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=None, supersede=None) -> dict:
     """Работа (тикет: MR adcu + MR пакетов) — одним коммитом прямо в накатную ветку бота, одна сборка.
 
     В чекауте ветки наката: squash MR adcu (его conan.lock не берём) → пины опубликованных сборок пакетов
@@ -526,7 +526,11 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
             # 18.11 Иван залил navigation@temp в 2026.47.3, а работа ADAS-52713 пинует navigation@mr-418
             master_cf = _git(wt.path, "show", f"origin/master:{CONANFILE}").stdout
             day = {n: v for n, v in pinned(before["conanfile"]).items() if master_cf and pinned(master_cf).get(n) != v}
-            taken = [f"{n}: в ветке {day[n]}" for n in sorted({_name(r) for r in refs}) if n in day]
+            # supersede: чужой пин заменяет совмещённая сборка (их коммит + мой MR, care/ride_combine) — пока он тот же
+            sup = supersede or {}
+            taken = [
+                f"{n}: в ветке {day[n]}" for n in sorted({_name(r) for r in refs}) if n in day and sup.get(n) != day[n]
+            ]
             if taken:
                 return back("пин уже поставлен другим в ветке наката — " + "; ".join(taken))
             r = apply_pins(wt.path, refs)
@@ -574,4 +578,5 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
             "pins": pins or pins_done,
             "resolved": conflicted,
             "mrs": names,
+            "combined": supersede or {},
         }

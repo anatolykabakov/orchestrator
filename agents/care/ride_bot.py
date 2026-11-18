@@ -187,6 +187,7 @@ def one(ctx, post: dict) -> dict:
         )
 
     go = [c for c in cands if mode(c) in ("auto", "notify")]
+    go = [c for c in go if _combined(ctx, post, c)]  # пакет уже пинован другим — сначала собрать вместе
     queued, asked = [], [c["key"] for c in cands if c not in go]
     if cands and left < BUILD_MIN:
         ctx.report(
@@ -215,6 +216,43 @@ def one(ctx, post: dict) -> dict:
             once=f"ride:{post['version']}:ask",
         )
     return {"version": post["version"], "queued": queued, "asked": asked, "left_min": int(left)}
+
+
+def _combined(ctx, post: dict, c: dict) -> bool:
+    """Пакеты работы, уже пинованные в ветке наката другими (не как в master), — совместить (care/ride_combine):
+    их коммит + коммиты моего MR, своя сборка. Готово — подставить её в работу и разрешить заменить их пин; нет —
+    работа ждёт (пост смотрится каждый тик), совмещение идёт заданием и продвигается здесь же."""
+    from . import ride_combine as RC
+
+    w = c.get("work") or {}
+    if not w.get("pkgs"):
+        return True
+    gl = ctx.services.gitlab
+    items = RC.plan(gl.raw_file(ride_project(), "conan/conanfile.py", post["branch"]), master_conanfile(ctx), w)
+    if not items:
+        return True
+    subst, supersede, ready = {}, {}, True
+    for it in items:
+        k = RC.ckey(post["version"], it)
+        ent = RC.entry(ctx, c["key"], k)
+        if not ent:
+            RC.queue_combine(ctx, c["key"], post, it)
+            ctx.log.info(f"ride_bot: {c['key']} — {it['pkg']} уже в накате ({it['their']}), совмещаю")
+            ready = False
+            continue
+        ent = RC.advance(ctx, c["key"], k, ent)
+        if ent.get("status") != "published":
+            ready = False
+            continue
+        subst[it["ours"]], supersede[it["pkg"]] = ent["ref"], it["their"]
+    if not ready:
+        return False
+    c["work"] = {
+        **w,
+        "pkgs": [{**p, "refs": [subst.get(r, r) for r in p["refs"]]} for p in w["pkgs"]],
+        "combined": supersede,
+    }
+    return True
 
 
 def master_conanfile(ctx) -> str:
@@ -259,6 +297,10 @@ def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "", mrs: 
         checks.append("пины: " + "; ".join(r["pins"]))
     if r.get("resolved"):
         checks.append("конфликт с правками дня разрешён только в накате (MR не менялся): " + ", ".join(r["resolved"]))
+    if r.get("combined"):
+        checks.append(
+            "собрано вместе с уже залитыми сегодня: " + "; ".join(f"{n} (был {t})" for n, t in r["combined"].items())
+        )
     lines.append("Проверено: " + "; ".join(checks) + f". Коммит {r.get('sha', '')}.")
     if checklist:
         lines.append(checklist)
@@ -297,7 +339,9 @@ def run_merge(ctx, p: dict) -> dict:
             coder_turn(ctx, prompt, key=key, sid=task_session(ctx, key, eng), repo_path=path, tag="ride-conflict", eng=eng)
 
     w = p.get("work") or {"adcu": mr if mr.get("project") == ride_project() else None, "pkgs": [], "title": ""}
-    r = ride_work(ctx, post["branch"], w, key, ref=f"{key} → {post['branch']}", resolve=resolve)
+    r = ride_work(
+        ctx, post["branch"], w, key, ref=f"{key} → {post['branch']}", resolve=resolve, supersede=w.get("combined") or {}
+    )
     if r.get("ok"):
         card = units.get(ctx.ledger, key, "ride") or {}
         units.put(

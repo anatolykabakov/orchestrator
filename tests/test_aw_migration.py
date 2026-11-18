@@ -386,6 +386,28 @@ class TestRideWork(unittest.TestCase):
         pins.assert_not_called()
         push.assert_not_called()
 
+    def test_combined_build_supersedes_that_day_pin_only(self):
+        self._day_change("", cf='self.requires("nav/7@atom/temp")\n')
+        _git(self.wt, "update-ref", "refs/remotes/origin/master", _git(self.origin, "rev-parse", "master").strip())
+        work = {"adcu": None, "pkgs": [{"mr": {"id": "g/nav!418"}, "refs": ["nav/8@atom/temp"]}], "title": "ADAS-8: x"}
+
+        def pins(path, refs):
+            with open(os.path.join(path, RP.CONANFILE), "w") as f:
+                f.write('self.requires("nav/8@atom/temp")\n')
+            return {"done": ["nav/7@atom/temp → nav/8@atom/temp"]}
+
+        with (
+            mock.patch.object(RP, "apply_pins", side_effect=pins),
+            mock.patch.object(RP, "check_graph", return_value=(True, "")),
+            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.work.push", return_value=True),
+        ):
+            other = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8", supersede={"nav": "nav/6@atom/temp"})
+            self.assertIn("уже поставлен другим", other["refused"])  # совмещали с другим пином — нельзя
+            r = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8", supersede={"nav": "nav/7@atom/temp"})
+        self.assertTrue(r.get("ok"), r)
+        self.assertEqual(r["combined"], {"nav": "nav/7@atom/temp"})
+
     def test_already_in_ride(self):
         with (
             mock.patch("orchestrator.services.repo.build_ok", return_value=True),
