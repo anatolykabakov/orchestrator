@@ -71,6 +71,19 @@ class TestPrereqs(unittest.TestCase):
         self.assertEqual([p["kind"] for p in P.items(self.led, "ADAS-2")], ["release"])
         self.assertEqual([p["kind"] for p in P.items(self.led, "ADAS-3")], ["manual"])
 
+    def test_analysis_and_nothing_blocking_make_no_prereqs(self):
+        # 19.11, ADAS-52487: «Ничего блокирующего нет: бэг и топики скачаны…» дало «заезд с фиксом» и пины tsr/tlr
+        pk = {"navigation": "g/nav", "tsr": "g/tsr", "tlr": "g/tlr"}
+        with mock.patch("orchestrator.services.facts.packages", return_value=pk):
+            TW.remember(self.ctx, "ADAS-1", "Ничего блокирующего нет: бэг и топики скачаны, re-scope на ноды tlr/tsr")
+            self.assertEqual(P.items(self.led, "ADAS-1"), [])
+            self.assertEqual(units.get(self.led, "ADAS-1", "wait"), {})
+            units.put(self.led, "ADAS-2", "plan", {"type": "analysis"})
+            TW.remember(self.ctx, "ADAS-2", "ответ от Ivan Lyapin; пин navigation после заезда")
+            self.assertEqual([p["kind"] for p in P.items(self.led, "ADAS-2")], ["answer"])
+            TW.remember(self.ctx, "ADAS-3", "сравнить на бэге tsr и tlr")  # без «пин» — не пин пакета
+            self.assertEqual([p["kind"] for p in P.items(self.led, "ADAS-3")], ["manual"])
+
     def test_merge_then_resume_once(self):
         with mock.patch("orchestrator.services.facts.packages", return_value={}):
             TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159")

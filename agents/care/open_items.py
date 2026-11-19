@@ -34,7 +34,10 @@ PREREQ = ("merge", "release", "package", "review", "approval", "ride", "answer",
 RESUME_KIND = "task.resume"
 _MR = re.compile(r"\b([\w.-]+(?:/[\w.-]+)+)!(\d+)\b")
 _RELEASE = re.compile(r"релиз|выпуск|выпустить|тег|зарелиж|опубликов", re.I)
-_RIDE = re.compile(r"заезд|проезд|на машине|эксперимент|бэг|ездящ", re.I)
+# «бэг» сам по себе — не заезд: анализ по записанному бэгу его упоминает (ADAS-52487, 19.11 — «бэг скачан»)
+_RIDE = re.compile(r"заезд|проезд|на машине|ездящ", re.I)
+_NOTHING = re.compile(r"^\W*(ничего|нет)\b[^.:;]{0,40}(блокир|ждать|ждём|ждем|не нужно)", re.I)
+_PIN = re.compile(r"пин|запин|верси|бамп|bump", re.I)
 _ANSWER = re.compile(r"ответ[аи]?\b|уточнить у|спросить у|подтвержд", re.I)
 
 
@@ -165,12 +168,14 @@ def capture(ctx, target, text: str, once: str) -> None:
 
 def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
     """needs плана задачи / текст команды → пререквизиты (ждём других, blocks): MR (влит / выпущен), пакет,
-    заезд, ответ; ничего не распознано — manual (закрывается командой @qwen «дождались»)."""
+    заезд, ответ; ничего не распознано — manual (закрывается командой @qwen «дождались»).
+    «Ничего блокирующего нет» — пререквизитов нет; у задачи-анализа (план type=analysis) нет пина и заезда с фиксом."""
     from ...services.facts import packages
 
     text = " ".join((needs or "").split())
-    if not text:
+    if not text or _NOTHING.match(text):
         return []
+    analysis = (units.get(ctx.ledger, unit, "plan") or {}).get("type") == "analysis"
     out = []
     release = bool(_RELEASE.search(text))
     for proj, iid in dict.fromkeys(_MR.findall(text)):
@@ -186,10 +191,10 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
                 blocks=True,
             )
         )
-    for name in packages():
+    for name in packages() if not analysis and _PIN.search(text) else ():
         if re.search(rf"\b{re.escape(name)}\b", text, re.I) and not release:
             out.append(add(ctx, unit, "package", name, f"пин {name} в MR задачи", src=source, blocks=True))
-    if _RIDE.search(text):
+    if _RIDE.search(text) and not analysis:
         out.append(add(ctx, unit, "ride", unit, f"заезд со сборкой, где есть фикс {unit}", src=source, blocks=True))
     m = _ANSWER.search(text)
     if m:
@@ -331,7 +336,9 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
         add(ctx, unit, "ride_check", node, f"заезд {node} по чек-листу: записать и проверить", owner=ME, src="aw")
         if ride.get("when_ready") and not ride.get("want"):  # ты просил «катать, когда будет готов»
             ride_bot.want(ctx, unit, mrs[0], mrs[0].get("title", ""), owner=True)
-            ctx.report(unit, f"{unit}: формула зелёная — {mrs[0]['id'].rsplit('/', 1)[-1]} в ближайший накат (ты просил)")
+            ctx.report(
+                unit, f"{unit}: формула зелёная — {mrs[0]['id'].rsplit('/', 1)[-1]} в ближайший накат (ты просил)"
+            )
     return f"формула зелёная на {mrs[0]['id'].rsplit('/', 1)[-1]} — дальше свежие беги и накат"
 
 
@@ -346,12 +353,24 @@ def _clean_ride(ctx, unit: str, node: str, res: dict) -> None:
     need = int(ctx.settings.get("aw.clean_rides", 3))
     days = float(ctx.settings.get("aw.legacy_days", 14))
     if len(rides) >= need and time.time() - rides[0]["at"] >= days * 86400:
-        add(ctx, unit, "aw_legacy_rm", node, f"удалить легаси {node}: {len(rides)} чистых заездов", owner=DAEMON, src="aw")
+        add(
+            ctx,
+            unit,
+            "aw_legacy_rm",
+            node,
+            f"удалить легаси {node}: {len(rides)} чистых заездов",
+            owner=DAEMON,
+            src="aw",
+        )
     else:
         add(  # ref с номером заезда: текущий пункт ещё открыт, тот же ref его бы обновил, а не завёл следующий
-            ctx, unit, "ride_check", f"{node}#{len(rides) + 1}",
+            ctx,
+            unit,
+            "ride_check",
+            f"{node}#{len(rides) + 1}",
             f"заезд {node} по чек-листу ({len(rides) + 1}/{need}; легаси — не раньше {days:g} дн. от первого)",
-            owner=ME, src="aw",
+            owner=ME,
+            src="aw",
         )
 
 
