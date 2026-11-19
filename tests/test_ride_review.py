@@ -63,6 +63,14 @@ class TestRideReview(unittest.TestCase):
             self.assertEqual(RR.queue_reviews(self.ctx(), BAG), ["ADAS-1"])
             self.assertEqual(self.queued(), [(RR.KIND, f"ADAS-1@{BAG}")])
 
+    def test_bag_not_uploaded_is_retried(self):
+        with mock.patch.object(RR, "ride_versions", return_value=None):
+            self.assertEqual(RR.one(self.ctx(), {"bag": BAG}), {"bag": BAG, "queued": None})
+        self.assertFalse(self.led.done("ride_review_bag", BAG))
+        with mock.patch.object(RR, "ride_versions", return_value=[]):
+            RR.one(self.ctx(), {"bag": BAG})
+        self.assertTrue(self.led.done("ride_review_bag", BAG))
+
     def _run(self, answer):
         with (
             mock.patch("orchestrator.services.bag_smoke.smoke", return_value="паспорт"),

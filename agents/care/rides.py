@@ -44,12 +44,6 @@ def one(ctx, item: dict):
     ctx.report(item["bag"], f"заезд — [{item['author']} в треде]({link}):\n    " + "\n    ".join(lines))
     if not ctx.dry_run:
         ctx.ledger.mark("ride_bag", item["bag"])
-        try:  # бег наката → разбор по задачам, которые в нём ехали (care/ride_review)
-            from .ride_review import queue_reviews
-
-            queue_reviews(ctx, item["bag"])
-        except Exception as e:  # noqa: BLE001 — смоук уже отправлен; разбор поставится со следующим бегом
-            ctx.log.info(f"rides: разбор наката по {item['bag']} не поставлен ({type(e).__name__}: {e})")
     return {"bag": item["bag"]}
 
 

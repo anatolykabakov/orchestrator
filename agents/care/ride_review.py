@@ -1,6 +1,6 @@
 """Разбор бегов наката по задачам: правки — в их MR, правок нет — последний гейт перед влитием.
 
-Бег наката (имя в MM, care/rides) → сборка бега (паспорт) → ветки test/… с этой сборкой → версии наката → задачи,
+Бег наката (имя в MM за сутки, не от ботов — поиск по каналам команды, джоба ride_review) → сборка бега (паспорт) → ветки test/… с этой сборкой → версии наката → задачи,
 которые в них ехали (карточка `ride.done`). По каждой задаче — ход модели на чтение (инструменты бегов и реплея):
 что её правка сделала на этом беге. Итог:
 - fix — замечания уходят правкой в MR задачи (очередь task_review.work: тот же ход сессии задачи, сборка, push);
@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import time
 
+from ...core import ForEach, Produce, registry
 from ...services import units
 from .. import prompts, work
 from ..inbox import queue
@@ -20,14 +21,15 @@ from ..inbox import queue
 KIND = "ride.review"
 
 
-def ride_versions(ctx, bag: str) -> list[str]:
-    """Версии наката, в сборке которых записан бег: ветки test/Г.НН.Д, содержащие коммит сборки."""
+def ride_versions(ctx, bag: str) -> list[str] | None:
+    """Версии наката, в сборке которых записан бег: ветки test/Г.НН.Д, содержащие коммит сборки.
+    None — сборку бега не определить (его ещё нет в бег-навигаторе): повторить позже."""
     from ...services import facts
 
     gl = ctx.services.gitlab
     sha, _why = facts.resolve(gl, bag)
     if not sha:
-        return []
+        return None
     refs = (
         gl.cli.json(
             "GET", f"/api/v4/projects/{facts._enc(facts.ADCU)}/repository/commits/{sha}/refs?type=branch&per_page=100"
@@ -55,10 +57,13 @@ def units_in(ctx, version: str) -> dict[str, dict]:
     return out
 
 
-def queue_reviews(ctx, bag: str) -> list[str]:
-    """Бег наката → задания разбора по каждой задаче этого наката (одно на задачу и бег)."""
+def queue_reviews(ctx, bag: str) -> list[str] | None:
+    """Бег наката → задания разбора по каждой задаче этого наката (одно на задачу и бег). None — сборки бега нет."""
+    versions = ride_versions(ctx, bag)
+    if versions is None:
+        return None
     out = []
-    for version in ride_versions(ctx, bag):
+    for version in versions:
         for unit, card in units_in(ctx, version).items():
             if (units.get(ctx.ledger, unit, "ride_review") or {}).get(bag):
                 continue
@@ -160,3 +165,30 @@ def run(ctx, p: dict) -> dict:
         once=f"ride_review:{unit}:{bag}",
     )
     return {"unit": unit, "verdict": verdict}
+
+
+@registry.agent("ride_review.select")
+def select(ctx, _p):
+    """Беги, названные в MM за сутки, ещё не разобранные на принадлежность накату."""
+    mm = getattr(ctx.services, "mattermost", None)
+    if mm is None or not hasattr(mm, "search"):
+        return []
+    from ...services.mm_facts import recent_bags
+
+    bags = recent_bags(mm, hours=int(ctx.settings.get("ride_review.hours", 24)))
+    return [b for b in bags if not ctx.ledger.done("ride_review_bag", b["bag"])]
+
+
+@registry.agent("ride_review.one")
+def one(ctx, item: dict):
+    """Бег → задачи наката на разбор (бег не из наката — просто отмечен)."""
+    queued = queue_reviews(ctx, item["bag"])
+    if queued is not None and not ctx.dry_run:  # сборка не определилась — бег ещё не выгружен, повторим
+        ctx.ledger.mark("ride_review_bag", item["bag"])
+    return {"bag": item["bag"], "queued": queued}
+
+
+ride_review = registry.pipeline(
+    "ride_review",
+    [Produce(lambda ctx: None), select, ForEach(one, on_error="collect")],
+)
