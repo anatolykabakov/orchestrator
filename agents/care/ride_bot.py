@@ -365,7 +365,9 @@ def run_merge(ctx, p: dict) -> dict:
         if not mid:
             ctx.report(key, f"❗ к тебе: накат {post['version']}: ветка {r['source']} запушена, MR не открылся")
             return {"refused": "MR не открылся", **r}
-        host = str(getattr(gl, "host", "")).rstrip("/")
+        host_of = getattr(gl, "host", None)  # метод GitlabBase.host(); 19.11 в пост ушёл «<bound method …>»
+        host = (host_of() if callable(host_of) else str(host_of or "")).rstrip("/")
+        host = f"https://{host}" if host and "://" not in host else host
         r["mr"] = mid
         r["mr_url"] = f"{host}/{ride_project()}/-/merge_requests/{mid.rsplit('!', 1)[-1]}" if host else mid
         card = units.get(ctx.ledger, key, "ride") or {}
