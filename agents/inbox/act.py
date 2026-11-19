@@ -261,6 +261,13 @@ def run_work(ctx, p) -> dict:
     чтение) → по каждому пункту «Сделал: …» по его адресу, не легло — «❗ к тебе». Сорвался ход — исключение
     (очередь повторит). Под локом цепочки сессии (порядок «сессия → репа»)."""
     mr, ticket, skey, items = p.get("mr"), p.get("ticket", ""), p["skey"], p["items"]
+    # замечание к MR наката — правка в исходном MR задачи, перенос коммитом в ветку MR наката (care/ride_port)
+    from ..care import ride_port
+
+    ride_mr, src = None, ride_port.source_of(ctx, mr)
+    if src:
+        ride_mr, mr = mr, src
+    before = (mr or {}).get("sha", "")
     eng = engine(ctx, p.get("engine") or "chat")
     tasks = "\n".join(f"#{it['n']} {it['task']}" for it in items)
     who = sorted({_who(it["to"]) for it in items})
@@ -285,6 +292,16 @@ def run_work(ctx, p) -> dict:
     if bad:
         raise RuntimeError(f"{p.get('label') or skey}: ход работы не разобран — повторю")
     out = {"done": 0, "human": 0, "sha": sha}
+    if ride_mr and pushed and sha and not ctx.dry_run:
+        why = ride_port.port(ctx, ride_mr, before, sha)
+        short = ride_mr["id"].rsplit("/", 1)[-1]
+        if why:
+            ctx.report(
+                mr, f"❗ к тебе: правку {sha[:9]} не перенёс в MR наката {short}: {why}", once=f"ride_port:{sha}"
+            )
+        else:
+            ctx.report(mr, f"правка по замечанию к {short} — здесь ({sha[:9]}), перенёс в ветку MR наката")
+        out["ported"] = not why
     unit = units.unit(mr, ticket)
     answered_jira = []
     for it in items:

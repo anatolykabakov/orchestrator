@@ -138,13 +138,15 @@ def _norm(item: dict) -> dict:
 def _policy(ctx, mr, t, v: dict) -> dict:
     """Вердикт триажа треда → общая политика (inbox/act: мой MR, рамки автономии core/autonomy). Чья просьба —
     по последней реплике треда (я / другие). Таблица по умолчанию вердикты не меняет (правка в моём MR и ответ —
-    сами); «ask» в рамках — тред уходит ко мне с причиной, «off» — пропуск."""
+    сами); «ask» в рамках — тред уходит ко мне с причиной, «off» — пропуск. Ревьюер-ассистент — тоже я."""
     from . import act
 
     if v["verdict"] not in (FIX, ANSWER):
         return v
     d = act.normalize({"verdict": v["verdict"], "reply": v["reply"], "task": v["task"]})
-    d = act.policy(ctx, d, owner=t.get("last_voice") == "me", mr=mr, ticket="")
+    # замечание нашего ревьюера (ai:review) к моему MR — моя просьба: ревью запускаю я (19.11: треды mr-review в
+    # adcu!2930 уходили ко мне «по рамкам автономии», как чужие)
+    d = act.policy(ctx, d, owner=t.get("last_voice") in ("me", "ai:review"), mr=mr, ticket="")
     verdict = {"fix": FIX, "answer": ANSWER, "ignore": IGNORE}.get(d["verdict"], HUMAN)
     return {**v, "verdict": verdict, "why": d.get("why", "") if verdict == HUMAN else ""}
 

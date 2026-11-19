@@ -555,6 +555,8 @@ class TestGitlabCommentsPolicy(_Base):
         self.assertEqual(v["verdict"], "human")
         self.assertIn("рамкам автономии", v["why"])
         self.assertEqual(GC._policy(ctx, MR33, {"id": "t2", "last_voice": "me"}, fix)["verdict"], "fix")  # моя просьба
+        # замечание нашего ревьюера — тоже моя просьба (adcu!2930, 19.11)
+        self.assertEqual(GC._policy(ctx, MR33, {"id": "t3", "last_voice": "ai:review"}, fix)["verdict"], "fix")
         self.assertEqual(GC._policy(self.ctx(), {**MR33, "mine": False}, t, fix)["verdict"], "human")
 
 
