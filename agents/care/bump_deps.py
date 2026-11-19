@@ -93,8 +93,9 @@ def _source_pubs(ctx, src: str, sha: str, names) -> list[dict]:
 def from_head(ver: str, head_sha: str) -> bool:
     """Сборка `…-g<hash>` собрана с этого head MR. Внутри одного канала @atom/mr-N только она и актуальна:
     число коммитов после тега после сквоша/ребейза уменьшается (navigation!254: 31 коммит → 1,
-    0.15.0-22-gacea22ec → 0.15.0-3-g9812325e), и сравнение версий считало свежую сборку «не вперёд»."""
-    m = re.search(r"-g([0-9a-f]{7,40})$", ver or "")
+    0.15.0-22-gacea22ec → 0.15.0-3-g9812325e), и сравнение версий считало свежую сборку «не вперёд».
+    Хеш — git describe (`-g<hash>`) или метаданные semver (`+g<hash>`, appware)."""
+    m = re.search(r"[-+]g([0-9a-f]{7,40})$", ver or "")
     return bool(m and head_sha and head_sha.startswith(m.group(1)))
 
 
@@ -200,7 +201,7 @@ def _to_release(ctx, mr, name, project, old_ver, old_chan, path, src, shas, name
     found = set()
     for sha in shas:
         found.update(gl.tags_containing(project, sha) if sha else [])
-    tags = sorted(found, key=lambda t: version_key(t.lstrip("v")) or ((-1,), 0), reverse=True)
+    tags = sorted(found, key=lambda t: version_key(t.lstrip("v")) or ((-1,), 0, 0, 0), reverse=True)
     if not tags:
         if notag:
             ctx.report(

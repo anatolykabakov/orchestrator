@@ -10,7 +10,11 @@ import re
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _UPLOAD = re.compile(r"Uploading recipe '([^'#\s]+)#([0-9a-f]+)'")
-_VER = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-(?:rc\.?\d+|[a-z]+\d*))?(?:-(\d+)-g[0-9a-f]+)?$")
+# Тег, пре-релиз semver (`-rc.2`, `-dev.35`), коммиты после тега git describe (`-22-gacea22e`) или
+# метаданные сборки semver (`+gd92df07d`, appware: `2.8.0-dev.35+gd92df07d`).
+_VER = re.compile(
+    r"^v?(\d+(?:\.\d+)*)(?:-([a-z]+)\.?(\d*))?(?:-(\d+)-g[0-9a-f]+)?(?:\+[0-9A-Za-z.-]+)?$"
+)
 
 
 def parse_uploads(trace: str) -> list[tuple[str, str]]:
@@ -55,11 +59,14 @@ def replace_pin(conanfile: str, name: str, old_ver: str, old_chan: str, new_ver:
 
 
 def version_key(ver: str):
-    """`0.14.1-20-geebca02` → ((0,14,1), 20); `0.2.0` → ((0,2,0), 0). Нераспознанное — None."""
+    """Ключ сравнения: (тег, релиз?, номер пре-релиза, коммиты после тега). Нераспознанное — None.
+    `0.14.1-20-geebca02` → ((0,14,1), 1, 0, 20); `0.2.0` → ((0,2,0), 1, 0, 0);
+    `2.8.0-dev.35+gd92df07d` → ((2,8,0), 0, 35, 0) — пре-релиз раньше релиза той же версии."""
     m = _VER.match(ver or "")
     if not m:
         return None
-    return tuple(int(x) for x in m.group(1).split(".")), int(m.group(2) or 0)
+    tag = tuple(int(x) for x in m.group(1).split("."))
+    return tag, 0 if m.group(2) else 1, int(m.group(3) or 0), int(m.group(4) or 0)
 
 
 def is_forward(old_ver: str, new_ver: str) -> bool:

@@ -52,6 +52,15 @@ class TestPure(unittest.TestCase):
         self.assertFalse(is_forward("0.2.0", "0.1.9-3-gaaa"))
         self.assertFalse(is_forward("0.2.0-4-gaaa", "0.2.0-4-gbbb"))
 
+    def test_forward_semver_prerelease_with_build_metadata(self):
+        # appware: сборки MR — 2.8.0-dev.N+g<sha> (adcu!2935 стоял на dev.35, dev.36 считался «не вперёд»)
+        self.assertTrue(is_forward("2.8.0-dev.35+gd92df07d", "2.8.0-dev.36+g75b41627"))
+        self.assertFalse(is_forward("2.8.0-dev.36+g75b41627", "2.8.0-dev.35+gd92df07d"))
+        self.assertTrue(is_forward("2.7.0", "2.8.0-dev.35+gd92df07d"))  # новая минорная, пусть и dev
+        self.assertTrue(is_forward("2.8.0-dev.36+g75b41627", "2.8.0"))  # релиз позже своих dev
+        self.assertFalse(is_forward("2.8.0", "2.8.0-dev.40+gabc1234"))
+        self.assertTrue(is_forward("2.7.0-rc.2", "2.7.0-rc.3"))
+
 
 class FakeGit:
     def __init__(self, root):
@@ -550,6 +559,7 @@ class TestFromHead(unittest.TestCase):
         self.assertTrue(from_head(new, "9812325ebfbd1234"))  # но собрана с текущего head
         self.assertFalse(from_head(old, "9812325ebfbd1234"))  # старая сборка того же канала — нет
         self.assertFalse(from_head("0.15.0", "9812325e"))  # стабильная — без хеша
+        self.assertTrue(from_head("2.8.0-dev.36+g75b41627", "75b41627c588451a"))  # semver: +g<hash>
 
 
 if __name__ == "__main__":
