@@ -118,6 +118,24 @@ class TestRideReview(unittest.TestCase):
         self.assertEqual(sorted(got), ["ADAS-52713", "ADAS-7"])
         self.assertEqual([m["id"] for m in got["ADAS-52713"]["mrs"]], [lmb["id"], spec["id"]])
 
+    def test_ride_bags_announced_once_in_aw_thread(self):
+        from orchestrator.agents.care import aw_ride
+
+        said = []
+        aw_ride._save(self.ctx(), "2026.47.4", {"post_id": "root1", "phase": "adcu", "links": {}})
+        res = [
+            {"bag": "BAG_2", "versions": ["2026.47.4"], "vehicle": "pt-1038", "duration": 900},
+            {"bag": "BAG_1", "versions": ["2026.47.4"], "vehicle": "pt-1038", "duration": 300},
+            {"bag": "BAG_9", "versions": ["2026.47.9"], "vehicle": "x", "duration": 60},  # нет треда AW
+            {"bag": "BAG_0", "versions": [], "vehicle": "x", "duration": 60},  # не накат
+        ]
+        with mock.patch.object(aw_ride, "_say", side_effect=lambda ctx, text, root="": said.append((root, text))):
+            self.assertEqual(RR.announce(self.ctx(), res), {"announced": 2})
+            self.assertEqual(RR.announce(self.ctx(), res), {"announced": 0})  # уже объявлены
+        self.assertEqual(
+            said, [("root1", "Беги наката 2026.47.4:\n- BAG_1 (pt-1038, 5 мин)\n- BAG_2 (pt-1038, 15 мин)")]
+        )
+
     def test_bag_not_uploaded_is_retried(self):
         self.assertEqual(RR.one(self.ctx(), {"bag": BAG, "versions": None}), {"bag": BAG, "queued": None})
         self.assertFalse(self.led.done("ride_review_bag", BAG))

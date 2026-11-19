@@ -241,7 +241,14 @@ def select(ctx, _p):
         sha = str(r.get("adas_root_commit") or "")
         if sha and sha not in by_sha:
             by_sha[sha] = ride_versions(ctx, r["bag_name"], sha)
-        out.append({"bag": r["bag_name"], "versions": by_sha.get(sha) if sha else None})
+        out.append(
+            {
+                "bag": r["bag_name"],
+                "versions": by_sha.get(sha) if sha else None,
+                "vehicle": r.get("vehicle") or "",
+                "duration": int(r.get("duration") or 0),
+            }
+        )
     ctx.log.info(f"ride_review: бегов в каталоге {len(rows)}, новых {len(fresh)}, сборок {len(by_sha)}")
     return out
 
@@ -254,10 +261,37 @@ def one(ctx, item: dict):
     queued = queue_reviews(ctx, item["bag"], item["versions"])
     if queued is not None and not ctx.dry_run:  # сборка не определилась — повторим
         ctx.ledger.mark("ride_review_bag", item["bag"])
-    return {"bag": item["bag"], "queued": queued}
+    return {**item, "queued": queued}
+
+
+@registry.agent("ride_review.announce")
+def announce(ctx, results):
+    """Новые беги наката → одним сообщением в тред наката AW этой версии (~adas-aw): имя, машина, длительность."""
+    from . import aw_ride
+
+    by_version: dict[str, list[dict]] = {}
+    for r in results or []:
+        for v in (r or {}).get("versions") or []:
+            if not ctx.ledger.done("ride_bag_announced", f"{v}:{r['bag']}"):
+                by_version.setdefault(v, []).append(r)
+    posted = 0
+    for v, bags in by_version.items():
+        root = aw_ride._state(ctx, v).get("post_id")
+        if not root:
+            continue  # треда наката AW для этой версии нет — объявлять некуда
+        lines = [
+            f"- {b['bag']}" + (f" ({b['vehicle']}, {b['duration'] // 60} мин)" if b.get("duration") else "")
+            for b in sorted(bags, key=lambda b: b["bag"])
+        ]
+        aw_ride._say(ctx, f"Беги наката {v}:\n" + "\n".join(lines), root)
+        if not ctx.dry_run:
+            for b in bags:
+                ctx.ledger.mark("ride_bag_announced", f"{v}:{b['bag']}")
+        posted += len(bags)
+    return {"announced": posted}
 
 
 ride_review = registry.pipeline(
     "ride_review",
-    [Produce(lambda ctx: None), select, ForEach(one, on_error="collect")],
+    [Produce(lambda ctx: None), select, ForEach(one, on_error="collect"), announce],
 )
