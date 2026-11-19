@@ -169,7 +169,9 @@ def one(ctx, post: dict) -> dict:
             }
         # в конфликте с помеченной мной работой побеждает она: остальные не катятся и вопроса нет
         clash = {n: ks for n, ks in clash.items() if not set(ks) & flagged}
-        rivals = {k for c in cands + waiting for ks in ride_works.clashes(all_ws).values() if c["key"] in ks for k in ks}
+        rivals = {
+            k for c in cands + waiting for ks in ride_works.clashes(all_ws).values() if c["key"] in ks for k in ks
+        }
         for key, w in ws.items():
             if key in flagged or key in rivals or any(key in ks for ks in clash.values()):
                 continue
@@ -329,7 +331,9 @@ def ride_text(
         lines.append(
             "Совмещено в один пакет: " + "; ".join(f"{n} — уже залитый {t} + мой MR" for n, t in r["combined"].items())
         )
-    lines.append(f"Проверено: сборка adcu и тесты на ветке наката, чужие ноды и пины не тронуты. Коммит {r.get('sha', '')}.")
+    lines.append(
+        f"Проверено: сборка adcu и тесты на ветке наката, чужие ноды и пины не тронуты. Коммит {r.get('sha', '')}."
+    )
     if checklist:
         lines.append(checklist)
     return "\n".join(lines)
@@ -364,7 +368,9 @@ def run_merge(ctx, p: dict) -> dict:
                 files="\n".join(f"- {rd}/{f}" for f in files),
                 repo_dir=rd,
             )
-            coder_turn(ctx, prompt, key=key, sid=task_session(ctx, key, eng), repo_path=path, tag="ride-conflict", eng=eng)
+            coder_turn(
+                ctx, prompt, key=key, sid=task_session(ctx, key, eng), repo_path=path, tag="ride-conflict", eng=eng
+            )
 
     w = p.get("work") or {"adcu": mr if mr.get("project") == ride_project() else None, "pkgs": [], "title": ""}
     r = ride_work(
@@ -378,16 +384,23 @@ def run_merge(ctx, p: dict) -> dict:
         what = _without_key(p.get("desc") or w.get("title") or mr.get("title", ""), key)
         title = f"{key}: {what} → накат {post['version']}"[:250]
         mid = gl.create_mr(
-            ride_project(), r["source"], post["branch"], title, ride_text(r, mr, key, p.get("desc", ""), jira=_jira(ctx))
+            ride_project(),
+            r["source"],
+            post["branch"],
+            title,
+            ride_text(r, mr, key, p.get("desc", ""), jira=_jira(ctx)),
         )
         if not mid:
             from urllib.parse import quote
 
-            got = gl.cli.json(
-                "GET",
-                f"/api/v4/projects/{gl._enc(ride_project())}/merge_requests?state=opened"
-                f"&source_branch={quote(r['source'], safe='')}&target_branch={quote(post['branch'], safe='')}",
-            ) or []
+            got = (
+                gl.cli.json(
+                    "GET",
+                    f"/api/v4/projects/{gl._enc(ride_project())}/merge_requests?state=opened"
+                    f"&source_branch={quote(r['source'], safe='')}&target_branch={quote(post['branch'], safe='')}",
+                )
+                or []
+            )
             mid = f"{ride_project()}!{got[0]['iid']}" if got else ""
         if not mid:
             ctx.report(key, f"❗ к тебе: накат {post['version']}: ветка {r['source']} запушена, MR не открылся")
@@ -396,7 +409,16 @@ def run_merge(ctx, p: dict) -> dict:
         r["mr_url"] = _mr_link(mid, r["host"])
         card = units.get(ctx.ledger, key, "ride") or {}
         units.put(
-            ctx.ledger, key, "ride", {**card, "done": (card.get("done") or []) + [post["version"]]}, dry=ctx.dry_run
+            ctx.ledger,
+            key,
+            "ride",
+            {
+                **card,
+                "done": (card.get("done") or []) + [post["version"]],
+                # MR в ветку наката по версии: задача ехала, только если он влит (care/ride_review)
+                "ride_mrs": {**(card.get("ride_mrs") or {}), post["version"]: mid},
+            },
+            dry=ctx.dry_run,
         )
         checklist = (units.get(ctx.ledger, key, "ride_checklist") or {}).get("text", "")
         text = ride_text(r, mr, key, p.get("desc", ""), checklist, jira=_jira(ctx))
