@@ -27,6 +27,7 @@ import re
 import time
 
 from ...core import ForEach, Produce, registry
+from ...core.context import mr_short
 from ...services import units
 from .. import prompts
 from ..inbox import queue
@@ -285,11 +286,31 @@ ride_bot = registry.pipeline("ride_bot", [Produce(lambda ctx: None), poll, ForEa
 # --- задание ride.merge -----------------------------------------------------------------------------------------
 
 
-def ride_text(r: dict, mr: dict, key: str, desc: str, checklist: str = "", mrs: list[str] | None = None) -> str:
-    """Коротко для MR в накат и треда бота: что меняется, конфликты, что совмещено в один пакет, чем проверено."""
-    what = desc or mr.get("title", "")
-    link = f" — {r['mr_url']}" if r.get("mr_url") else ""
-    lines = [f"{key}: {what} ({', '.join(mrs or r.get('mrs') or [])}){link}"]
+def _without_key(text: str, key: str) -> str:
+    """Заголовок MR обычно уже начинается с тикета — второй раз его не повторяем."""
+    return re.sub(rf"^\s*{re.escape(key)}\s*[:—-]\s*", "", text)
+
+
+def _jira(ctx) -> str:
+    return str(ctx.settings.get("jira.url", "https://jira.e-kama.com"))
+
+
+def _mr_link(mr_id: str, host: str) -> str:
+    proj, _, iid = mr_id.rpartition("!")
+    return f"[{mr_short(mr_id)}]({host}/{proj}/-/merge_requests/{iid})" if host and proj else mr_short(mr_id)
+
+
+def ride_text(
+    r: dict, mr: dict, key: str, desc: str, checklist: str = "", mrs: list[str] | None = None, jira: str = ""
+) -> str:
+    """Коротко для MR в накат и треда бота: что меняется, конфликты, что совмещено в один пакет, чем проверено.
+    Тикет и MR — ссылками markdown (MM и GitLab): голый URL и «KEY: KEY: …» в посте 19.11."""
+    what = _without_key(desc or mr.get("title", ""), key)
+    host = r.get("host", "")
+    ticket = f"[{key}]({jira.rstrip('/')}/browse/{key})" if jira else key
+    src = ", ".join(_mr_link(m, host) for m in r.get("mr_ids") or []) or ", ".join(mrs or r.get("mrs") or [])
+    ride = f" → MR в накат {_mr_link(r['mr'], host)}" if r.get("mr") else ""
+    lines = [f"{ticket} — {what}" + (f" ({src})" if src else "") + ride]
     change = []
     if r.get("nodes"):
         change.append("ноды " + ", ".join(r["nodes"]))
@@ -351,8 +372,14 @@ def run_merge(ctx, p: dict) -> dict:
     )
     if r.get("ok"):  # MR в ветку наката (сами не пушим, 18.11): описание — тот же короткий текст
         gl = ctx.services.gitlab
-        title = f"{key}: {p.get('desc') or w.get('title') or mr.get('title', '')} → накат {post['version']}"[:250]
-        mid = gl.create_mr(ride_project(), r["source"], post["branch"], title, ride_text(r, mr, key, p.get("desc", "")))
+        host_of = getattr(gl, "host", None)  # метод GitlabBase.host(); 19.11 в пост ушёл «<bound method …>»
+        host = (host_of() if callable(host_of) else str(host_of or "")).rstrip("/")
+        r["host"] = f"https://{host}" if host and "://" not in host else host
+        what = _without_key(p.get("desc") or w.get("title") or mr.get("title", ""), key)
+        title = f"{key}: {what} → накат {post['version']}"[:250]
+        mid = gl.create_mr(
+            ride_project(), r["source"], post["branch"], title, ride_text(r, mr, key, p.get("desc", ""), jira=_jira(ctx))
+        )
         if not mid:
             from urllib.parse import quote
 
@@ -365,24 +392,21 @@ def run_merge(ctx, p: dict) -> dict:
         if not mid:
             ctx.report(key, f"❗ к тебе: накат {post['version']}: ветка {r['source']} запушена, MR не открылся")
             return {"refused": "MR не открылся", **r}
-        host_of = getattr(gl, "host", None)  # метод GitlabBase.host(); 19.11 в пост ушёл «<bound method …>»
-        host = (host_of() if callable(host_of) else str(host_of or "")).rstrip("/")
-        host = f"https://{host}" if host and "://" not in host else host
         r["mr"] = mid
-        r["mr_url"] = f"{host}/{ride_project()}/-/merge_requests/{mid.rsplit('!', 1)[-1]}" if host else mid
+        r["mr_url"] = _mr_link(mid, r["host"])
         card = units.get(ctx.ledger, key, "ride") or {}
         units.put(
             ctx.ledger, key, "ride", {**card, "done": (card.get("done") or []) + [post["version"]]}, dry=ctx.dry_run
         )
         checklist = (units.get(ctx.ledger, key, "ride_checklist") or {}).get("text", "")
-        text = ride_text(r, mr, key, p.get("desc", ""), checklist)
+        text = ride_text(r, mr, key, p.get("desc", ""), checklist, jira=_jira(ctx))
         mm = ctx.services.mattermost
         mm.reply(post["channel_id"], text, root_id=post["post_id"])
         to = p.get("reply_to") or {}
         if to.get("channel"):
             mm.reply(
                 to["channel"],
-                f"открыл MR в {post['branch']}: {r['mr_url']} — ответил в треде бота",
+                f"открыл MR в {post['branch']}: {_mr_link(r['mr'], r.get('host', ''))} — ответил в треде бота",
                 root_id=to.get("root"),
             )
         units.event(ctx.ledger, key, "накат", f"MR в {post['branch']}: {r['mr']}", "", dry=ctx.dry_run)

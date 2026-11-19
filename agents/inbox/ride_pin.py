@@ -571,6 +571,7 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
             "pins": pins or pins_done,
             "resolved": conflicted,
             "mrs": names,
+            "mr_ids": [m["id"] for m in mrs],
             "combined": supersede or {},
         }
         _git(wt.path, "reset", "-q", "--hard", head0)  # в ветку наката сами не пушим (18.11): MR в неё

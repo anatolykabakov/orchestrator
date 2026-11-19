@@ -167,5 +167,17 @@ class TestAdvanceAndBot(unittest.TestCase):
         self.assertEqual(units.get(self.led, "ADAS-1", "ride")["combine"][k]["status"], "published")
 
 
+class TestRideText(unittest.TestCase):
+    def test_links_and_no_doubled_ticket(self):
+        # 19.11: «ADAS-54976: ADAS-54976: …» и голые URL в посте бота
+        r = {"mr": "g/adcu!2930", "host": "https://gl", "mr_ids": ["g/adcu!2918"], "nodes": ["rc_node"]}
+        head = RB.ride_text(r, {}, "ADAS-1", "ADAS-1: перевод rc", jira="https://jira").split("\n")[0]
+        self.assertEqual(
+            head,
+            "[ADAS-1](https://jira/browse/ADAS-1) — перевод rc ([adcu!2918](https://gl/g/adcu/-/merge_requests/2918))"
+            " → MR в накат [adcu!2930](https://gl/g/adcu/-/merge_requests/2930)",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
