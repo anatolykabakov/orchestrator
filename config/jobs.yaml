@@ -128,6 +128,14 @@ jobs:
     trigger: manual
     dry_run: false
 
+  # накат AW: пост в ~adas-aw за постом бота наката adcu, сбор MR из треда (гейт: апрувы, зелёный пайплайн, ABI),
+  # ветка appware с выпуском пакета и MR в накатную ветку adcu (care/aw_ride)
+  aw-ride:
+    pipeline: aw_ride
+    trigger:
+      interval: 5m
+    dry_run: false
+
   # беги наката (каталог бег-навигатора за ride_review.days, коммит прошивки бега) → разбор по задачам, которые в нём ехали: правки — в MR, чисто — последний
   # гейт перед влитием (care/ride_review). В канал — только итог разбора, смоук не шлёт.
   ride-review:
