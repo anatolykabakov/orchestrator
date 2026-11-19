@@ -56,6 +56,12 @@ class TestSubmodulePlan(unittest.TestCase):
             [("submodule", "depend/atom_addon", "aaaa1111", "bbbb2222", "pool")],
         )
 
+    def test_ride_mr_is_not_bumped(self):
+        # MR в ветку наката: пины ставят владельцы пакетов (adcu!2930, 19.11)
+        self.assertTrue(BD.plan(_ctx(self.gl), MR))
+        ride = {**MR, "id": "g/soc!2930", "target": "test/2026.47.4", "sha": "r"}
+        self.assertEqual(BD.plan(_ctx(self.gl), ride), [])
+
     def test_pointer_on_target_branch_is_left(self):
         self.gl.ancestry[(SUB, "aaaa1111", "mig")] = True  # коммит уже в target сабмодуля
         self.assertEqual(BD.plan(_ctx(self.gl), MR), [])

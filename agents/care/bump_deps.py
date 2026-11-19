@@ -559,6 +559,10 @@ def plan(ctx, mr) -> list[dict]:
 
 
 def _plan(ctx, mr) -> list[dict]:
+    # MR в ветку наката (test/…, temp/…): пины там ставят владельцы пакетов, MR наката несёт только свою
+    # задачу — не поднимаем ничего (19.11: в adcu!2930 (RC) поднялся пин LMB !182 сборки Ивана)
+    if str(mr.get("target", "")).startswith(("test/", "temp/")):
+        return []
     path, text = _conanfile(ctx, mr)
     subs = _submodules(ctx, mr, set())
     if not text:
