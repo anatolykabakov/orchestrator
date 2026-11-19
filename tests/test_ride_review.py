@@ -63,12 +63,42 @@ class TestRideReview(unittest.TestCase):
             self.assertEqual(RR.queue_reviews(self.ctx(), BAG), ["ADAS-1"])
             self.assertEqual(self.queued(), [(RR.KIND, f"ADAS-1@{BAG}")])
 
+    def test_catalog_commit_decides_the_ride(self):
+        rows = [
+            {"bag_name": BAG, "adas_root_commit": "abc"},
+            {"bag_name": "BAG_2026_11_19_10_00_00", "adas_root_commit": "abc"},
+            {"bag_name": "BAG_2026_11_19_11_00_00", "adas_root_commit": "def"},
+        ]
+        seen = []
+
+        def versions(ctx, bag, sha=""):
+            seen.append(sha)
+            return ["2026.47.4"] if sha == "abc" else []
+
+        with (
+            mock.patch("orchestrator.services.bags.catalog", return_value=rows),
+            mock.patch.object(RR, "ride_versions", side_effect=versions),
+        ):
+            items = RR.select(self.ctx(), None)
+            self.assertEqual(seen, ["abc", "def"])  # один запрос на коммит, не на бег
+            for it in items:
+                RR.one(self.ctx(), it)
+        self.assertEqual(self.queued(), [(RR.KIND, f"ADAS-1@{BAG}"), (RR.KIND, "ADAS-1@BAG_2026_11_19_10_00_00")])
+
+    def test_only_ride_build_commits_count(self):
+        refs = {
+            "ride": [{"name": "test/2026.47.4"}, {"name": "test/radar-ego-freshness"}],
+            "master": [{"name": "master"}, {"name": "test/2026.47.3"}, {"name": "test/2026.47.4"}],
+        }
+        ctx = self.ctx()
+        for sha, want in (("ride", ["2026.47.4"]), ("master", [])):
+            ctx.services.gitlab.cli = SimpleNamespace(json=lambda m, path, sha=sha: refs[sha])
+            self.assertEqual(RR.ride_versions(ctx, BAG, sha), want)
+
     def test_bag_not_uploaded_is_retried(self):
-        with mock.patch.object(RR, "ride_versions", return_value=None):
-            self.assertEqual(RR.one(self.ctx(), {"bag": BAG}), {"bag": BAG, "queued": None})
+        self.assertEqual(RR.one(self.ctx(), {"bag": BAG, "versions": None}), {"bag": BAG, "queued": None})
         self.assertFalse(self.led.done("ride_review_bag", BAG))
-        with mock.patch.object(RR, "ride_versions", return_value=[]):
-            RR.one(self.ctx(), {"bag": BAG})
+        RR.one(self.ctx(), {"bag": BAG, "versions": []})
         self.assertTrue(self.led.done("ride_review_bag", BAG))
 
     def _run(self, answer):

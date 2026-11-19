@@ -1,6 +1,7 @@
 """Разбор бегов наката по задачам: правки — в их MR, правок нет — последний гейт перед влитием.
 
-Бег наката (имя в MM за сутки, не от ботов — поиск по каналам команды, джоба ride_review) → сборка бега (паспорт) → ветки test/… с этой сборкой → версии наката → задачи,
+Бег наката (каталог бег-навигатора за последние дни: коммит прошивки — поле adas_root_commit, git_info на момент
+записи; сам бег не качаем, джоба ride_review) → сборка бега (паспорт) → ветки test/… с этой сборкой → версии наката → задачи,
 которые в них ехали (карточка `ride.done`). По каждой задаче — ход модели на чтение (инструменты бегов и реплея):
 что её правка сделала на этом беге. Итог:
 - fix — замечания уходят правкой в MR задачи (очередь task_review.work: тот же ход сессии задачи, сборка, push);
@@ -11,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 
 from ...core import ForEach, Produce, registry
@@ -19,15 +21,17 @@ from .. import prompts, work
 from ..inbox import queue
 
 KIND = "ride.review"
+_RIDE = re.compile(r"test/\d{4}\.\d+\.\d+")  # ветка наката test/Г.НН.Д (не test/USS-fusa-…, test/radar-…)
 
 
-def ride_versions(ctx, bag: str) -> list[str] | None:
+def ride_versions(ctx, bag: str, sha: str = "") -> list[str] | None:
     """Версии наката, в сборке которых записан бег: ветки test/Г.НН.Д, содержащие коммит сборки.
-    None — сборку бега не определить (его ещё нет в бег-навигаторе): повторить позже."""
+    sha — коммит прошивки из каталога; пусто — из паспорта бега (params.json). None — сборку не определить."""
     from ...services import facts
 
     gl = ctx.services.gitlab
-    sha, _why = facts.resolve(gl, bag)
+    if not sha:
+        sha, _why = facts.resolve(gl, bag)
     if not sha:
         return None
     refs = (
@@ -36,7 +40,10 @@ def ride_versions(ctx, bag: str) -> list[str] | None:
         )
         or []
     )
-    return sorted({r["name"][len("test/") :] for r in refs if str(r.get("name", "")).startswith("test/")})
+    names = {str(r.get("name", "")) for r in refs}
+    if "master" in names:
+        return []  # коммит master есть во всех накатах после него: это не сборка наката
+    return sorted(n[len("test/") :] for n in names if _RIDE.fullmatch(n))
 
 
 def _merged(ctx, mr_id: str) -> bool:
@@ -57,9 +64,9 @@ def units_in(ctx, version: str) -> dict[str, dict]:
     return out
 
 
-def queue_reviews(ctx, bag: str) -> list[str] | None:
+def queue_reviews(ctx, bag: str, versions: list[str] | None = None) -> list[str] | None:
     """Бег наката → задания разбора по каждой задаче этого наката (одно на задачу и бег). None — сборки бега нет."""
-    versions = ride_versions(ctx, bag)
+    versions = ride_versions(ctx, bag) if versions is None else versions
     if versions is None:
         return None
     out = []
@@ -169,21 +176,34 @@ def run(ctx, p: dict) -> dict:
 
 @registry.agent("ride_review.select")
 def select(ctx, _p):
-    """Беги, названные в MM за сутки, ещё не разобранные на принадлежность накату."""
-    mm = getattr(ctx.services, "mattermost", None)
-    if mm is None or not hasattr(mm, "search"):
-        return []
-    from ...services.mm_facts import recent_bags
+    """Свежие беги из каталога бег-навигатора, ещё не разобранные; версии наката — по коммиту прошивки бега
+    (один запрос к GitLab на коммит, бег не качаем)."""
+    import datetime as dt
 
-    bags = recent_bags(mm, hours=int(ctx.settings.get("ride_review.hours", 24)))
-    return [b for b in bags if not ctx.ledger.done("ride_review_bag", b["bag"])]
+    from ...services.bags import DEFAULT_API, catalog
+
+    today = dt.date.today()
+    days = int(ctx.settings.get("ride_review.days", 2))
+    rows = catalog(DEFAULT_API, today - dt.timedelta(days=days), today, limit=500)
+    fresh = [r for r in rows if r.get("bag_name") and not ctx.ledger.done("ride_review_bag", r["bag_name"])]
+    by_sha: dict[str, list[str] | None] = {}
+    out = []
+    for r in fresh:
+        sha = str(r.get("adas_root_commit") or "")
+        if sha and sha not in by_sha:
+            by_sha[sha] = ride_versions(ctx, r["bag_name"], sha)
+        out.append({"bag": r["bag_name"], "versions": by_sha.get(sha) if sha else None})
+    ctx.log.info(f"ride_review: бегов в каталоге {len(rows)}, новых {len(fresh)}, сборок {len(by_sha)}")
+    return out
 
 
 @registry.agent("ride_review.one")
 def one(ctx, item: dict):
     """Бег → задачи наката на разбор (бег не из наката — просто отмечен)."""
-    queued = queue_reviews(ctx, item["bag"])
-    if queued is not None and not ctx.dry_run:  # сборка не определилась — бег ещё не выгружен, повторим
+    if item.get("versions") is None:  # каталог ещё без коммита прошивки — не качаем паспорт, ждём каталог
+        return {"bag": item["bag"], "queued": None}
+    queued = queue_reviews(ctx, item["bag"], item["versions"])
+    if queued is not None and not ctx.dry_run:  # сборка не определилась — повторим
         ctx.ledger.mark("ride_review_bag", item["bag"])
     return {"bag": item["bag"], "queued": queued}
 
