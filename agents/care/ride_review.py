@@ -51,8 +51,50 @@ def _merged(ctx, mr_id: str) -> bool:
     return (ctx.services.gitlab.mr_state(proj, int(iid)) or {}).get("state") == "merged"
 
 
+_KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
+_MR_PIN = re.compile(r"[\"']([\w.+-]+)/[^\"'@]+@atom/mr-(\d+)")
+
+
+def riders(ctx, version: str) -> dict[str, dict]:
+    """Мои открытые MR, которые попали в накат version любым путём (18.11: LMB !182 и adas-spec !159 запинил в
+    test/2026.47.3 Иван): пакет — сборка MR (`@atom/mr-N`) в conanfile или conan.lock ветки наката; adcu — голова
+    MR в ветке. → {тикет: {"mrs": [MR], "desc": заголовок}}."""
+    from .ride_bot import ride_project
+
+    gl = ctx.services.gitlab
+    branch = f"test/{version}"
+    text = "".join(
+        gl.raw_file(ride_project(), path, branch) or "" for path in ("conan/conanfile.py", "conan/conan.lock")
+    )
+    pinned = {(name, int(iid)) for name, iid in _MR_PIN.findall(text)}
+    out: dict[str, dict] = {}
+    for m in gl.open_mrs(None) or []:
+        if m.get("mine") is not True:
+            continue
+        proj, _, iid = m["id"].rpartition("!")
+        if proj == ride_project():
+            base = (
+                gl.cli.json(
+                    "GET",
+                    f"/api/v4/projects/{gl._enc(proj)}/repository/merge_base?refs[]={m.get('sha', '')}&refs[]={branch}",
+                )
+                or {}
+            )
+            rode = bool(m.get("sha")) and base.get("id") == m.get("sha")
+        else:
+            rode = (proj.rsplit("/", 1)[-1], int(iid)) in pinned
+        if not rode:
+            continue
+        found = _KEY.search(f"{m.get('title', '')} {m.get('branch', '')}")
+        w = out.setdefault(found.group(0) if found else m["id"], {"mrs": [], "desc": ""})
+        w["mrs"].append(m)
+        w["desc"] = w["desc"] or m.get("title", "")
+    return out
+
+
 def units_in(ctx, version: str) -> dict[str, dict]:
-    """Задачи, которые ехали в накате version: MR в ветку наката открыт демоном и влит. {единица: карточка ride}."""
+    """Задачи, которые ехали в накате version: довёз демон (MR в ветку наката влит) или их MR попали туда иначе
+    (riders). {единица: {"mrs": [...], "desc": ...}}."""
     out = {}
     for u, c in units.scan(ctx.ledger, "ride").items():
         if version not in (c.get("done") or []):
@@ -60,7 +102,9 @@ def units_in(ctx, version: str) -> dict[str, dict]:
         ride_mr = (c.get("ride_mrs") or {}).get(version)
         if ride_mr and not _merged(ctx, ride_mr):
             continue  # MR в накат не влили — в сборке бега этой задачи нет
-        out[u] = c
+        out[u] = {"mrs": _mrs(c), "desc": c.get("desc", "")}
+    for u, w in riders(ctx, version).items():
+        out.setdefault(u, w)
     return out
 
 
@@ -74,7 +118,12 @@ def queue_reviews(ctx, bag: str, versions: list[str] | None = None) -> list[str]
         for unit, card in units_in(ctx, version).items():
             if (units.get(ctx.ledger, unit, "ride_review") or {}).get(bag):
                 continue
-            queue.enqueue(ctx, KIND, f"{unit}@{bag}", {"unit": unit, "bag": bag, "version": version})
+            queue.enqueue(
+                ctx,
+                KIND,
+                f"{unit}@{bag}",
+                {"unit": unit, "bag": bag, "version": version, "mrs": card["mrs"], "desc": card.get("desc", "")},
+            )
             out.append(unit)
     if out:
         ctx.log.info(f"ride_review: {bag} — разбор задач наката: {', '.join(out)}")
@@ -103,7 +152,7 @@ def run(ctx, p: dict) -> dict:
 
     unit, bag, version = p["unit"], p["bag"], p["version"]
     card = units.get(ctx.ledger, unit, "ride") or {}
-    mrs = _mrs(card)
+    mrs = p.get("mrs") or _mrs(card)
     if not mrs:
         return {"skipped": "в карточке наката нет MR"}
     checklist = (units.get(ctx.ledger, unit, "ride_checklist") or {}).get("text", "")
@@ -117,7 +166,7 @@ def run(ctx, p: dict) -> dict:
         unit=unit,
         bag=bag,
         version=version,
-        what=card.get("desc", "") or mrs[0].get("title", ""),
+        what=p.get("desc") or card.get("desc", "") or mrs[0].get("title", ""),
         mrs="\n".join(f"- {m['id']} «{m.get('title', '')}»" for m in mrs),
         checklist=prompts.block(checklist) if checklist else "(чек-листа нет)",
         passport=passport[:4000],

@@ -33,6 +33,7 @@ class TestRideReview(unittest.TestCase):
             {"mr": {**MR, "id": "g/adcu!3"}, "done": ["2026.47.4"], "ride_mrs": {"2026.47.4": "g/adcu!2931"}},
         )
         self.state = {"2930": "merged", "2931": "opened"}
+        self.files, self.open = {}, []
         units.put(
             self.led,
             "ADAS-1",
@@ -45,7 +46,13 @@ class TestRideReview(unittest.TestCase):
             Settings({}),
             SimpleNamespace(
                 opencode=object(),
-                gitlab=SimpleNamespace(mr_state=lambda proj, iid: {"state": self.state.get(str(iid), "opened")}),
+                gitlab=SimpleNamespace(
+                    mr_state=lambda proj, iid: {"state": self.state.get(str(iid), "opened")},
+                    raw_file=lambda project, path, ref: self.files.get(path, ""),
+                    open_mrs=lambda projects: self.open,
+                    _enc=lambda p: p,
+                    cli=SimpleNamespace(json=lambda m, path: {"id": "aaa"} if "aaa" in path else {}),
+                ),
             ),
             self.led,
             Logger(quiet=True),
@@ -94,6 +101,22 @@ class TestRideReview(unittest.TestCase):
         for sha, want in (("ride", ["2026.47.4"]), ("master", [])):
             ctx.services.gitlab.cli = SimpleNamespace(json=lambda m, path, sha=sha: refs[sha])
             self.assertEqual(RR.ride_versions(ctx, BAG, sha), want)
+
+    def test_my_mrs_pinned_by_someone_else_rode_too(self):
+        # 18.11: LMB !182 и adas-spec !159 запинил в test/2026.47.3 Иван, демон MR в накат не открывал
+        self.files = {
+            "conan/conanfile.py": 'self.requires("local_map_builder/0.4.14-9-gad29804@atom/mr-182")\n',
+            "conan/conan.lock": '"adas-spec/1.26.5-5-g5853c01@atom/mr-159#abc%1",',
+        }
+        lmb = {"id": "g/local_map_builder!182", "title": "ADAS-52713: LMB", "mine": True, "sha": "x"}
+        spec = {"id": "g/adas-spec!159", "title": "ADAS-52713: spec", "mine": True, "sha": "y"}
+        other = {"id": "g/navigation!999", "title": "ADAS-9: nav", "mine": True, "sha": "z"}
+        adcu = {"id": "adas/mw/adcu/adcu_soc_sw!5", "title": "ADAS-7: adcu", "mine": True, "sha": "aaa"}
+        self.open = [lmb, spec, other, adcu]
+        with mock.patch("orchestrator.agents.care.ride_bot.ride_project", return_value="adas/mw/adcu/adcu_soc_sw"):
+            got = RR.riders(self.ctx(), "2026.47.3")
+        self.assertEqual(sorted(got), ["ADAS-52713", "ADAS-7"])
+        self.assertEqual([m["id"] for m in got["ADAS-52713"]["mrs"]], [lmb["id"], spec["id"]])
 
     def test_bag_not_uploaded_is_retried(self):
         self.assertEqual(RR.one(self.ctx(), {"bag": BAG, "versions": None}), {"bag": BAG, "queued": None})
