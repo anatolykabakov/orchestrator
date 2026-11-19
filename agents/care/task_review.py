@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import time
 
 from ...services import units
 from ...services.disclosure import plain, role_of
@@ -89,9 +90,27 @@ def select(ctx, _p):
             item = {"key": key, "title": t.get("title", ""), "mrs": mrs, "sig": sig}
             if _only_autopush(ctx, key, prev, mrs):
                 item["mode"] = "followup"
+            elif _reviewed_recently(ctx, key):
+                continue  # head сдвинулся опять — полное ревью не чаще min_interval_min (ADAS-55267: 7 раз за вечер)
             out.append(item)
     ctx.log.info(f"task_review: к ревью {len(out)}")
     return out
+
+
+def _quotes_digest(gaps: list[dict]) -> str:
+    """Отпечаток набора пробелов по цитатам из тикета (не по тексту «чего нет» — его модель перефразирует)."""
+    quotes = "\n".join(sorted(str(g.get("quote", "")).strip() for g in gaps))
+    return hashlib.sha1(quotes.encode()).hexdigest()[:12]
+
+
+def _reviewed_recently(ctx, key: str) -> bool:
+    """Полное ревью задачи было меньше task_review.min_interval_min назад. Head MR задачи двигают бамп, ребейз,
+    правки ревью — каждый сдвиг не повод заново гонять модель по всей задаче: изменения дождутся интервала."""
+    try:
+        last = float(ctx.ledger.get_state(f"task_review.at.{key}", "0") or 0)
+    except ValueError:
+        return False
+    return time.time() - last < 60 * float(ctx.settings.get("task_review.min_interval_min", 180))
 
 
 def _only_autopush(ctx, key: str, prev: dict, mrs: list[dict]) -> bool:
@@ -351,6 +370,7 @@ def review_one(ctx, item: dict):
     }
     if not ctx.dry_run:
         units.put(ctx.ledger, key, "review", rec)
+        ctx.ledger.set_state(f"task_review.at.{key}", str(time.time()))
     ctx.ledger.audit(
         "task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}", run_id=ctx.run_id
     )
@@ -377,7 +397,9 @@ def review_one(ctx, item: dict):
                 key,
                 f"❗ к тебе: после автоправки ({rounds}) ревью задачи снова видит пробел — {text}; "
                 f"больше не правлю, посмотри {mr_id.rsplit('/', 1)[-1]}",
-                once=f"task_review:{key}:{item['sig']}:cap",
+                # раз на пробел (цитату из тикета), а не на набор head: модель каждый раз пересказывает его
+                # по-своему, а новый пуш в MR — не новый пробел
+                once=f"task_review:{key}:{_quotes_digest(gs)}:cap",
             )
             human += len(gs)
             continue

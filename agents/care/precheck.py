@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 from ...core import ForEach, Limit, Produce, registry
@@ -131,7 +132,10 @@ def one(ctx, mr: dict):
     _head_event(ctx, mr)
     found = rules(ctx.services.gitlab.diff(mr["id"]) or "", mr)
     if found:
-        ctx.report(mr, "предпроверка по памяти ревьюеров:\n    " + "\n    ".join(found), once=f"precheck:{mr['key']}")
+        # раз на набор находок, а не на head: новый пуш с теми же находками — не повод писать снова
+        # (appware!375 — одно и то же 4 раза за вечер)
+        digest = hashlib.sha1("\n".join(sorted(found)).encode()).hexdigest()[:12]
+        ctx.report(mr, "предпроверка по памяти ревьюеров:\n    " + "\n    ".join(found), once=f"precheck:{mr['id']}:{digest}")
     if not ctx.dry_run:
         ctx.ledger.mark("precheck", mr["key"])
     return {"mr": mr["id"], "found": len(found)}

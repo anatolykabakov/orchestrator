@@ -60,7 +60,7 @@ class TestTaskReview(unittest.TestCase):
             Settings(
                 {
                     "workspace": self.tmp,
-                    "task_review": {"enabled": True, **review},
+                    "task_review": {"enabled": True, "min_interval_min": 0, **review},
                     "jira_close": {"mrs_cache_s": self.cache_s},
                 }
             ),
@@ -239,6 +239,36 @@ class TestAutofixCap(unittest.TestCase):
         out = R.review_one(ctx, R.select(ctx, None)[0])
         self.assertEqual((out["queued"], out["human"]), (0, 1))
         self.assertIn("после автоправки (1)", ctx.reports[-1])
+
+    def test_cap_is_reported_once_per_gap_not_per_head(self):
+        # ADAS-55267: head MR двигали бамп и правки — «больше не правлю» пришло 7 раз за вечер
+        t = TestTaskReview()
+        t.setUp()
+        t.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened")]}
+        quote = "актуализировать существующую доку по appware"
+        eng = Eng({"done": False, "summary": "", "gaps": [{"quote": quote, "missing": "нет docs/", "mr": "a/aw!1"}]})
+        ctx = t._ctx(eng)
+        R.review_one(ctx, R.select(ctx, None)[0])  # правка в очередь
+        caps = []
+        for n, sha in enumerate(("bbb", "ccc", "ddd")):
+            t.gl.ticket_mrs["ADAS-7"][0]["sha"] = sha
+            eng.data["gaps"][0]["missing"] = f"по-прежнему нет docs/ (пересказ {n})"
+            R.review_one(ctx, R.select(ctx, None)[0])
+            caps = [r for r in ctx.reports if "после автоправки" in r]
+        self.assertEqual(len(caps), 1)
+
+
+class TestThrottle(unittest.TestCase):
+    def test_full_review_waits_for_the_interval(self):
+        t = TestTaskReview()
+        t.setUp()
+        t.gl.ticket_mrs = {"ADAS-7": [_mr(1, "opened")]}
+        ctx = t._ctx(Eng({"done": True, "summary": "ok", "gaps": []}), min_interval_min=180)
+        R.review_one(ctx, R.select(ctx, None)[0])
+        t.gl.ticket_mrs["ADAS-7"][0]["sha"] = "bbb"  # бамп / ребейз сдвинул head
+        self.assertEqual(R.select(ctx, None), [])  # ждёт интервала
+        ctx.ledger.set_state("task_review.at.ADAS-7", "0")
+        self.assertEqual(len(R.select(ctx, None)), 1)  # интервал прошёл — ревью
 
 
 class TestFollowup(unittest.TestCase):

@@ -170,7 +170,9 @@ def _do_play(ctx, gl, mr, jobs):
     """CI не красный, активна ручная джоба из play_manual (сборка adcu, cpp_publish) — нажать."""
     names = _play_manual(ctx, mr, jobs)
     _note(ctx, mr, "play", f"{mr['id']}: {', '.join(names)}")
-    ctx.report(mr, "нажал " + ", ".join(f"«{n}»" for n in names))
+    # рутина на каждый новый head (сборка adcu, cpp_publish) — в лог, не в канал: в канал — только то, что
+    # требует внимания (красный CI, «к тебе»)
+    ctx.log.info(f"fix_pipeline {mr['id']}: нажал " + ", ".join(f"«{n}»" for n in names))
     return _done(mr, "play")
 
 
