@@ -990,6 +990,17 @@ chat = registry.pipeline(
 )
 
 
+_ASK_TICKET = re.compile(r"завед|завест|заводи|оформ|тикет|задач[уиа]\b|в\s+jira|в\s+жир", re.I)
+
+
+def _ticket_asked(ctx, c) -> str:
+    """Тикет — только по явной просьбе в сообщении. 20.11: «разбери и предложи решение» дважды кончилось задачами
+    ADAS-55318/55322 на меня — модель сама дописала ticket в блок действий вопреки промпту."""
+    if _ASK_TICKET.search(c.query or ""):
+        return ""
+    return "задачу не завожу — в сообщении не просили; нужна — напиши «заведи задачу»"
+
+
 # --- возможности чата (agents/capabilities): порядок регистрации = порядок строк в промпте chat.mm -------------------------
 def _register() -> None:
     """Возможности чата. Строки промпта — config/prompts/actions.md (секция = имя возможности, step_<имя> — для
@@ -1003,6 +1014,7 @@ def _register() -> None:
             "ticket",
             "new_ticket",
             {mm: lambda ctx, c: _make_ticket(ctx, c.msg, f"{c.query}\n\n(что оформить: {c.arg})")},
+            check=_ticket_asked,
         )
     )
     caps.register(S("do", "task_my_ticket", {mm: _do}))

@@ -55,5 +55,13 @@ class TestChannelContext(unittest.TestCase):
         self.assertEqual(MM._thread_block(ctx, {**msg, "dm": True}), "")
 
 
+class TestTicketOnlyWhenAsked(unittest.TestCase):
+    def test_ticket_needs_explicit_ask(self):
+        ask = lambda q: MM._ticket_asked(None, SimpleNamespace(query=q))  # noqa: E731
+        self.assertTrue(ask("@qwen разбери проблему из этого треда и предложи решение"))  # причина отказа
+        self.assertEqual(ask("@qwen заведи задачу и разбери беги"), "")
+        self.assertEqual(ask("@qwen оформи это тикетом"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
