@@ -55,6 +55,7 @@ from . import split as splitter
 
 FIX = "fix"
 SPLIT = splitter.SPLIT  # вынести часть MR в отдельный MR (просьба ревьюера «резать»)
+ELSEWHERE = "elsewhere"  # замечание в этом MR, правки — в других моих MR (кросс-репо, navigation!418 → lmb!182)
 ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
 
 
@@ -128,7 +129,7 @@ def _drop_desc_mentions(reply: str) -> str:
 def _norm(item: dict) -> dict:
     """Пункт триажа → {verdict, task, deferred, reply, desc[, paths, title]}. Мусор/без текста → human."""
     v = str(item.get("verdict", "")).lower()
-    verdict = next((x for x in (SPLIT, FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
+    verdict = next((x for x in (SPLIT, ELSEWHERE, FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
     out = {k: str(item.get(k, "") or "").strip() for k in ("task", "deferred", "reply", "desc")}
     if verdict == SPLIT:
         paths = item.get("paths") or []
@@ -138,6 +139,16 @@ def _norm(item: dict) -> dict:
         out["body"] = str(item.get("body", "") or "").strip()
         if not out["paths"]:
             verdict = HUMAN
+    if verdict == ELSEWHERE:
+        out["elsewhere"] = [
+            {"mr": str(f.get("mr") or "").strip(), "task": str(f.get("task") or "").strip()}
+            for f in (item.get("elsewhere") or [])
+            if isinstance(f, dict) and str(f.get("task") or "").strip()
+        ]
+        out["human"] = str(item.get("human", "") or "").strip()
+        if not out["elsewhere"]:
+            verdict = HUMAN
+            out["task"] = out["task"] or out["human"]
     if re.match(r"(ничего|нет|не требуется|—|-|n/?a)(\W|$)", out["deferred"], re.I):
         out["deferred"] = ""  # «Ничего — правка закрывает…» — не остаток
     if (verdict == FIX and not out["task"]) or (verdict == ANSWER and not out["reply"]):
@@ -462,7 +473,7 @@ def _gitlab_comments_one(ctx, mr):
     me = getattr(gl, "me", lambda: "")()
     last = {t["id"]: _answered(t, me) for t in gl.unresolved_threads(mr["id"])}
     n_fix = n_ans = n_human = n_skip = posted = 0
-    links = {FIX: [], ANSWER: [], SPLIT: []}  # id нот ответов — одна строка уведомления на MR со ссылками
+    links = {FIX: [], ANSWER: [], SPLIT: [], ELSEWHERE: []}  # id нот ответов — строка уведомления со ссылками
     for n, (t, v) in enumerate(zip(threads, verdicts), 1):
         verdict, reply = v["verdict"], v["reply"]
         if n in postponed:  # сверх лимита правок — не отвечаем и не в дедуп: возьмёт следующий прогон
@@ -499,8 +510,12 @@ def _gitlab_comments_one(ctx, mr):
             else:
                 v = {**v, "why": f"разделение не вышло: {r.get('why', '')}"}
                 verdict = HUMAN
+        if verdict == ELSEWHERE:
+            reply, why = _elsewhere(ctx, mr, t, v)
+            if not reply:
+                v, verdict = {**v, "why": why}, HUMAN
         ctx.log.info(f"итог {_origin(mr, t['id'])}: {verdict}")
-        if verdict in (FIX, ANSWER, SPLIT):
+        if verdict in (FIX, ANSWER, SPLIT, ELSEWHERE):
             if v["desc"]:
                 reply = _drop_desc_mentions(reply)
             if desc_done and v["desc"]:
@@ -550,6 +565,8 @@ def _gitlab_comments_one(ctx, mr):
         parts.append(ctx.links(mr, links[FIX], "поправил", f" в {sha[:8]}"))
     if links[ANSWER]:
         parts.append(ctx.links(mr, links[ANSWER], "ответил"))
+    if links[ELSEWHERE]:
+        parts.append(ctx.links(mr, links[ELSEWHERE], "взял правки в другие MR"))
     for r in splits.values():
         if r.get("ok") and r.get("mr"):
             parts.append(f"разделил по ревью → {r['mr']} ({r['mode']})")
@@ -568,6 +585,56 @@ def _gitlab_comments_one(ctx, mr):
         "pushed": pushed,
         "replied": posted,
     }
+
+
+def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
+    """Правки по треду в других моих MR: каждая — в очередь work своего MR (рамка fix_my_mr, сессия того MR), итог
+    «Сделал» придёт в этот тред. Что не правка (ревьюеры, мерж, пин после релиза) или MR не нашёлся — одной строкой
+    ко мне. → (ответ в тред, '' | почему всё ко мне)."""
+    from . import act, sessions
+
+    _, index = sessions.catalog(ctx)
+    me = t.get("last_voice") in ("me", "ai:review")
+    taken, left = [], [v["human"]] if v.get("human") else []
+    for n, f in enumerate(v["elsewhere"], 1):
+        key = sessions.match(index, f["mr"])
+        tgt = sessions.target(index, key, {}) if key.startswith("mr:") else None
+        if not tgt or not tgt["mr"]:
+            left.append(f"{f['mr'] or '?'}: {f['task'][:120]} (MR не нашёлся среди моих открытых)")
+            continue
+        if tgt["mr"]["id"] == mr["id"]:
+            left.append(f"{f['task'][:120]} (это сам MR — правка здесь, не в другом)")
+            continue
+        pd = act.policy(
+            ctx, {"verdict": "fix", "task": f["task"], "reply": "", "why": "", "mr": ""}, owner=me, mr=tgt["mr"],
+            ticket=tgt["ticket"],
+        )
+        if pd["verdict"] != "fix":
+            left.append(f"{tgt['label']}: {f['task'][:120]} ({pd.get('why', '')[:80]})")
+            continue
+        act.queue_work(
+            ctx,
+            f"{_origin(mr, t['id'])}:{t.get('last_note_id', '')}#{n}",
+            [
+                {
+                    "n": 1,
+                    "task": f"{f['task']}\n(по ревью {_who(t, mr)} в {mr['id']})",
+                    "to": act.to_gl(mr["id"], t["id"]),
+                }
+            ],
+            skey=tgt["skey"],
+            ticket=tgt["ticket"],
+            mr=tgt["mr"],
+        )
+        taken.append((tgt["mr"]["id"].rsplit("/", 1)[-1], f["task"]))
+    if not taken:
+        return "", "; ".join(left)[:300] or "правки в других MR не взяты"
+    if left:
+        core.to_human(ctx, mr, _thread_link(mr, t), _short("; ".join(left), 200), once=f"fcx:{_origin(mr, t['id'])}")
+    reply = "Взял: " + "; ".join(f"{lbl} — {task.rstrip('.')}" for lbl, task in taken) + ". Отпишусь здесь, как запушу."
+    if left:
+        reply += "\n\nОстальное — за мной: " + "; ".join(x.split(" (")[0] for x in left) + "."
+    return reply, ""
 
 
 def _commit_msg(threads, addressed) -> str:

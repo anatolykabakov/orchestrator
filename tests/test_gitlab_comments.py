@@ -174,6 +174,37 @@ class TestFlow(unittest.TestCase):
         with mock.patch("orchestrator.agents.work.land_check", return_value=""):
             return gitlab_comments_one(ctx, gl.mrs[0]), gl
 
+    def test_elsewhere_queues_fix_in_my_other_mr(self):
+        # navigation!418: ревью в одном MR, правка — в моём lmb!182; ревьюер и пин на релиз — мне
+        tri = {
+            "items": [
+                {"n": 1, "verdict": "ignore"},
+                {
+                    "n": 2,
+                    "verdict": "elsewhere",
+                    "elsewhere": [
+                        {"mr": "lmb!182", "task": "детектор — на часы AppWare"},
+                        {"mr": "x!9", "task": "что-то в чужом"},
+                    ],
+                    "human": "добавить Ивана в ревьюеры",
+                },
+                {"n": 3, "verdict": "ignore"},
+            ]
+        }
+        other = {"id": "g/lmb!182", "project": "g/lmb", "branch": "orc/ADAS-2", "mine": True, "title": "ADAS-2: x"}
+        index = {"mr:g/lmb!182": {"mr": other, "ticket": "ADAS-2", "thread": ""}}
+        with mock.patch("orchestrator.agents.inbox.sessions.catalog", return_value=("", index)):
+            out, gl = self._run(DevOpencode(triage=tri), FakeGit(os.path.join(self.tmp, "lmb"), dirty=False))
+        reply = {r["thread"]: r["text"] for r in gl.replies}["t2"]
+        self.assertTrue(reply.startswith("Взял: lmb!182 — детектор — на часы AppWare."), reply)
+        self.assertIn("Остальное — за мной: добавить Ивана в ревьюеры; x!9: что-то в чужом", reply)
+        q = self.ledger.work_items("queued")
+        self.assertEqual(len(q), 1)
+        payload = json.loads(q[0]["payload"])
+        self.assertEqual(payload["mr"]["id"], "g/lmb!182")
+        self.assertEqual(payload["items"][0]["to"], {"gl": {"mr": "g/lmb!150", "thread": "t2"}})
+        self.assertIn("добавить Ивана", " ".join(v for k, v in self.ledger.states("").items() if "open" in k))
+
     def test_one_turn_fix_push_reply_and_description(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
         oc = DevOpencode()
