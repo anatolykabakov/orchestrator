@@ -174,6 +174,16 @@ class TestFlow(unittest.TestCase):
         with mock.patch("orchestrator.agents.work.land_check", return_value=""):
             return gitlab_comments_one(ctx, gl.mrs[0]), gl
 
+    def test_manual_hold_without_thread_stays(self):
+        from orchestrator.agents.inbox import hold
+        from orchestrator.core.context import Context, Logger
+
+        ctx = Context(self.settings, SimpleNamespace(gitlab=None), self.ledger, Logger(quiet=True), dry_run=False)
+        hold.put_manual(ctx, "g/x!1", "план Б")
+        self.assertEqual(hold.active(ctx, {"id": "g/x!1"})["why"], "план Б")
+        hold.clear(ctx, "g/x!1")
+        self.assertEqual(hold.active(ctx, {"id": "g/x!1"}), {})
+
     def test_hold_pauses_whole_mr(self):
         # appware!375: «не стоит чинить ничего пока» — правки по другим тредам не делать, MR на паузе
         tri = {"items": [{"n": 1, "verdict": "fix", "task": "x"}, {"n": 2, "verdict": "hold", "reply": "не чинить пока"}]}

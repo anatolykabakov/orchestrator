@@ -380,7 +380,9 @@ def select_queue(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
     queue = getattr(gl, "review_queue", gl.open_mrs)  # прод: MR где я ревьюер; fake: все
-    mrs = queue(projects or None)
+    from ..inbox import hold
+
+    mrs = [m for m in queue(projects or None) if not (m.get("mine") and hold.active(ctx, m))]  # мой MR на паузе
     ctx.log.info(f"очередь ревью: {len(mrs)} MR")
     return mrs
 

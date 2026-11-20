@@ -43,6 +43,15 @@ def put(ctx, mr: dict, t: dict, why: str) -> None:
     )
 
 
+def put_manual(ctx, mr_id: str, why: str, who: str = "владелец") -> None:
+    """Пауза без треда (MR отложен: план Б и т. п.) — держится до clear."""
+    if not ctx.dry_run:
+        ctx.ledger.set_state(
+            _key(mr_id),
+            json.dumps({"thread": "", "note": "", "who": who, "why": why, "at": time.time()}, ensure_ascii=False),
+        )
+
+
 def clear(ctx, mr_id: str) -> None:
     if not ctx.dry_run:
         ctx.ledger.set_state(_key(mr_id), "")
@@ -53,6 +62,8 @@ def active(ctx, mr: dict) -> dict:
     h = get(ctx, mr["id"])
     if not h:
         return {}
+    if not h.get("thread"):  # ручная пауза (без треда) — до явного снятия (clear)
+        return h
     gl = ctx.services.gitlab
     try:
         threads = gl.unresolved_threads(mr["id"])
