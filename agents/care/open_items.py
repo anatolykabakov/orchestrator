@@ -132,6 +132,7 @@ _CAPTURE = (  # ключ «❗ к тебе» → (kind, ref) — как закр
     (re.compile(r"^common:(.+?):(.+):\d{8}$"), "job_green"),
     (re.compile(r"^(?:mention|follow|follow-ask|mention-work):(\w+)$"), "mention"),
     (re.compile(r"^jc:(\d+)$"), "jira_reply"),
+    (re.compile(r"^ride:(\d{4}\.\d+\.\d+):"), "ride_round"),  # ride_bot: всё про накат этой версии
 )
 _SKIP = ("prereq:", "open:", "interventions:", "work:")
 
@@ -431,7 +432,17 @@ def check_one(ctx, unit: str, p: dict) -> str:
     """Закрыт → короткая заметка; нет / не проверить — ''."""
     gl, jira = ctx.services.gitlab, ctx.services.jira
     t, ref = p["kind"], p["ref"]
+    old = re.match(r"^ride:(\d{4}\.\d+\.\d+):", ref) if t == "note" else None
+    if old:  # записанные до правила ride_round — note с ключом ride:<версия>:…
+        t, ref = "ride_round", old.group(1)
     try:
+        if t == "ride_round":  # накат прошёл: бот уже объявил следующий или пост версии старше суток
+            from . import ride_bot
+
+            post = ride_bot.latest_post(ctx, max_age_h=20)
+            if not post or post.get("version") != ref:
+                return f"накат {ref} прошёл"
+            return ""
         if t in ("merge", "release"):
             st = gl.mr_state(*_mr(ref)) or {}
             if st.get("state") == "closed":

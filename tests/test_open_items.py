@@ -71,6 +71,20 @@ class TestOpenItems(unittest.TestCase):
         self.assertEqual(self.check()[0]["closed"], 2)
         self.assertEqual(OI.open_list(self.led, "ADAS-54905"), [])
 
+    def test_ride_escalation_closes_when_that_ride_is_over(self):
+        # ADAS-52774: «не докинул в test/2026.47.3» висело «твой ход» и после того, как накат прошёл
+        from unittest import mock
+
+        self.ctx.report("ADAS-52774", "❗ к тебе: ADAS-52774 не докинул в test/2026.47.3: CI красный", once="ride:2026.47.3:ADAS-52774")
+        OI.add(self.ctx, "ADAS-52774", "note", "ride:2026.47.2:ADAS-52774", "старый пункт до правила", owner=OI.ME)
+        rows = OI.open_list(self.led, "ADAS-52774")
+        self.assertIn(("ride_round", "2026.47.3"), [(p["kind"], p["ref"]) for p in rows])
+        with mock.patch("orchestrator.agents.care.ride_bot.latest_post", return_value={"version": "2026.47.3"}):
+            self.assertEqual(self.check()[0]["closed"], 1)  # идёт этот накат — открыт; старый note закрылся
+        with mock.patch("orchestrator.agents.care.ride_bot.latest_post", return_value={"version": "2026.47.4"}):
+            self.assertEqual(self.check()[0]["closed"], 1)
+        self.assertEqual(OI.open_list(self.led, "ADAS-52774"), [])
+
     def test_steps_sync_and_daemon_runs_twice_then_me(self):
         steps = [
             {"who": "демон", "what": "дополни вывод реплеем", "auto": True, "task": "реплей окна"},
