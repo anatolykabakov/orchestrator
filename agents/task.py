@@ -550,6 +550,7 @@ def infra(ctx, key: str, why: str) -> None:
 
 # пункты гейта формулы AW, которые видны по самой правке — проверяются до push (дешевле нового задания после)
 GATE_LOCAL = ("contract_bus", "criterion", "aw_param", "drift", "test_split")
+STAGE_GATE = {"contract": ("contract", "contract_bus")}  # ступень → пункты гейта до push (нет ступени — все)
 
 
 def aw_gate_local(ctx, key: str, repo: str, wt: str) -> str:
@@ -574,7 +575,10 @@ def aw_gate_local(ctx, key: str, repo: str, wt: str) -> str:
     except Exception as e:  # noqa: BLE001 — гейт до push вспомогательный: после push его повторит open_items
         ctx.log.info(f"task {key}: гейт до push не посчитан ({type(e).__name__}: {e})")
         return ""
-    return "; ".join(f"{i['id']}: {i['detail'][:200]}" for i in items if not i["ok"] and i["id"] in GATE_LOCAL)
+    # ступень задачи: на «contract» (ступень 1 — только тест паритета) пункты переезда (criterion, aw_param…) красные по
+    # определению; 21.11 ADAS-55323 гейт их требовал, fix_gate «доделай сейчас» сделал ступень 2 — и сломал сборку
+    allowed = STAGE_GATE.get(card.get("stage", ""), GATE_LOCAL)
+    return "; ".join(f"{i['id']}: {i['detail'][:200]}" for i in items if not i["ok"] and i["id"] in allowed)
 
 
 def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, base=None, fix=None, fix_gate=None):
