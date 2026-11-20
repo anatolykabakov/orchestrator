@@ -74,8 +74,15 @@ def _gitlab_file(a):
 
 
 def _gitlab_grep(a):
+    if a.get("group") and not a.get("project"):
+        hits = _gl().group_grep(a["group"], a["query"], int(a.get("limit") or 300))
+        return "\n".join(f"{pr} {p}:{ln}: {t[:300]}" for pr, p, ln, t in hits) or "нет совпадений"
     hits = _gl().grep(a["project"], a["query"], a.get("ref"), int(a.get("limit") or 100))
     return "\n".join(f"{p}:{ln}: {t[:400]}" for p, ln, t in hits) or "нет совпадений"
+
+
+def _gitlab_projects(a):
+    return "\n".join(_gl().group_projects(a["group"])) or "проектов нет (или нет доступа к группе)"
 
 
 def _gitlab_tree(a):
@@ -374,10 +381,18 @@ TOOLS = {
         _gitlab_file,
     ),
     "gitlab_grep": (
-        {"project": _STR, "query": _STR, "ref": _STR, "limit": _STR},
-        ["project", "query"],
-        "Поиск по коду любой репы на точном ref (по ключевым словам, не regex), до limit совпадений.",
+        {"project": _STR, "group": _STR, "query": _STR, "ref": _STR, "limit": _STR},
+        ["query"],
+        "Поиск по коду (по ключевым словам, не regex), до limit совпадений: project — одна репа на ref; "
+        "group вместо project — все репы группы с подгруппами (дефолтные ветки), напр. "
+        "adas/software/feature_implementation — функции.",
         _gitlab_grep,
+    ),
+    "gitlab_projects": (
+        {"group": _STR},
+        ["group"],
+        "Репы группы GitLab с подгруппами (напр. adas/software, adas/software/feature_implementation).",
+        _gitlab_projects,
     ),
     "gitlab_tree": (
         {"project": _STR, "path": _STR, "ref": _STR},

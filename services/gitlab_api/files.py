@@ -66,6 +66,38 @@ class RepoFilesMixin:
         p = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}")
         return (p or {}).get("default_branch", "master")
 
+    def group_projects(self, group: str, limit: int = 300) -> list[str]:
+        """Проекты группы с подгруппами (без архивных) — какие репы есть у функций, чьи они."""
+        out, page = [], 1
+        while len(out) < limit:
+            rows = (
+                self.cli.json(
+                    "GET",
+                    f"/api/v4/groups/{self._enc(group)}/projects?include_subgroups=true&archived=false"
+                    f"&simple=true&per_page=100&page={page}",
+                )
+                or []
+            )
+            out += [r["path_with_namespace"] for r in rows]
+            if len(rows) < 100:
+                break
+            page += 1
+        return sorted(out)[:limit]
+
+    def group_grep(self, group: str, query: str, limit: int = 300) -> list[tuple[str, str, int, str]]:
+        """Поиск по коду всех реп группы (дефолтные ветки). Групповой blob-search на e-kama не включён (400) —
+        по проекту. → [(project, path, line, snippet)]; репа без доступа/индекса — пропуск."""
+        out = []
+        for proj in self.group_projects(group):
+            try:
+                hits = self.grep(proj, query, None, min(100, limit - len(out)))
+            except Exception:  # noqa: BLE001
+                continue
+            out += [(proj, p, ln, t) for p, ln, t in hits]
+            if len(out) >= limit:
+                break
+        return out
+
     def grep(self, project: str, query: str, ref: str | None = None, limit: int = 100) -> list[tuple[str, int, str]]:
         """Серверный grep по коду репо (GitLab blob-search), без чекаута.
 
