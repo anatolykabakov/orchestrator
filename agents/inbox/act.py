@@ -17,7 +17,7 @@ from .. import prompts, work
 from ..taskctx import engine, lockdir, open_task_session, save_session
 from . import core, queue
 
-VERDICTS = ("answer", "fix", "read", "task", "ticket", "human", "ignore")
+VERDICTS = ("answer", "fix", "fixes", "read", "task", "ticket", "human", "ignore")
 
 
 def normalize(d: dict) -> dict:
@@ -35,6 +35,13 @@ def normalize(d: dict) -> dict:
         "task": str(d.get("task") or "").strip(),
         "why": str(d.get("why") or "").strip(),
         "mr": str(d.get("mr") or "").strip(),
+        # fixes: правки по ревью в нескольких моих MR — [{"mr": ссылка, "task"}]; human — что остаётся за мной
+        "fixes": [
+            {"mr": str(f.get("mr") or "").strip(), "task": str(f.get("task") or "").strip()}
+            for f in (d.get("fixes") or [])
+            if isinstance(f, dict) and str(f.get("task") or "").strip()
+        ],
+        "human": str(d.get("human") or "").strip(),
     }
 
 

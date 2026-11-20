@@ -123,8 +123,13 @@ def _auth_check(ctx) -> dict:
             fn()
             res[name] = ""
         except Exception as e:  # noqa: BLE001
+            # 5xx — сбой самого сервиса, а не токена (20.11: GitLab 500 дважды за ночь писал «обнови токен»):
+            # состояние не меняем, сеть/сервис — не наша авторизация
+            if 500 <= int(getattr(e, "code", 0) or getattr(e, "status", 0) or 0) < 600:
+                continue
             res[name] = f"{type(e).__name__}: {str(e)[:120]}"
     prev = json.loads(ctx.ledger.get_state("netcheck.auth", "") or "{}")
+    res = {**{k: v for k, v in prev.items() if k not in res}, **res}  # пропущенный (5xx) — как было
     for name, err in res.items():
         if err and not prev.get(name):
             _post(

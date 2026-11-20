@@ -19,6 +19,7 @@ rebase с неизвестным содержанием — не апрувим.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -422,16 +423,39 @@ def review_one(ctx, mr):
     # чекаут демона общий с gitlab-comments/fix-pipeline (джобы параллельны): ensure_repo переключает
     # ветку и чистит дерево — не посреди чужой правки/сборки; ждём, пока репу отпустят
     with repo_lock(lockdir(ctx), mr["project"]):
-        return _review_at(ctx, gl, mr, me=me, st=st, sha=sha, first=first, open_mine=open_mine)
+        return _review_at(ctx, gl, mr, me=me, st=st, sha=sha, first=first, open_mine=open_mine, talked=bool(talked))
 
 
-def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
+_PIN = re.compile(r"""["'][\w.+-]+/[^"'@\s]+@[\w./-]+(?:#[0-9a-f]+)?["']""")
+
+
+def fingerprint(wt: str, target: str) -> str:
+    """Отпечаток изменений автора MR: дифф от merge-base с target без conan.lock, без строк с пинами пакетов
+    и без номеров строк. Ребейз на свежий target и бамп пина его не меняют — повторное ревью моделью не нужно
+    (неделя 16–20.11: mr-review — 21 ч модели, заметная часть — на такие сдвиги head)."""
+    diff = _git(
+        wt, "diff", "--unified=0", f"origin/{target}...HEAD", "--", ".", ":(exclude,glob)**/conan.lock"
+    ).stdout
+    keep = [
+        ln
+        for ln in diff.splitlines()
+        if not ln.startswith(("@@", "index ", "diff --git", "--- ", "+++ ", "new file", "deleted file", "similarity"))
+        and not (ln[:1] in "+-" and _PIN.search(ln))
+    ]
+    return hashlib.sha1("\n".join(keep).encode()).hexdigest()[:16]
+
+
+def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     """Ревью в чекауте демона (под repo_lock)."""
     wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
     if not wt:
         raise SkipItem(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
-    eng = engine(ctx, "review")
     target = mr.get("target") or "master"
+    fp = fingerprint(wt, target)
+    if not first and not talked and st.get("fp") == fp:
+        _remember(ctx, mr, head=sha, fp=fp)
+        raise SkipItem(f"{mr['id']}: @{sha[:8]} — дифф автора тот же (ребейз/бамп), ревью не нужно")
+    eng = engine(ctx, "review")
     runbook, _sent = prompts.runbooks_once(
         ctx, "", [ctx.services.usecase_runbooks.item("mr_review"), ctx.services.runbooks.item(mr["project"])]
     )
@@ -470,7 +494,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
             raise SkipItem(f"{mr['id']}: ревью не получилось (пустой ответ модели) — повторю в следующий раз")
         out["findings"] = _filter(ctx, eng, report, mr, diff_anchors)
         out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
-        _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
+        _remember(ctx, mr, head=sha, fp=fp, comments=int(st.get("comments", 0)) + out["posted"])
         delta_kind = "none"
     else:
         delta_kind, delta = _delta(wt, st["head"], target)
@@ -507,7 +531,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine):
             )
             out["findings"] = _filter(ctx, eng, report, mr, diff_anchors, follow_up=True)
             out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
-        _remember(ctx, mr, head=sha, comments=int(st.get("comments", 0)) + out["posted"])
+        _remember(ctx, mr, head=sha, fp=fp, comments=int(st.get("comments", 0)) + out["posted"])
 
     # блокирует апрув то, что НАЙДЕНО, а не только опубликовано: при исчерпанном лимите комментариев или
     # дубле строки posted=0, а critical есть — иначе апрув «замечаний нет» от имени владельца (ревью кода, H3)

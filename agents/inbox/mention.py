@@ -111,6 +111,8 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         return {"post": msg["post_id"], "mention": "answered"}
     eng = engine(ctx, "chat")
     cat, index = sessions.catalog(ctx)
+    if sessions.GITLAB_DOWN in index:  # без списка моих MR решать по старым копиям реп нельзя — следующий тик
+        raise RuntimeError("GitLab не ответил — разберу упоминание, когда вернётся")
     route = sessions.route(ctx, eng, who=msg.get("author", "?"), thread=thread, query=query, cat=cat, owner=False)
     if not route.get("help"):
         ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — молчу: {route.get('why', '')}"[:300])
@@ -165,6 +167,8 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         if queue_task(ctx, msg, ticket, request):
             _send(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
         sessions.remember_thread(ctx, root, session=tgt["key"])
+    elif v == "fixes":
+        v = _fixes(ctx, msg, d, index, can_work)
     elif v == "human":
         core.to_human(
             ctx, "упоминание", act.thread_link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}"
@@ -195,3 +199,49 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     )
     core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
     return {"post": msg["post_id"], "mention": v, "session": tgt["skey"]}
+
+
+def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
+    """Ревью с явными правками по нескольким моим MR: каждая — правка в своём MR по рамке fix_my_mr (сессия этого
+    MR, очередь work); что не правка (мерж, ревьюеры, решения) или MR не нашёлся — одной строкой ко мне.
+    Автору — какие правки взял. → итоговый вердикт для журнала."""
+    from .mm import _send
+
+    taken, left = [], [d["human"]] if d.get("human") else []
+    for n, f in enumerate(d["fixes"], 1):
+        key = sessions.match(index, f["mr"])
+        tgt = sessions.target(index, key, msg) if key.startswith("mr:") else None
+        if not tgt or not tgt["mr"]:
+            left.append(f"{f['mr'] or '?'}: {f['task'][:120]} (MR не нашёлся среди моих открытых)")
+            continue
+        pd = act.policy(
+            ctx,
+            {"verdict": "fix", "task": f["task"], "reply": "", "why": "", "mr": ""},
+            owner=False,
+            mr=tgt["mr"],
+            ticket=tgt["ticket"],
+            can_work=can_work,
+        )
+        if pd["verdict"] != "fix":
+            left.append(f"{tgt['label']}: {f['task'][:120]} ({pd.get('why', '')[:80]})")
+            continue
+        act.queue_work(
+            ctx,
+            f"{msg['post_id']}#{n}",
+            [{"n": 1, "task": f["task"], "to": act.to_mm(msg)}],
+            skey=tgt["skey"],
+            ticket=tgt["ticket"],
+            mr=tgt["mr"],
+        )
+        taken.append((tgt["label"], f["task"], pd.get("notify")))
+    if taken:
+        _send(ctx, msg, "взял правки: " + "; ".join(f"{lbl} — {t[:90]}" for lbl, t, _ in taken) + " — пришлю, как запушу")
+        notify = [f"{lbl}: {t[:90]}" for lbl, t, nt in taken if nt]
+        if notify:
+            ctx.report("упоминание", f"по ревью {msg.get('author', '?')} ({act.thread_link(ctx, msg)}) правлю: " + "; ".join(notify))
+    if left:
+        core.to_human(
+            ctx, "упоминание", act.thread_link(ctx, msg), "; ".join(left)[:300], once=f"mention:{msg['post_id']}"
+        )
+    return "fixes" if taken else "human"
+

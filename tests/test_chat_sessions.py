@@ -9,7 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.inbox import act
+from orchestrator.agents.inbox import act, core
 from orchestrator.agents.inbox import mention as MN
 from orchestrator.agents.inbox import mm as MM
 from orchestrator.agents.inbox import sessions as S
@@ -184,6 +184,60 @@ class TestMentionTask(_Base):
         self.assertEqual((row["kind"], row["key"], p["ticket"]), ("task.run", "ADAS-7#p1", "ADAS-7"))
         self.assertEqual(p["request"], "[daniil в треде](https://mm/pl/p1) просит: добавить шаг потребителя")
         self.assertEqual(self.sent, [("r1", "взял в ADAS-7 — сделаю в задаче, MR пришлю сюда")])
+
+
+class TestMentionFixes(_Base):
+    MSG = {
+        "post_id": "p1",
+        "channel_id": "c1",
+        "root_id": "r1",
+        "author": "daniil",
+        "from_other": True,
+        "dm": True,
+        "text": "Толь, в adcu_soc_sw!2830 убери строку rc из lock, в smoke!33 поправь прогрев, в nav!418 добавь Ивана",
+    }
+
+    def test_review_with_fixes_in_several_mrs_queued_per_mr(self):
+        # 20.11: ревью Даниила с правками по нескольким MR ушло целиком «к тебе» как task
+        answers = [
+            {"help": True, "session": ""},
+            {
+                "verdict": "fixes",
+                "fixes": [
+                    {"mr": "adcu_soc_sw!2830", "task": "убрать строку rc из conan.lock"},
+                    {"mr": "smoke!33", "task": "учесть прогрев кейса"},
+                    {"mr": "nav!418", "task": "не мой MR"},
+                ],
+                "human": "добавить Ивана в ревьюеры nav!418",
+            },
+        ]
+        oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
+        ctx = self.ctx(oc, settings={"autonomy": {"fix_my_mr": {"other": "notify"}}})
+        with (
+            mock.patch.object(act, "open_task_session", return_value=("s0", "")),
+            mock.patch.object(act, "save_session"),
+            mock.patch.object(core, "to_human") as human,
+        ):
+            out = MM.handle_one(ctx, dict(self.MSG))
+        self.assertEqual(out["mention"], "fixes")
+        rows = self.ledger.work_items("queued")
+        self.assertEqual(
+            sorted((json.loads(r["payload"])["mr"]["id"], json.loads(r["payload"])["items"][0]["task"]) for r in rows),
+            [("adas/infra/smoke!33", "учесть прогрев кейса"), ("adas/mw/adcu/adcu_soc_sw!2830", "убрать строку rc из conan.lock")],
+        )
+        self.assertIn("взял правки:", self.sent[0][1])
+        self.assertTrue(any("правлю" in r for r in self.reports))  # notify — строка мне
+        left = human.call_args[0][3]
+        self.assertIn("Ивана", left)
+        self.assertIn("nav!418", left)  # не мой MR — ко мне
+
+    def test_gitlab_down_defers_instead_of_guessing(self):
+        self.gl.open_mrs = lambda: (_ for _ in ()).throw(TimeoutError("timed out"))
+        oc = SimpleNamespace(run_json=lambda prompt, **kw: ({"help": True, "session": ""}, "s1"))
+        with self.assertRaises(RuntimeError):
+            from orchestrator.agents.inbox import mention
+
+            mention.handle(self.ctx(oc), dict(self.MSG), self.MSG["text"], "")
 
 
 class _Oc:

@@ -95,6 +95,9 @@ def _last_actions(ctx, targets: set[str]) -> dict[str, str]:
     return out
 
 
+GITLAB_DOWN = "_gitlab_down"  # ключ каталога: GitLab не ответил, список моих MR пуст не по правде
+
+
 def catalog(ctx) -> tuple[str, dict]:
     """→ (строки для модели, {ключ: {"mr", "ticket", "thread"}}). Ключи: mr:<id>, task:<KEY>, thread:<root>."""
     index: dict[str, dict] = {}
@@ -105,6 +108,9 @@ def catalog(ctx) -> tuple[str, dict]:
         ]
     except Exception:  # noqa: BLE001
         mrs = []
+        # без списка моих MR решение по упоминанию строится на старых копиях реп (20.11: ревью Даниила по шести MR
+        # разобрано с выдуманной веткой и кейсами) — пусть адаптер отложит, а не решает вслепую
+        index[GITLAB_DOWN] = {}
     try:
         tickets = (
             jira.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", limit=30)
