@@ -326,6 +326,16 @@ STEPS = (
 
 
 @registry.agent("fix_pipeline.select")
+def _held(ctx, mr) -> bool:
+    """MR на паузе (inbox/hold: «пока ничего не правьте») — CI не чиним и не ребейзим."""
+    from ..inbox import hold
+
+    h = hold.active(ctx, mr)
+    if h:
+        ctx.log.info(f"{mr['id']}: на паузе по просьбе {h.get('who', '?')} — не трогаю")
+    return bool(h)
+
+
 def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
@@ -333,7 +343,7 @@ def select_mrs(ctx, _params):
     cands = [
         m
         for m in gl.open_mrs(projects or None)
-        if (targeted or m.get("mine")) and any(need(ctx, gl, m) for _, need, _ in STEPS)
+        if (targeted or m.get("mine")) and not _held(ctx, m) and any(need(ctx, gl, m) for _, need, _ in STEPS)
     ]
     ctx.log.info(f"MR к доводке: {len(cands)}")
     return cands

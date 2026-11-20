@@ -51,6 +51,7 @@ from ..taskctx import (
     workspace,
 )
 from . import core
+from . import hold as holds
 from . import split as splitter
 
 FIX = "fix"
@@ -129,7 +130,7 @@ def _drop_desc_mentions(reply: str) -> str:
 def _norm(item: dict) -> dict:
     """Пункт триажа → {verdict, task, deferred, reply, desc[, paths, title]}. Мусор/без текста → human."""
     v = str(item.get("verdict", "")).lower()
-    verdict = next((x for x in (SPLIT, ELSEWHERE, FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
+    verdict = next((x for x in (holds.HOLD, SPLIT, ELSEWHERE, FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
     out = {k: str(item.get(k, "") or "").strip() for k in ("task", "deferred", "reply", "desc")}
     if verdict == SPLIT:
         paths = item.get("paths") or []
@@ -377,6 +378,9 @@ def gitlab_comments_one(ctx, mr):
 
 def _gitlab_comments_one(ctx, mr):
     gl, git = ctx.services.gitlab, ctx.services.git
+    h = holds.active(ctx, mr)
+    if h:
+        raise SkipItem(f"{mr['id']}: на паузе по просьбе {h.get('who', '?')} — {h.get('why', '')[:80]}")
     threads = _flush_pending(ctx, mr, _actionable(ctx, mr))
     if not threads:
         raise SkipItem(f"{mr['id']}: нет тредов, ждущих меня")
@@ -400,6 +404,9 @@ def _gitlab_comments_one(ctx, mr):
         if wt and git.dirty(wt.path):  # триаж только читает: что-то изменил — не в коммит
             ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
             discard(wt.path, "HEAD")
+        hold_n = next((n for n, v in enumerate(verdicts, 1) if v["verdict"] == holds.HOLD), 0)
+        if hold_n:  # «пока ничего не правьте» — пауза на весь MR, этим ходом ничего не трогаем
+            return _hold(ctx, mr, threads[hold_n - 1], verdicts[hold_n - 1])
         for t, v in zip(threads, verdicts):
             ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
         # не больше max_fixes_per_mr правок за ход кодера (как autofix orchestra): длинный список задач
@@ -592,6 +599,23 @@ def _gitlab_comments_one(ctx, mr):
         "pushed": pushed,
         "replied": posted,
     }
+
+
+def _hold(ctx, mr, t, v) -> dict:
+    """Ревьюер/я попросили пока не править: пауза на MR (inbox/hold), тред паузы — мне строкой, остальные треды не
+    трогаем и не помечаем — после снятия паузы их разберёт следующий прогон."""
+    why = v.get("reply") or v.get("task") or "просят пока ничего не править"
+    holds.put(ctx, mr, t, why)
+    ctx.log.info(f"{mr['id']}: пауза по просьбе {t.get('last_author', '?')} — правок нет: {why[:100]}")
+    core.to_human(
+        ctx,
+        mr,
+        _thread_link(mr, t),
+        _short(f"MR на паузе, демон не правит: {why}", 140),
+        once=f"hold:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}",
+    )
+    _mark(ctx, mr, t)
+    return {"mr": mr["id"], "fixed": 0, "answered": 0, "human": 1, "skipped": 0, "pushed": False, "replied": 0}
 
 
 def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:

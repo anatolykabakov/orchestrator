@@ -174,6 +174,21 @@ class TestFlow(unittest.TestCase):
         with mock.patch("orchestrator.agents.work.land_check", return_value=""):
             return gitlab_comments_one(ctx, gl.mrs[0]), gl
 
+    def test_hold_pauses_whole_mr(self):
+        # appware!375: «не стоит чинить ничего пока» — правки по другим тредам не делать, MR на паузе
+        tri = {"items": [{"n": 1, "verdict": "fix", "task": "x"}, {"n": 2, "verdict": "hold", "reply": "не чинить пока"}]}
+        git = FakeGit(os.path.join(self.tmp, "lmb"))
+        oc = DevOpencode(triage=tri)
+        out, gl = self._run(oc, git)
+        self.assertFalse(git.pushed)
+        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader"])  # только триаж, кодера нет
+        self.assertEqual(gl.replies, [])
+        self.assertIn("не чинить пока", self.ledger.get_state("mr.hold.g/lmb!150"))
+        from orchestrator.core.errors import SkipItem
+
+        with self.assertRaises(SkipItem):  # следующий прогон — пропуск без триажа
+            self._run(DevOpencode(triage=tri), git)
+
     def test_elsewhere_queues_fix_in_my_other_mr(self):
         # navigation!418: ревью в одном MR, правка — в моём lmb!182; ревьюер и пин на релиз — мне
         tri = {
