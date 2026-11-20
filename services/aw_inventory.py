@@ -99,7 +99,7 @@ def scan(gl, groups=("adas",), workers: int = 6, log=print) -> dict:
     failed = [r["project"] for r in rows if "error" in r]
     rows = [r for r in rows if "error" not in r]
     if failed:  # второй заход — по одной, без параллели
-        log(f"aw_inventory: не прочитались {len(failed)} — повторяю по одной")
+        log(f"aw_inventory: не прочитались {len(failed)} — повторяю по одной: {', '.join(failed)}")
         for p in failed[:]:
             r = scan_project(gl, p)
             if r is None or "error" not in r:
