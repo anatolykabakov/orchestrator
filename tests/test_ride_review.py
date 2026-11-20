@@ -207,6 +207,23 @@ class TestRideReview(unittest.TestCase):
         self.assertFalse([p for p in open_items.items(self.led, "ADAS-1") if p["kind"] == "merge"])
         self.assertTrue(any("не на текущем head" in t and "2 коммит" in t for t in self.reports))
 
+    def test_result_goes_to_jira_once_per_bag(self):
+        notes = []
+        ctx = self.ctx()
+        ctx.services.jira = SimpleNamespace(add_comment=lambda key, text, role="": notes.append((key, text)))
+        with (
+            mock.patch("orchestrator.services.bag_smoke.smoke", return_value="паспорт"),
+            mock.patch("orchestrator.services.bagread.env_root", return_value="/r"),
+            mock.patch.object(
+                RR.work, "turn", return_value=({"verdict": "unclear", "summary": "нода не работала"}, "s")
+            ),
+        ):
+            RR.run(ctx, {"unit": "ADAS-1", "bag": BAG, "version": "2026.47.4"})
+            RR.run(ctx, {"unit": "ADAS-1", "bag": BAG, "version": "2026.47.4"})
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0][0], "ADAS-1")
+        self.assertIn(f"Разбор заезда {BAG} (накат 2026.47.4): без вывода", notes[0][1])
+
     def test_unparsed_answer_retries(self):
         with self.assertRaises(RuntimeError):
             self._run("не json")

@@ -214,6 +214,8 @@ def run(ctx, p: dict) -> dict:
                 },
             )
         ctx.report(unit, f"разбор заезда {bag} (накат {version}): {len(findings)} правок → в MR — {summary}")
+        fixes = "\n".join(f"- {f.get('mr', '')}: {f['what']} ({f.get('evidence', '')})" for f in findings)
+        _jira_note(ctx, unit, bag, version, verdict, summary, "Правки — в MR:\n" + fixes)
         return {"unit": unit, "verdict": verdict, "findings": len(findings)}
     if verdict == "clean":
         newer = _newer_than_ride(ctx, mrs, passport)
@@ -237,6 +239,8 @@ def run(ctx, p: dict) -> dict:
                 unit,
                 f"✅ заезд {bag} (накат {version}) чистый, но не на текущем head: {lines} — вливать после перекатки. {summary}",
             )
+            stale = "\n".join(f"- {mid}: ездил {r}, не ездили: {'; '.join(c[:4])}" for mid, (r, c) in newer.items())
+            _jira_note(ctx, unit, bag, version, verdict, summary, "Не на текущем head — перекатить:\n" + stale)
             return {"unit": unit, "verdict": verdict, "stale": list(newer)}
         for m in mrs:
             open_items.add(
@@ -249,13 +253,48 @@ def run(ctx, p: dict) -> dict:
                 src="ride_review",
             )
         ctx.report(unit, f"✅ последний гейт: заезд {bag} (накат {version}) чистый — можно вливать. {summary}")
+        _jira_note(ctx, unit, bag, version, verdict, summary, "Последний гейт пройден — можно вливать.")
         return {"unit": unit, "verdict": verdict}
     ctx.report(
         unit,
         f"❗ к тебе: разбор заезда {bag} (накат {version}) без вывода — {summary}",
         once=f"ride_review:{unit}:{bag}",
     )
+    _jira_note(ctx, unit, bag, version, verdict, summary)
     return {"unit": unit, "verdict": verdict}
+
+
+_TITLES = {
+    "clean": "чистый",
+    "fix": "есть что поправить",
+    "unclear": "без вывода",
+    "off": "не проверяет задачу — выключено конфигом",
+}
+
+
+def _jira_note(ctx, unit: str, bag: str, version: str, verdict: str, summary: str, extra: str = "") -> None:
+    """Итог разбора заезда — комментарием в задачу (раз на задачу+бег). 21.11 «надо отписываться в комментарий
+    задачи»: итоги жили только в канале оркестратора."""
+    import re
+
+    jira = getattr(ctx.services, "jira", None)
+    if not jira or not hasattr(jira, "add_comment") or not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", str(unit)):
+        return
+    text = f"Разбор заезда {bag} (накат {version}): {_TITLES.get(verdict, verdict)}.\n\n{summary}"
+    if extra:
+        text += f"\n\n{extra}"
+    try:
+        ctx.effect(
+            "jira ride note",
+            f"{unit}@{bag}",
+            lambda: jira.add_comment(unit, text, role="ride_review"),
+            audit="ride_review.jira",
+            audit_target=unit,
+            detail=text[:120],
+            mark=("ride_review_jira", f"{unit}@{bag}"),
+        )
+    except Exception as e:  # noqa: BLE001 — строка в канал уже ушла
+        ctx.log.warn(f"ride_review {unit}: комментарий в Jira не ушёл ({type(e).__name__}: {e})"[:200])
 
 
 def _newer_than_ride(ctx, mrs: list[dict], passport: str) -> dict:
@@ -337,6 +376,7 @@ def _off(ctx, unit: str, bag: str, version: str, key: str, summary: str) -> dict
         f"⏸ заезд {bag} (накат {version}) задачу не проверяет: {what} выключен в node_run_config. {action}. {summary}",
         once=f"ride_off:{unit}:{key}",
     )
+    _jira_note(ctx, unit, bag, version, "off", summary, f"Что сделать: {action}.")
     return {"unit": unit, "verdict": "off", "key": key}
 
 
