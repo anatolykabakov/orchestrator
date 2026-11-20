@@ -14,7 +14,7 @@ from __future__ import annotations
 import fnmatch
 import subprocess
 
-from ...services.repo import build_ok, git_authurl, git_net, push_branch
+from ...services.repo import build_ok, git_authurl, git_net, last_build_log, push_branch, stage_all
 from .. import work
 from ..taskctx import session_key
 
@@ -69,8 +69,10 @@ def _commit_on(wt: str, base: str, files: list[str], take_from: str, msg: str) -
     return _out(wt, "rev-parse", "HEAD")
 
 
-def run(ctx, mr, wt, v: dict) -> dict:
-    """→ {"ok": bool, "why": str, "mr": новый MR, "mode": "раздельно"|"поверх", "files": [..], "sha": A}."""
+def run(ctx, mr, wt, v: dict, fixer=None) -> dict:
+    """fixer(files, log) → bool — ход кодера: A без вынесенных файлов красная (общий CMakeLists, регистрация нод
+    ссылаются на них, replay!73) — поправить остальное, не возвращая вынесенное; одна попытка.
+    → {"ok": bool, "why": str, "mr": новый MR, "mode": "раздельно"|"поверх", "files": [..], "sha": A}."""
     gl = ctx.services.gitlab
     path, branch, target = wt.path, mr.get("branch", ""), mr.get("target") or gl.default_branch(mr["project"])
     prev = ctx.ledger.get_state(state_key(mr), "")
@@ -95,12 +97,23 @@ def run(ctx, mr, wt, v: dict) -> dict:
     res = {"files": files}
     try:
         a_sha = _commit_on(path, head, files, base, f"split: {title} — вынесено в отдельный MR")
-        if not a_sha or not build_ok(ctx.settings, mr["project"], path, ctx.log, require=True):
-            return {**res, "ok": False, "why": "без вынесенной части MR не собирается"}
-        b_sha = _commit_on(path, base, files, head, title)
+        if not a_sha:
+            return {**res, "ok": False, "why": "вынесенные файлы не отличаются от целевой ветки"}
+        if not build_ok(ctx.settings, mr["project"], path, ctx.log, require=True):
+            if not fixer or not fixer(files, last_build_log(mr["project"])[-4000:]):
+                return {**res, "ok": False, "why": "без вынесенной части MR не собирается"}
+            _take(path, files, base)  # кодер вернул вынесенное — снова убрать
+            stage_all(path)
+            _g(path, "commit", "-q", "--amend", "--no-edit", "--no-verify")
+            a_sha = _out(path, "rev-parse", "HEAD")
+            if not build_ok(ctx.settings, mr["project"], path, ctx.log, require=True):
+                return {**res, "ok": False, "why": "без вынесенной части MR не собирается и после правки общих файлов"}
+        moved = _out(path, "diff", "--name-only", "--no-renames", a_sha, head).splitlines()  # + общие файлы
+        res["files"] = moved
+        b_sha = _commit_on(path, base, moved, head, title)
         mode, b_target = "раздельно", target
         if not b_sha or not build_ok(ctx.settings, mr["project"], path, ctx.log, require=True):
-            b_sha = _commit_on(path, a_sha, files, head, title)
+            b_sha = _commit_on(path, a_sha, moved, head, title)
             mode, b_target = "поверх", branch
         if ctx.dry_run:
             ctx.log.info(f"[dry] split {mr['id']}: {mode}, {len(files)} файлов → {new_branch}")

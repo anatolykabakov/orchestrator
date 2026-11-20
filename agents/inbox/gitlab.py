@@ -426,7 +426,14 @@ def _gitlab_comments_one(ctx, mr):
         if split_n and wt:
             if pushed:
                 wt.remote_sha = git.rev_parse(wt.path, "HEAD")  # lease — от нашей только что запушенной правки
-            splits[split_n] = splitter.run(ctx, mr, wt, verdicts[split_n - 1])
+            def fixer(files, log, sid0=sid):
+                prompt = prompts.render(
+                    "gitlab_comments.split_fix", repo=repo, files="\n".join(f"- {f}" for f in files), log=log
+                )
+                data, _ = _turn(ctx, prompt, sid=sid0, agent=DEV, tag="split", eng=eng)
+                return isinstance(data, dict) and bool(data.get("done")) and git.dirty(wt.path)
+
+            splits[split_n] = splitter.run(ctx, mr, wt, verdicts[split_n - 1], fixer=fixer)
             ctx.log.info(f"split {mr['id']}: {splits[split_n]}")
         if pushed and not ctx.dry_run:  # правка в ветке — ответы по ней переживут обрыв хода (_flush_pending)
             ctx.ledger.set_state(

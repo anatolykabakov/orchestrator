@@ -70,7 +70,7 @@ class TestSplit(unittest.TestCase):
         self.mr = {"id": "adas/replay!73", "project": "adas/replay", "branch": "feat", "target": "master", "title": "T"}
         self.wtobj = SimpleNamespace(path=self.wt, remote_sha=self.head)
 
-    def _run(self, builds):
+    def _run(self, builds, fixer=None):
         pushed = {}
         with (
             mock.patch.object(S, "build_ok", side_effect=builds),
@@ -91,7 +91,11 @@ class TestSplit(unittest.TestCase):
             ),
         ):
             r = S.run(
-                self.ctx, self.mr, self.wtobj, {"paths": ["sim/"], "title": "vehicle_sim", "body": "замкнутый контур"}
+                self.ctx,
+                self.mr,
+                self.wtobj,
+                {"paths": ["sim/"], "title": "vehicle_sim", "body": "замкнутый контур"},
+                fixer=fixer,
             )
         return r, pushed
 
@@ -128,6 +132,28 @@ class TestSplit(unittest.TestCase):
         self.assertEqual(git(self.wt, "rev-parse", "HEAD"), self.head)
         self.assertEqual(git(self.wt, "rev-parse", "--abbrev-ref", "HEAD"), "feat")
         self.assertEqual(git(self.wt, "status", "--porcelain"), "")
+
+    def test_coder_fixes_shared_files_then_stacked(self):
+        # replay!73: общий CMakeLists ссылается на вынесенное — кодер правит его, B забирает и его версию
+        write(self.wt, "CMakeLists.txt", "lib\n")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-qm", "cmake")
+        self.head = git(self.wt, "rev-parse", "HEAD")
+        write(self.wt, "CMakeLists.txt", "lib\nsim\n")
+        git(self.wt, "commit", "-qam", "cmake sim")
+        self.head = git(self.wt, "rev-parse", "HEAD")
+
+        def fixer(files, log):
+            write(self.wt, "CMakeLists.txt", "lib\n")
+            return True
+
+        r, pushed = self._run([False, True, False], fixer)
+        self.assertTrue(r["ok"], r)
+        a, b = pushed["feat"], pushed["feat-split"]
+        self.assertEqual(self.files(a)["CMakeLists.txt"], "lib")
+        self.assertNotIn("sim/vehicle.cpp", self.files(a))
+        self.assertEqual(self.files(b)["CMakeLists.txt"], "lib\nsim")
+        self.assertIn("CMakeLists.txt", r["files"])
 
     def test_norm_and_pick(self):
         v = G._norm({"verdict": "split", "paths": "sim/, tools/loop.py", "title": "B"})
