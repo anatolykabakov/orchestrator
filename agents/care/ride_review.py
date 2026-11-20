@@ -156,6 +156,11 @@ def run(ctx, p: dict) -> dict:
     if not mrs:
         return {"skipped": "в карточке наката нет MR"}
     checklist = (units.get(ctx.ledger, unit, "ride_checklist") or {}).get("text", "")
+    still = _still_off(ctx, unit, bag)
+    if still:  # прошлый заезд: выключено конфигом — на этом беге так же; модель не гоняем, напоминание уже было
+        ctx.log.info(f"ride_review {unit}: {bag} — «{still}» по-прежнему выключен в node_run_config, пропуск")
+        _save(ctx, unit, bag, {"verdict": "off", "key": still, "summary": "по-прежнему выключено", "version": version})
+        return {"unit": unit, "verdict": "off", "skipped": still}
     try:
         repo = (ctx.settings.get("checkouts", {}) or {}).get("adas/mw/adcu/adcu_soc_sw", "~/atom/adcu_soc_sw")
         passport = smoke(env_root(), bag, os.path.expanduser(repo))
@@ -172,11 +177,19 @@ def run(ctx, p: dict) -> dict:
         passport=passport[:4000],
     )
     data, _ = work.turn(ctx, engine(ctx, "ride_review"), prompt, "", READER, "ride-review")
-    if not isinstance(data, dict) or data.get("verdict") not in ("clean", "fix", "unclear"):
+    if not isinstance(data, dict) or data.get("verdict") not in ("clean", "fix", "unclear", "off"):
         raise RuntimeError(f"{unit}: разбор {bag} не разобран — повторю")
     verdict, summary = data["verdict"], str(data.get("summary", ""))[:400]
     findings = [f for f in data.get("findings") or [] if isinstance(f, dict) and f.get("what")]
-    _save(ctx, unit, bag, {"verdict": verdict, "summary": summary, "findings": findings, "version": version})
+    key = str(data.get("key") or "").strip()
+    _save(
+        ctx,
+        unit,
+        bag,
+        {"verdict": verdict, "summary": summary, "findings": findings, "version": version, "key": key},
+    )
+    if verdict == "off":
+        return _off(ctx, unit, bag, version, key, summary)
     if verdict == "fix" and findings:
         by_mr: dict[str, list[dict]] = {}
         for f in findings:
@@ -221,6 +234,57 @@ def run(ctx, p: dict) -> dict:
         once=f"ride_review:{unit}:{bag}",
     )
     return {"unit": unit, "verdict": verdict}
+
+
+_RNC_FILE = "addon/atom/etc/node_run_config.json"  # инженерный профиль atom_addon — то, что едет на машины
+
+
+def _rnc(bag: str) -> dict:
+    """node_run_config бега (последний снимок из params.json) — {} если бег/мета не скачаны."""
+    from ...services.bagread import env_root
+    from ...services.bags import BagStore
+
+    try:
+        p = BagStore(env_root()).params(bag)
+    except Exception:  # noqa: BLE001
+        return {}
+    return (p.get("run_node_config_history") or [{}])[-1].get("config", {}).get("etc", {}).get("config", {}) or {}
+
+
+def _still_off(ctx, unit: str, bag: str) -> str:
+    """Прошлый разбор задачи — off по ключу K, и в этом беге K всё ещё выключен → K; иначе ''."""
+    prev = [r for r in (units.get(ctx.ledger, unit, "ride_review") or {}).values() if isinstance(r, dict)]
+    keys = {r.get("key") for r in prev if r.get("verdict") == "off" and r.get("key")}
+    rnc = _rnc(bag)
+    return next((k for k in sorted(keys) if rnc and rnc.get(k) is not True), "")
+
+
+def _off(ctx, unit: str, bag: str, version: str, key: str, summary: str) -> dict:
+    """Заезд задачу не проверяет — выключено конфигом. Мне — одна строка с действием (раз на ключ), открытый пункт;
+    следующие беги с тем же выключенным ключом — без хода модели (_still_off). 21.11 ADAS-54976: «rc»=false во всех
+    профилях atom_addon — разбор ушёл «без вывода», хотя причина была найдена."""
+    from . import open_items
+
+    what = f"«{key}»" if key else "нода задачи"
+    action = (
+        f"включить {what} в инженерном профиле atom_addon ({_RNC_FILE}) — с владельцем функции — "
+        "или закрыть проверку стендом/реплеем"
+    )
+    open_items.add(
+        ctx,
+        unit,
+        "note",
+        f"ride_off:{unit}:{key}",
+        f"заезд не проверяет: {what} выключен конфигом — {action}",
+        owner=open_items.ME,
+        src="ride_review",
+    )
+    ctx.report(
+        unit,
+        f"⏸ заезд {bag} (накат {version}) задачу не проверяет: {what} выключен в node_run_config. {action}. {summary}",
+        once=f"ride_off:{unit}:{key}",
+    )
+    return {"unit": unit, "verdict": "off", "key": key}
 
 
 @registry.agent("ride_review.select")

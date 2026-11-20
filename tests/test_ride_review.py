@@ -172,6 +172,21 @@ class TestRideReview(unittest.TestCase):
         self._run({"verdict": "unclear", "summary": "нода не работала"})
         self.assertTrue(any("❗ к тебе" in t for t in self.reports))
 
+    def test_off_by_config_is_said_once_and_next_bag_skips_the_model(self):
+        # 21.11 ADAS-54976: «rc»=false в node_run_config всех профилей — разбор ушёл «без вывода»
+        self._run({"verdict": "off", "key": "rc", "summary": "rc=false, ноды нет в NodeHealth"})
+        self.assertTrue(any("⏸" in t and "«rc» выключен" in t and "node_run_config.json" in t for t in self.reports))
+        self.assertTrue(any(p["ref"] == "ride_off:ADAS-1:rc" for p in open_items.items(self.led, "ADAS-1")))
+        with (
+            mock.patch.object(RR, "_rnc", return_value={"rc": False, "da": True}),
+            mock.patch.object(RR.work, "turn") as turn,
+        ):
+            r = RR.run(self.ctx(), {"unit": "ADAS-1", "bag": "BAG_2026_11_21_08_00_00", "version": "2026.47.5"})
+        self.assertEqual(r["skipped"], "rc")
+        turn.assert_not_called()
+        with mock.patch.object(RR, "_rnc", return_value={"rc": True}):  # включили — снова разбираем
+            self.assertEqual(RR._still_off(self.ctx(), "ADAS-1", "BAG_X"), "")
+
     def test_unparsed_answer_retries(self):
         with self.assertRaises(RuntimeError):
             self._run("не json")
