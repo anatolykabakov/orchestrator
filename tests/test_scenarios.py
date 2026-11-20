@@ -174,3 +174,11 @@ class TestCiKindFromTrace(unittest.TestCase):
 
     def test_runner_failure_is_infra(self):
         self.assertEqual(self._gl("ERROR: Job failed: execution took longer than 1h").ci("g/lmb!182")["kind"], "infra")
+
+    def test_timeout_of_a_build_job_is_infra_by_failure_reason(self):
+        # navigation!418, 20.11: cpp_build оборван таймаутом раннера — по имени «build» уходил кодеру
+        g = self._gl("")
+        g._failed_jobs = lambda proj, pl: [{"id": 7, "name": "cpp_build", "failure_reason": "job_execution_timeout"}]
+        self.assertEqual(g.ci("g/nav!418")["kind"], "infra")
+        g._failed_jobs = lambda proj, pl: [{"id": 7, "name": "cpp_build", "failure_reason": "script_failure"}]
+        self.assertEqual(g.ci("g/nav!418")["kind"], "code")

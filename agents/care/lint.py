@@ -1,4 +1,4 @@
-"""clang-format по пину репы и lint-фикс ветки MR (вынесено из fix_pipeline, план: архитектура d)."""
+"""clang-format по пину репы + pre-commit репы и lint-фикс ветки MR (вынесено из fix_pipeline, план: архитектура d)."""
 
 from __future__ import annotations
 
@@ -27,9 +27,10 @@ def _lint_fix_locked(ctx, mr) -> list[str]:
     """
     git = ctx.services.git
     branch = mr.get("branch", "")
-    changed = [f for f in ctx.services.gitlab.changed_files(mr["id"]) if f.endswith(_CXX)]
-    if not changed:
-        raise SkipItem(f"{mr['id']}: нет C++ файлов для форматирования")
+    all_changed = list(ctx.services.gitlab.changed_files(mr["id"]) or [])
+    changed = [f for f in all_changed if f.endswith(_CXX)]
+    if not all_changed:
+        raise SkipItem(f"{mr['id']}: в MR нет изменённых файлов для линта")
     wt = (
         git.worktree_at_branch(
             mr["project"],
@@ -43,19 +44,25 @@ def _lint_fix_locked(ctx, mr) -> list[str]:
     if not wt:
         raise SkipItem(f"{mr['id']}: нет worktree для lint-фикса")
     with git.temporary(wt):
-        cf, how = formatter(wt.path, ctx.log)  # пин → wheel той версии; локальный хук → системный, как в CI
-        if not cf:
-            raise SkipItem(f"{mr['id']}: clang-format как в CI не получить ({how}), к человеку")
-        ver = how
+        ver = "без C++"
         present = [f for f in changed if os.path.isfile(os.path.join(wt.path, f))]  # changed_files видит и удалённые
-        if not present:
-            raise SkipItem(f"{mr['id']}: изменённых C++ файлов нет на диске (все удалены?)")
-        r = subprocess.run([cf, "-i", *present], cwd=wt.path, capture_output=True, text=True, timeout=600)
-        if r.returncode != 0:
-            raise SkipItem(f"{mr['id']}: clang-format упал ({r.stderr.strip()[:120]}), к человеку")
-        files = work.commit(ctx, wt, "style: apply clang-format")
+        if present:
+            cf, how = formatter(wt.path, ctx.log)  # пин → wheel той версии; локальный хук → системный, как в CI
+            if not cf:
+                raise SkipItem(f"{mr['id']}: clang-format как в CI не получить ({how}), к человеку")
+            ver = how
+            r = subprocess.run([cf, "-i", *present], cwd=wt.path, capture_output=True, text=True, timeout=600)
+            if r.returncode != 0:
+                raise SkipItem(f"{mr['id']}: clang-format упал ({r.stderr.strip()[:120]}), к человеку")
+        # остальные хуки lint CI (pre-commit репы по файлам MR): end-of-file-fixer, trailing-whitespace, black,
+        # cmake-format… — clang-format их не видит (replay!73, 20.11: end-of-file-fixer по JSON мини-бега
+        # трижды «линт не воспроизвёлся»). Лучшее усилие: нет pre-commit — останется только clang-format
+        from ...services.repo import precommit_fix
+
+        precommit_fix(wt.path, [f for f in all_changed if os.path.isfile(os.path.join(wt.path, f))], ctx.log)
+        files = work.commit(ctx, wt, "style: lint CI (clang-format, pre-commit)")
         if not files:
-            raise SkipItem(f"{mr['id']}: clang-format ({ver}) ничего не изменил (линт не воспроизвёлся)")
+            raise SkipItem(f"{mr['id']}: clang-format ({ver}) и pre-commit ничего не изменили (линт не воспроизвёлся)")
         res = work.push(ctx, mr, wt, "push lint fix", ref=f"{mr['id']} ({branch})")
         pushed = res is not None
         if res is False:

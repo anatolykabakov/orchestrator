@@ -280,7 +280,7 @@ def _do_ci(ctx, gl, mr, ci):
     if ci.get("kind") == "lint":
         changed = _lint_fix(ctx, mr)
         _note(ctx, mr, "lint-fix", f"{mr['id']}: {', '.join(changed)}" if changed else mr["id"])
-        ctx.report(mr, f"lint-fix (clang-format): {len(changed)} файл(ов), push")
+        ctx.report(mr, f"lint-fix (clang-format, pre-commit): {len(changed)} файл(ов), push")
         return _done(mr, "lint-fix", pushed=not ctx.dry_run, files=changed)
     from ...core.slots import session_chain
 

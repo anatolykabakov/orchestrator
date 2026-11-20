@@ -16,6 +16,21 @@ _CODE_FAIL = re.compile(
 )
 
 
+# failure_reason джобы GitLab, при которых падение — не код: раннер оборвал или не запустил джобу
+_INFRA_REASONS = frozenset(
+    {
+        "job_execution_timeout",
+        "stuck_or_timeout_failure",
+        "runner_system_failure",
+        "runner_unsupported",
+        "api_failure",
+        "scheduler_failure",
+        "data_integrity_failure",
+        "missing_dependency_failure",
+    }
+)
+
+
 def trace_errors(text: str, limit: int = 25) -> str:
     """Строки ошибок из трейса CI, отсортированные по полезности.
 
@@ -93,7 +108,11 @@ class CiMixin:
             out["status"] = "failed"  # есть упавший job → красный, даже если pl=manual/running
             out["failed"] = [j["name"] for j in failed]
             names = " ".join(out["failed"]).lower()
-            if any(k in names for k in ("lint", "clang", "format", "style", "conan-lock")):
+            if all(j.get("failure_reason") in _INFRA_REASONS for j in failed):
+                # раннер сам оборвал джобу (таймаут, сбой раннера) — не код: перезапуск, а не кодер
+                # (navigation!418, 20.11: cpp_build «execution took longer than 1h» ушёл кодеру по имени «build»)
+                out["kind"] = "infra"
+            elif any(k in names for k in ("lint", "clang", "format", "style", "conan-lock")):
                 out["kind"] = "lint"
             elif any(
                 k in names
