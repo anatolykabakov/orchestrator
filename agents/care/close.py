@@ -141,7 +141,9 @@ def aw_blockers(ctx, key: str) -> list[str]:
     from . import open_items
 
     return [
-        p["what"] for p in open_items.open_list(ctx.ledger, key) if p["kind"] in ("aw_formula", "aw_gate", "ride_check", "aw_legacy_rm")
+        p["what"]
+        for p in open_items.open_list(ctx.ledger, key)
+        if p["kind"] in ("aw_formula", "aw_gate", "ride_check", "aw_legacy_rm")
     ]
 
 
@@ -170,6 +172,7 @@ def one(ctx, key: str):
             "open": len(st["open"]),
             "missing": st["missing"],
         }
+    reviewed = False
     if task_review.enabled(ctx):  # закрываем только после чистого ревью задачи на этом наборе MR
         rv = _review(ctx, key, st)
         if rv is None:
@@ -180,12 +183,20 @@ def one(ctx, key: str):
             return {"ticket": key, "ready": True, "analysis": True}
         if not rv.get("done"):  # пробелы ревью уже ушли в канал / в work
             return {"ticket": key, "ready": True, "review_gaps": len(rv.get("gaps") or [])}
+        reviewed = True
     aw_open = aw_blockers(ctx, key)
     if aw_open:  # AW-миграция: не закрываем, пока гейт ADAS-52330 красный или заезд не разобран
         ctx.log.info(f"jira_close {key}: всё смержено, но открыто: {'; '.join(aw_open)}")
         return {"ticket": key, "ready": True, "aw_open": aw_open}
-    if st["daemon"] and ctx.settings.get("jira_close.auto", True):
-        got = close(ctx, key, st, by="план задачи: все MR смержены")
+    from ...core import autonomy
+
+    # набор MR известен (план демона) или сверен с тикетом (чистое ревью задачи) — закрываем по рамке close_ticket
+    if (
+        (st["daemon"] or reviewed)
+        and autonomy.mode(ctx, "close_ticket") in ("auto", "notify")
+        and ctx.settings.get("jira_close.auto", True)
+    ):
+        got = close(ctx, key, st, by="план задачи" if st["daemon"] else "ревью задачи чистое: все MR смержены")
         if got:
             ctx.report(key, f"закрыта ({got}): смержены {', '.join(_md_link(m) for m in st['merged'])}")
         return {"ticket": key, "ready": True, "closed": bool(got)}

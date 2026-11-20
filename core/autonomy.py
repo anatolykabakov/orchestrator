@@ -41,7 +41,9 @@ DEFAULTS: dict[str, dict[str, str]] = {
     "ride_auto": {"owner": "notify", "other": "notify"},
     "merge": {"owner": "ask", "other": "ask"},
     "force_push": {"owner": "ask", "other": "ask"},
-    "close_ticket": {"owner": "ask", "other": "ask"},
+    # мой тикет: все MR смержены, ревью задачи чистое на этом наборе MR, гейты AW закрыты — закрываю сам и пишу
+    # строку (21.11: «автоматически закрывать, если MR смержены»); чужой — только спрашиваю
+    "close_ticket": {"owner": "notify", "other": "ask"},
 }
 
 

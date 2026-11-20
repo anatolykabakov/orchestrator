@@ -106,6 +106,21 @@ class TestJiraClose(unittest.TestCase):
         C.one(ctx, "ADAS-7")
         self.assertEqual(len(self.ask.prompts), 1)  # спросили раз на набор MR
 
+    def test_manual_task_closes_itself_after_clean_task_review(self):
+        # 21.11: «автоматически закрывать, если MR смержены» — ревью задачи сверило набор MR с тикетом
+        from orchestrator.agents.care import task_review
+        from orchestrator.services import units
+
+        mrs = [_mr("a/ldw", 1, "merged")]
+        self.gl.ticket_mrs = {"ADAS-7": mrs}
+        self.review = True
+        ctx = self._ctx()
+        units.put(self.ledger, "ADAS-7", "review", {"sig": task_review.signature(mrs), "done": True, "summary": "ок"})
+        out = C.one(ctx, "ADAS-7")
+        self.assertTrue(out.get("closed"), out)
+        self.assertEqual(len(self.jira.transitions), 1)
+        self.assertTrue(any("закрыта" in r for r in ctx.reports))
+
     def test_no_merged_mr_is_silent(self):
         self.gl.ticket_mrs = {"ADAS-7": [_mr("a/ldw", 1, "opened")]}
         ctx = self._ctx()
