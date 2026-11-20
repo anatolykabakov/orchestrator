@@ -577,7 +577,8 @@ class TestSessionLabel(_Base):
         self.assertEqual(self.sent[-1][1], "просто ответ")
 
     def test_settings_start_cautious(self):
-        """config/settings.yaml: по чужой просьбе правка моего MR и задача по моему тикету — спросить."""
+        """config/settings.yaml: по чужой просьбе правка моего MR — сам + строка мне (notify, с 20.11), задача по
+        моему тикету — спросить."""
         import os
 
         from orchestrator.core import autonomy
@@ -586,7 +587,7 @@ class TestSessionLabel(_Base):
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "settings.yaml")
         with open(path, encoding="utf-8") as f:
             ctx = SimpleNamespace(settings=load_settings(f.read()))
-        self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=False), "ask")
+        self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=False), "notify")
         self.assertEqual(autonomy.mode(ctx, "task_my_ticket", owner=False), "ask")
         self.assertEqual(autonomy.mode(ctx, "fix_my_mr", owner=True), "auto")
 

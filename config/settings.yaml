@@ -197,8 +197,26 @@ notify:
 #   fix_my_mr: {other: ask}
 # Осторожный старт (17.11.2026): по чужой просьбе правку моего MR и задачу по моему тикету — сначала спрашивать;
 # ослабить до notify после 3–5 удачных случаев (журнал вмешательств / строки «❗ к тебе»).
+# 20.11.2026: правку моего MR по чужой просьбе — notify (сам + строка мне): за неделю 31 правка сам, откатов не
+# было, а ask давал половину «❗ к тебе» (40 из 79). Задачу по моему тикету от других — пока спрашивать.
 autonomy:
   fix_my_mr:
-    other: ask
+    other: notify
   task_my_ticket:
     other: ask
+
+# ревью задач по профилю (agents/care/task_watch.py, джобы task-watch-*): закрытые — выполнены ли условия
+# закрытия, в работе — не висят ли; итог постом в канал профиля
+task_watch:
+  aw:
+    title: "Задачи AW"
+    jql: "project = ADAS AND labels in (appware, aw)"
+    channel: gr69xji8n3dyxj83xq3fk3z71e
+    closed_days: 1
+    stale_days: 5
+  mine:
+    title: "Мои задачи"
+    jql: "project = ADAS AND assignee = currentUser()"
+    channel: oec8yhx4s78ifqnzzaw7dqz3pr
+    closed_days: 1
+    stale_days: 5

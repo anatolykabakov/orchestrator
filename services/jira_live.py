@@ -97,7 +97,16 @@ class JiraLive:
         """Поиск задач по произвольному JQL (для чат-ассистента)."""
         c = self._c()
         epic_f = getattr(c, "epic_link_field", "") or ""
-        fields = ["summary", "status", "assignee", "description", "fixVersions", "issuetype", "updated"]
+        fields = [
+            "summary",
+            "status",
+            "assignee",
+            "description",
+            "fixVersions",
+            "issuetype",
+            "updated",
+            "resolutiondate",
+        ]
         page = c.search(jql, fields=fields + ([epic_f] if isinstance(epic_f, str) and epic_f else []))
         out = []
         for it in list(page.items)[:limit]:
@@ -114,6 +123,7 @@ class JiraLive:
                     "type": ((f.get("issuetype") or {}).get("name", "")),
                     "epic": str(f.get(epic_f) or "") if isinstance(epic_f, str) and epic_f else "",
                     "updated": str(f.get("updated") or ""),
+                    "resolved": str(f.get("resolutiondate") or ""),
                 }
             )
         return out
