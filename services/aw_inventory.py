@@ -57,7 +57,19 @@ def scan_project(gl, project: str) -> dict | None:
         return {"project": project, "error": str(e)}
 
 
+def _cpp(gl, project: str) -> bool:
+    """Ноды AppWare — C++: репы без C/C++ (данные, Python, helm) не ищем — серверный поиск в больших репах идёт
+    по 20+ с, а языки — один дешёвый запрос."""
+    try:
+        langs = gl.cli.json("GET", f"/api/v4/projects/{gl._enc(project)}/languages") or {}
+    except Exception:  # noqa: BLE001 — не узнали — ищем
+        return True
+    return any(k in langs for k in ("C++", "C"))
+
+
 def _scan_project(gl, project: str) -> dict | None:
+    if hasattr(gl, "cli") and not _cpp(gl, project):
+        return None
     if not _hits(gl, project, PROBE) and not _hits(gl, project, "AccessibleMqttPublish"):
         return None
     row = {"project": project, "src": {}, "tests": {}, "where": []}
@@ -74,7 +86,7 @@ def _scan_project(gl, project: str) -> dict | None:
     return row
 
 
-def scan(gl, groups=("adas",), workers: int = 4, log=print) -> dict:
+def scan(gl, groups=("adas",), workers: int = 6, log=print) -> dict:
     projects = sorted({p for g in groups for p in gl.group_projects(g, limit=5000)})
     log(f"aw_inventory: реп {len(projects)}")
     t0, rows = time.time(), []
