@@ -131,6 +131,25 @@ class TestParallelScheduler(unittest.TestCase):
         self.assertEqual(sched.running(), [])  # slow доделан до возврата run_forever
         self.assertTrue(any("slow=ok" in ln for ln in log.lines))
 
+    def test_chat_keeps_running_while_stop_waits_background(self):
+        # 20.11: перезапуск ждал gitlab-comments 40 мин — «@qwen» всё это время без ответа
+        r = GateRunner(block=["slow"])
+        sched = L.Scheduler(_jobs("slow"), r, _Log())
+        ticks = []
+
+        def sleep(_s):
+            ticks.append(1)
+            if len(ticks) == 1:
+                sched._stop = True
+                sched.jobs += _jobs("chat", "late")  # due на следующем тике
+            if r.wait_started("chat", 0.01):
+                r.gates["slow"].set()
+
+        sched.run_forever(clock=lambda: 0.0, sleep=sleep, tick_interval=0)
+        self.assertIn("chat", r.calls)  # чат-джоба стартовала во время останова
+        self.assertNotIn("late", r.calls)  # фоновая — нет
+        self.assertEqual(sched.running(), [])
+
     def test_after_chain_fires_on_finish(self):
         r = GateRunner()
         jobs = _jobs("a") + [L.Job(name="b", pipeline="netcheck", trigger_spec={"after": "a"})]

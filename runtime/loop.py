@@ -181,12 +181,13 @@ class Scheduler:
 
     def launch(self, now: float) -> tuple[list[str], list]:
         """Тик демона: due-джобы — по потокам, не дожидаясь. → (запущенные, итоги завершившихся
-        с прошлого тика). После сигнала останова новых не запускает."""
+        с прошлого тика). После сигнала останова запускает только чат-джобы (priority_jobs): пока доделывается
+        фоновая (gitlab-comments со сборкой — до часа), чат отвечает (20.11: «@qwen» висел 30 мин)."""
         outcomes = self._collect()
         started = []
         for j in self.due(now):
-            if self._stop:
-                break
+            if self._stop and j.name not in self.priority_jobs:
+                continue
             if j.name in self.running():
                 # прошлый прогон ещё идёт — этот слот пропускаем (не копим очередь прогонов)
                 j._next = j.trigger.next_after(now + 1e-6)
@@ -266,7 +267,16 @@ class Scheduler:
             if stop_after is not None and (clock() - start) >= stop_after:
                 break
             sleep(tick_interval)
-        # останов: новых не начинаем, начатые доделываем (поток — не прерываем посреди push)
+        # останов: новых фоновых не начинаем, начатые доделываем (поток — не прерываем посреди push);
+        # чат-джобы тем временем тикают как обычно
+        if self._stop and set(self.running()) - self.priority_jobs:
+            busy = ", ".join(sorted(set(self.running()) - self.priority_jobs))
+            self.log.info(f"loop: останов — доделываю {busy}; чат работает")
+            while set(self.running()) - self.priority_jobs:
+                _started, outs = self.launch(clock())
+                if outs:
+                    self.log.info("loop: " + ", ".join(f"{o.name}={o.status}" for o in outs))
+                sleep(tick_interval)
         outs = self.wait()
         if outs:
             self.log.info("loop: " + ", ".join(f"{o.name}={o.status}" for o in outs))
