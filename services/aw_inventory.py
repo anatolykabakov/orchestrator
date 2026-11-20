@@ -30,14 +30,34 @@ _TEST = re.compile(r"(^|/)(tests?|testing|mocks?|examples?|tools)/|_test\.|test_
 _LEGACY = re.compile(r"(?<![\w:])(?:\w+(?:\.|->|::))*CreatePublisher\s*\(")
 
 
-def _hits(gl, project: str, query: str) -> list[tuple[str, int, str]]:
-    try:
-        return gl.grep(project, query, None, 300)
-    except Exception:  # noqa: BLE001 — пустая/закрытая репа
-        return []
+class ScanError(Exception):
+    pass
+
+
+def _hits(gl, project: str, query: str, tries: int = 4) -> list[tuple[str, int, str]]:
+    """Совпадения в репе. 403/404 (пустая/закрытая) — []; прочее (429, 5xx, таймаут) — повтор с паузой, потом
+    ScanError: 20.11 первый скан в 12 потоков молча потерял ahb/sfs/ldw — ошибки считались «совпадений нет»."""
+    for i in range(tries):
+        try:
+            return gl.grep(project, query, None, 300)
+        except Exception as e:  # noqa: BLE001
+            code = int(getattr(e, "code", 0) or 0)
+            if code in (403, 404):
+                return []
+            if i == tries - 1:
+                raise ScanError(f"{type(e).__name__} {code or ''}".strip()) from e
+            time.sleep(2 * (i + 1))
+    return []
 
 
 def scan_project(gl, project: str) -> dict | None:
+    try:
+        return _scan_project(gl, project)
+    except ScanError as e:
+        return {"project": project, "error": str(e)}
+
+
+def _scan_project(gl, project: str) -> dict | None:
     if not _hits(gl, project, PROBE) and not _hits(gl, project, "AccessibleMqttPublish"):
         return None
     row = {"project": project, "src": {}, "tests": {}, "where": []}
@@ -54,7 +74,7 @@ def scan_project(gl, project: str) -> dict | None:
     return row
 
 
-def scan(gl, groups=("adas",), workers: int = 12, log=print) -> dict:
+def scan(gl, groups=("adas",), workers: int = 4, log=print) -> dict:
     projects = sorted({p for g in groups for p in gl.group_projects(g, limit=5000)})
     log(f"aw_inventory: реп {len(projects)}")
     t0, rows = time.time(), []
@@ -64,6 +84,16 @@ def scan(gl, groups=("adas",), workers: int = 12, log=print) -> dict:
                 rows.append(r)
             if i % 100 == 0:
                 log(f"aw_inventory: {i}/{len(projects)}, с паблишерами {len(rows)}")
+    failed = [r["project"] for r in rows if "error" in r]
+    rows = [r for r in rows if "error" not in r]
+    if failed:  # второй заход — по одной, без параллели
+        log(f"aw_inventory: не прочитались {len(failed)} — повторяю по одной")
+        for p in failed[:]:
+            r = scan_project(gl, p)
+            if r is None or "error" not in r:
+                failed.remove(p)
+                if r:
+                    rows.append(r)
     rows.sort(key=lambda r: (-r["src"].get("legacy", 0), r["project"]))
     return {
         "at": time.time(),
@@ -71,6 +101,7 @@ def scan(gl, groups=("adas",), workers: int = 12, log=print) -> dict:
         "projects": len(projects),
         "took_s": int(time.time() - t0),
         "rows": rows,
+        "failed": failed,
     }
 
 
@@ -89,7 +120,13 @@ def render(report: dict, only_legacy: bool = True) -> str:
     ]
     out = [
         f"Скан {', '.join(report.get('groups', []))}: реп {report.get('projects')}, с паблишерами AW "
-        f"{len(report.get('rows', []))}, данные {age_h:.0f} ч назад (дефолтные ветки).",
+        f"{len(report.get('rows', []))}, данные {age_h:.0f} ч назад (дефолтные ветки)"
+        + (
+            f"; НЕ просканированы ({len(report['failed'])}): {', '.join(report['failed'][:20])}"
+            if report.get("failed")
+            else ""
+        )
+        + ".",
         "репа | легаси CreatePublisher (код) | typed | Protocol::MQTT | AccessibleMqttPublish | легаси в тестах | где",
     ]
     for r in rows:
