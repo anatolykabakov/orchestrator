@@ -129,13 +129,14 @@ jobs:
     dry_run: false
 
   # ревью задач AW (метки appware/aw): закрыта — выполнены ли условия; висит без движения — пост в ~adas-aw
-  task-watch-aw:
-    pipeline: task_watch
-    params:
-      profile: aw
-    trigger:
-      interval: 30m
-    dry_run: false
+  # отключено 20.11 по просьбе: разбор задач AW и посты в ~adas-aw не нужны
+  # task-watch-aw:
+  #   pipeline: task_watch
+  #   params:
+  #     profile: aw
+  #   trigger:
+  #     interval: 30m
+  #   dry_run: false
 
   # то же по моим задачам — пост в канал оркестратора
   task-watch-mine:
