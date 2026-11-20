@@ -247,13 +247,43 @@ def _do(ctx, c) -> dict:
     return {"refused": c.arg}
 
 
+def _channel_block(ctx, msg, mm) -> str:
+    """Вызов — отдельное сообщение в канале («проанализируй проблему в чате»): контекст — лента канала до него
+    (сообщения верхнего уровня за chat.channel_hours). 20.11: без неё бот выбрал сессию по каталогу (свой MR)
+    вместо motion_planning из сообщений Даниила прямо над вызовом."""
+    if not hasattr(mm, "channel_posts") or not msg.get("channel_id") or msg.get("dm"):
+        return ""
+    ts = float(msg.get("ts") or 0)
+    at = ts / 1000.0 if ts > 1e11 else ts
+    if not at:
+        return ""
+    hours = float(ctx.settings.get("chat.channel_hours", 3))
+    try:
+        posts = mm.channel_posts(msg["channel_id"], at - hours * 3600)
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"chat: лента канала не прочитана ({type(e).__name__})")
+        return ""
+    from ...services.disclosure import is_ai
+
+    posts = [p for p in posts if p["at"] < at and p.get("root_id", p["post_id"]) == p["post_id"]]
+    lines = [
+        f"{'ассистент' if is_ai(p['text']) else p.get('author', '?')}: {' '.join(p['text'].split())[:800]}"
+        for p in posts[-int(ctx.settings.get("chat.channel_posts", 15)) :]
+    ]
+    text = "\n".join(lines)
+    cap = int(ctx.settings.get("chat.thread_chars", 8000))
+    if len(text) > cap:
+        text = "…" + text[-cap:]
+    return prompts.block(prompts.render("chat.channel", posts=text)) if text else ""
+
+
 def _thread_block(ctx, msg) -> str:
     """Тред, где позвали (сообщения до вызова): «что тут решили / по мотивам треда» — раньше модель видела
     только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена."""
     root = root_of(msg)
-    if root == msg["post_id"]:
-        return ""  # вызов — корень треда: контекста нет
     mm = getattr(ctx.services, "mattermost", None)
+    if root == msg["post_id"]:
+        return _channel_block(ctx, msg, mm)
     try:
         posts = mm.thread(root) if hasattr(mm, "thread") else []
     except Exception as e:  # noqa: BLE001 — без треда ответ всё равно возможен
