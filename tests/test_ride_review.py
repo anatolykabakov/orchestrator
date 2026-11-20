@@ -187,6 +187,26 @@ class TestRideReview(unittest.TestCase):
         with mock.patch.object(RR, "_rnc", return_value={"rc": True}):  # включили — снова разбираем
             self.assertEqual(RR._still_off(self.ctx(), "ADAS-1", "BAG_X"), "")
 
+    def test_clean_on_old_head_is_not_the_last_gate(self):
+        # 21.11 LMB!182: заезд на 85ad024 — «можно вливать», а в MR уже новые коммиты
+        commits = [
+            {"id": "e93730b0aa", "short_id": "e93730b0", "title": "Merge master"},
+            {"id": "deafa317bb", "short_id": "deafa317", "title": "SteadyNow, appware 2.7.0"},
+            {"id": "85ad0240cc", "short_id": "85ad0240", "title": "fix"},
+        ]
+        ctx = self.ctx()
+        ctx.services.gitlab.cli = SimpleNamespace(json=lambda m, path, body=None: commits)
+        passport = "local_map_builder 0.4.14-8-g85ad0240@atom/mr-2918"
+        with (
+            mock.patch("orchestrator.services.bag_smoke.smoke", return_value=passport),
+            mock.patch("orchestrator.services.bagread.env_root", return_value="/r"),
+            mock.patch.object(RR.work, "turn", return_value=({"verdict": "clean", "summary": "ок"}, "s")),
+        ):
+            r = RR.run(ctx, {"unit": "ADAS-1", "bag": BAG, "version": "2026.47.4"})
+        self.assertEqual(r["stale"], ["g/adcu!2918"])
+        self.assertFalse([p for p in open_items.items(self.led, "ADAS-1") if p["kind"] == "merge"])
+        self.assertTrue(any("не на текущем head" in t and "2 коммит" in t for t in self.reports))
+
     def test_unparsed_answer_retries(self):
         with self.assertRaises(RuntimeError):
             self._run("не json")

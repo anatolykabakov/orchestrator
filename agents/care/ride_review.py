@@ -216,6 +216,28 @@ def run(ctx, p: dict) -> dict:
         ctx.report(unit, f"разбор заезда {bag} (накат {version}): {len(findings)} правок → в MR — {summary}")
         return {"unit": unit, "verdict": verdict, "findings": len(findings)}
     if verdict == "clean":
+        newer = _newer_than_ride(ctx, mrs, passport)
+        if newer:  # заезд проверил старый head: гейт на новые коммиты не распространяется
+            for mid, (rode, commits) in newer.items():
+                open_items.add(
+                    ctx,
+                    unit,
+                    "note",
+                    f"ride_stale:{mid}:{rode}",
+                    f"заезд {bag} проверил {mid} на {rode}; после — {len(commits)} коммит(ов) не ездили: "
+                    + "; ".join(commits[:4])
+                    + " — перекатить или подтвердить, что не влияют",
+                    owner=open_items.ME,
+                    src="ride_review",
+                )
+            lines = "; ".join(
+                f"{mid.rsplit('/', 1)[-1]} ездил на {r}, после — {len(c)} коммит(ов)" for mid, (r, c) in newer.items()
+            )
+            ctx.report(
+                unit,
+                f"✅ заезд {bag} (накат {version}) чистый, но не на текущем head: {lines} — вливать после перекатки. {summary}",
+            )
+            return {"unit": unit, "verdict": verdict, "stale": list(newer)}
         for m in mrs:
             open_items.add(
                 ctx,
@@ -234,6 +256,37 @@ def run(ctx, p: dict) -> dict:
         once=f"ride_review:{unit}:{bag}",
     )
     return {"unit": unit, "verdict": verdict}
+
+
+def _newer_than_ride(ctx, mrs: list[dict], passport: str) -> dict:
+    """MR, у которых head ушёл дальше коммита, что ехал в накате (версия пакета `…-g<sha>@atom/mr-<iid>` в
+    паспорте бега): {mr_id: (ridden_sha, [«sha заголовок», …])}. 21.11 LMB!182: заезд на 85ad024 «можно вливать»,
+    а в MR уже appware 2.7.0 + SteadyNow (deafa31) и слияние master — на машине не ездили."""
+    import re
+
+    gl = ctx.services.gitlab
+    out = {}
+    for m in mrs:
+        iid = m.get("iid") or str(m["id"]).rsplit("!", 1)[-1]
+        hit = re.search(rf"-g([0-9a-f]{{7,40}})@atom/mr-{iid}\b", passport or "")
+        if not hit or not hasattr(gl, "cli"):
+            continue
+        rode = hit.group(1)
+        try:
+            proj = m.get("project") or str(m["id"]).rsplit("!", 1)[0]
+            cs = gl.cli.json("GET", f"/api/v4/projects/{gl._enc(proj)}/merge_requests/{iid}/commits?per_page=100") or []
+        except Exception:  # noqa: BLE001 — не узнали — гейт как раньше
+            continue
+        later = []
+        for c in cs:  # новые первыми
+            if str(c.get("id", "")).startswith(rode):
+                break
+            later.append(f"{c.get('short_id', '')[:8]} {str(c.get('title', ''))[:60]}")
+        else:
+            later = []  # ездивший коммит в истории MR не нашёлся — не утверждаем
+        if later:
+            out[m["id"]] = (rode[:8], later)
+    return out
 
 
 _RNC_FILE = "addon/atom/etc/node_run_config.json"  # инженерный профиль atom_addon — то, что едет на машины
