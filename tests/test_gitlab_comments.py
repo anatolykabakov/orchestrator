@@ -174,6 +174,35 @@ class TestFlow(unittest.TestCase):
         with mock.patch("orchestrator.agents.work.land_check", return_value=""):
             return gitlab_comments_one(ctx, gl.mrs[0]), gl
 
+    def test_red_build_gets_one_repair_turn(self):
+        # 20.11 LMB!182: «no member SteadyNow» — откат без попытки поднять appware. Теперь кодер чинит в той же сессии
+        git = FakeGit(os.path.join(self.tmp, "lmb"))
+
+        class RepairOc(DevOpencode):
+            def run_json(self, prompt, **kw):
+                if "Сборка после твоей правки" in prompt:
+                    self.runs.append({"prompt": prompt, "agent": kw.get("agent"), "resume": kw.get("resume", "")})
+                    return {"done": "appware 2.3.0 → 2.7.0 в conanfile"}, "ses_t"
+                return super().run_json(prompt, **kw)
+
+        oc = RepairOc()
+        checks = iter(["сборка красная — ошибка компиляции: no member SteadyNow", ""])
+        with mock.patch("orchestrator.agents.work.land_check", side_effect=lambda *a, **k: next(checks)):
+            gl = FakeGitlab([_mr()])
+            gl.me = lambda: "me"
+            ctx = Context(
+                self.settings,
+                SimpleNamespace(opencode=oc, gitlab=gl, git=git, jira=None),
+                self.ledger,
+                Logger(quiet=True),
+                dry_run=False,
+            )
+            gitlab_comments_one(ctx, gl.mrs[0])
+        repair = [r for r in oc.runs if "Сборка после твоей правки" in r["prompt"]]
+        self.assertEqual(len(repair), 1)
+        self.assertIn("no member SteadyNow", repair[0]["prompt"])
+        self.assertTrue(git.pushed)
+
     def test_manual_hold_without_thread_stays(self):
         from orchestrator.agents.inbox import hold
         from orchestrator.core.context import Context, Logger
@@ -186,7 +215,9 @@ class TestFlow(unittest.TestCase):
 
     def test_hold_pauses_whole_mr(self):
         # appware!375: «не стоит чинить ничего пока» — правки по другим тредам не делать, MR на паузе
-        tri = {"items": [{"n": 1, "verdict": "fix", "task": "x"}, {"n": 2, "verdict": "hold", "reply": "не чинить пока"}]}
+        tri = {
+            "items": [{"n": 1, "verdict": "fix", "task": "x"}, {"n": 2, "verdict": "hold", "reply": "не чинить пока"}]
+        }
         git = FakeGit(os.path.join(self.tmp, "lmb"))
         oc = DevOpencode(triage=tri)
         out, gl = self._run(oc, git)

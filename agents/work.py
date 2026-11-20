@@ -63,8 +63,10 @@ def parse_report(data: dict) -> tuple[dict, dict]:
     return done, skipped
 
 
-def land(ctx, mr, wt, want_fix, message="fix: address review comments"):
+def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=None):
     """Правка модели в чекауте → сборка → коммит+push (live) | патч в traces и откат (dry).
+    repair(why) → bool — ход кодера на красную сборку (одна попытка, та же сессия): 20.11 перевод детектора LMB
+    на SteadyNow() упал «no member SteadyNow» (appware 2.3.0) и откатился без попытки поднять зависимость.
     → (pushed, sha). dry: sha='<sha>' при непустой зелёной правке — для показа ответов."""
     git = ctx.services.git
     if not git.dirty(wt.path):
@@ -76,6 +78,11 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments"):
         discard(wt.path, "HEAD")
         return False, ""
     why = land_check(ctx.settings, mr["project"], wt.path, ctx.log)
+    if why.startswith("сборка красная") and repair is not None:
+        ctx.log.info(f"{mr['id']}: {why[:160]} — ход кодера на починку")
+        if repair(why) and git.dirty(wt.path):
+            why = land_check(ctx.settings, mr["project"], wt.path, ctx.log)
+            ctx.log.info(f"{mr['id']}: после починки — {'зелёная' if not why else why[:160]}")
     if why.startswith("кодер правил lock"):
         ctx.log.info(f"{mr['id']}: {why}, к человеку")
         return False, ""
@@ -99,6 +106,23 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments"):
     if not pushed:
         raise SkipItem(f"{mr['id']}: push не удался")
     return True, git.rev_parse(wt.path, "HEAD")[:12]
+
+
+def repairer(ctx, eng, box: dict, repo: str, tag: str, project: str):
+    """→ repair(why) для land: ход кодера в сессии box["sid"] с хвостом лога красной сборки; box["sid"] обновляется."""
+    from ..services.repo import last_build_log
+    from . import prompts
+
+    def repair(why: str) -> bool:
+        if not box.get("sid"):
+            return False
+        log = last_build_log(project)[-3500:]
+        data, box["sid"] = turn(
+            ctx, eng, prompts.render("session.repair", repo=repo, why=why, log=log), box["sid"], DEV, tag
+        )
+        return isinstance(data, dict) and bool(str(data.get("done") or "").strip())
+
+    return repair
 
 
 # --- запись в git: все коммиты и пуши юзкейсов ------------------------------------------------------
@@ -268,5 +292,8 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
         pushed, sha = False, ""
         if wt is not None:
             msg = message_for(done) if message_for else "fix: address review comments"
-            pushed, sha = land(ctx, mr, wt, bool(done), msg)
+            box = {"sid": sid}
+            repair = repairer(ctx, eng, box, repo_dir(ctx, wt.path), f"{tag}-repair", mr["project"])
+            pushed, sha = land(ctx, mr, wt, bool(done), msg, repair=repair)
+            sid = box["sid"]
         return done, skipped, sha, pushed, sid, False

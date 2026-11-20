@@ -426,7 +426,12 @@ def _gitlab_comments_one(ctx, mr):
                 ctx.log.warn(f"{mr['id']}: кодер не ответил — треды на правку повторю в следующий прогон")
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
-        pushed, sha = _land(ctx, mr, wt, bool(addressed), _commit_msg(threads, addressed)) if wt else (False, "")
+        box = {"sid": sid}
+        repair = work.repairer(ctx, eng, box, repo, "fix-repair", mr["project"]) if wt else None
+        pushed, sha = (
+            _land(ctx, mr, wt, bool(addressed), _commit_msg(threads, addressed), repair=repair) if wt else (False, "")
+        )
+        sid = box["sid"]
         # разделение MR — после правок (режем уже поправленную голову), одно за прогон
         splits = {}
         split_n = next((n for n, v in enumerate(verdicts, 1) if v["verdict"] == SPLIT), 0)

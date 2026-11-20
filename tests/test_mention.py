@@ -216,7 +216,9 @@ class TestMention(unittest.TestCase):
         ):
             out = act.run_work(ctx, p)
         self.assertFalse(out["done"])
-        self.assertEqual(self.sent, [])
+        # в исходный тред — «не получилось» (20.11: там висело «Взял… отпишусь»), и строка мне
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(self.sent[0][1].startswith("Не получилось: последняя строка — правка не легла"))
         self.assertTrue(any("не легла" in r for r in self.reports))
 
 

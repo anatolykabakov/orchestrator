@@ -260,6 +260,29 @@ def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
     else:
         link, tag = thread_link(ctx, to["mm"]), to["mm"].get("post_id", "")
     core.to_human(ctx, "просьба", link, f"{task[:100]} — {why}", once=f"act-work:{tag}:{task[:40]}")
+    # в исходный тред — тоже: там висит «Взял… отпишусь, как запушу» (20.11 navigation!418 — провал был виден
+    # только мне, тред молчал)
+    if core.seen(ctx, "act_fail", f"{tag}:{task[:40]}"):
+        return
+    text = f"Не получилось: {task[:120].rstrip('.')} — {why[:200]}. Передал Анатолию."
+    try:
+        if "gl" in to:
+            g = to["gl"]
+            ctx.effect(
+                "gitlab_chat reply",
+                f"{g['mr']}#{g['thread']}",
+                lambda: ctx.services.gitlab.reply_thread(g["mr"], g["thread"], text),
+                audit="act.fail",
+                audit_target=g["mr"],
+                detail=text[:80],
+            )
+        elif "mm" in to:
+            from .mm import _send
+
+            _send(ctx, to["mm"], text)
+    except Exception as e:  # noqa: BLE001 — строка мне уже ушла
+        ctx.log.warn(f"act: в исходный тред не написал ({type(e).__name__}: {e})"[:200])
+    core.mark(ctx, "act_fail", f"{tag}:{task[:40]}")
 
 
 @queue.handler(WORK_KIND)
