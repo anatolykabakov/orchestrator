@@ -199,8 +199,9 @@ def match(index: dict, text: str) -> str:
     return next((k for k in found if k.startswith("task:")), found[0])
 
 
-def resolve(ctx, msg: dict, posts: list[dict], index: dict) -> str:
-    """Шаги 1–3 без модели: ссылка в сообщении → выше в треде (новые первыми) → привязка треда."""
+def resolve(ctx, msg: dict, posts: list[dict], index: dict, bind: bool = True) -> str:
+    """Шаги 1–3 без модели: ссылка в сообщении → выше в треде (новые первыми) → привязка треда (bind=False —
+    без неё: привязку решает ход модели как подсказку, inbox/mm._target)."""
     key = match(index, msg.get("text", ""))
     if key:
         return key
@@ -211,15 +212,23 @@ def resolve(ctx, msg: dict, posts: list[dict], index: dict) -> str:
         key = match(index, p.get("text", ""))
         if key:
             return key
+    if not bind:
+        return ""
     b = bound(ctx, msg.get("root_id") or msg.get("post_id", ""))
     return b if b in index else ""
 
 
-def route(ctx, eng, *, who: str, thread: str, query: str, cat: str, owner: bool) -> dict:
+def route(ctx, eng, *, who: str, thread: str, query: str, cat: str, owner: bool, bound_to: str = "") -> dict:
     """Шаг 4: ход модели по каталогу → {"session": ключ|'', "help": bool, "why"}. Для меня (owner) help — всегда."""
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     prompt = (
-        prompts.render("chat.route_owner", thread=thread, query=query, sessions=cat)
+        prompts.render(
+            "chat.route_owner",
+            thread=thread,
+            query=query,
+            sessions=cat,
+            bound=prompts.render("chat.route_bound", key=bound_to) if bound_to else "",
+        )
         if owner
         else prompts.render("chat.mention_route", who=who, thread=thread, query=query, sessions=cat)
     )

@@ -472,8 +472,14 @@ def _target(ctx, msg, query: str) -> dict:
     root = root_of(msg)
     try:
         cat, index = sessions.catalog(ctx)
-        key = sessions.resolve(ctx, msg, mention.thread_posts(ctx, msg), index)
-        if not key and index and ctx.settings.get("chat.route", True):
+        # привязка треда — подсказка, а не решение: следующий вопрос в треде бывает о другом (20.11: тред, где бот
+        # ответил про LMB!182, спросили про motion_planning — привязка снова увела в LMB!182)
+        key = sessions.resolve(ctx, msg, mention.thread_posts(ctx, msg), index, bind=False)
+        b = sessions.bound(ctx, msg.get("root_id") or msg["post_id"])
+        b = b if b in index else ""
+        if not key and not (index and ctx.settings.get("chat.route", True)):
+            key = b
+        elif not key:
             key = str(
                 sessions.route(
                     ctx,
@@ -483,6 +489,7 @@ def _target(ctx, msg, query: str) -> dict:
                     query=query,
                     cat=cat,
                     owner=True,
+                    bound_to=b,
                 ).get("session")
                 or ""
             ).strip()

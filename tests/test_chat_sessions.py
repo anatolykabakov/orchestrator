@@ -274,10 +274,18 @@ class TestQwenInSession(_Base):
         )
         self.assertEqual(S.bound(self.ctx(), "p1"), "mr:adas/mw/adcu/adcu_soc_sw!2830")
         self.assertFalse([c for c in oc.calls if c.get("json")])  # ссылка в тексте — без хода выбора
-        oc2 = _Oc()
-        self.run_q(oc2, {**self.MSG, "post_id": "p2", "text": "@qwen а апрувы?"})  # тот же тред: привязка → форк
+        # тот же тред: привязка — подсказка ходу выбора; модель выбрала ту же сессию → тот же форк
+        oc2 = _Oc(route={"session": "mr:adas/mw/adcu/adcu_soc_sw!2830"})
+        self.run_q(oc2, {**self.MSG, "post_id": "p2", "text": "@qwen а апрувы?"})
+        route = [c for c in oc2.calls if c.get("json")][0]
+        self.assertIn("Тред уже вёлся в сессии mr:adas/mw/adcu/adcu_soc_sw!2830", route["prompt"])
         turn2 = [c for c in oc2.calls if not c.get("json")][0]
         self.assertEqual((turn2["resume"], turn2.get("fork")), ("s_new", None))
+        # вопрос о другом (20.11: motion_planning в треде про LMB!182) — модель не берёт привязку
+        oc3 = _Oc(route={"session": ""})
+        self.run_q(oc3, {**self.MSG, "post_id": "p3", "text": "@qwen а что с motion_planning?"})
+        turn3 = [c for c in oc3.calls if not c.get("json")][0]
+        self.assertNotIn("Связано с: MR adas/mw/adcu/adcu_soc_sw!2830", turn3["prompt"])
 
     def test_cold_session_answers_in_thread_with_hint(self):
         oc = _Oc()
