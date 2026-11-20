@@ -51,8 +51,10 @@ from ..taskctx import (
     workspace,
 )
 from . import core
+from . import split as splitter
 
 FIX = "fix"
+SPLIT = splitter.SPLIT  # вынести часть MR в отдельный MR (просьба ревьюера «резать»)
 ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
 
 
@@ -124,10 +126,18 @@ def _drop_desc_mentions(reply: str) -> str:
 
 
 def _norm(item: dict) -> dict:
-    """Пункт триажа → {verdict, task, deferred, reply, desc}. Мусор/без текста → human."""
+    """Пункт триажа → {verdict, task, deferred, reply, desc[, paths, title]}. Мусор/без текста → human."""
     v = str(item.get("verdict", "")).lower()
-    verdict = next((x for x in (FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
+    verdict = next((x for x in (SPLIT, FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
     out = {k: str(item.get(k, "") or "").strip() for k in ("task", "deferred", "reply", "desc")}
+    if verdict == SPLIT:
+        paths = item.get("paths") or []
+        paths = re.split(r"[,\s]+", paths) if isinstance(paths, str) else [str(x) for x in paths]
+        out["paths"] = [x.strip() for x in paths if x and x.strip()]
+        out["title"] = str(item.get("title", "") or "").strip()
+        out["body"] = str(item.get("body", "") or "").strip()
+        if not out["paths"]:
+            verdict = HUMAN
     if re.match(r"(ничего|нет|не требуется|—|-|n/?a)(\W|$)", out["deferred"], re.I):
         out["deferred"] = ""  # «Ничего — правка закрывает…» — не остаток
     if (verdict == FIX and not out["task"]) or (verdict == ANSWER and not out["reply"]):
@@ -141,13 +151,17 @@ def _policy(ctx, mr, t, v: dict) -> dict:
     сами); «ask» в рамках — тред уходит ко мне с причиной, «off» — пропуск. Ревьюер-ассистент — тоже я."""
     from . import act
 
-    if v["verdict"] not in (FIX, ANSWER):
+    if v["verdict"] not in (FIX, ANSWER, SPLIT):
         return v
-    d = act.normalize({"verdict": v["verdict"], "reply": v["reply"], "task": v["task"]})
+    as_fix = FIX if v["verdict"] == SPLIT else v["verdict"]  # разделение — правка моего MR, рамки те же
+    task = v["task"] or v.get("title") or "разделить MR"
+    d = act.normalize({"verdict": as_fix, "reply": v["reply"], "task": task})
     # замечание нашего ревьюера (ai:review) к моему MR — моя просьба: ревью запускаю я (19.11: треды mr-review в
     # adcu!2930 уходили ко мне «по рамкам автономии», как чужие)
     d = act.policy(ctx, d, owner=t.get("last_voice") in ("me", "ai:review"), mr=mr, ticket="")
     verdict = {"fix": FIX, "answer": ANSWER, "ignore": IGNORE}.get(d["verdict"], HUMAN)
+    if verdict == FIX and v["verdict"] == SPLIT:
+        verdict = SPLIT
     return {**v, "verdict": verdict, "why": d.get("why", "") if verdict == HUMAN else ""}
 
 
@@ -395,6 +409,14 @@ def _gitlab_comments_one(ctx, mr):
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
         pushed, sha = _land(ctx, mr, wt, bool(addressed), _commit_msg(threads, addressed)) if wt else (False, "")
+        # разделение MR — после правок (режем уже поправленную голову), одно за прогон
+        splits = {}
+        split_n = next((n for n, v in enumerate(verdicts, 1) if v["verdict"] == SPLIT), 0)
+        if split_n and wt:
+            if pushed:
+                wt.remote_sha = git.rev_parse(wt.path, "HEAD")  # lease — от нашей только что запушенной правки
+            splits[split_n] = splitter.run(ctx, mr, wt, verdicts[split_n - 1])
+            ctx.log.info(f"split {mr['id']}: {splits[split_n]}")
         if pushed and not ctx.dry_run:  # правка в ветке — ответы по ней переживут обрыв хода (_flush_pending)
             ctx.ledger.set_state(
                 _pending_key(mr),
@@ -429,7 +451,10 @@ def _gitlab_comments_one(ctx, mr):
     notes = [
         v["desc"]
         for n, v in enumerate(verdicts, 1)
-        if v["desc"] and n not in postponed and (v["verdict"] != FIX or (landed and n in addressed))
+        if v["desc"]
+        and n not in postponed
+        and (v["verdict"] != FIX or (landed and n in addressed))
+        and (v["verdict"] != SPLIT or (splits.get(n) or {}).get("ok"))
     ]
     done = [addressed[n] for n in sorted(addressed)] if landed else []
     desc_done = _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False
@@ -437,7 +462,7 @@ def _gitlab_comments_one(ctx, mr):
     me = getattr(gl, "me", lambda: "")()
     last = {t["id"]: _answered(t, me) for t in gl.unresolved_threads(mr["id"])}
     n_fix = n_ans = n_human = n_skip = posted = 0
-    links = {FIX: [], ANSWER: []}  # id нот ответов — одна строка уведомления на MR со ссылками
+    links = {FIX: [], ANSWER: [], SPLIT: []}  # id нот ответов — одна строка уведомления на MR со ссылками
     for n, (t, v) in enumerate(zip(threads, verdicts), 1):
         verdict, reply = v["verdict"], v["reply"]
         if n in postponed:  # сверх лимита правок — не отвечаем и не в дедуп: возьмёт следующий прогон
@@ -453,8 +478,29 @@ def _gitlab_comments_one(ctx, mr):
                 continue
             else:  # кодер пропустил / правки нет / сборка красная — человеку
                 verdict = HUMAN
+        if verdict == SPLIT:
+            if n not in splits:  # одно разделение за прогон — остальные следующим, без ответа и дедупа
+                ctx.log.info(f"итог {_origin(mr, t['id'])}: split отложен (одно за прогон)")
+                continue
+            r = splits[n]
+            if r.get("ok"):
+                me_n = mr["id"].rsplit("!", 1)[-1]
+                how = (
+                    " (в целевую ветку, собирается отдельно)"
+                    if r["mode"] == "раздельно"
+                    else f" (поверх !{me_n}, вливать после него)"
+                )
+                where = f"в {r['mr']}{how}" if r.get("mr") else "в отдельный MR"
+                reply = (
+                    f"Разделил: {v.get('title') or 'вторая часть'} — {where}; здесь в {r['sha']} эти файлы "
+                    f"({len(r['files'])}) вернул как в целевой ветке."
+                    + (f"\n\n{v['reply']}" if v["reply"] else "")
+                )
+            else:
+                v = {**v, "why": f"разделение не вышло: {r.get('why', '')}"}
+                verdict = HUMAN
         ctx.log.info(f"итог {_origin(mr, t['id'])}: {verdict}")
-        if verdict in (FIX, ANSWER):
+        if verdict in (FIX, ANSWER, SPLIT):
             if v["desc"]:
                 reply = _drop_desc_mentions(reply)
             if desc_done and v["desc"]:
@@ -504,6 +550,9 @@ def _gitlab_comments_one(ctx, mr):
         parts.append(ctx.links(mr, links[FIX], "поправил", f" в {sha[:8]}"))
     if links[ANSWER]:
         parts.append(ctx.links(mr, links[ANSWER], "ответил"))
+    for r in splits.values():
+        if r.get("ok") and r.get("mr"):
+            parts.append(f"разделил по ревью → {r['mr']} ({r['mode']})")
     if parts:
         ctx.report(mr, "; ".join(parts))
     ctx.log.info(
