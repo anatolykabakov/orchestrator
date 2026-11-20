@@ -101,10 +101,33 @@ def select_tickets(ctx, _p):
     return out
 
 
+_BLOCK_HEAD = re.compile(r"^#{1,3} \S.*$", re.M)
+
+
+def _dedupe_blocks(body: str, seen: str) -> str:
+    """Блоки «# Заголовок … до следующего # того же уровня», уже целиком есть в `seen` (описание задачи), — ссылкой.
+    21.11 ADAS-55323: паспорт ноды (~2 тыс. знаков) шёл в промпт дважды — в описании и в запросе-комментарии."""
+    heads = [m for m in _BLOCK_HEAD.finditer(body) if m.group(0).startswith("# ")]
+    if not heads or not seen:
+        return body
+    out, pos = [], 0
+    for i, m in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(body)
+        block = body[m.start() : end]
+        norm = " ".join(block.split())
+        if len(norm) >= 300 and norm[:300] in " ".join(seen.split()):
+            out.append(body[pos : m.start()] + f"({m.group(0).lstrip('# ').strip()} — см. описание задачи выше)\n")
+            pos = end
+    out.append(body[pos:])
+    return "".join(out)
+
+
 def _comments(tk: dict, limit: int = 15) -> str:
     out = []
+    desc = tk.get("description") or ""
     for c in (tk.get("comments") or [])[-limit:]:
         body = re.sub(r"\n{3,}", "\n\n", (c.get("body") or "").strip())
+        body = _dedupe_blocks(body, desc)
         out.append(f"--- {c.get('author', '?')}:\n{body[:6000]}")
     return "\n\n".join(out) or "(нет)"
 
@@ -241,7 +264,7 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
             bags=(prompts.text("task.plan_bags") if bagged else "")
             + (prompts.render("task.plan_passports", passports=tk["bag_passports"]) if tk.get("bag_passports") else ""),
             bags_facts=prompts.text("task.plan_bags_facts") + "\n" if bagged else "",
-            open_mrs=open_mrs_block(ctx, tk["key"]),
+            open_mrs=open_mrs_block(ctx, tk["key"], txt),
         ),
         sid=sid,
         agent=READER,
@@ -505,8 +528,19 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             wt, branch, mr_ref = co[repo]
             if wt:
                 _land(
-                    ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped, bases[repo],
-                    fix=fix_red, fix_gate=fix_gate,
+                    ctx,
+                    key,
+                    plan,
+                    repo,
+                    wt,
+                    branch,
+                    mr_ref,
+                    results,
+                    addressed,
+                    skipped,
+                    bases[repo],
+                    fix=fix_red,
+                    fix_gate=fix_gate,
                 )
     return results, sid
 
@@ -629,7 +663,9 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
             why = land_check(ctx.settings, repo, wt, ctx.log)
             left = "" if why else aw_gate_local(ctx, key, repo, wt)
             if left:
-                ctx.log.info(f"task {key} / {repo}: гейт до push всё ещё красный ({left[:200]}) — пушу, рецепт поставит гейт")
+                ctx.log.info(
+                    f"task {key} / {repo}: гейт до push всё ещё красный ({left[:200]}) — пушу, рецепт поставит гейт"
+                )
     if why.startswith("сборка красная") and fix is not None:
         # один ход починки: ADAS-52713 — упали тесты, которые кодер сам же дописал; это чинится, а не к человеку
         ctx.log.info(f"task {key} / {repo}: {why} — ход починки")
@@ -724,7 +760,7 @@ def overlaps(ctx, key: str, steps: list[dict], bases: dict | None = None) -> lis
     return out
 
 
-def open_mrs_block(ctx, key: str, files_max: int = 8) -> str:
+def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:
     """Мои открытые MR (кроме MR этой задачи): ключ, заголовок, ветка, изменённые файлы — чтобы план не делал
     заново то, что уже лежит в невлитом MR (ADAS-54818 создавал scripts/build_with.sh, а он в replay!68)."""
     gl = getattr(getattr(ctx, "services", None), "gitlab", None)
@@ -733,10 +769,15 @@ def open_mrs_block(ctx, key: str, files_max: int = 8) -> str:
     except Exception as e:  # noqa: BLE001 — без списка план всё равно строится
         ctx.log.info(f"task {key}: открытые MR не прочитаны ({type(e).__name__})")
         return "(не удалось прочитать)"
+    mrs = [m for m in mrs or [] if m.get("mine", True) and key not in f"{m.get('title', '')} {m.get('branch', '')}"]
+    # только репы, о которых задача (имя репы в тексте тикета): 21.11 ADAS-55323 (GNSS в adcu) получил 7,7 тыс.
+    # знаков MR appware/adas-spec/replay/navigation/LMB. Ни одна репа не названа — все, как раньше
+    low = (text or "").lower()
+    named = [m for m in mrs if str(m["id"]).rsplit("!", 1)[0].rsplit("/", 1)[-1].lower() in low]
+    if text and named:
+        mrs = named
     lines = []
-    for m in mrs or []:
-        if not m.get("mine", True) or key in f"{m.get('title', '')} {m.get('branch', '')}":
-            continue
+    for m in mrs:
         try:
             files = gl.changed_files(m["id"]) if hasattr(gl, "changed_files") else []
         except Exception:  # noqa: BLE001

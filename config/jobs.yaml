@@ -199,6 +199,14 @@ jobs:
     dry_run: false
 
   # корп-сеть через NetBird (wt0): GitLab/Jira достижимы; сообщает только смену состояния
+  # аудит сессий моделей: где контекст потрачен впустую (каталоги, скиллы, огромные ответы инструментов, сжатия) —
+  # метрика в ledger audit.session.<sid>, находки строкой в канал (agents/infra/session_audit)
+  session-audit:
+    pipeline: session_audit
+    trigger:
+      interval: 2h
+    dry_run: false
+
   netcheck:
     pipeline: netcheck
     trigger:

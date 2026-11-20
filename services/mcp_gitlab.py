@@ -189,8 +189,17 @@ def _git_read(a):
     r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
     if r.returncode and _MISSING_REV.search(r.stderr or "") and _fetch_missing(path, args):
         r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
-    return (r.stdout or "") + (f"\n[stderr] {r.stderr[-500:]}" if r.returncode else "") or "(пусто)"
+    out = (r.stdout or "") + (f"\n[stderr] {r.stderr[-500:]}" if r.returncode else "") or "(пусто)"
+    cap = int(a.get("max_chars") or GIT_READ_CAP)
+    if len(out) > cap:  # 21.11 ADAS-55323: один git_read — 59 тыс. знаков в контекст локальной модели
+        out = (
+            out[:cap] + f"\n… обрезано: {len(out)} знаков, показано {cap}. Сузь запрос: путь (-- файл), -n N, --stat, "
+            "--name-only, show <ref>:<файл> с диапазоном строк через read; весь вывод — max_chars"
+        )
+    return out
 
+
+GIT_READ_CAP = 12000
 
 _MISSING_REV = __import__("re").compile(r"unknown revision|Not a valid object name|bad object|bad revision")
 
@@ -430,10 +439,11 @@ TOOLS = {
         _mrs_for_ticket,
     ),
     "git_read": (
-        {"repo": _STR, "args": _STR},
+        {"repo": _STR, "args": _STR, "max_chars": _STR},
         ["repo", "args"],
         "git на чтение в локальном чекауте репы (repo — каталог в workspace, напр. local_map_builder): "
-        "args — «log -5 --oneline», «show HEAD:path», «diff master...HEAD -- path», «blame -L 10,20 f».",
+        "args — «log -5 --oneline», «show HEAD:path», «diff master...HEAD -- path», «blame -L 10,20 f». "
+        "Вывод обрезается до 12 тыс. знаков (max_chars — больше): сужай путём, -n, --stat.",
         _git_read,
     ),
     "mr_info": (
