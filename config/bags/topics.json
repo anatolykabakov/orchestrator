@@ -4,5 +4,6 @@
   "ch/ADCUACC02": "atom.can.ch.ADCUACC02",
   "ch/ADCUAEB01": "atom.can.ch.ADCUAEB01",
   "ch/IBSStatus03": "atom.can.ch.IBSStatus03",
-  "pt/IBSStatus03": "atom.can.pt.IBSStatus03"
+  "pt/IBSStatus03": "atom.can.pt.IBSStatus03",
+  "Localization/FusedOdometry": "adas.localization.EgoPoseFused"
 }
