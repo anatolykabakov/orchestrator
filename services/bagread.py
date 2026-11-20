@@ -362,9 +362,9 @@ def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | Non
     try:
         cls = proto_for(name, root, bag)
     except BagError:
-        if not raw:
+        cls = None if raw else guess_type(b, name, root, bag)
+        if cls is None and not raw:
             raise
-        cls = None
     start = BagStore(root).start_ms(bag)
     lo = parse_time(t0, bag, start) if t0 else None
     hi = parse_time(t1, bag, start) if t1 else None
@@ -385,6 +385,93 @@ def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | Non
             yield ms, {"_error": str(e)[:80]}
 
 
+_GUESSED: dict[tuple[str, str], Any] = {}
+
+
+def _candidates(root: str, bag: str) -> list:
+    """Классы сообщений, которыми может быть топик: дескрипторы самого бэга (его версия adas-spec) + adas_spec."""
+    out, seen = [], set()
+    pp = Path(root) / bag / "params.json"
+    if pp.is_file():
+        try:
+            by_name, _types, mf = _bag_pool(str(pp), pp.stat().st_mtime)
+            get = getattr(mf, "GetMessageClass", None)
+            for descs in by_name.values():
+                for d in descs:
+                    if d.full_name not in seen:
+                        seen.add(d.full_name)
+                        out.append(get(d) if get else mf.MessageFactory(d.file.pool).GetPrototype(d))
+        except Exception:  # noqa: BLE001
+            pass
+    for cls_list in _messages().values():
+        for c in cls_list:
+            if c.DESCRIPTOR.full_name not in seen:
+                seen.add(c.DESCRIPTOR.full_name)
+                out.append(c)
+    return out
+
+
+def _fit(cls, samples: list[bytes]) -> int:
+    """Сколько полей заполнено во всех образцах, если каждый разобрался этим типом без неизвестных полей
+    (на любом уровне вложенности); -1 — не подходит."""
+    total = 0
+    for data in samples:
+        try:
+            m = cls.FromString(data)
+        except Exception:  # noqa: BLE001
+            return -1
+        if _has_unknown(m):
+            return -1
+        total += len(flatten(m, max_rep=4))
+    return total
+
+
+def _has_unknown(m) -> bool:
+    try:
+        if m.UnknownFields():
+            return True
+    except Exception:  # noqa: BLE001 — upb: UnknownFields недоступен — по ByteSize
+        pass
+    for fd, v in m.ListFields():
+        if fd.message_type is None:
+            continue
+        for sub in v if _repeated(fd) else [v]:
+            if hasattr(sub, "ListFields") and _has_unknown(sub):
+                return True
+    return False
+
+
+def guess_type(b, name: str, root: str, bag: str):
+    """Тип топика не записан в бэге (UnknownBlobData) и не задан в config/bags/topics.json: перебор типов из
+    дескрипторов бэга и adas_spec по образцам кадров. Берём единственного лидера по числу заполненных полей,
+    без неизвестных полей и с точной длиной. Ничья или нет подходящих — None (20.11: FusedOdometry = EgoPoseFused
+    угадывался бы так без ручного маппинга)."""
+    key = (bag, topic_dir(name))
+    if key in _GUESSED:
+        return _GUESSED[key]
+    ts = [int(x) for x in b.topic_timestamps(name)]
+    if not ts:
+        return None
+    pick = ts[:: max(1, len(ts) // 20)][:20]
+    samples = [bytes(d) for _r, _p, d in b.single_type_generator_by_ts(name, pick) if d]
+    samples = [x for x in samples if x][:20]
+    if not samples:
+        return None
+    scored = sorted(((_fit(c, samples), c) for c in _candidates(root, bag)), key=lambda x: -x[0])
+    # тип, названный как топик (…/ChassisPacket → ChassisPacket), — если он вообще подходит: структурно
+    # совместимое вложенное сообщение (DBC_CH_TimeCnt) иначе может набрать больше полей
+    leaf = name.rstrip("/").rsplit("/", 1)[-1].lower()  # имя топика, не каталог (topic_dir — с «__»)
+    named = [(f, c) for f, c in scored if f > 0 and c.DESCRIPTOR.name.lower() == leaf]
+    if named:
+        cls = named[0][1]
+    else:
+        best = scored[0] if scored else (-1, None)
+        second = scored[1][0] if len(scored) > 1 else -1
+        cls = best[1] if best[0] > 0 and best[0] > second else None
+    _GUESSED[key] = cls
+    return cls
+
+
 FRAME_CAP = 6000  # символов на кадр в bag_read
 
 
@@ -395,6 +482,15 @@ def _shape(flat: dict) -> str:
     c = Counter(re.sub(r"\[[^\]]*\]", "[*]", k) for k in flat)
     top = sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[:25]
     return "задай fields=маска; поля: " + ", ".join(f"{k} ({n})" if n > 1 else k for k, n in top)
+
+
+def _guess_note(bag: str, topic: str) -> list[str]:
+    cls = _GUESSED.get((bag, topic_dir(topic)))
+    return (
+        [f"(тип в бэге не записан — угадан по данным: {cls.DESCRIPTOR.full_name}; проверь по смыслу полей)"]
+        if cls
+        else []
+    )
 
 
 def read(root, bag, topic, t0=None, t1=None, fields=None, every=1, limit=60, offset=0) -> str:
@@ -414,7 +510,7 @@ def read(root, bag, topic, t0=None, t1=None, fields=None, every=1, limit=60, off
         if len(out) >= limit:
             out.append(f"... ещё есть — offset={n}")
             break
-    return "\n".join(out) or "кадров в окне нет"
+    return "\n".join(_guess_note(bag, topic) + out) if out else "кадров в окне нет"
 
 
 def grep(root, bag, topic, where, t0=None, t1=None, fields=None, limit=60) -> str:
