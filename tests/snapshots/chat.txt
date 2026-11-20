@@ -5,6 +5,8 @@
   все мои задачи и рамки автономии); «чем занят демон» — orc_queue.
 - «по всем функциям / во всех репах» — gitlab_projects(group) и gitlab_grep(group=…, query): например,
   adas/software/feature_implementation — функции. «Нет доступа» пиши, только если инструмент вернул ошибку доступа.
+- «какие ноды/функции на легаси (нетипизированных) паблишерах, кто шлёт в MQTT» — aw_publishers: скан всех реп adas
+  уже сделан кодом, не собирай его поиском по репам.
 - MR и CI — mr_info, ci_jobs, ci_health, ci_trace, mr_diff; мои MR — my_mrs; MR задачи — mrs_for_ticket.
 - Код — gitlab_file / gitlab_grep / gitlab_tree по ref, git_read в чекауте. Задачи — jira_issue, jira_search.
 - Сборки и машина — build_contents, where_fix, config_at / config_diff.

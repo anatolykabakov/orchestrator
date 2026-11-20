@@ -29,5 +29,29 @@ class TestGroupGrep(unittest.TestCase):
         self.assertEqual(_Gl().group_grep("g", "CreatePublisher"), [("g/sfs", "src/node.cpp", 7, "CreatePublisher(x)")])
 
 
+class TestAwInventory(unittest.TestCase):
+    def test_legacy_vs_typed_src_vs_tests(self):
+        from orchestrator.services import aw_inventory as inv
+
+        class G:
+            def grep(self, project, query, ref, limit):
+                data = {
+                    "CreatePublisher": [
+                        ("src/node.cpp", 10, "a_ = CreatePublisher(t, P::MQTT); b_ = CreatePublisher(u, P::ITC);"),
+                        ("tests/node_test.cpp", 5, "CreatePublisher(t, P::ITC)"),
+                    ],
+                    "CreateTypedPublisher": [("src/x.cpp", 3, "CreateTypedPublisher<Pod>(t, P::MQTT)")],
+                    "Protocol::MQTT": [("src/node.cpp", 11, "Protocol::MQTT")],
+                }
+                return data.get(query, [])
+
+        row = inv.scan_project(G(), "g/sfs")
+        self.assertEqual(row["src"], {"legacy": 2, "typed": 1, "mqtt": 1})
+        self.assertEqual(row["tests"], {"legacy": 1})
+        self.assertEqual(row["where"], ["src/node.cpp:10"])
+        self.assertIsNone(inv.scan_project(type("E", (), {"grep": lambda *a: []})(), "g/empty"))
+        self.assertIn("g/sfs | 2 | 1 | 1 | 0 | 1 | src/node.cpp:10", inv.render({"rows": [row], "groups": ["g"]}))
+
+
 if __name__ == "__main__":
     unittest.main()

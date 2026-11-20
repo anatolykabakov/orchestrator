@@ -81,6 +81,20 @@ def _gitlab_grep(a):
     return "\n".join(f"{p}:{ln}: {t[:400]}" for p, ln, t in hits) or "нет совпадений"
 
 
+def _aw_publishers(a):
+    from orchestrator.services import aw_inventory as inv
+
+    rep = inv.load()
+    if not rep:
+        return "отчёта нет: python3 -m orchestrator.services.aw_inventory adas (скан всех реп, минуты)"
+    text = inv.render(rep, only_legacy=str(a.get("all", "")).lower() not in ("1", "true", "да"))
+    q = str(a.get("filter") or "").strip().lower()
+    if q:
+        head, rows = text.split("\n")[:2], text.split("\n")[2:]
+        text = "\n".join(head + [r for r in rows if q in r.lower()])
+    return text
+
+
 def _gitlab_projects(a):
     return "\n".join(_gl().group_projects(a["group"])) or "проектов нет (или нет доступа к группе)"
 
@@ -387,6 +401,14 @@ TOOLS = {
         "group вместо project — все репы группы с подгруппами (дефолтные ветки), напр. "
         "adas/software/feature_implementation — функции.",
         _gitlab_grep,
+    ),
+    "aw_publishers": (
+        {"filter": _STR, "all": _STR},
+        [],
+        "Инвентарь паблишеров AppWare по ВСЕМ репам adas (скан кода, не поиск по одной репе): где легаси "
+        "CreatePublisher (нетипизированный, Publish(std::string)) в рабочем коде, сколько уже CreateTypedPublisher, "
+        "Protocol::MQTT, AccessibleMqttPublish, где (файл:строка). filter — подстрока пути репы; all=1 — и без легаси.",
+        _aw_publishers,
     ),
     "gitlab_projects": (
         {"group": _STR},
