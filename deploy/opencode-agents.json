@@ -337,5 +337,8 @@
         }
       }
     }
-  }
+  },
+  "instructions": [
+    "{env:HOME}/atom/orchestrator/config/opencode/instructions.md"
+  ]
 }

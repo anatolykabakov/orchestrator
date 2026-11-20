@@ -24,13 +24,19 @@ if [ -f "$OC" ]; then
   python3 - "$ROOT/deploy/opencode-agents.json" "$OC" <<'PY'
 import json, shutil, sys, time
 src, dst = sys.argv[1], sys.argv[2]
-want = json.load(open(src))["agent"]
+src_cfg = json.load(open(src))
+want = src_cfg["agent"]
+instr = src_cfg.get("instructions") or []
 cfg = json.load(open(dst))
-if all(cfg.get("agent", {}).get(k) == v for k, v in want.items()):
+if all(cfg.get("agent", {}).get(k) == v for k, v in want.items()) and all(
+    i in (cfg.get("instructions") or []) for i in instr
+):
     print("[install] агенты opencode уже актуальны")
 else:
     shutil.copy(dst, f"{dst}.bak-{int(time.time())}")
     cfg.setdefault("agent", {}).update(want)
+    # общие правила всем агентам (config/opencode/instructions.md)
+    cfg["instructions"] = (cfg.get("instructions") or []) + [i for i in instr if i not in (cfg.get("instructions") or [])]
     with open(dst, "w") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
         f.write("\n")
