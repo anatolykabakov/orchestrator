@@ -243,7 +243,8 @@ class TestTask(unittest.TestCase):
         ):
             out = T.task_one(ctx, {"id": "ADAS-1"})
         # один ход правки + пересказ по фактам (g/soc пропущен — черновик переписывается без него)
-        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-dev", "orc-dev"])
+        # итог в тикет — reader в чистой сессии (аудит сессий 21.11: история задачи пересказу не нужна)
+        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader", "orc-dev", "orc-reader"])
         self.assertIn("Правки приземлены", oc.runs[2]["prompt"])
         self.assertIn("g/soc", oc.runs[2]["prompt"])
         self.assertIn("#3 (2.1) [soc/, ветка orc/ADAS-1] a3", oc.runs[1]["prompt"])

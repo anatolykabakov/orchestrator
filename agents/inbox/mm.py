@@ -302,6 +302,21 @@ def _thread_block(ctx, msg) -> str:
     return prompts.block(prompts.render("chat.thread", posts=text)) if text else ""
 
 
+HISTORY_Q = re.compile(
+    r"(?i)почему|зачем|с какой стати|на каком основании|что (ты )?(сделал|поменял|правил|делал|менял)|как ты|"
+    r"объясни|откуда (взял|это)|что было|по какой причине"
+)
+
+
+def _card(ctx, tgt: dict, ticket: str) -> str:
+    """Карточка работы от кода (units.render: контекст, открытые пункты, события, треды) — вместо истории сессии."""
+    from ...services import units
+
+    u = ticket or units.unit(tgt.get("mr"))
+    lines = units.render(ctx.ledger, u) if u else []
+    return prompts.block(f"# КАРТОЧКА РАБОТЫ {u}\n" + "\n".join(lines)) if lines else ""
+
+
 def answer(ctx, msg, query: str) -> dict:
     """Ход chat.mm в сессии нужной работы: ответ — в тред; блок действий (ticket / do / fix / background) —
     исполнители по порядку (_run_actions)."""
@@ -362,15 +377,19 @@ def answer(ctx, msg, query: str) -> dict:
 
     tgt = _target(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу
     ticket = resolve_ticket(ctx, query) or tgt.get("ticket", "")  # тикет → подсказать контекст задачи
+    # форк сессии задачи (история работы, ~150 тыс. токенов) — только на вопросы «что/почему ты сделал»; остальное —
+    # в сессии треда с карточкой работы от кода (аудит сессий 21.11: ответ в чате — 56% повтор, история не нужна)
+    history = bool(tgt.get("warm")) and bool(HISTORY_Q.search(query))
+    card = "" if history or not (tgt.get("mr") or ticket) else _card(ctx, tgt, ticket)
     prompt = prompts.render(
         "chat.mm",
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
         thread=_thread_block(ctx, msg),
-        where=prompts.block(tgt.get("where", "")) + _ride_facts(ctx, msg, query) + _aw().facts_block(ctx, query),
+        where=prompts.block(tgt.get("where", "")) + card + _ride_facts(ctx, msg, query) + _aw().facts_block(ctx, query),
         actions=caps.hints("mm"),
         query=query,
     )
-    text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if tgt.get("warm") else None))
+    text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if history else None))
     if broken:
         ctx.log.warn(f"chat {msg['post_id']}: блок действий не разобран (битый JSON) — только текст")
     from . import act
@@ -457,8 +476,9 @@ def _make_ticket(ctx, msg, query: str) -> dict:
             assigned = "на тебя"
         except Exception as e:  # noqa: BLE001 — тикет есть, назначение вторично
             ctx.log.warn(f"{key}: не назначился ({type(e).__name__}: {e})"[:200])
-    if sid:  # сессия треда → сессия задачи: комментарии тикета inbox/jira ведёт в ней же
-        ctx.ledger.set_state(session_key(ticket=key), sid)
+    # сессию треда задаче НЕ отдаём: задача стартует со своей сессии, контекст треда — в описании тикета (пересказ
+    # уже сделан этим ходом). Аудит сессий 21.11: план ADAS-54796 стартовал со 172 тыс. токенов истории треда
+    # (петли 13.11), реализация — с 211 тыс.
     url = f"{identity.jira_url().rstrip('/')}/browse/{key}"
     text = f"Завёл задачу [{key}]({url}) {assigned or '(назначь на себя — не назначилась)'}: {summary}"
     _send(ctx, msg, text)

@@ -882,11 +882,12 @@ def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
             missed.append(f"- {r['repo']} — {lab}: {r.get('status') or 'не сделан'}")
     if not draft or not missed or not sid or ctx.dry_run:
         return draft
+    # чистая сессия: черновик и факты приземления — в промпте; история задачи для пересказа не нужна (аудит 21.11)
     data, _ = _turn(
         ctx,
         prompts.render("task.recap", draft=draft, landed="\n".join(landed) or "(ничего)", missed="\n".join(missed)),
-        sid=sid,
-        agent=DEV,
+        sid="",
+        agent=READER,
         tag="recap",
         eng=eng,
     )

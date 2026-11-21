@@ -303,10 +303,12 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     if not (notes or done) or not body or not hasattr(gl, "set_description"):
         return False
     lst = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (нет)"  # noqa: E731
+    # чистая сессия: всё нужное (замечания, что сделано, тело) — в промпте; история задачи ему не нужна
+    # (аудит сессий 21.11: описание MR стартовало со 146 тыс. токенов истории при 0 вызовов инструментов)
     final, _ = (eng or ctx.services.opencode).run(
         prompts.render("gitlab_comments.description", mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
         cwd=workspace(ctx),
-        resume=sid,
+        resume="",
         agent=READER,
         stream_path=os.path.join(tracedir(ctx), f"oc-desc-{ctx.run_id}.jsonl"),
     )

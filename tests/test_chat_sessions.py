@@ -280,7 +280,14 @@ class TestQwenInSession(_Base):
         route = [c for c in oc2.calls if c.get("json")][0]
         self.assertIn("Тред уже вёлся в сессии mr:adas/mw/adcu/adcu_soc_sw!2830", route["prompt"])
         turn2 = [c for c in oc2.calls if not c.get("json")][0]
-        self.assertEqual((turn2["resume"], turn2.get("fork")), ("s_new", None))
+        # «а апрувы?» — не про историю работы: сессия треда, не форк задачи (аудит сессий 21.11)
+        self.assertNotEqual(turn2["resume"], "s_mr")
+        self.assertIn("Связано с: MR adas/mw/adcu/adcu_soc_sw!2830", turn2["prompt"])
+        # «почему …» — про историю: продолжается форк сессии задачи этого треда
+        oc4 = _Oc(route={"session": "mr:adas/mw/adcu/adcu_soc_sw!2830"})
+        self.run_q(oc4, {**self.MSG, "post_id": "p4", "text": "@qwen почему так сделал?"})
+        turn4 = [c for c in oc4.calls if not c.get("json")][0]
+        self.assertEqual((turn4["resume"], turn4.get("fork")), ("s_new", None))
         # вопрос о другом (20.11: motion_planning в треде про LMB!182) — модель не берёт привязку
         oc3 = _Oc(route={"session": ""})
         self.run_q(oc3, {**self.MSG, "post_id": "p3", "text": "@qwen а что с motion_planning?"})

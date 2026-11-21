@@ -210,7 +210,8 @@ class TestTicketFromThread(unittest.TestCase):
         )
         self.assertTrue(key.startswith("LMB-"))
         self.assertEqual(self.jira.assigned, [(key, "me")])
-        self.assertEqual(self.ledger.get_state(f"opencode.session.{key}"), "ses_thread")
+        # сессия треда задаче не отдаётся: задача начинает свою (аудит сессий 21.11, ADAS-54796 — 172 тыс. токенов)
+        self.assertIsNone(self.ledger.get_state(f"opencode.session.{key}"))
         self.assertEqual(self.seen[0]["resume"], "ses_thread")  # ход — в сессии треда
         self.assertEqual(self.seen[0]["agent"], "orc-reader")
         self.assertIn("(что оформить: добавить поля DaDebug в adas-spec)", self.seen[0]["prompt"])
