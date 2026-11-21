@@ -27,16 +27,19 @@ src, dst = sys.argv[1], sys.argv[2]
 src_cfg = json.load(open(src))
 want = src_cfg["agent"]
 instr = src_cfg.get("instructions") or []
+plugins = src_cfg.get("plugin") or []
 cfg = json.load(open(dst))
 if all(cfg.get("agent", {}).get(k) == v for k, v in want.items()) and all(
     i in (cfg.get("instructions") or []) for i in instr
-):
+) and all(p in (cfg.get("plugin") or []) for p in plugins):
     print("[install] агенты opencode уже актуальны")
 else:
     shutil.copy(dst, f"{dst}.bak-{int(time.time())}")
     cfg.setdefault("agent", {}).update(want)
     # общие правила всем агентам (config/opencode/instructions.md)
     cfg["instructions"] = (cfg.get("instructions") or []) + [i for i in instr if i not in (cfg.get("instructions") or [])]
+    # плагины (config/opencode/plugin → ~/.config/opencode/plugins): обрезка огромных ответов shell/grep/glob
+    cfg["plugin"] = (cfg.get("plugin") or []) + [p for p in plugins if p not in (cfg.get("plugin") or [])]
     with open(dst, "w") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
         f.write("\n")
@@ -44,6 +47,12 @@ else:
 PY
 else
   say "нет $OC — сначала настрой opencode (provider с моделью), потом повтори"
+fi
+
+# 1б. плагины opencode — ссылка на config/opencode/plugin (opencode 2.x ищет каталог plugins)
+if [ -d "$(dirname "$OC")" ]; then
+  ln -sfn ../../atom/orchestrator/config/opencode/plugin "$(dirname "$OC")/plugins"
+  say "плагины opencode: $(dirname "$OC")/plugins → config/opencode/plugin"
 fi
 
 # 2. личные значения поверх settings.yaml (git-ignored)

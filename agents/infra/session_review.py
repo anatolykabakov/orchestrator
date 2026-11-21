@@ -309,14 +309,32 @@ def one(ctx, item):
 _SEV = {"blocker": "🔴", "major": "🟠", "minor": "⚪"}
 
 
+def _cut(text: str, n: int = 260) -> str:
+    """Обрезка по концу фразы, а не на полуслове (21.11: «затыкает строкой промпта: ««no longe»)."""
+    t = " ".join((text or "").split())
+    if len(t) <= n:
+        return t
+    head = t[:n]
+    end = max(head.rfind(". "), head.rfind("; "), head.rfind(" — "))
+    if end > n // 2:
+        return head[: end + 1].rstrip(" —;,")
+    return head[: head.rfind(" ")].rstrip(" —;,") + "…"
+
+
+def _where(w: str) -> str:
+    """«Где» — только если это путь в репе оркестратора (а не пересказ: «services/ (подключение MCP…)»)."""
+    w = (w or "").strip().strip("`")
+    return w if re.fullmatch(r"[\w./-]+(?::\d+)?", w) and "/" in w else ""
+
+
 def _detail(r: dict) -> str:
     """Отчёт по сессии как ревью MR: шапка-замер, затем замечания «где → что видно → как исправить (куда)»."""
-    rows = [f"📏 {r['facts']}" if r.get("facts") else "", r.get("summary", "")]
+    rows = [f"📏 {r['facts']}" if r.get("facts") else "", _cut(r.get("summary", ""), 400)]
     order = ["blocker", "major", "minor"]
     for f in sorted(r["fs"], key=lambda f: order.index(f.get("severity", "minor")) if f.get("severity") in order else 2)[:8]:
         at = f" **{f['at']}** —" if f.get("at") else ""
-        where = f" · `{f['where']}`" if f.get("where") else ""
-        rows.append(f"{_SEV.get(f.get('severity'), '⚪')}{at} {f.get('evidence', '')[:220]}\n→ {f.get('fix', '')[:220]}{where}")
+        where = f" · `{_where(f.get('where', ''))}`" if _where(f.get("where", "")) else ""
+        rows.append(f"{_SEV.get(f.get('severity'), '⚪')}{at} {_cut(f.get('evidence', ''))}\n→ {_cut(f.get('fix', ''))}{where}")
     return "\n\n".join(x for x in rows if x) + f"\n\n_полный отчёт: `{r['path']}`_"
 
 
