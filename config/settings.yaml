@@ -107,6 +107,7 @@ engines:
   # task: claude
   # review: claude          # первое ревью через /code-review (находит больше, чем qwen)
   # gitlab_comments: claude
+  # session_review: claude  # ревьюер сессий (agents/infra/session_review): процесс, не код — модель любая
 # модель Claude Code: пусто — по умолчанию (opus); напр. claude-sonnet-5-5 — дешевле по лимитам
 claude:
   model: ""
