@@ -437,6 +437,9 @@ types in/out; built-in `logger()`; built-in MQTT; **no synchronization primitive
 flag, `sleep` loop; every mutex on node-local state; every manual ZMQ/MQTT client and hand-rolled
 serialization; every local mirror struct of a CAN/sensor message.
 → *verify:* `grep -nE 'std::thread|mutex|atomic|condition_variable|zmq|MqttClient|MQTTNodeSingleton'`
+(adcu `MQTTNodeSingleton` is not a hand-rolled client — a legacy wrapper over `AppContext::AccessibleMqttSubscribe`,
+i.e. AW messaging, so `.cfg` subscription/renaming rules already apply to it; in the AW node use `CreateSubscription`
+with `Protocol::MQTT` directly.)
 returns nothing in the function.
 
 **Step 4 — write unit tests and run them.** Keep the decision logic in a plain class so it tests with

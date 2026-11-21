@@ -62,6 +62,11 @@ description: Карта репы adcu_soc_sw (ADCU, TI TDA4VH) — навига�
 - Нодовые тесты пакетов (у sea / tsr): `ScopedAwManager` + `CaptureNode` + `AppContext("<имя>", nullopt)`, IVI в ITC.
 
 ## IVI и MQTT
+- `MQTTNodeSingleton` (`app/common/src/TDA4VH/A72/common/mqtt_client.cpp`) — НЕ самописный клиент: тонкая обёртка
+  легаси-нод над AW, `mqtt_subscibe` → `AppContext::AccessibleMqttSubscribe` (`mqtt_client.cpp:219`) →
+  `AccessibleMqttNode::Subscribe` → `CreateSubscription(..., Protocol::MQTT)` на глобальном `atom::aw::zmq::GetContext()`.
+  Значит `subscription_rules` / `renaming_rules` из `.cfg` действуют и на подписки легаси-нод (так тесты полного цикла
+  переносят MQTT-вход легаси в ITC). В AW-ноде вместо обёртки — прямой `CreateSubscription(topic, Protocol::MQTT, …)`.
 - Публикации ADCU в `/assist/...` — профиль шины `app/common/src/TDA4VH/A72/common/aw_mqtt_bus.h` (QoS 1, retain,
   без дублей), обёртка `common/aw_publisher.h`; снаружи топик — `vehicle/<VIN>/assist/...` (`renaming_rules`).
 - Тип сообщения топика — `VehicleAssist<Путь в CamelCase>` в adas-spec `messages/vehicle/atom/vehicle_api.proto`
