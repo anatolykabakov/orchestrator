@@ -41,6 +41,15 @@ def enqueue(ctx, kind: str, key: str, payload: dict) -> int | None:
 @registry.agent("work.take")
 def take(ctx, _p):
     n = core.limit(ctx, "inbox", "work_per_run", 1)
+    try:
+        net = json.loads(ctx.ledger.get_state("netcheck.state", "") or "{}")
+    except ValueError:
+        net = {}
+    if net.get("ok") is False:
+        # корп лежит (netcheck): задача без Jira/GitLab тратит попытки впустую — 21.11 ADAS-55324 дважды
+        # прогнал план и упал на URLError, пока NetBird был не поднят; ждём восстановления
+        ctx.log.info(f"work: корп-сеть недоступна с {net.get('since', '?')} — задачи не беру")
+        return []
     if ctx.dry_run:  # dry: показать, что стоит, не брать
         rows = ctx.ledger.work_items("queued", n)
     else:

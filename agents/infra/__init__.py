@@ -1,3 +1,3 @@
 """infra — здоровье самого демона: selfcheck (тесты, бэг, версии пакетов) и netcheck (корп-сеть)."""
 
-from . import netcheck, selfcheck  # noqa: F401 — регистрация в реестре
+from . import netcheck, selfcheck, session_audit, session_review  # noqa: F401 — регистрация в реестре
