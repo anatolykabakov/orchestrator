@@ -480,6 +480,8 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
             eng,
             prompts.render(
                 "review.review",
+                clone=wt,
+                head=_git(wt, "rev-parse", "--short=12", "HEAD").stdout.strip(),
                 slash=slash,
                 runbook=runbook,
                 mr=mr["id"],
@@ -506,6 +508,8 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
                 eng,
                 prompts.render(
                     "review.followup",
+                    clone=wt,
+                    head=_git(wt, "rev-parse", "--short=12", "HEAD").stdout.strip(),
                     runbook=runbook,
                     mr=mr["id"],
                     title=mr.get("title", ""),

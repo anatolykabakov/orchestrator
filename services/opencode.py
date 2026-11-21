@@ -27,8 +27,14 @@ def _bin() -> str:
     return os.path.expanduser(os.environ.get("OPENCODE_BIN", "~/.opencode/bin/opencode"))
 
 
-def _env() -> dict:
-    return {**os.environ, "PATH": os.path.dirname(_bin()) + os.pathsep + os.environ.get("PATH", "")}
+def _env(cwd: str | None = None) -> dict:
+    """Окружение opencode. PWD = cwd хода: opencode берёт каталог проекта как `root ?? PWD ?? cwd()`, и PWD демона
+    (/workspace/atom) перебивал cwd — ревью во временном клоне читало ручные ~/atom/<репа> на чужих ветках
+    (аудит сессий 21.11: каталог /workspace/atom у 709 из 736 сессий, в т.ч. 71 из 72 ходов фильтра ревью)."""
+    env = {**os.environ, "PATH": os.path.dirname(_bin()) + os.pathsep + os.environ.get("PATH", "")}
+    if cwd:
+        env["PWD"] = os.path.abspath(cwd)
+    return env
 
 
 class OpencodeService:
@@ -80,7 +86,7 @@ class OpencodeService:
                 r = subprocess.run(
                     cmd,
                     cwd=cwd,
-                    env=_env(),
+                    env=_env(cwd),
                     capture_output=True,
                     text=True,
                     timeout=timeout or self.timeout,
@@ -174,7 +180,7 @@ class OpencodeService:
             subprocess.run(
                 [_bin(), "session", "export", session_id],
                 cwd=cwd,
-                env=_env(),
+                env=_env(cwd),
                 stdout=out,
                 stderr=subprocess.DEVNULL,
             )
@@ -191,7 +197,7 @@ class OpencodeService:
             subprocess.run(
                 [_bin(), "session", "delete", session_id],
                 cwd=cwd,
-                env=_env(),
+                env=_env(cwd),
                 capture_output=True,
                 text=True,
             )
