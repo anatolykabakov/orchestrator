@@ -9,6 +9,10 @@
 не прерывается — чат ждёт максимум один ход. Фоновые при непрерывном потоке чата могут ждать —
 чат редкий, это приемлемо.
 
+21.11: на сервере 2 слота, а чат ждал тяжёлые ходы (50-минутный разбор треда). `loop.model_slots: 2` и
+`loop.model_slots_background: 1`: фоновым — не больше одного хода, второй слот — только приоритетным (чат,
+gitlab-chat) — тяжёлые задачи идут по одной, чат отвечает без очереди.
+
 Приоритет — свойство потока (джоба = поток, его ставит Scheduler): `with priority(True): ...`.
 Вложенный ход в том же потоке (ask → run) слот повторно не берёт.
 """
@@ -39,10 +43,12 @@ def priority(high: bool = True):
 class ModelSlots:
     """Семафор на N ходов с приоритетом: фоновый ждёт, пока есть ждущий приоритетный."""
 
-    def __init__(self, n: int = 1):
+    def __init__(self, n: int = 1, background: int | None = None):
         self._cv = threading.Condition()
         self._n = max(1, int(n or 1))
+        self._bg_cap = self._n if background is None else max(1, min(self._n, int(background)))
         self._busy = 0
+        self._bg_busy = 0
         self._high_wait = 0
         self._held = threading.local()  # глубина в потоке — вложенный ход слот не берёт
 
@@ -50,9 +56,10 @@ class ModelSlots:
     def size(self) -> int:
         return self._n
 
-    def configure(self, n) -> None:
+    def configure(self, n, background=None) -> None:
         with self._cv:
             self._n = max(1, int(n or 1))
+            self._bg_cap = self._n if background is None else max(1, min(self._n, int(background)))
             self._cv.notify_all()
 
     def acquire(self, high: bool | None = None) -> None:
@@ -65,14 +72,17 @@ class ModelSlots:
             if high:
                 self._high_wait += 1
             try:
-                while self._busy >= self._n or (not high and self._high_wait):
+                while self._busy >= self._n or (not high and (self._high_wait or self._bg_busy >= self._bg_cap)):
                     self._cv.wait()
             finally:
                 if high:
                     self._high_wait -= 1
                     self._cv.notify_all()  # фоновые ждали этого приоритетного — пусть перепроверят
             self._busy += 1
+            if not high:
+                self._bg_busy += 1
         self._held.depth = 1
+        self._held.high = high
 
     def release(self) -> None:
         self._held.depth -= 1
@@ -80,6 +90,8 @@ class ModelSlots:
             return
         with self._cv:
             self._busy -= 1
+            if not getattr(self._held, "high", False):
+                self._bg_busy -= 1
             self._cv.notify_all()
 
     @contextmanager
@@ -99,8 +111,8 @@ def model_turn():
     return MODEL.turn()
 
 
-def configure(n) -> None:
-    MODEL.configure(n)
+def configure(n, background=None) -> None:
+    MODEL.configure(n, background)
 
 
 # --- лок цепочки ходов одной сессии -----------------------------------------------------------------

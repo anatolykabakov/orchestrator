@@ -58,7 +58,7 @@ def build_environment(
         log.warn(problem)
     from .core import slots
 
-    slots.configure(settings.get("loop.model_slots", 1))  # ходов модели одновременно на процесс
+    slots.configure(settings.get("loop.model_slots", 1), settings.get("loop.model_slots_background"))  # ходов модели одновременно на процесс
 
     if live:
         from .services import GitlabLive, JiraLive, MattermostLive, OpencodeService, GitService

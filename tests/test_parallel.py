@@ -337,3 +337,30 @@ class TestSharedStateThreads(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBackgroundCap(unittest.TestCase):
+    def test_second_slot_only_for_priority(self):
+        import threading
+        import time as _t
+
+        ms = slots.ModelSlots(2, background=1)
+        ms.acquire(high=False)  # тяжёлый фоновый ход держит слот
+        got = []
+
+        def bg():
+            ms.acquire(high=False)
+            got.append("bg")
+            ms.release()
+
+        th = threading.Thread(target=bg)
+        th.start()
+        _t.sleep(0.2)
+        self.assertEqual(got, [])  # второй фоновый ждёт, хотя слот свободен
+        ms.acquire(high=True)  # чат проходит сразу
+        got.append("chat")
+        ms.release()
+        self.assertEqual(got, ["chat"])
+        ms.release()  # первый фоновый закончил — второй пошёл
+        th.join(2)
+        self.assertEqual(got, ["chat", "bg"])
