@@ -101,6 +101,15 @@ jobs:
       daily: "07:30"
     dry_run: false
 
+  # здоровье ноды по требованиям на заездах наката (agents/care/node_health): LMB — метрики lmb_requirements.json по
+  # записи (выход LMB против сырого J3 того же бэга), окна-нарушения; тред «📈 Здоровье LMB · накат …» в канале.
+  # Пока только отчёт — без кейсов, тикетов и работы
+  node-health:
+    pipeline: node_health
+    trigger:
+      interval: 1h
+    dry_run: false
+
   # ревью задачи (условия тикета против MR): тикет, по MR которого было событие (watch: новый head / MR), — в
   # ближайший прогон; полный обход всех тикетов и MR — раз в event_jobs.task-review (120 мин); без событий
   # прогон не ходит в Jira/GitLab. Модель по задаче — не чаще task_review.min_interval_min (180 мин)

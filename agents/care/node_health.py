@@ -1,0 +1,379 @@
+"""Здоровье ноды по требованиям на заездах наката (первый шаг цикла «требования → кейсы → баги», 21.11).
+
+Разбор заезда (ride_review) смотрит одну правку задачи. Здесь — нода целиком: на каждом свежем бэге сборки наката
+код (без модели) считает метрики требований модуля по записи — выход ноды против её сырого входа в том же бэге —
+и находит окна-нарушения. Итог по версии наката — тред «📈 Здоровье LMB · накат …» в канале оркестратора: корень —
+сводка по требованиям с динамикой к прошлой версии, ответы — по бэгам с окнами-нарушениями. Пока только отчёт:
+без кейсов, тикетов и работы (следующий шаг — после оценки точности метрик).
+
+LMB: требования — docs/testing/requirements/lmb_requirements.json (origin/master клона демона), пороги parity —
+PARITY_SPEC (req_check.py / run_dataset.py), декодер записи — docs/neuroslope/tools/compare_raw_vs_lmb.py. Метрики
+считаются по всему бэгу (по записи нет категорий сцен и внутреннего состояния трекера: dead_reckon_frac,
+lost_events, hold_overruns — «по записи не считается»).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+import statistics
+
+from ...core import ForEach, Produce, registry
+
+LMB_PROJECT = "adas/software/calibration-and-mapping/local_map_builder"
+TOPICS = ["objects/VisionLaneMarkList", "LocalMapBuilder/VisionLaneMarkList"]
+CURVE_K = 0.005
+WIDE_M = 4.6
+FRAME_MS = 40  # J3 ~25 Гц
+PARITY = {  # запасной вариант, если PARITY_SPEC из репо не прочитался (req_check.py, 21.11)
+    "out_frac_any": (">=", 0.90, "frames", 1),
+    "k_ratio_med": ("range", (0.80, 1.25), "curve_frames", 10),
+    "sign_agree": (">=", 0.90, "curve_frames", 10),
+    "shift_gt1_frac": ("<=", 0.0, "frames_pair", 10),
+    "jitter_ratio": ("<=", 1.5, "frames_pair", 10),
+    "span_ratio_med": ("range", (0.80, 1.20), "frames_pair", 10),
+    "wide_frac": ("rel_raw", 0.02, "frames", 10),
+}
+
+
+# --- источники из клона LMB ----------------------------------------------------------------------------------
+def _clone(ctx) -> str:
+    from ...services.repo import checkout_path
+
+    return checkout_path(ctx.settings, LMB_PROJECT)
+
+
+def _tools(clone: str):
+    d = os.path.join(clone, "docs", "neuroslope", "tools")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import compare_raw_vs_lmb as crl  # noqa: PLC0415 — модуль LMB, путь — клон демона
+
+    return crl
+
+
+def requirements(clone: str) -> list[dict]:
+    """Требования LMB с origin/master клона (рабочее дерево может быть на ветке задачи)."""
+    r = subprocess.run(
+        ["git", "-C", clone, "show", "origin/master:docs/testing/requirements/lmb_requirements.json"],
+        capture_output=True,
+        text=True,
+    )
+    try:
+        return json.loads(r.stdout).get("requirements") or []
+    except ValueError:
+        return []
+
+
+# --- метрики по записи ---------------------------------------------------------------------------------------
+def _pair_ok(crl, lanes) -> bool:
+    h = lanes.get("host") or []
+    return len(h) >= 2 and crl.valid(h[0]) and crl.valid(h[1])
+
+
+def _any_ok(crl, lanes) -> bool:
+    return any(crl.valid(x) for x in (lanes.get("host") or [])[:2])
+
+
+def _median(xs):
+    return statistics.median(xs)
+
+
+def _p90(xs):
+    ys = sorted(xs)
+    return ys[min(len(ys) - 1, int(0.9 * (len(ys) - 1) + 0.5))]
+
+
+def _sign(x):
+    return (x > 0) - (x < 0)
+
+
+def _episodes(ts: list[int], bad: list[bool], min_ms: int) -> list[tuple[int, int]]:
+    """Подряд идущие плохие кадры дольше min_ms → [(t0, t1)]."""
+    out, start, last = [], None, None
+    for t, b in zip(ts, bad):
+        if b:
+            start = t if start is None else start
+            last = t
+        elif start is not None:
+            if last - start + FRAME_MS >= min_ms:
+                out.append((start, last))
+            start = None
+    if start is not None and last - start + FRAME_MS >= min_ms:
+        out.append((start, last))
+    return out
+
+
+def measure(crl, raw: dict, lmb: dict) -> dict:
+    """Записанный выход LMB против сырого J3 того же кадра → метрики требований и окна-нарушения."""
+    # только кадры J3, которые LMB обработал: таймер узла 50 мс против 25 Гц камеры — ~1/3 кадров LMB не берёт
+    # вовсе (TIME.REQ.003, проверяется по исходнику), это не «молчание» на этих кадрах
+    ts = sorted(set(raw) & set(lmb))
+    if not ts:
+        return {}
+    pair = [t for t in ts if _pair_ok(crl, raw[t])]
+    anyv = [t for t in ts if _any_ok(crl, raw[t])]
+    has = {t for t in ts if _any_ok(crl, lmb[t])}  # слоты позиционные: пустой слот — нули, не граница
+
+    def frac(a, b):
+        return round(len(a) / len(b), 3) if b else None
+
+    rows = []
+    for t in pair:
+        ll = lmb.get(t)
+        if not ll or not _pair_ok(crl, ll):
+            continue
+        rh, lh = raw[t]["host"], ll["host"]
+        k_raw = 0.5 * (crl.kappa_chord(rh[0]["curve"]) + crl.kappa_chord(rh[1]["curve"]))
+        k_lmb = 0.5 * (crl.kappa_chord(lh[0]["curve"]) + crl.kappa_chord(lh[1]["curve"]))
+        reach = min(h["curve"]["length"] for h in rh[:2] + lh[:2])
+        rows.append(
+            {
+                "t": t,
+                "k_raw": k_raw,
+                "k_lmb": k_lmb,
+                "c0": crl.center(lh, 0.0) - crl.center(rh, 0.0),
+                "c15": (crl.center(lh, 15.0) - crl.center(rh, 15.0)) if reach >= 15.0 else None,
+                "c0_raw": crl.center(rh, 0.0),
+                "c0_lmb": crl.center(lh, 0.0),
+                "span": statistics.fmean(h["curve"]["length"] for h in lh[:2])
+                / max(1e-6, statistics.fmean(h["curve"]["length"] for h in rh[:2])),
+                "w_raw": abs(rh[0]["curve"]["a0"] - rh[1]["curve"]["a0"]),
+                "w_lmb": abs(lh[0]["curve"]["a0"] - lh[1]["curve"]["a0"]),
+            }
+        )
+    curve = [r for r in rows if abs(r["k_raw"]) > CURVE_K]
+    c15 = [abs(r["c15"]) for r in rows if r["c15"] is not None]
+    d_raw = [abs(b["c0_raw"] - a["c0_raw"]) for a, b in zip(rows, rows[1:])]
+    d_lmb = [abs(b["c0_lmb"] - a["c0_lmb"]) for a, b in zip(rows, rows[1:])]
+    m = {
+        "frames_raw": len(raw),
+        "frames": len(ts),
+        "frames_pair": len(rows),
+        "curve_frames": len(curve),
+        "out_frac_any": frac([t for t in anyv if t in has], anyv),
+        "out_frac_pair": frac([t for t in pair if t in has], pair),
+        "silence_on_curve_pair": frac(
+            [t for t in pair if t not in has and abs(0.5 * sum(crl.kappa_chord(h["curve"]) for h in raw[t]["host"][:2])) > CURVE_K],
+            [t for t in pair if abs(0.5 * sum(crl.kappa_chord(h["curve"]) for h in raw[t]["host"][:2])) > CURVE_K],
+        ),
+        "k_ratio_med": round(_median([abs(r["k_raw"]) / max(1e-9, abs(r["k_lmb"])) for r in curve]), 3)
+        if curve
+        else None,
+        "sign_agree": frac([r for r in curve if _sign(r["k_raw"]) == _sign(r["k_lmb"])], curve),
+        "shift_gt1_frac": frac([r for r in rows if abs(r["c0"]) > 1.0], rows),
+        "shift_max_m": round(max((abs(r["c0"]) for r in rows), default=0.0), 2) if rows else None,
+        "c15_err_med": round(_median(c15), 3) if c15 else None,
+        "c15_err_p90": round(_p90(c15), 3) if c15 else None,
+        "span_ratio_med": round(_median([r["span"] for r in rows]), 3) if rows else None,
+        "wide_frac": frac([r for r in rows if r["w_lmb"] > WIDE_M], rows),
+        "wide_frac_raw": frac([r for r in rows if r["w_raw"] > WIDE_M], rows),
+        "jitter_ratio": round(_median(d_lmb) / max(1e-6, _median(d_raw)), 3) if len(d_raw) > 1 else None,
+    }
+    by_t = {r["t"]: r for r in rows}
+    eps = []
+    for t0, t1 in _episodes(pair, [t not in has for t in pair], 1000):
+        eps.append({"kind": "молчит при паре на входе", "req": "ADAS.LMB.AVAIL.REQ.002", "t0": t0, "t1": t1})
+    for t0, t1 in _episodes(pair, [t in by_t and abs(by_t[t]["c0"]) > 1.0 for t in pair], 500):
+        mx = max(abs(by_t[t]["c0"]) for t in pair if t0 <= t <= t1 and t in by_t)
+        eps.append({"kind": f"центр полосы смещён до {mx:.1f} м", "req": "ADAS.LMB.AVAIL.REQ.004", "t0": t0, "t1": t1})
+    cts = [r["t"] for r in curve]
+    for t0, t1 in _episodes(cts, [_sign(r["k_raw"]) != _sign(r["k_lmb"]) for r in curve], 500):
+        eps.append({"kind": "кривизна обратного знака", "req": "ADAS.LMB.GEO.REQ.001", "t0": t0, "t1": t1})
+    eps.sort(key=lambda e: e["t0"] - e["t1"])  # самые длинные — первыми
+    return {"metrics": m, "episodes": eps[:20], "t_start": ts[0]}
+
+
+def evaluate(reqs: list[dict], m: dict, parity: dict) -> list[dict]:
+    """Требование (только dataset) → pass / fail / мало данных / не считается по записи."""
+    out = []
+    for r in reqs:
+        if r.get("check") != "dataset" or not isinstance(r.get("criterion"), dict):
+            continue
+        res = []
+        for c in r["criterion"].get("checks") or []:
+            name, op = c.get("metric"), c.get("op")
+            if op == "parity":
+                spec = parity.get(name)
+                if not spec:
+                    res.append((name, "нет порога", None))
+                    continue
+                op, limit, sup_key, sup_min = spec
+            else:
+                limit = c.get("value")
+                sup_key, sup_min = (c.get("support") or ["frames", 1])[:2]
+            v = m.get(name)
+            if v is None and name not in m:
+                res.append((name, "по записи не считается", None))
+                continue
+            if v is None or (m.get(sup_key) or 0) < sup_min:
+                res.append((name, "мало данных", v))
+                continue
+            if op == ">=":
+                ok = v >= limit
+            elif op == "<=":
+                ok = v <= limit
+            elif op == "range":
+                ok = limit[0] <= v <= limit[1]
+            elif op == "rel_raw":
+                ok = v <= (m.get(f"{name}_raw") or 0) + limit
+            else:
+                res.append((name, f"op {op}", v))
+                continue
+            res.append((name, "ok" if ok else "нарушено", v))
+        states = {s for _, s, _ in res}
+        verdict = "нарушено" if "нарушено" in states else "ok" if "ok" in states else "нет данных"
+        out.append({"id": r["id"], "title": r.get("title", ""), "verdict": verdict, "checks": res})
+    return out
+
+
+# --- джоба ---------------------------------------------------------------------------------------------------
+@registry.agent("node_health.select")
+def select(ctx, _p):
+    """Свежие бэги наката (каталог за node_health.days), ещё не измеренные; версии — по коммиту прошивки."""
+    import datetime as dt
+
+    from ...services.bags import DEFAULT_API, catalog
+    from .ride_review import ride_versions
+
+    today = dt.date.today()
+    rows = catalog(DEFAULT_API, today - dt.timedelta(days=int(ctx.settings.get("node_health.days", 2))), today, limit=500)
+    min_s = int(ctx.settings.get("node_health.min_s", 120))
+    out, by_sha = [], {}
+    for r in rows:
+        bag = r.get("bag_name")
+        if not bag or int(r.get("duration") or 0) < min_s or ctx.ledger.done("node_health_bag", bag):
+            continue
+        sha = str(r.get("adas_root_commit") or "")
+        if not sha:
+            continue
+        if sha not in by_sha:
+            by_sha[sha] = ride_versions(ctx, bag, sha)
+        if by_sha[sha]:
+            out.append({"bag": bag, "versions": by_sha[sha], "vehicle": r.get("vehicle") or ""})
+    out = out[: int(ctx.settings.get("node_health.per_run", 2))]
+    ctx.log.info(f"node_health: бэгов наката к замеру {len(out)}")
+    return out
+
+
+@registry.agent("node_health.one")
+def one(ctx, item):
+    from ...services.bagread import env_root
+    from ...services.bags import BagStore
+
+    clone = _clone(ctx)
+    crl = _tools(clone)
+    store = BagStore(env_root())
+    s = store.fetch(item["bag"], TOPICS, window=None, max_bytes=4096 << 20)
+    path = s["path"]
+    raw, lmb = crl.decode_lane_topic(path, crl.RAW_TOPIC), crl.decode_lane_topic(path, crl.LMB_TOPIC)
+    if not lmb:
+        if not ctx.dry_run:
+            ctx.ledger.mark("node_health_bag", item["bag"])
+        return {**item, "skipped": "LMB в бэге нет"}
+    res = measure(crl, raw, lmb)
+    try:
+        parity = dict(getattr(__import__("req_check"), "PARITY_SPEC", PARITY))
+    except Exception:  # noqa: BLE001
+        parity = PARITY
+    res["reqs"] = evaluate(requirements(clone), res.get("metrics") or {}, parity)
+    res.update(bag=item["bag"], versions=item["versions"], vehicle=item.get("vehicle", ""), at=time.time())
+    if not ctx.dry_run:
+        ctx.ledger.set_state(f"node_health.lmb.{item['bag']}", json.dumps(res, ensure_ascii=False))
+        ctx.ledger.mark("node_health_bag", item["bag"])
+    return res
+
+
+def _fmt_t(ms: int, t0: int) -> str:
+    return f"+{(ms - t0) / 1000:.0f} с"
+
+
+def _bag_detail(r: dict) -> str:
+    m = r.get("metrics") or {}
+    bad = [q for q in r.get("reqs") or [] if q["verdict"] == "нарушено"]
+    lines = [
+        f"**{r['bag']}**" + (f" ({r['vehicle']})" if r.get("vehicle") else "")
+        + f" — кадров J3 {m.get('frames')}, с парой {m.get('frames_pair')}, на поворотах {m.get('curve_frames')}"
+    ]
+    for q in bad:
+        vals = ", ".join(f"{n}={v}" for n, s, v in q["checks"] if s == "нарушено")
+        lines.append(f"🔴 {q['id']} «{q['title']}»: {vals}")
+    eps = r.get("episodes") or []
+    if eps:
+        lines.append("окна-нарушения (самые длинные):")
+        for e in eps[:8]:
+            lines.append(
+                f"- {_fmt_t(e['t0'], r['t_start'])}…{_fmt_t(e['t1'], r['t_start'])} ({(e['t1'] - e['t0']) / 1000 + 0.04:.1f} с): "
+                f"{e['kind']} · {e['req']}"
+            )
+    return "\n".join(lines)
+
+
+def _summary(version: str, runs: list[dict], prev: dict) -> tuple[str, dict]:
+    """Корень треда: по требованиям — в скольких бэгах нарушено (и динамика к прошлой версии)."""
+    agg: dict[str, dict] = {}
+    for r in runs:
+        for q in r.get("reqs") or []:
+            a = agg.setdefault(q["id"], {"title": q["title"], "bad": 0, "n": 0})
+            if q["verdict"] in ("ok", "нарушено"):
+                a["n"] += 1
+                a["bad"] += q["verdict"] == "нарушено"
+    lines = [f"📈 **Здоровье LMB · накат {version}** — бэгов {len(runs)} (по записи, весь бэг, только отчёт)"]
+    for rid, a in sorted(agg.items(), key=lambda kv: (-kv[1]["bad"], kv[0])):
+        if not a["n"]:
+            continue
+        p = prev.get(rid)
+        trend = ""
+        if p and p.get("n"):
+            was, now = p["bad"] / p["n"], a["bad"] / a["n"]
+            trend = " ↑ хуже" if now > was + 0.1 else " ↓ лучше" if now < was - 0.1 else ""
+        mark = "🔴" if a["bad"] else "🟢"
+        lines.append(f"{mark} {rid} «{a['title']}» — нарушено в {a['bad']} из {a['n']}{trend}")
+    return "\n".join(lines), agg
+
+
+@registry.agent("node_health.report")
+def report(ctx, results):
+    """Новые замеры → тред версии наката в канале оркестратора: корень — сводка (правится), ответ — по бэгу."""
+    new = [r for r in results or [] if r and r.get("reqs") is not None]
+    ctx.log.info(f"node_health: измерено {len(new)}")
+    mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
+    if not new or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
+        return {"measured": len(new)}
+    all_runs = []
+    for _k, v in ctx.ledger.states("node_health.lmb.").items():
+        try:
+            all_runs.append(json.loads(v))
+        except ValueError:
+            continue
+    for version in sorted({v for r in new for v in r["versions"]}):
+        runs = [r for r in all_runs if version in (r.get("versions") or [])]
+        last = ctx.ledger.get_state("node_health.lmb_last_version", "")
+        if version != last:  # новая версия наката: прошлая — база для динамики
+            prev_v = last
+            ctx.ledger.set_state("node_health.lmb_prev_version", last)
+            ctx.ledger.set_state("node_health.lmb_last_version", version)
+        else:
+            prev_v = ctx.ledger.get_state("node_health.lmb_prev_version", "")
+        prev = json.loads(ctx.ledger.get_state(f"node_health.agg.{prev_v}", "") or "{}") if prev_v else {}
+        text, agg = _summary(version, runs, prev)
+        root = ctx.ledger.get_state(f"node_health.thread.{version}", "")
+        if root and hasattr(mm, "update_post"):
+            mm.update_post(root, text)
+        else:
+            root = mm.post_thread(target, text)
+            ctx.ledger.set_state(f"node_health.thread.{version}", root)
+        for r in new:
+            if version in r["versions"]:
+                mm.post_thread(target, _bag_detail(r), root)
+        ctx.ledger.set_state(f"node_health.agg.{version}", json.dumps(agg, ensure_ascii=False))
+    return {"measured": len(new)}
+
+
+node_health = registry.pipeline(
+    "node_health", [Produce(lambda ctx: None), select, ForEach(one, on_error="collect"), report]
+)
