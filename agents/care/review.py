@@ -112,6 +112,12 @@ def _context(mr) -> str:
     return f"## Описание MR (написал автор)\n{(mr.get('description') or '(описания нет)')[:6000]}"
 
 
+def _stat(wt, base) -> str:
+    """Оглавление изменений на старт хода: модель не ищет сама, какие файлы трогал MR."""
+    st = _git(wt, "diff", "--stat=160", f"{base}...HEAD").stdout.strip()
+    return f"\n\n## Файлы MR (git diff --stat)\n{st[:4000]}" if st else ""
+
+
 # --- модель ----------------------------------------------------------------------------------------
 def _run(ctx, eng, prompt, wt, tag):
     """Ход модели в чекауте MR. Пустой ответ (обрыв соединения с qwen — ECONNRESET, таймаут) — одна
@@ -492,7 +498,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
                 title=mr.get("title", ""),
                 target=target,
                 base=base,
-                context=_context(mr),
+                context=_context(mr) + _stat(wt, base),
             ),
             wt,
             "full",
