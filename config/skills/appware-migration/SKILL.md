@@ -752,8 +752,8 @@ namespace atom::myfeature
 // Topics and protocols are DATA, not hard-coded literals — lets you point IVI at ITC for laptop runs.
 struct AWNodeConfig
 {
-    std::string command_topic{"/assist/myFeatureCommand"};   // MQTT proto-as-string in
-    std::string status_topic {"/assist/myFeatureStatus"};    // MQTT proto-as-string out
+    std::string command_topic{"/assist/myFeatureCommand"};   // MQTT in  (typed POD subscription: appware FromProto)
+    std::string status_topic {"/assist/myFeatureStatus"};    // MQTT out (typed POD publisher: appware ToProto)
     atom::aw::messaging::protocols::Protocol command_protocol{
         atom::aw::messaging::protocols::Protocol::MQTT};
     std::string config_path{"/opt/adas_main_app/myfeature/myfeature_config.json"};
@@ -772,7 +772,7 @@ private:
 
     void OnTimer();                                          // periodic heartbeat
     void Handle(const atom::can::bd::pod::BCM03& data);      // one overload per POD input
-    void Handle_Command(const std::string& bytes);          // MQTT proto-as-string input
+    void Handle_Command(const std::string& bytes);          // legacy style; prefer Handle(const pod::Command&)
 
     AWNodeConfig cfg_;
     PublisherPtr status_pub_;
