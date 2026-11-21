@@ -180,6 +180,30 @@ def _gitlab_tree(a):
     return "\n".join(files) or "пусто"
 
 
+def _ci_job_play(a):
+    """Запустить РУЧНУЮ джобу (status manual) последнего пайплайна МОЕГО MR — например conan-lock-update.
+    Ревью сессий 21.11 (ADAS-55267): модель трижды искала, как пересобрать conan.lock через ручную джобу CI."""
+    gl = _gl()
+    mr = gl.get_mr(a["mr"]) or {}
+    if not mr:
+        return "MR не найден"
+    if not mr.get("mine"):
+        return f"{mr['id']}: не мой MR (автор {mr.get('author', '?')}) — ручные джобы запускаю только в своих"
+    want = str(a.get("job") or "").strip()
+    jobs = gl.jobs(mr["id"])
+    manual = [j for j in jobs if j.get("status") == "manual"]
+    hit = [j for j in manual if j.get("name") == want] or [j for j in manual if want and want in j.get("name", "")]
+    if len(hit) != 1:
+        names = ", ".join(j.get("name", "") for j in manual) or "нет"
+        return f"ручная джоба «{want}» не найдена однозначно; ручные в последнем пайплайне: {names}"
+    j = hit[0]
+    gl.play_job(mr["id"], j["id"])
+    return (
+        f"запущена ручная джоба {j['name']} (стадия {j.get('stage', '?')}, id {j['id']}) в {mr['id']}; "
+        "результат — ci_jobs / ci_trace, когда закончится"
+    )
+
+
 def _gitlab_mrs(a):
     which = a.get("which", "mine")
     mrs = _gl().review_queue() if which == "review" else _gl().open_mrs()
@@ -629,6 +653,13 @@ TOOLS = {
         ["mr"],
         "CI MR по стадиям и джобам (статус, длительность, ссылки на упавшие/ручные), мержабельность, апрувы.",
         lambda a: _facts().ci_jobs(_gl(), a["mr"]),
+    ),
+    "ci_job_play": (
+        {"mr": _STR, "job": _STR},
+        ["mr", "job"],
+        "Запустить РУЧНУЮ джобу CI (status manual) последнего пайплайна моего MR — например conan-lock-update "
+        "(перегенерация conan.lock). Только мои MR и только ручные джобы; имя — как в ci_jobs.",
+        _ci_job_play,
     ),
     "my_mrs": (
         {},

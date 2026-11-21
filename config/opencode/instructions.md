@@ -11,3 +11,6 @@
   инструмент read с offset/limit; git на чтение — `cd <клон> && git log/show/diff …` или MCP git_read.
 - Код MR — в клоне демона `/workspace/atom/.orc/<репа>` (или где указано в задании); ручные `/workspace/atom/<репа>` —
   чужие ветки, не этот MR.
+- conan.lock руками не правь и conan не запускай. Пересобрать lock в своём MR — ручная джоба CI:
+  `tools.orcgitlab.ci_jobs({mr})` покажет ручные джобы, `tools.orcgitlab.ci_job_play({mr, job: "conan-lock-update"})`
+  запустит (только свои MR, только джобы со статусом manual); результат — снова ci_jobs / ci_trace.
