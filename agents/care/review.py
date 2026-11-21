@@ -112,6 +112,44 @@ def _context(mr) -> str:
     return f"## Описание MR (написал автор)\n{(mr.get('description') or '(описания нет)')[:6000]}"
 
 
+def _task(ctx, gl, mr) -> str:
+    """Задача MR (ключ в ветке/заголовке): описание тикета, для моей задачи — план демона, другие MR задачи.
+    Ревью сверяет MR с задачей: описание MR пишет автор, «не сделал X» оттуда не видно (21.11: соответствие
+    задаче проверял отдельный task-review в обход MR — без следа в тредах)."""
+    from ...services import units
+    from ..taskctx import parent_ticket
+
+    key = parent_ticket(mr)
+    jira = getattr(ctx.services, "jira", None)
+    if not key or not hasattr(jira, "search"):
+        return ""
+    try:
+        rows = jira.search(f"key = {key}", limit=1, desc_max=4000)
+    except Exception:  # noqa: BLE001 — без Jira ревью идёт по коду
+        return ""
+    if not rows:
+        return ""
+    tk = rows[0]
+    parts = [
+        f"## Задача {key} «{tk.get('summary', '')}» [{tk.get('status', '')}]\n"
+        + ((tk.get("description") or "").strip() or "(описания нет)")
+    ]
+    plan = units.get(ctx.ledger, key, "plan") or {}
+    if mr.get("mine") and plan.get("steps"):
+        from ..task import plan_text
+
+        parts.append("## План задачи (по репам)\n" + plan_text(plan["steps"])[:2500])
+    try:
+        sib = [m for m in gl.mrs_for_ticket(key, state="all") if m["id"] != mr["id"] and m.get("state") != "closed"]
+    except Exception:  # noqa: BLE001
+        sib = []
+    if sib:
+        parts.append(
+            "## Другие MR этой задачи\n" + "\n".join(f"- {m['id']} [{m.get('state', '')}] — {m.get('title', '')[:100]}" for m in sib)
+        )
+    return "\n\n" + "\n\n".join(parts)
+
+
 def _stat(wt, base) -> str:
     """Оглавление изменений на старт хода: модель не ищет сама, какие файлы трогал MR."""
     st = _git(wt, "diff", "--stat=160", f"{base}...HEAD").stdout.strip()
@@ -136,7 +174,11 @@ def _run(ctx, eng, prompt, wt, tag):
     return ""
 
 
-def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list[dict]:
+def _norm(t: str) -> str:
+    return " ".join(re.sub(r"[«»\"'`*_]", "", t or "").lower().split())
+
+
+def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False, task: str = "") -> list[dict]:
     st = ctx.settings
     max_comments = int(st.get("review.max_comments_per_mr", 6))
     max_nits = 0 if follow_up else int(st.get("review.max_nits_per_mr", 3))
@@ -146,7 +188,7 @@ def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list
         max_nits=max_nits,
         style=prompts.text("review.style"),
         anchors=_render_anchors(diff_anchors),
-        context=_context(mr),
+        context=_context(mr) + task,
         existing=_existing(mr),
         report=report[:60000],
         max_comments=max_comments,
@@ -164,9 +206,15 @@ def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list
         path = str(f.get("file") or "")
         if line and line not in diff_anchors.get(path, []):
             line = 0  # строка не из диффа — общим комментом с файлом
+        sev = f.get("severity")
+        if sev == "task":
+            # «по задаче не сделано» — только с дословной цитатой требования (защита от придумок, как в task_review)
+            quote = _norm(str(f.get("quote") or ""))
+            if len(quote) < 12 or quote not in _norm(task):
+                continue
         out.append(
             {
-                "severity": "critical" if f.get("severity") == "critical" else "nit",
+                "severity": "critical" if sev in ("critical", "task") else "nit",
                 "file": path,
                 "line": line,
                 "comment": str(f["comment"]).strip(),
@@ -500,6 +548,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     links = {"posted": [], "closed": [], "replied": []}  # id нот — ссылки в уведомлении
 
     if first:
+        task = _task(ctx, gl, mr)
         base = _git(wt, "merge-base", f"origin/{target}", "HEAD").stdout.strip()[:12] or f"origin/{target}"
         slash = (
             f"/code-review {ctx.settings.get('review.effort', 'high')}\n\n"
@@ -519,7 +568,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
                 title=mr.get("title", ""),
                 target=target,
                 base=base,
-                context=_context(mr) + _stat(wt, base),
+                context=_context(mr) + _stat(wt, base) + task,
             ),
             wt,
             "full",
@@ -528,7 +577,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
             # таймаут/сбой модели — это не «замечаний нет»: не помечаем ревьюенным и не апрувим
             _again(ctx, mr)
             raise SkipItem(f"{mr['id']}: ревью не получилось (пустой ответ модели) — повторю в следующий раз")
-        out["findings"] = _filter(ctx, eng, report, mr, diff_anchors)
+        out["findings"] = _filter(ctx, eng, report, mr, diff_anchors, task=task)
         out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
         _remember(ctx, mr, head=sha, fp=fp, comments=int(st.get("comments", 0)) + out["posted"])
         delta_kind = "none"

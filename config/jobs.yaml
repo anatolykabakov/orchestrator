@@ -150,14 +150,16 @@ jobs:
   #     interval: 30m
   #   dry_run: false
 
-  # то же по моим задачам — пост в канал оркестратора
-  task-watch-mine:
-    pipeline: task_watch
-    params:
-      profile: mine
-    trigger:
-      interval: 30m
-    dry_run: false
+  # то же по моим задачам — выключено 21.11: соответствие задаче проверяет ревью MR, итог перед закрытием —
+  # task-review (все MR влиты), закрытие — jira-close после чистого итога; повторная проверка после закрытия
+  # тратила ~2,5 ч модели в сутки ради единиц задач
+  # task-watch-mine:
+  #   pipeline: task_watch
+  #   params:
+  #     profile: mine
+  #   trigger:
+  #     interval: 30m
+  #   dry_run: false
 
   # накат AW: пост в ~adas-aw за постом бота наката adcu, сбор MR из треда (гейт: апрувы, зелёный пайплайн, ABI),
   # ветка appware с выпуском пакета и MR в накатную ветку adcu (care/aw_ride)

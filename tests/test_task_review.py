@@ -60,7 +60,7 @@ class TestTaskReview(unittest.TestCase):
             Settings(
                 {
                     "workspace": self.tmp,
-                    "task_review": {"enabled": True, "min_interval_min": 0, **review},
+                    "task_review": {"enabled": True, "min_interval_min": 0, "during_work": True, **review},
                     "event_jobs": {"task-review": 0},
                     "jira_close": {"mrs_cache_s": self.cache_s},
                 }
@@ -408,3 +408,24 @@ class TestEventDriven(unittest.TestCase):
         wake.poke(ctx, "task-review", "ADAS-9")
         self.assertEqual(wake.gate(ctx, "task-review"), (False, {"ADAS-9"}))
         self.assertIsNone(wake.gate(ctx, "task-review"))  # ключи забраны
+
+
+class TestOnlyFinalByDefault(unittest.TestCase):
+    def test_open_mr_skipped_review_mr_checks_it(self):
+        import os
+        import tempfile
+        from types import SimpleNamespace
+
+        from orchestrator.core.context import Context, Logger
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        ctx = Context(Settings({"task_review": {"enabled": True}, "event_jobs": {"task-review": 0}}),
+                      SimpleNamespace(jira=None, gitlab=None), led, Logger(quiet=True), dry_run=False)
+        from unittest import mock
+
+        with mock.patch.object(R, "my_tickets", return_value=[{"key": "ADAS-1"}]), \
+             mock.patch.object(R, "all_mrs", return_value=[{"id": "a/b!1", "state": "opened", "sha": "x"}]):
+            self.assertEqual(R.select(ctx, None), [])
+
