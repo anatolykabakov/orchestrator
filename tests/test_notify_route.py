@@ -27,6 +27,9 @@ class MM:
             self.chan.append(text)
         return f"p{self.n}"
 
+    def update_post(self, pid, text):
+        self.updated = (pid, text)
+
     def permalink(self, pid):
         return f"https://mm/pl/{pid}"
 
@@ -54,29 +57,34 @@ class TestNotifyRoute(unittest.TestCase):
         self.assertEqual(N.level("work", "❗ к тебе: x"), "channel")
         self.assertEqual(N.level("netcheck", "корп-сеть восстановилась"), "channel")
 
-    def test_routine_to_log_work_to_thread_human_to_channel(self):
+    def test_unit_lines_only_in_thread_flag_on_root(self):
         def fn(ctx):
             ctx.report(MR, "нажал «build eng TDA4 SOC»")
             ctx.report(MR, "поправил 2 в abc: [#1], [#2]")
             ctx.report(MR, "❗ к тебе: CI красный, кодер не дал правок")
 
         self._run("fix-pipeline", fn)
-        self.assertEqual(len(self.mm.chan), 2)  # корень треда ADAS-9 + строка ❗
+        self.assertEqual(len(self.mm.chan), 1)  # только корень треда ADAS-9
         self.assertIn("🧵 **[ADAS-9]", self.mm.chan[0])
-        self.assertIn("❗ к тебе: CI красный", self.mm.chan[1])
-        self.assertIn("[тред](https://mm/pl/p1)", self.mm.chan[1])
-        self.assertNotIn("нажал", "".join(self.mm.chan) + "".join(t for _, t in self.mm.thread))
         body = self.mm.thread[0][1]
         self.assertIn("поправил 2", body)
-        self.assertIn("❗ к тебе", body)  # и в тред — журнал полный
+        self.assertIn("❗ к тебе", body)
+        self.assertNotIn("нажал", body)
+        self.assertEqual(self.mm.updated[0], "p1")
+        self.assertIn("❗ ждёт тебя", self.mm.updated[1])
 
-    def test_thread_reused_and_repeat_suppressed(self):
+    def test_repeat_suppressed_in_thread(self):
         self._run("work", lambda ctx: ctx.report("ADAS-1", "✅ последний гейт: заезд BAG_2026_11_19_10_50_58 чистый"))
         self._run("work", lambda ctx: ctx.report("ADAS-1", "✅ последний гейт: заезд BAG_2026_11_19_11_00_00 чистый"))
         self.assertEqual(sum("🧵" in x for x in self.mm.chan), 1)
-        self.assertEqual(sum("✅" in x for x in self.mm.chan), 1)  # второй — только в тред
-        self.assertEqual(len(self.mm.thread), 2)
-        self.assertEqual({r for r, _ in self.mm.thread}, {"p1"})
+        self.assertEqual(len(self.mm.thread), 1)
+
+    def test_unit_inferred_from_text(self):
+        self._run("work", lambda ctx: ctx.report("work#77", "❗ к тебе: task.resume ADAS-55324@step:x не вышла"))
+        self.assertEqual(len(self.mm.chan), 1)
+        self.assertIn("ADAS-55324", self.mm.chan[0])  # корень треда задачи, а не строка в канале
+        self.assertEqual(len(self.mm.thread), 1)
+        self.assertEqual(N.infer_unit("ride-bot", "какую катать? ADAS-1, ADAS-2"), "")
 
     def test_autonomy_merged_per_mr(self):
         def fn(ctx):
@@ -84,7 +92,7 @@ class TestNotifyRoute(unittest.TestCase):
                 ctx.report(MR, f"❗ к тебе: [тред](https://gl/7#n{i}) — по рамкам автономии решаешь ты (fix_my_mr): s{i}")
 
         self._run("gitlab-comments", fn)
-        line = self.mm.chan[-1]
+        line = self.mm.thread[-1][1]
         self.assertIn("3 тредов ждут твоего решения (fix_my_mr)", line)
         self.assertIn("https://gl/7#n2", line)
 

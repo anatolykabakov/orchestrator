@@ -139,6 +139,10 @@ class MattermostLive:
         self.posted.append({"channel": cid, "chars": len(text), "root": root_id})
         return getattr(p, "id", "") or (p.get("id", "") if isinstance(p, dict) else "")
 
+    def update_post(self, post_id: str, text: str) -> None:
+        """Правка своего поста (корень треда единицы работы: пометка «❗ ждёт тебя»)."""
+        self._c().update_post(post_id, text)
+
     def reply(self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat"):
         """Ответ в канал, тредом под root_id (если задан); с пометкой ИИ-ассистента."""
         from .disclosure import mark

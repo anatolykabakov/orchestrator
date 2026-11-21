@@ -5,8 +5,9 @@
 - лог — рутина без решения (уже есть в журнале демона и карточке единицы): в канал не идёт;
 - тред — всё по тикету/MR: один тред на единицу работы (корневой пост «🧵 ADAS-N»), строки — ответами;
 - канал — то, что ждёт человека (❗, ✅ можно вливать/закрыть, сеть, тесты): корневой строкой со ссылкой на тред.
-Однотипные ❗ (треды «решаешь ты» по одному MR) склеиваются; одна и та же ❗/✅ по единице за сутки в канал
-второй раз не идёт — только в тред. Правила дополняются в settings `notify.log_patterns` / `notify.channel_patterns`.
+21.11 (вторая итерация): всё по единице работы — только в её тред, без дублей в канал; вопрос ко мне — пометкой
+в корневом посте треда. Однотипные ❗ (треды «решаешь ты» по одному MR) склеиваются; одна и та же ❗/✅ по
+единице за сутки второй раз не пишется. Правила дополняются в settings `notify.log_patterns` / `notify.channel_patterns`.
 """
 
 from __future__ import annotations
@@ -78,21 +79,63 @@ def _line(it: dict) -> str:
     return f"{it['ref']} — {it['text']}" if it["ref"] else it["text"]
 
 
+_TICKET = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
+_MR = re.compile(r"\b((?:[\w.-]+/)+[\w.-]+)!(\d+)\b")
+_MM = re.compile(r"/pl/([a-z0-9]{26})\b")
+
+
+def infer_unit(ref: str, text: str) -> str:
+    """Строка без единицы (work#77, «просьба», «inbox»…) — единица из текста: тикет → MR → тред MM ('' — нет)."""
+    blob = f"{ref} {text}"
+    tickets = set(_TICKET.findall(blob))
+    if len(tickets) > 1:
+        return ""  # про несколько работ сразу (накат: «какую катать?») — общее, в канал
+    if tickets:
+        return tickets.pop()
+    if m := _MR.search(blob):
+        return f"mr:{m.group(1)}!{m.group(2)}"
+    if m := _MM.search(blob):
+        return f"mm:{m.group(1)}"
+    return ""
+
+
+def _title(ctx, mm, unit: str, ref: str) -> str:
+    if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", unit):  # тикет — по нему, а не по первому попавшемуся MR
+        base = str(ctx.settings.get("jira.url", "https://jira.e-kama.com")).rstrip("/")
+        return f"[{unit}]({base}/browse/{unit})"
+    if unit.startswith("mm:") and hasattr(mm, "permalink"):
+        return f"[тред MM]({mm.permalink(unit[3:])})"
+    return ref or unit
+
+
 def _thread_root(ctx, mm, target: str, unit: str, ref: str) -> str:
     key = f"notify.thread.{unit}"
     root = ctx.ledger.get_state(key, "") or ""
     if not root:
-        if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", unit):  # тикет — по нему, а не по первому попавшемуся MR
-            base = str(ctx.settings.get("jira.url", "https://jira.e-kama.com")).rstrip("/")
-            ref = f"[{unit}]({base}/browse/{unit})"
-        root = mm.post_thread(target, f"🧵 **{ref or unit}** — журнал работы") or ""
+        title = f"🧵 **{_title(ctx, mm, unit, ref)}** — журнал работы"
+        root = mm.post_thread(target, title) or ""
         if root:
             ctx.ledger.set_state(key, root)
+            ctx.ledger.set_state(f"notify.title.{unit}", title)
     return root
 
 
+def _flag_root(ctx, mm, unit: str, root: str, text: str) -> None:
+    """Вопрос ко мне в треде — пометка в корневом посте (правка, канал не засоряется): видно в списке тредов."""
+    if not hasattr(mm, "update_post"):
+        return
+    title = ctx.ledger.get_state(f"notify.title.{unit}", "") or f"🧵 **{unit}** — журнал работы"
+    short = _LINK.sub(r"\1", text).removeprefix("❗ к тебе:").strip()[:140]
+    try:
+        mm.update_post(root, f"{title}\n❗ ждёт тебя ({time.strftime('%d.%m %H:%M')}): {short}")
+    except Exception:  # noqa: BLE001 — пометка вторична
+        pass
+
+
 def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
-    """items — ctx.report_items прогона. Сбой доставки — исключение (once не помечаются, runner)."""
+    """items — ctx.report_items прогона. Всё по единице работы (тикет, MR, тред MM) — только в её тред; в канал —
+    только строки без единицы (сеть, тесты демона, накат). ❗ по единице — ещё пометкой в корне треда.
+    Одна и та же ❗/✅ по единице за сутки второй раз не пишется. Сбой доставки — исключение (runner)."""
     head = f"**{job}**"
     now = time.time()
     by_unit: dict[str, list[dict]] = {}
@@ -102,33 +145,28 @@ def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
         if lv == "log":
             ctx.log.info(f"notify[лог] {_line(it)}")
             continue
-        unit = it.get("unit") or ""
-        if unit:
-            by_unit.setdefault(unit, []).append(it)
-        if lv == "channel" or not unit:
-            if unit:
-                sk = f"notify.sig.{signature(unit, it['text'])}"
-                last = float(ctx.ledger.get_state(sk, "0") or 0)
-                if now - last < REPEAT_S:
-                    continue  # то же самое по этой единице за сутки уже было в канале — только в тред
-                it["_sig"] = sk
+        unit = it.get("unit") or infer_unit(it["ref"], it["text"])
+        if not unit:
             chan.append(it)
-    roots = {}
+            continue
+        if lv == "channel":
+            sk = f"notify.sig.{signature(unit, it['text'])}"
+            if now - float(ctx.ledger.get_state(sk, "0") or 0) < REPEAT_S:
+                ctx.log.info(f"notify[повтор] {_line(it)}")
+                continue
+            ctx.ledger.set_state(sk, str(now))
+            it["_flag"] = "❗" in it["text"]
+        by_unit.setdefault(unit, []).append(it)
     for unit, its in by_unit.items():
         root = _thread_root(ctx, mm, target, unit, its[0]["ref"])
         if not root:
+            chan.extend(its)  # тред не создался — не теряем
             continue
-        roots[unit] = root
         for msg in chunks(head, [f"• {it['text']}" for it in its]):
             mm.post_thread(target, msg, root)
+        flagged = [it for it in its if it.get("_flag")]
+        if flagged:
+            _flag_root(ctx, mm, unit, root, flagged[-1]["text"])
     if chan:
-        link = getattr(mm, "permalink", None)
-        lines = []
-        for it in chan:
-            tail = f" · [тред]({link(roots[it['unit']])})" if link and it.get("unit") in roots else ""
-            lines.append(f"• {_line(it)}{tail}")
-        for msg in chunks(head, lines):
+        for msg in chunks(head, [f"• {_line(it)}" for it in chan]):
             mm.post(target, msg)
-    for it in chan:
-        if it.get("_sig"):
-            ctx.ledger.set_state(it["_sig"], str(now))
