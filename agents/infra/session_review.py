@@ -1,0 +1,361 @@
+"""session_review — ревью сессии модели как ревью MR: замечания по процессу, чтобы оптимизировать оркестратор.
+
+Метрики session_audit говорят «сколько и где»; ревью — «что пошло не так и что поменять»: по входным данным,
+заданию, вызовам инструментов, работе модели, коду оркестратора и контексту — с шагом сессии как доказательством
+(21.11 ADAS-55323: гейт до push противоречил ступени задачи, модель сделала лишнее — это видно только в
+хронологии, не в счётчиках).
+
+Код собирает дайджест (хронология ходов: блоки промпта и их размеры, каждый вызов инструмента с размером ответа,
+ошибками и повторами, токены контекста на шаге, итог хода, что потом сделал оркестратор по audit) — ревьюер
+(движок engines.session_review: opencode/claude, меняется настройкой) отдаёт замечания JSON. Итог — отчёт
+var/reports/session-review/<имя>-<sid>.md, метрика review.session.<sid>, строка в канал; summary() — какие
+замечания повторяются по всем сессиям (очередь доработок оркестратора).
+
+Руками: python3 -m orchestrator.agents.infra.session_review <sid> [--dry]   (без --dry — с ходом ревьюера)
+        python3 -m orchestrator.agents.infra.session_review --summary [дней]
+"""
+
+from __future__ import annotations
+
+import collections
+import json
+import os
+import re
+import sys
+import time
+
+from ...core import ForEach, Produce, registry
+from . import session_audit as audit
+
+REPORTS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "var", "reports", "session-review")
+DEFAULTS = {
+    "window_tokens": 262144,  # окно модели (opencode.json limit.context) — доля пика контекста
+    "digest_chars": 40000,  # дайджест в промпт ревьюера
+    "min_total": 150_000,  # ревьюим сессии не меньше (знаков контекста) или с находками аудита
+    "per_run": 2,  # сессий за прогон (ход ревьюера долгий)
+    "grow": 1.3,  # повторное ревью — когда сессия выросла в столько раз
+}
+_HEAD = re.compile(r"^(#{1,3} .{0,80}|[А-ЯA-Z][А-ЯA-Z ]{3,40}:)", re.M)
+
+
+def _lim(ctx) -> dict:
+    return {**DEFAULTS, **((ctx.settings.get("session_review") or {}) if ctx else {})}
+
+
+def _blocks(prompt: str) -> list[tuple[str, int]]:
+    """Блоки промпта по заголовкам → [(заголовок, знаков)] — видно, чем набит промпт."""
+    heads = list(_HEAD.finditer(prompt))
+    if not heads:
+        return [("(без заголовков)", len(prompt))]
+    out = [("(начало)", heads[0].start())] if heads[0].start() > 200 else []
+    for i, m in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(prompt)
+        out.append((m.group(0).strip()[:70], end - m.start()))
+    return out
+
+
+def _ctx_tokens(x: dict) -> int:
+    """Контекст на шаге: новые токены + прочитанные из кэша (основная часть контекста — в кэше)."""
+    t = x.get("tokens") or {}
+    c = t.get("cache") or {}
+    return int(t.get("input", 0) or 0) + int(c.get("read", 0) or 0) + int(c.get("write", 0) or 0)
+
+
+def _args(inp: dict) -> str:
+    for k in ("filePath", "path", "pattern", "id", "query"):
+        if inp.get(k):
+            extra = f" {inp['pattern']}" if k == "path" and inp.get("pattern") else ""
+            return str(inp[k]).replace("/workspace/atom/", "") + extra
+    code = str(inp.get("code") or inp.get("command") or "")
+    calls = re.findall(r"tools\.(\w+\.\w+)\(\s*(\{[^}]{0,120})", code)
+    if calls:
+        return "; ".join(f"{n}{a}" for n, a in calls[:3])
+    return " ".join(code.split())[:120]
+
+
+def digest(export: dict, events: list[str] | None = None, lim: dict | None = None) -> str:
+    """Экспорт сессии → компактная хронология для ревьюера."""
+    lim = {**DEFAULTS, **(lim or {})}
+    msgs = export.get("messages") or []
+    m = audit.measure(export)
+    peak = max((_ctx_tokens(x) for x in msgs if x.get("type") == "assistant"), default=0)
+    lines = [
+        f"ИТОГО: {m['total'] // 1000} тыс. знаков контекста, ходов {m['turns']}, вызовов {m['tool_calls']}, сжатий "
+        f"{m['compactions']}, пик контекста {peak} токенов ({peak * 100 // max(1, lim['window_tokens'])}% окна)",
+        "по источникам: " + ", ".join(f"{k} {v // 1000} тыс." for k, v in m["by"].items()),
+        "",
+    ]
+    turn = step = 0
+    seen = collections.Counter()
+    last_text = ""
+    for x in msgs:
+        t = x.get("type")
+        if t == "user":
+            if last_text:
+                lines.append(f"  итог хода: {' '.join(last_text.split())[:600]}")
+                last_text = ""
+            turn += 1
+            step = 0
+            body = audit._text(x)
+            first = " ".join(body.strip().strip('"').split())[:200]
+            blocks = sorted(_blocks(body), key=lambda b: -b[1])[:8]
+            lines.append(f"ХОД {turn} — задание ({len(body)} знаков): {first}")
+            lines.append("  блоки: " + "; ".join(f"«{h}» {n}" for h, n in blocks))
+        elif t == "synthetic":
+            body = audit._text(x)
+            lines.append(
+                f"  [подставлено автоматически: {body.splitlines()[0][:100] if body else '?'} — {len(body)} знаков]"
+            )
+        elif t == "compaction":
+            lines.append("  [СЖАТИЕ КОНТЕКСТА — история хода сокращена]")
+        elif t == "system" and "tool catalog" in audit._text(x)[:200]:
+            lines.append(f"  [каталог инструментов заново — {len(audit._text(x))} знаков]")
+        elif t == "assistant":
+            think = sum(len(c.get("text") or "") for c in x.get("content") or [] if c.get("type") == "reasoning")
+            calls = [c for c in x.get("content") or [] if c.get("type") == "tool"]
+            for c in x.get("content") or []:
+                if c.get("type") == "text" and (c.get("text") or "").strip():
+                    last_text = c["text"]
+            if not calls and think < 3000:
+                continue
+            step += 1
+            head = f"  шаг {step} [{x.get('agent', '')}] контекст {_ctx_tokens(x)} ток."
+            if think >= 3000:
+                head += f", рассуждения {think} знаков"
+            lines.append(head)
+            for c in calls:
+                st = c.get("state") or {}
+                name, args = c.get("name", "?"), _args(st.get("input") or {})
+                out = audit._tool_out(st)
+                flags = []
+                if st.get("status") == "error":
+                    err = st.get("error") or {}
+                    flags.append(f"ОШИБКА {err.get('type', '')}: {str(err.get('message', ''))[:100]}")
+                if "Unknown tool" in out[:200]:
+                    flags.append("Unknown tool")
+                key = f"{name} {args}"
+                seen[key] += 1
+                if seen[key] > 1:
+                    flags.append(f"повтор ×{seen[key]}")
+                if len(out) > 20000:
+                    flags.append("ОГРОМНЫЙ ответ")
+                if st.get("status") != "error" and not out.strip():
+                    flags.append("пусто")
+                lines.append(f"    {name} {args[:140]} → {len(out)} зн." + (f" [{'; '.join(flags)}]" if flags else ""))
+    if last_text:
+        lines.append(f"  итог хода: {' '.join(last_text.split())[:600]}")
+    if events:
+        lines += ["", "ЧТО ПОТОМ СДЕЛАЛ ОРКЕСТРАТОР (audit/лог):", *[f"  {e}" for e in events[:40]]]
+    text = "\n".join(lines)
+    cap = lim["digest_chars"]
+    if len(text) > cap:  # середину сокращаем: начало ходов и итог важнее
+        keep = cap // 2
+        text = text[:keep] + f"\n  … пропущено {len(text) - cap} знаков середины …\n" + text[-keep:]
+    return text
+
+
+def events(ctx, name: str, since: float) -> list[str]:
+    """Что делал оркестратор по этой работе: audit с целью, где встречается ключ задачи/MR сессии."""
+    key = name.split("#")[0]
+    probe = key.replace("mr-", "").split("-")[-1] if key.startswith("mr-") else key
+    try:
+        rows = ctx.ledger._q(
+            "SELECT at, action, target, status, detail FROM audit WHERE at > ? AND (target LIKE ? OR detail LIKE ?) "
+            "AND action NOT LIKE 'llm%' ORDER BY at LIMIT 60",
+            (since, f"%{probe}%", f"%{probe}%"),
+        )
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for at, action, target, status, detail in rows:
+        out.append(
+            f"{time.strftime('%d.%m %H:%M', time.localtime(at))} {action} {target} {status} {str(detail or '')[:140]}"
+        )
+    return out
+
+
+def _norm(data) -> dict:
+    if not isinstance(data, dict):
+        return {}
+    fs = []
+    for f in data.get("findings") or []:
+        if isinstance(f, dict) and f.get("evidence"):
+            fs.append(
+                {
+                    k: str(f.get(k, "") or "").strip()
+                    for k in ("category", "severity", "at", "evidence", "cost", "fix", "where")
+                }
+            )
+    return {"summary": str(data.get("summary", "")).strip(), "outcome": str(data.get("outcome", "")), "findings": fs}
+
+
+def render_md(name: str, sid: str, review: dict, dig: str) -> str:
+    order = {"blocker": 0, "major": 1, "minor": 2}
+    fs = sorted(review.get("findings") or [], key=lambda f: order.get(f["severity"], 3))
+    out = [
+        f"# Ревью сессии {name} ({sid})",
+        "",
+        review.get("summary", ""),
+        f"\nИсход: {review.get('outcome', '?')}",
+        "",
+    ]
+    for i, f in enumerate(fs, 1):
+        out.append(
+            f"{i}. **[{f['category']}, {f['severity']}]** {f['at']} — {f['evidence']}\n"
+            f"   - стоило: {f['cost']}\n   - исправить: {f['fix']}" + (f" (`{f['where']}`)" if f["where"] else "")
+        )
+    out += ["", "<details><summary>Дайджест сессии</summary>", "", "```", dig, "```", "</details>"]
+    return "\n".join(out)
+
+
+def review(ctx, sid: str, name: str, export: dict | None = None, dry: bool = False) -> dict:
+    """Одна сессия → {summary, outcome, findings, digest, path}. dry — только дайджест, без хода ревьюера."""
+    from ..taskctx import engine
+
+    from .. import prompts
+
+    exp = export if export is not None else audit._export(ctx, sid)
+    msgs = exp.get("messages") or []
+    if not msgs:
+        return {}
+    t0 = ((msgs[0].get("time") or {}).get("created") or 0) / 1000 or time.time() - 3 * 86400
+    dig = digest(exp, events(ctx, name, t0), _lim(ctx))
+    if dry:
+        return {"digest": dig}
+    eng = engine(ctx, "session_review")
+    data = eng.ask_json(prompts.render("session_review.review", who=name, digest=dig), timeout=1800)
+    rv = _norm(data)
+    rv["digest"] = dig
+    os.makedirs(REPORTS, exist_ok=True)
+    safe = re.sub(r"[^\w.-]+", "_", name)
+    path = os.path.join(REPORTS, f"{safe}-{sid[:14]}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(render_md(name, sid, rv, dig))
+    rv["path"] = path
+    return rv
+
+
+@registry.agent("session_review.select")
+def select(ctx, _p):
+    """Сессии с метрикой аудита (audit.session.*): крупные или с находками, ещё не ревьюенные на этом объёме."""
+    lim = _lim(ctx)
+    out = []
+    for key, val in ctx.ledger.states("audit.session.").items():
+        sid = key[len("audit.session.") :]
+        try:
+            a = json.loads(val or "{}")
+        except ValueError:
+            continue
+        if a.get("total", 0) < lim["min_total"] and not a.get("findings"):
+            continue
+        prev = json.loads(ctx.ledger.get_state(f"review.session.{sid}", "") or "{}")
+        if prev and a.get("total", 0) < prev.get("total", 0) * lim["grow"]:
+            continue
+        out.append({"sid": sid, "name": a.get("name", sid), "total": a.get("total", 0)})
+    out.sort(key=lambda r: -r["total"])
+    return out[: int(lim["per_run"])]
+
+
+@registry.agent("session_review.one")
+def one(ctx, item):
+    rv = review(ctx, item["sid"], item["name"])
+    if not rv:
+        return None
+    fs = rv.get("findings") or []
+    if not ctx.dry_run:
+        ctx.ledger.set_state(
+            f"review.session.{item['sid']}",
+            json.dumps(
+                {
+                    "total": item["total"],
+                    "name": item["name"],
+                    "at": time.time(),
+                    "summary": rv["summary"],
+                    "outcome": rv["outcome"],
+                    "findings": fs,
+                    "path": rv["path"],
+                },
+                ensure_ascii=False,
+            ),
+        )
+    if fs:
+        blockers = [f for f in fs if f["severity"] == "blocker"]
+        top = "; ".join(f"[{f['category']}] {f['evidence'][:90]}" for f in (blockers or fs)[:3])
+        ctx.report(
+            item["name"],
+            f"🧐 ревью сессии {item['name']}: {len(fs)} замечаний (блокеров {len(blockers)}) — {top}. Отчёт: {rv['path']}",
+            once=f"session_review:{item['sid']}:{item['total'] // 100000}",
+        )
+    return {"sid": item["sid"], "findings": len(fs)}
+
+
+@registry.agent("session_review.report")
+def report(ctx, results):
+    res = [r for r in results or [] if r]
+    ctx.log.info(f"session_review: сессий {len(res)}, замечаний {sum(r['findings'] for r in res)}")
+    return {"reviewed": len(res)}
+
+
+def summary(ctx, days: float = 7) -> str:
+    """Повторяющиеся замечания по всем ревью за days — очередь доработок оркестратора."""
+    since = time.time() - days * 86400
+    cats, where, sev, n = collections.Counter(), collections.Counter(), collections.Counter(), 0
+    examples = collections.defaultdict(list)
+    for _k, val in ctx.ledger.states("review.session.").items():
+        try:
+            r = json.loads(val or "{}")
+        except ValueError:
+            continue
+        if r.get("at", 0) < since:
+            continue
+        n += 1
+        for f in r.get("findings") or []:
+            cats[f["category"]] += 1
+            sev[f["severity"]] += 1
+            if f.get("where"):
+                where[f["where"]] += 1
+                examples[f["where"]].append(f"{r.get('name', '')}: {f['fix'][:100]}")
+    if not n:
+        return "ревью сессий за период нет"
+    out = [
+        f"Ревью сессий за {days:g} дн.: {n} сессий, замечаний {sum(cats.values())} "
+        f"(блокеров {sev['blocker']}, major {sev['major']}, minor {sev['minor']})",
+        "по категориям: " + ", ".join(f"{k} {v}" for k, v in cats.most_common()),
+        "куда править чаще всего:",
+    ]
+    for w, c in where.most_common(8):
+        out.append(f"- {w} — {c}: {examples[w][0]}")
+    return "\n".join(out)
+
+
+@registry.agent("session_review.weekly")
+def weekly(ctx, _p):
+    text = summary(ctx, 7)
+    ctx.report("session-review", "📋 " + text, once=f"session_review_week:{time.strftime('%G-%V')}")
+    return {"text": text}
+
+
+session_review = registry.pipeline(
+    "session_review", [Produce(lambda ctx: None), select, ForEach(one, on_error="collect"), report]
+)
+session_review_week = registry.pipeline("session_review_week", [Produce(lambda ctx: None), weekly])
+
+
+def main(argv=None):
+    from ...bootstrap import build_environment
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    state = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "var")
+    env = build_environment(state, quiet=True, live=True)
+    ctx = env.ctx_factory("session-review-cli", dry_run=True)
+    if args and args[0] == "--summary":
+        print(summary(ctx, float(args[1]) if len(args) > 1 else 7))
+        return
+    dry = "--dry" in args
+    for sid in [a for a in args if a.startswith("ses_")]:
+        rv = review(ctx, sid, sid, dry=dry)
+        print(rv.get("digest") if dry else render_md(sid, sid, rv, ""))
+
+
+if __name__ == "__main__":
+    main()

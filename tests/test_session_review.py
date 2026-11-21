@@ -1,0 +1,111 @@
+"""Ревью сессии: дайджест хронологии для ревьюера и разбор его замечаний (21.11 ADAS-55323)."""
+
+import json
+import os
+import tempfile
+import unittest
+import unittest.mock
+from types import SimpleNamespace
+
+from orchestrator.agents.infra import session_review as R
+from orchestrator.core.context import Context, Logger
+from orchestrator.core.ledger import Ledger
+from orchestrator.core.settings import Settings
+
+
+def _tool(name, inp, out="", err=None):
+    st = {"input": inp, "content": [{"type": "text", "text": out}], "status": "error" if err else "completed"}
+    if err:
+        st["error"] = {"type": "permission.rejected", "message": err}
+    return {"type": "tool", "name": name, "state": st}
+
+
+EXPORT = {
+    "messages": [
+        {
+            "type": "user",
+            "time": {"created": 1795212921000},
+            "text": "Задание\n# ОТКРЫТЫЕ MR (мои)\n" + "x" * 7000 + "\n# Паспорт ноды gnss\n" + "p" * 900,
+        },
+        {
+            "type": "assistant",
+            "agent": "orc-reader",
+            "tokens": {"input": 5000, "cache": {"read": 6000}},
+            "content": [
+                _tool("skill", {"id": "appware-migration"}, "s" * 49000),
+                _tool("shell", {"command": "git show x > /tmp/f"}, err="Permission denied: shell"),
+            ],
+        },
+        {
+            "type": "assistant",
+            "agent": "orc-reader",
+            "tokens": {"input": 100, "cache": {"read": 20000}},
+            "content": [
+                _tool("read", {"filePath": "/workspace/atom/a.cpp"}, "r" * 100),
+                _tool("read", {"filePath": "/workspace/atom/a.cpp"}, "r" * 100),
+                {"type": "text", "text": '{"steps": []}'},
+            ],
+        },
+        {"type": "compaction"},
+    ]
+}
+
+
+class Eng:
+    name = "opencode"
+
+    def ask_json(self, prompt, timeout=None):
+        self.prompt = prompt
+        return {
+            "summary": "s",
+            "outcome": "partial",
+            "findings": [
+                {
+                    "category": "input",
+                    "severity": "major",
+                    "at": "ход 1",
+                    "evidence": "ОТКРЫТЫЕ MR 7 тыс.",
+                    "cost": "контекст",
+                    "fix": "фильтр по репам",
+                    "where": "agents/task.py",
+                },
+                {"category": "tools", "severity": "minor", "at": "ход 1 / шаг 1"},
+            ],
+        }  # без evidence — отброшено
+
+
+class TestSessionReview(unittest.TestCase):
+    def test_digest_shows_blocks_errors_repeats_and_compaction(self):
+        d = R.digest(EXPORT, ["21.11 02:23 task.human ADAS-55323 сборка красная"])
+        self.assertIn("пик контекста 20100 токенов", d)
+        self.assertIn("«# ОТКРЫТЫЕ MR (мои)»", d)
+        self.assertIn("skill appware-migration → 49000 зн. [ОГРОМНЫЙ ответ]", d)
+        self.assertIn("ОШИБКА permission.rejected", d)
+        self.assertIn("повтор ×2", d)
+        self.assertIn("СЖАТИЕ КОНТЕКСТА", d)
+        self.assertIn("ЧТО ПОТОМ СДЕЛАЛ ОРКЕСТРАТОР", d)
+
+    def test_review_runs_engine_saves_and_reports(self):
+        tmp = tempfile.mkdtemp()
+        led = Ledger(os.path.join(tmp, "l.db"))
+        eng = Eng()
+        ctx = Context(Settings({}), SimpleNamespace(opencode=eng), led, Logger(quiet=True), dry_run=False, run_id="r")
+        reports = []
+        ctx.report = lambda t, text, once="": reports.append(text)
+        led.set_state("audit.session.ses_x", json.dumps({"total": 900_000, "name": "ADAS-55323", "findings": ["…"]}))
+        R.REPORTS = tmp
+        items = R.select(ctx, None)
+        self.assertEqual([i["sid"] for i in items], ["ses_x"])
+        with unittest.mock.patch.object(R.audit, "_export", return_value=EXPORT):
+            out = R.one(ctx, items[0])
+        self.assertEqual(out["findings"], 1)
+        self.assertIn("# ОТКРЫТЫЕ MR", eng.prompt)
+        saved = json.loads(led.get_state("review.session.ses_x"))
+        self.assertTrue(os.path.isfile(saved["path"]))
+        self.assertTrue(any("🧐 ревью сессии ADAS-55323: 1 замечаний" in r for r in reports))
+        self.assertEqual(R.select(ctx, None), [])  # не выросла — повторно не ревьюим
+        self.assertIn("agents/task.py — 1", R.summary(ctx, 7))
+
+
+if __name__ == "__main__":
+    unittest.main()

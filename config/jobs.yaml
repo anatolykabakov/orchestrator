@@ -207,6 +207,21 @@ jobs:
       interval: 2h
     dry_run: false
 
+  # ревью сессий как ревью MR: замечания по входным данным, заданию, инструментам, работе модели, оркестратору —
+  # отчёт var/reports/session-review/, строка в канал (agents/infra/session_review; ревьюер — engines.session_review)
+  session-review:
+    pipeline: session_review
+    trigger:
+      interval: 6h
+    dry_run: false
+
+  # раз в неделю: какие замечания ревью сессий повторяются — очередь доработок оркестратора
+  session-review-week:
+    pipeline: session_review_week
+    trigger:
+      interval: 168h
+    dry_run: false
+
   netcheck:
     pipeline: netcheck
     trigger:
