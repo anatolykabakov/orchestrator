@@ -176,11 +176,28 @@ def _run(ctx, eng, prompt, wt, tag, box: dict | None = None):
     return ""
 
 
+def _suggestion(f: dict, rep) -> str:
+    """Правка из форка → блок suggestion GitLab (автор применяет кнопкой): только строки вокруг якоря, ≤ 20."""
+    if not isinstance(rep, dict) or not f.get("line"):
+        return ""
+    try:
+        a, b, line = int(rep.get("from")), int(rep.get("to")), int(f["line"])
+    except (TypeError, ValueError):
+        return ""
+    code = str(rep.get("code") or "").rstrip("\n")
+    if not (a <= line <= b) or b - a > 20 or "```" in code:
+        return ""
+    return f"\n\n```suggestion:-{line - a}+{b - line}\n{code}\n```"
+
+
 def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
-    """Каждое критичное замечание — короткий ход «подтверди или опровергни по коду» в той же сессии ревью (код уже
-    прочитан): опровергнутое не публикуется. 21.11 adcu!2949: «флаг до легаси-ноды не доходит» — вывод из имени
-    класса, mqtt_client.cpp модель не открывала; переспрошенная в той же сессии, за один ход нашла цепочку
-    mqtt_subscibe → AccessibleMqttSubscribe → CreateSubscription(MQTT) и сняла замечание."""
+    """Каждое критичное замечание — форк сессии ревью (код уже прочитан, чужих выводов в контексте нет): проверка
+    «подтверди или опровергни по коду», причина и правка. Опровергнутое не публикуется; подтверждённое уходит
+    текстом «проблема → почему → как исправить» и, если правка — несколько строк у якоря, блоком suggestion.
+
+    21.11 adcu!2949: «флаг до легаси-ноды не доходит» — вывод из имени класса, mqtt_client.cpp модель не открывала;
+    переспрошенная, за один ход нашла цепочку mqtt_subscibe → AccessibleMqttSubscribe → CreateSubscription(MQTT).
+    Проверки подряд в одной сессии влияли друг на друга и растили контекст — поэтому форк на каждое замечание."""
     if not ctx.settings.get("review.verify", True) or not sid:
         return findings
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
@@ -192,22 +209,27 @@ def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
         where = f"{f['file']}:{f['line']}" if f.get("line") else (f.get("file") or "общее")
         try:
             final, _ = eng.run(
-                prompts.render("review.verify", where=where, comment=f["comment"]),
+                prompts.render("review.verify", where=where, comment=f["comment"], style=prompts.text("review.style")),
                 cwd=wt,
                 agent=READER,
                 resume=sid,
+                fork=True,
                 timeout=int(ctx.settings.get("review.verify_timeout_s", 900)),
                 stream_path=os.path.join(tracedir, f"oc-review-verify-{ctx.run_id}-{n}.jsonl"),
             )
-        except Exception as e:  # noqa: BLE001 — проверка не состоялась: замечание остаётся
+        except Exception as e:  # noqa: BLE001 — проверка не состоялась: замечание остаётся как есть
             ctx.log.info(f"{mr['id']}: проверка замечания {where} не состоялась ({type(e).__name__})")
             out.append(f)
             continue
         data = _extract_json(final) if final else None
-        verdict = str((data or {}).get("verdict") or "").lower() if isinstance(data, dict) else ""
+        data = data if isinstance(data, dict) else {}
+        verdict = str(data.get("verdict") or "").lower()
         if verdict == "refuted":
-            ctx.log.info(f"{mr['id']}: замечание {where} опровергнуто проверкой — {str(data.get('evidence') or data.get('why'))[:200]}")
+            ctx.log.info(f"{mr['id']}: замечание {where} опровергнуто проверкой — "
+                         f"{str(data.get('why') or data.get('evidence'))[:200]}")
             continue
+        if verdict == "confirmed" and str(data.get("comment") or "").strip():
+            f = {**f, "comment": str(data["comment"]).strip()[:3000] + _suggestion(f, data.get("replace"))}
         out.append(f)
     return out
 

@@ -141,7 +141,38 @@ class TestReview(unittest.TestCase):
         out = self._run(ctx, mr())
         self.assertEqual([(p["path"], p["line"]) for p in gl.posted], [("src/x.cpp", 0)])  # остался только nit
         self.assertEqual(out["posted"], 1)
-        self.assertEqual(runs[-1].get("resume"), "sid-review")  # проверка — в сессии ревью
+        self.assertEqual(runs[-1].get("resume"), "sid-review")  # проверка — форк сессии ревью
+        self.assertTrue(runs[-1].get("fork"))
+
+    def test_confirmed_critical_posts_cause_and_suggestion(self):
+        gl = FakeGitlab([mr()])
+        eng = Eng(
+            run_out="report",
+            ask_out=json.dumps(
+                {"findings": [{"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "деление на ноль"}]}
+            ),
+        )
+
+        def run(prompt, **kw):
+            if "оппонент" in prompt:
+                return json.dumps({
+                    "verdict": "confirmed", "evidence": "src/x.cpp:12", "why": "b != 0 не проверяется",
+                    "comment": "Деление на ноль: автор вписал константу 0. Делить на b.",
+                    "replace": {"from": 12, "to": 12, "code": "int c = b / b;"},
+                }), "sid"
+            return "report", "sid-review"
+
+        eng.run = run
+        ctx = self._ctx(gl, eng)
+        self._run(ctx, mr())
+        body = gl.posted[0]["note"]
+        self.assertIn("Деление на ноль: автор", body)
+        self.assertIn("```suggestion:-0+0\nint c = b / b;\n```", body)
+
+    def test_suggestion_outside_anchor_is_dropped(self):
+        self.assertEqual(R._suggestion({"line": 12}, {"from": 20, "to": 22, "code": "x"}), "")
+        self.assertEqual(R._suggestion({"line": 0}, {"from": 1, "to": 2, "code": "x"}), "")
+        self.assertIn("suggestion:-2+1", R._suggestion({"line": 12}, {"from": 10, "to": 13, "code": "x"}))
 
     def test_found_critical_blocks_approve_even_if_not_posted(self):
         gl = FakeGitlab([mr()])
