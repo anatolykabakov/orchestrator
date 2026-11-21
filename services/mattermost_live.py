@@ -131,6 +131,14 @@ class MattermostLive:
         c.create_post(cid, text)
         self.posted.append({"channel": cid, "chars": len(text)})
 
+    def post_thread(self, target: str, text: str, root_id: str | None = None) -> str:
+        """Пост в канал (root_id — ответом в тред) → id поста: отчёты по единицам работы (runtime/notify)."""
+        c = self._c()
+        cid = c.create_direct_channel(self.me().id, self.me().id).id if not target or target == "self" else target
+        p = c.create_post(cid, text, root_id=root_id or None)
+        self.posted.append({"channel": cid, "chars": len(text), "root": root_id})
+        return getattr(p, "id", "") or (p.get("id", "") if isinstance(p, dict) else "")
+
     def reply(self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat"):
         """Ответ в канал, тредом под root_id (если задан); с пометкой ИИ-ассистента."""
         from .disclosure import mark

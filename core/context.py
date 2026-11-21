@@ -69,6 +69,7 @@ class Context:
     agent: str = "-"
     reports: list = field(default_factory=list)  # строки «что сделал» за прогон (общий список на bind)
     once_keys: list = field(default_factory=list)
+    report_items: list = field(default_factory=list)  # те же строки с единицей работы — runtime/notify (треды)
     item_errors: list = field(
         default_factory=list
     )  # упавшие элементы ForEach за прогон → статус partial  # ключи дедупа строк — метятся ПОСЛЕ доставки (runner._notify)
@@ -104,6 +105,7 @@ class Context:
                 base = str(self.settings.get("jira.url", "https://jira.e-kama.com")).rstrip("/")
                 ref = f"[{ref}]({base}/browse/{ref})"
         self.reports.append(f"{ref} — {text}" if ref else text)
+        self.report_items.append({"ref": ref, "text": text, "unit": self._unit_of(mr)})
         self._card_event(mr, text)
         if "❗ к тебе" in text and not self.dry_run:  # «к тебе» — открытый пункт с правилом закрытия (care/open_items)
             try:
@@ -112,6 +114,18 @@ class Context:
                 open_items.capture(self, mr, text, once)
             except Exception:  # noqa: BLE001 — отчёт не ломаем
                 pass
+
+    @staticmethod
+    def _unit_of(mr) -> str:
+        """Единица работы строки отчёта (тикет / mr:<id>) или '' — для тредов в канале (runtime/notify)."""
+        try:
+            from ..services import units
+
+            if isinstance(mr, dict) and mr.get("id"):
+                return units.unit(mr)
+        except Exception:  # noqa: BLE001
+            return ""
+        return mr if isinstance(mr, str) and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", mr) else ""
 
     def _card_event(self, mr, text: str) -> None:
         """Каждое «что сделал» по MR / тикету — и в журнал карточки единицы работы (services/units): так трекается

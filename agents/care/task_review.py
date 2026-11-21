@@ -97,12 +97,6 @@ def select(ctx, _p):
     return out
 
 
-def _quotes_digest(gaps: list[dict]) -> str:
-    """Отпечаток набора пробелов по цитатам из тикета (не по тексту «чего нет» — его модель перефразирует)."""
-    quotes = "\n".join(sorted(str(g.get("quote", "")).strip() for g in gaps))
-    return hashlib.sha1(quotes.encode()).hexdigest()[:12]
-
-
 def _reviewed_recently(ctx, key: str) -> bool:
     """Полное ревью задачи было меньше task_review.min_interval_min назад. Head MR задачи двигают бамп, ребейз,
     правки ревью — каждый сдвиг не повод заново гонять модель по всей задаче: изменения дождутся интервала."""
@@ -415,9 +409,9 @@ def review_one(ctx, item: dict):
                 key,
                 f"❗ к тебе: после автоправки ({rounds}) ревью задачи снова видит пробел — {text}; "
                 f"больше не правлю, посмотри {mr_id.rsplit('/', 1)[-1]}",
-                # раз на пробел (цитату из тикета), а не на набор head: модель каждый раз пересказывает его
-                # по-своему, а новый пуш в MR — не новый пробел
-                once=f"task_review:{key}:{_quotes_digest(gs)}:cap",
+                # раз на тикет и MR: потолок автоправок достигнут — дальше человек; по цитате было 7 одинаковых ❗
+                # (модель каждый раз пересказывает пробел по-своему)
+                once=f"task_review:{key}:{mr_id}:cap",
             )
             human += len(gs)
             continue

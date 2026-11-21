@@ -134,7 +134,8 @@ def one(ctx, mr: dict):
     if found:
         # раз на набор находок, а не на head: новый пуш с теми же находками — не повод писать снова
         # (appware!375 — одно и то же 4 раза за вечер)
-        digest = hashlib.sha1("\n".join(sorted(found)).encode()).hexdigest()[:12]
+        # по правилам, без имён файлов («сырой mutex: a.cpp» → «сырой mutex»): другой набор файлов в пуше — не новое
+        digest = hashlib.sha1("\n".join(sorted({f.split(":", 1)[0] for f in found})).encode()).hexdigest()[:12]
         ctx.report(mr, "предпроверка по памяти ревьюеров:\n    " + "\n    ".join(found), once=f"precheck:{mr['id']}:{digest}")
     if not ctx.dry_run:
         ctx.ledger.mark("precheck", mr["key"])

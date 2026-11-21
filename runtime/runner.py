@@ -60,9 +60,15 @@ def _notify(ctx, job: str, name: str, dry_run: bool):
         _mark_once(ctx)  # доставлять некуда по конфигу — не повторять каждый тик
         return
     head = f"**{job if job != '-' else name}**"
+    items = getattr(ctx, "report_items", None) or []
     try:
-        for msg in _chunks(head, [f"• {ln}" for ln in lines]):
-            mm.post(target, msg)
+        if hasattr(mm, "post_thread") and st.get("notify.threads", True) and len(items) == len(lines):
+            from . import notify  # уровни: лог / тред единицы работы / канал
+
+            notify.deliver(ctx, job if job != "-" else name, items, mm, target, _chunks)
+        else:
+            for msg in _chunks(head, [f"• {ln}" for ln in lines]):
+                mm.post(target, msg)
     except Exception as e:  # noqa: BLE001 — уведомление вторично; ❗ не помечены — следующий тик пришлёт снова
         ctx.log.warn(f"notify: не отправилось ({type(e).__name__}: {e})")
         return

@@ -183,6 +183,9 @@ fix_pipeline:
 # Уведомление «что сделал» — одно сообщение на прогон (строка на действие; ❗ — к человеку).
 notify:
   channel: oec8yhx4s78ifqnzzaw7dqz3pr  # ~orchestrator (team atom); self — ЛС себе; пусто — не слать
+  # отчёты по уровням (runtime/notify): рутина — в лог, работа — тредом на тикет/MR, ❗/✅ — в канал со ссылкой на тред;
+  # false — как раньше, всё строками в канал. Свои правила: log_patterns / channel_patterns (regex по тексту строки)
+  threads: true
   skip_jobs:
     - chat
     - gitlab-chat
