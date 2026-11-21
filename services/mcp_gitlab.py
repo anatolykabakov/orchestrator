@@ -129,10 +129,20 @@ def _gitlab_file(a):
     return _gl().file(a["project"], a["path"], a.get("ref", "HEAD"), int(a.get("start", 1)), int(a.get("end", 0)))
 
 
+GROUP_GREP_S = 120  # поиск по группе — не дольше, дальше частичный ответ с подсказкой сузить
+
+
 def _gitlab_grep(a):
     if a.get("group") and not a.get("project"):
-        hits = _gl().group_grep(a["group"], a["query"], int(a.get("limit") or 300))
-        return "\n".join(f"{pr} {p}:{ln}: {t[:300]}" for pr, p, ln, t in hits) or "нет совпадений"
+        st: dict = {}
+        hits = _gl().group_grep(a["group"], a["query"], int(a.get("limit") or 300), budget_s=GROUP_GREP_S, stats=st)
+        text = "\n".join(f"{pr} {p}:{ln}: {t[:300]}" for pr, p, ln, t in hits) or "нет совпадений"
+        if st.get("scanned", 0) < st.get("total", 0):
+            text += (
+                f"\n(просмотрено {st['scanned']} из {st['total']} реп за {st['seconds']} с — дальше не ищу: сузь группу "
+                "(adas/mw/adcu/sw, adas/software/…) или найди репу через gitlab_projects / aw_publishers и ищи по project)"
+            )
+        return text
     hits = _gl().grep(a["project"], a["query"], a.get("ref"), int(a.get("limit") or 100))
     return "\n".join(f"{p}:{ln}: {t[:400]}" for p, ln, t in hits) or "нет совпадений"
 
@@ -493,7 +503,8 @@ TOOLS = {
         ["query"],
         "Поиск по коду (по ключевым словам, не regex), до limit совпадений: project — одна репа на ref; "
         "group вместо project — все репы группы с подгруппами (дефолтные ветки), напр. "
-        "adas/software/feature_implementation — функции.",
+        "adas/software/feature_implementation — функции. По группе — не дольше 2 мин (сотни реп): узкая подгруппа "
+        "или сначала найди репу (gitlab_projects, aw_publishers) и ищи по project.",
         _gitlab_grep,
     ),
     "aw_publishers": (

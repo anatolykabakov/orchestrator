@@ -86,19 +86,35 @@ class RepoFilesMixin:
             page += 1
         return sorted(out)[:limit]
 
-    def group_grep(self, group: str, query: str, limit: int = 300) -> list[tuple[str, str, int, str]]:
+    def group_grep(
+        self, group: str, query: str, limit: int = 300, budget_s: float = 0, stats: dict | None = None
+    ) -> list[tuple[str, str, int, str]]:
         """Поиск по коду всех реп группы (дефолтные ветки). Групповой blob-search на e-kama не включён (400) —
-        по проекту. → [(project, path, line, snippet)]; репа без доступа/индекса — пропуск."""
-        out = []
-        for proj in self.group_projects(group):
-            try:
-                hits = self.grep(proj, query, None, min(100, limit - len(out)))
-            except Exception:  # noqa: BLE001
-                continue
-            out += [(proj, p, ln, t) for p, ln, t in hits]
-            if len(out) >= limit:
-                break
-        return out
+        по проекту, параллельно. budget_s > 0 — не дольше: 21.11 три поиска по всей adas (~890 реп) съели 38 мин
+        хода триажа, и он упал по таймауту. stats ← {"scanned", "total"}. → [(project, path, line, snippet)]."""
+        import concurrent.futures as cf
+        import time
+
+        projs = self.group_projects(group)
+        t0, out, scanned = time.monotonic(), [], 0
+        pool = cf.ThreadPoolExecutor(max_workers=6)
+        try:
+            futs = {pool.submit(self.grep, p, query, None, min(100, limit)): p for p in projs}
+            for f in cf.as_completed(futs, timeout=budget_s or None):
+                scanned += 1
+                try:
+                    out += [(futs[f], p, ln, t) for p, ln, t in f.result()]
+                except Exception:  # noqa: BLE001 — репа без доступа/индекса — пропуск
+                    pass
+                if len(out) >= limit:
+                    break
+        except cf.TimeoutError:
+            pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        if stats is not None:
+            stats.update(scanned=scanned, total=len(projs), seconds=round(time.monotonic() - t0))
+        return out[:limit]
 
     def grep(self, project: str, query: str, ref: str | None = None, limit: int = 100) -> list[tuple[str, int, str]]:
         """Серверный grep по коду репо (GitLab blob-search), без чекаута.

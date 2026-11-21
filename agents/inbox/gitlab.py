@@ -208,6 +208,11 @@ def _policy(ctx, mr, t, v: dict) -> dict:
 
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
     data, sid = work.turn(ctx, eng, prompt, sid, agent, tag)
+    if data is None and sid and not ctx.dry_run:
+        # ход оборвался без итога (21.11 триаж !2948: 50 мин, таймаут — паттерн уже найден, но всё пропало):
+        # собранное в сессии — короткий ход «итог сейчас», без новых поисков
+        ctx.log.info(f"{tag}: ход без итога — прошу итог по собранному в той же сессии")
+        data, sid = work.turn(ctx, eng, prompts.text("task.finish_now"), sid, agent, f"{tag}-finish", timeout=900)
     return (data if data is not None else {}), sid
 
 

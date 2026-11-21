@@ -30,9 +30,11 @@ from ..services.repo import discard, dry_patch, land_check
 from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace
 
 
-def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str):
+def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str, timeout: int | None = None):
     """Ход модели в сессии → (dict | None, sid). None — ответ не JSON-объект (ход сорвался)."""
     kw = {"fork": True} if ctx.dry_run and sid else {}  # dry — ход в форке: живая сессия не помнит откатанное (H6)
+    if timeout:
+        kw["timeout"] = timeout
     data, new = eng.run_json(
         prompt,
         cwd=workspace(ctx),
