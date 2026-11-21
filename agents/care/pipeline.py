@@ -242,7 +242,8 @@ def _do_ci(ctx, gl, mr, ci):
         return _lock_update(ctx, gl, mr, lock_failed)
     from .scenarios import common_failure
 
-    common = common_failure(ctx, gl, mr, ci.get("failed") or [])
+    # сетевой сбой в джобе (pypi/apt/registry) — перезапуск, даже если у других MR то же самое: сеть общая
+    common = "" if ci.get("net") else common_failure(ctx, gl, mr, ci.get("failed") or [])
     if common:  # та же джоба красная у других — не код этого MR: ни кодера, ни перезапусков (сводка — мне)
         return _done(mr, "common_failure", why=common)
     if ci.get("kind") == "infra":

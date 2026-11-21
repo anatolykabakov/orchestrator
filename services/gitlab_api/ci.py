@@ -31,6 +31,11 @@ _INFRA_REASONS = frozenset(
 )
 
 
+_NET_FAIL = re.compile(
+    r"Read timed out|Could not resolve host|Temporary failure in name resolution|Connection (?:refused|reset|timed out)"
+    r"|TLS handshake timeout|No matching distribution found|Could not find a version that satisfies"
+    r"|failed to download|error pulling image|i/o timeout|503 Service Unavailable|502 Bad Gateway"
+)
 _TEST_FAIL = re.compile(
     r"\*\*\*(Failed|Exception|Timeout)|\(Failed\)|\(Timeout\)|Not Run|tests failed out of|\[  FAILED  \]|: Failure$"
 )
@@ -89,6 +94,12 @@ class CiMixin:
         висеть на уже удалённом коммите — поэтому фильтруем по head-sha MR, а не берём [0]."""
         proj, iid = self._parts(mr_id)
         mr = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}") or {}
+        hp = mr.get("head_pipeline") or {}
+        if hp.get("id"):
+            # пайплайн, по которому GitLab сам судит MR (head_pipeline): в репах с merged results это пайплайн
+            # merge-коммита (sha ≠ head ветки). 21.11 navigation!418: брали push-пайплайн ветки на head (ручные
+            # симуляции metadrive — «manual»), а MR-пайплайн с упавшим test-coverage-report не видели
+            return hp
         head = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha") or ""
         pls = (
             self.cli.json(
@@ -121,7 +132,11 @@ class CiMixin:
             out["status"] = "failed"  # есть упавший job → красный, даже если pl=manual/running
             out["failed"] = [j["name"] for j in failed]
             names = " ".join(out["failed"]).lower()
-            if all(j.get("failure_reason") in _INFRA_REASONS for j in failed):
+            if any(self._net_failure(proj, j["id"]) for j in failed[:2]):
+                # сеть/реестр пакетов в джобе (pypi, apt, docker pull — таймаут, «No matching distribution») —
+                # не код: перезапуск. 21.11 navigation!418: test-coverage-report не скачал clang-format с pypi.org
+                out["kind"], out["net"] = "infra", True
+            elif all(j.get("failure_reason") in _INFRA_REASONS for j in failed):
                 # раннер сам оборвал джобу (таймаут, сбой раннера) — не код: перезапуск, а не кодер
                 # (navigation!418, 20.11: cpp_build «execution took longer than 1h» ушёл кодеру по имени «build»)
                 out["kind"] = "infra"
@@ -138,6 +153,13 @@ class CiMixin:
                 # и упавшие тесты — это код, а не инфраструктура (иначе — перезапуск вместо кодера)
                 out["kind"] = "code" if any(self._code_failure(proj, j["id"]) for j in failed[:2]) else "infra"
         return out
+
+    def _net_failure(self, proj: str, job_id) -> bool:
+        try:
+            text = self.cli.raw("GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{job_id}/trace")[-400_000:]
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(_NET_FAIL.search(text)) and not (_COMPILER_ERR.search(text) or _CODE_FAIL.search(text))
 
     def _code_failure(self, proj: str, job_id) -> bool:
         try:
