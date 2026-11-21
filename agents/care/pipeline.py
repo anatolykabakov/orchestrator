@@ -316,7 +316,38 @@ def _lock_update(ctx, gl, mr, lock_failed):
     return _done(mr, "lock-update")
 
 
+def _do_subdrift(ctx, gl, mr, paths):
+    """Указатель подмодуля в MR откатил бот CI (lint-коммит) — вернуть кодом и запушить (agents/care/subdrift)."""
+    from ...services.repo import checkout_path
+    from . import subdrift
+
+    if not ctx.dry_run:  # на этот head — один раз, чем бы ни кончилось
+        ctx.ledger.mark("subdrift", f"{mr['id']}@{mr.get('sha', '')}")
+    with repo_lock(lockdir(ctx), mr["project"]):
+        fixed, sha = subdrift.restore(
+            checkout_path(ctx.settings, mr["project"]), mr.get("branch", ""), mr.get("target") or "master", paths,
+            dry=ctx.dry_run,
+        )
+    if not fixed:
+        raise SkipItem(f"{mr['id']}: указатели подмодулей ({', '.join(paths)}) менял не только бот CI — не трогаю")
+    ctx.report(mr, f"вернул указатели подмодулей, откатанные коммитом CI: {', '.join(fixed)}" + (f" ({sha[:9]})" if sha else ""))
+    return _done(mr, "subdrift", pushed=bool(sha))
+
+
+def _need_subdrift(ctx, gl, mr):
+    from . import subdrift
+
+    paths = subdrift.need(ctx, gl, mr)
+    if not paths:
+        return []
+    key = f"{mr['id']}@{mr.get('sha', '')}"
+    if ctx.ledger.done("subdrift", key):  # на этот head уже проверяли — не трогаем каждый прогон
+        return []
+    return paths
+
+
 STEPS = (
+    ("subdrift", _need_subdrift, _do_subdrift),
     ("rebase", _rebase_needed, _do_rebase),
     ("bump", lambda ctx, gl, mr: BD.plan(ctx, mr), _do_bump),
     ("play", _need_play, _do_play),
