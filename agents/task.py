@@ -234,11 +234,29 @@ def _ctx_text(context) -> str:
     return str(context or "").strip()
 
 
+def _where(ctx, project: str) -> str:
+    """« (ветка X @ sha)» чекаута — факт на старт хода плана, чтобы модель не выясняла его git'ом."""
+    from ..services.repo import checkout_path
+
+    path = checkout_path(ctx.settings, project)
+    try:
+        out = subprocess.run(
+            ["git", "-C", path, "log", "-1", "--format=%h %D"], capture_output=True, text=True, timeout=10
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if not out:
+        return ""
+    sha, _, refs = out.partition(" ")
+    br = next((r.split(" -> ")[-1] for r in refs.split(", ") if r.startswith("HEAD")), "") or "detached"
+    return f" (ветка {br.removeprefix('HEAD -> ')} @ {sha})"
+
+
 def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     """Ход 1 (orc-reader): подготовка — тип, опорные факты, шаги с done_when.
     → ({type, deliverable, context, analysis, steps, needs, jira_comment}, sid)."""
     checkouts = ctx.settings.get("checkouts", {}) or {}
-    repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/" for p in checkouts)
+    repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/{_where(ctx, p)}" for p in checkouts)
     # блок про проезды — только задачам с бэгами (имя бэга или слово «бэг/проезд» в тикете): задаче про код
     # он лишний шум для локальной модели
     txt = " ".join(
