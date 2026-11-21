@@ -107,7 +107,7 @@ jobs:
   node-health:
     pipeline: node_health
     trigger:
-      interval: 1h
+      interval: 6h
     dry_run: false
 
   # ревью задачи (условия тикета против MR): тикет, по MR которого было событие (watch: новый head / MR), — в

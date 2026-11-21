@@ -255,7 +255,7 @@ def select(ctx, _p):
             by_sha[sha] = ride_versions(ctx, bag, sha)
         if by_sha[sha]:
             out.append({"bag": bag, "versions": by_sha[sha], "vehicle": r.get("vehicle") or ""})
-    out = out[: int(ctx.settings.get("node_health.per_run", 2))]
+    out = out[: int(ctx.settings.get("node_health.per_run", 8))]  # прогон раз в 6 ч — бэгов за раз больше (1–2 мин на бэг)
     ctx.log.info(f"node_health: бэгов наката к замеру {len(out)}")
     return out
 
