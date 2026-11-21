@@ -153,6 +153,7 @@ def _filter(ctx, eng, report: str, mr, diff_anchors, *, follow_up=False) -> list
     )
     data = _extract_json(eng.ask(prompt))
     if not (isinstance(data, list) or (isinstance(data, dict) and "findings" in data)):
+        _again(ctx, mr)
         raise SkipItem(f"{mr['id']}: фильтр ревью не ответил JSON — повторю в следующий раз")
     raw = data.get("findings") if isinstance(data, dict) else data
     out = []
@@ -391,13 +392,31 @@ def select_queue(ctx, _params):
     projects = ctx.settings.get("review.projects", [])
     queue = getattr(gl, "review_queue", gl.open_mrs)  # прод: MR где я ревьюер; fake: все
     from ..inbox import hold
+    from ..inbox.gitlab import _by_id
+    from . import wake
 
-    mrs = [m for m in queue(projects or None) if not (m.get("mine") and hold.active(ctx, m))]  # мой MR на паузе
+    if getattr(gl, "targets", None):
+        found = queue(projects or None)
+    else:
+        # полный обход очереди раз в 3 ч; между ними — MR с новым head / репликой (watch: mr.review)
+        g = wake.gate(ctx, "mr-review")
+        if g is None:
+            return []
+        full, keys = g
+        found = queue(projects or None) if full else _by_id(ctx, gl, keys)
+    mrs = [m for m in found if not (m.get("mine") and hold.active(ctx, m))]  # мой MR на паузе
     ctx.log.info(f"очередь ревью: {len(mrs)} MR")
     return mrs
 
 
 _BUDGET: dict[str, list[int]] = {}  # run_id → [ревью ходом модели в этом прогоне]
+
+
+def _again(ctx, mr) -> None:
+    """Ревью MR не состоялось/отложено — следующим прогоном (не ждать полного обхода очереди)."""
+    from . import wake
+
+    wake.poke(ctx, "mr-review", mr.get("id", ""))
 
 
 def _cap(ctx):
@@ -429,6 +448,7 @@ def review_one(ctx, mr):
         _BUDGET.clear()  # прошлые прогоны не копим
     used = _BUDGET.setdefault(run, [0])
     if used[0] >= _cap(ctx):
+        _again(ctx, mr)
         raise SkipItem(f"{mr['id']}: лимит ревью за прогон ({_cap(ctx)}) — в следующий прогон")
     used[0] += 1
 
@@ -461,6 +481,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     """Ревью в чекауте демона (под repo_lock)."""
     wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
     if not wt:
+        _again(ctx, mr)
         raise SkipItem(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
     target = mr.get("target") or "master"
     fp = fingerprint(wt, target)
@@ -505,6 +526,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
         )
         if not report.strip():
             # таймаут/сбой модели — это не «замечаний нет»: не помечаем ревьюенным и не апрувим
+            _again(ctx, mr)
             raise SkipItem(f"{mr['id']}: ревью не получилось (пустой ответ модели) — повторю в следующий раз")
         out["findings"] = _filter(ctx, eng, report, mr, diff_anchors)
         out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
@@ -535,6 +557,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
             )
         )
         if not isinstance(data, dict) or not ("threads" in data or "findings" in data):
+            _again(ctx, mr)
             raise SkipItem(f"{mr['id']}: сопровождение не получилось (ответ модели не разобран) — повторю")
         out.update(_apply_threads(ctx, gl, mr, data, open_mine, me, links))
         raw = data.get("findings") if isinstance(data, dict) and delta_kind != "none" else []

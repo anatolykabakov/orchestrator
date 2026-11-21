@@ -140,6 +140,7 @@ class MrModelMixin:
             "draft": mr.get("draft", False),
             "threads": threads,
             "updated_at": mr.get("updated_at", ""),
+            "notes_count": int(mr.get("user_notes_count") or 0),  # watch: новая реплика → событие mr.note
             "sha": mr.get("sha", ""),
             "has_conflicts": bool(mr.get("has_conflicts")),
             "my_threads": my_threads,

@@ -69,10 +69,18 @@ def poll(ctx, _params):
     if jira is None or not hasattr(jira, "comments_full"):
         ctx.log.info("jira_comments: Jira недоступна — пропуск")
         return []
+    from ..care import wake
+
+    g = wake.gate(ctx, "jira-comments")  # полный обход раз в 2 ч; между ними — тикеты, обновлённые с прошлого
+    if g is None:
+        return []
+    full, keys = g
     me = identity.login()
     out = []
     for t in my_tickets(ctx):
         key = t.get("id") or t.get("key")
+        if not full and key not in keys:
+            continue
         try:
             fresh = pending(ctx, jira.comments_full(key), me)
         except Exception as e:  # noqa: BLE001 — один тикет не роняет остальные

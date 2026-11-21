@@ -56,18 +56,6 @@ def state(ctx, key: str) -> dict:
     return units.get(ctx.ledger, key, "review")
 
 
-PENDING = "task_review.pending"  # тикеты, по MR которых было событие с прошлого прогона (JSON-список)
-
-
-def poke(ctx, key: str) -> None:
-    """Событие по MR задачи (новый head, новый MR) — ревью задачи при ближайшем прогоне, без полного обхода."""
-    if ctx.dry_run or not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", key or ""):
-        return
-    cur = set(json.loads(ctx.ledger.get_state(PENDING, "") or "[]"))
-    if key not in cur:
-        ctx.ledger.set_state(PENDING, json.dumps(sorted(cur | {key})))
-
-
 def enabled(ctx) -> bool:
     return bool(ctx.settings.get("task_review.enabled", True))
 
@@ -77,18 +65,12 @@ def select(ctx, _p):
     """Мои незакрытые тикеты с MR, у которых набор MR / head-sha поменялся с прошлого ревью."""
     if not enabled(ctx):
         return []
-    # опрос дешёвый: полный обход тикетов и их MR по всем репам — не чаще full_scan_min (21.11: каждые 30 мин
-    # он упирал GitLab в 429), между ними — только тикеты, по MR которых пришло событие (watch: mr.head / mr.new)
-    full = time.time() - float(ctx.ledger.get_state("task_review.full_at", "0") or 0) >= 60 * float(
-        ctx.settings.get("task_review.full_scan_min", 120)
-    )
-    pending = set(json.loads(ctx.ledger.get_state(PENDING, "") or "[]"))
-    if not full and not pending:
+    from . import wake
+
+    g = wake.gate(ctx, "task-review")  # полный обход раз в 2 ч, между ними — тикеты с событиями по их MR
+    if g is None:
         return []
-    if not ctx.dry_run:
-        ctx.ledger.set_state(PENDING, "")
-        if full:
-            ctx.ledger.set_state("task_review.full_at", str(time.time()))
+    full, pending = g
     try:
         tickets = my_tickets(ctx) or []
         if not full:

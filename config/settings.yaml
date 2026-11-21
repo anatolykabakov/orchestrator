@@ -181,6 +181,16 @@ fix_pipeline:
     dms_aw_perception: adas/software/dms/dms_aw_perception
 
 # Уведомление «что сделал» — одно сообщение на прогон (строка на действие; ❗ — к человеку).
+# джобы по событиям (agents/care/wake): watch (10 мин) — единственный опрос GitLab/Jira, события будят нужные джобы
+# по их MR / тикету; здесь — раз во сколько минут полный обход (страховка и то, что событием не видно)
+event_jobs:
+  gitlab-comments: 120
+  fix-pipeline: 60
+  precheck: 240
+  mr-review: 180
+  jira-comments: 120
+  task-review: 120
+
 notify:
   channel: oec8yhx4s78ifqnzzaw7dqz3pr  # ~orchestrator (team atom); self — ЛС себе; пусто — не слать
   # отчёты по уровням (runtime/notify): рутина — в лог, работа — тредом на тикет/MR, ❗/✅ — в канал со ссылкой на тред;

@@ -60,7 +60,8 @@ class TestTaskReview(unittest.TestCase):
             Settings(
                 {
                     "workspace": self.tmp,
-                    "task_review": {"enabled": True, "min_interval_min": 0, "full_scan_min": 0, **review},
+                    "task_review": {"enabled": True, "min_interval_min": 0, **review},
+                    "event_jobs": {"task-review": 0},
                     "jira_close": {"mrs_cache_s": self.cache_s},
                 }
             ),
@@ -380,11 +381,13 @@ class TestPlanItems(unittest.TestCase):
 
 
 class TestEventDriven(unittest.TestCase):
-    def test_between_full_scans_only_poked_tickets_and_no_api_without_events(self):
+    def test_between_full_scans_only_woken_tickets_and_no_api_without_events(self):
         import os
         import tempfile
+        import time as _t
         from types import SimpleNamespace
 
+        from orchestrator.agents.care import wake
         from orchestrator.core.context import Context, Logger
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings
@@ -397,11 +400,11 @@ class TestEventDriven(unittest.TestCase):
                 calls.append("jira")
                 return []
 
-        ctx = Context(Settings({"task_review": {"enabled": True, "full_scan_min": 120}}),
-                      SimpleNamespace(jira=Jira(), gitlab=None), led, Logger(quiet=True), dry_run=False)
-        led.set_state("task_review.full_at", str(__import__("time").time()))
+        ctx = Context(Settings({"task_review": {"enabled": True}}), SimpleNamespace(jira=Jira(), gitlab=None), led,
+                      Logger(quiet=True), dry_run=False)
+        led.set_state("wake.full.task-review", str(_t.time()))
         self.assertEqual(R.select(ctx, None), [])
         self.assertEqual(calls, [])  # без событий — ни Jira, ни GitLab
-        R.poke(ctx, "ADAS-9")
-        R.poke(ctx, "mr:x")  # MR без тикета — не задача
-        self.assertEqual(led.get_state(R.PENDING, ""), '["ADAS-9"]')
+        wake.poke(ctx, "task-review", "ADAS-9")
+        self.assertEqual(wake.gate(ctx, "task-review"), (False, {"ADAS-9"}))
+        self.assertIsNone(wake.gate(ctx, "task-review"))  # ключи забраны

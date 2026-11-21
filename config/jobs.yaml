@@ -39,7 +39,7 @@ jobs:
   jira-comments:
     pipeline: jira_comments
     trigger:
-      interval: 15m
+      interval: 5m
     dry_run: false
 
   # ревью задачи целиком: код — тикет ↔ все её MR (новый коммит/MR) → пробелы в work / к тебе;
@@ -102,7 +102,7 @@ jobs:
     dry_run: false
 
   # ревью задачи (условия тикета против MR): тикет, по MR которого было событие (watch: новый head / MR), — в
-  # ближайший прогон; полный обход всех тикетов и MR — раз в task_review.full_scan_min (120 мин); без событий
+  # ближайший прогон; полный обход всех тикетов и MR — раз в event_jobs.task-review (120 мин); без событий
   # прогон не ходит в Jira/GitLab. Модель по задаче — не чаще task_review.min_interval_min (180 мин)
   task-review:
     pipeline: task_review
@@ -121,7 +121,7 @@ jobs:
   precheck:
     pipeline: precheck
     trigger:
-      interval: 30m
+      interval: 10m
     dry_run: false
 
   # бэги заездов, названные в MM за сутки (не боты): паспорт сборки и смоук — мне в канал, в тред не пишет.
@@ -177,21 +177,21 @@ jobs:
   mr-review:
     pipeline: mr_review
     trigger:
-      interval: 1h
+      interval: 10m
     dry_run: false
 
   # мои MR: адресовать нерешённые ревью-комменты и запушить
   gitlab-comments:
     pipeline: gitlab_comments
     trigger:
-      interval: 30m
+      interval: 5m
     dry_run: false
 
   # мои MR: rebase/retry/lint-fix/код-фикс до мёржабл
   fix-pipeline:
     pipeline: fix_pipeline
     trigger:
-      interval: 20m
+      interval: 5m
     dry_run: false
 
   # окружение не сломалось молча: тесты, чтение кадра бэга, версии Python-пакетов → ❗ в канал

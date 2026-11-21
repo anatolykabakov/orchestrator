@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import re
+
 import json
 import time
 
@@ -48,6 +50,10 @@ def poll(ctx, _p) -> dict:
     if mrs is not None:
         n += _watch_mrs(ctx, gl, mrs)
     try:
+        n += _watch_review(ctx, gl)
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"watch: MR на ревью не прочитаны ({type(e).__name__})")
+    try:
         tickets = jira.search(MY_OPEN, limit=50) if jira is not None and hasattr(jira, "search") else None
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"watch: тикеты не прочитаны ({type(e).__name__})")
@@ -69,6 +75,7 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
             "sha": m.get("sha", ""),
             "pipeline": (m.get("pipeline") or {}).get("status", ""),
             "merge": m.get("merge_status", ""),
+            "notes": m.get("notes_count"),
             "title": m.get("title", ""),
             "unit": unit,
         }
@@ -120,6 +127,19 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
                         url,
                     )
                 )
+            if now["notes"] is not None and old.get("notes") is not None and now["notes"] > old["notes"]:
+                n += bool(
+                    events.emit(
+                        ctx,
+                        "MR",
+                        unit,
+                        "mr.note",
+                        f"mr.note:{m['id']}:{now['notes']}",
+                        {"mr": _mr(m)},
+                        f"{short}: новых реплик {now['notes'] - old['notes']}",
+                        url,
+                    )
+                )
             if now["merge"] and now["merge"] != old.get("merge"):
                 n += bool(
                     events.emit(
@@ -164,6 +184,40 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
     return n
 
 
+def _watch_review(ctx, gl) -> int:
+    """MR, где я ревьюер, — одним списочным запросом (sha, число реплик): новый head / реплика → mr.review
+    (mr-review берёт только эти MR, а не всю очередь)."""
+    if gl is None or not hasattr(gl, "cli") or not hasattr(gl, "me"):
+        return 0
+    rows = gl.cli.json(
+        "GET", f"/api/v4/merge_requests?reviewer_username={gl.me()}&state=opened&scope=all&per_page=100"
+    ) or []
+    n = 0
+    for r in rows:
+        mid = (r.get("references") or {}).get("full", "")
+        if not mid:
+            continue
+        key = f"watch.rv.{mid}"
+        old = _get(ctx, key)
+        now = {"sha": r.get("sha", ""), "notes": int(r.get("user_notes_count") or 0)}
+        if old is not None and (now["sha"] != old.get("sha") or now["notes"] > int(old.get("notes") or 0)):
+            what = "новый head" if now["sha"] != old.get("sha") else "новая реплика"
+            n += bool(
+                events.emit(
+                    ctx,
+                    "MR",
+                    f"mr:{mid}",
+                    "mr.review",
+                    f"mr.review:{mid}:{now['sha']}:{now['notes']}",
+                    {"mr": {"id": mid, "mine": False, "web_url": r.get("web_url", "")}},
+                    f"{mid.rsplit('/', 1)[-1]} (ревью): {what}",
+                    r.get("web_url", ""),
+                )
+            )
+        _put(ctx, key, now)
+    return n
+
+
 def _watch_tickets(ctx, tickets: list[dict]) -> int:
     n = 0
     first = ctx.ledger.get_state("watch.started.ticket", None) is None
@@ -175,7 +229,7 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
         seen.add(key)
         skey = f"watch.ticket.{key}"
         old = _get(ctx, skey)
-        now = {"status": t.get("status", ""), "title": t.get("summary", "")}
+        now = {"status": t.get("status", ""), "title": t.get("summary", ""), "updated": t.get("updated", "")}
         now["seq"] = (old or {}).get("seq", 0) + (1 if old is not None and now["status"] != old.get("status") else 0)
         if old is None:
             if not first:
@@ -190,7 +244,21 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
                         f"новая задача на мне: «{now['title'][:60]}» [{now['status']}]",
                     )
                 )
-        elif now["status"] and now["status"] != old.get("status"):
+        elif now["updated"] and old.get("updated") and now["updated"] != old.get("updated") and not (
+            now["status"] and now["status"] != old.get("status")
+        ):
+            n += bool(  # правка тикета (комментарий, поля) — jira-comments посмотрит только его
+                events.emit(
+                    ctx,
+                    "Jira",
+                    key,
+                    "ticket.updated",
+                    f"ticket.updated:{key}:{now['updated']}",
+                    {"ticket": key},
+                    "тикет обновлён",
+                )
+            )
+        if old is not None and now["status"] and now["status"] != old.get("status"):
             n += bool(
                 events.emit(
                     ctx,
@@ -258,13 +326,40 @@ def pins_on_head(ctx, ev) -> str:
     return f"откатов пина {r.get('rollbacks', 0)}" if r.get("rollbacks") else ""
 
 
+WAKE = {  # событие → какие джобы будить (мой MR / MR на ревью / тикет)
+    "mr.head": ("precheck", "fix-pipeline", "task-review"),
+    "mr.new": ("precheck", "fix-pipeline", "gitlab-comments", "task-review"),
+    "mr.note": ("gitlab-comments",),
+    "mr.pipeline": ("fix-pipeline",),
+    "mr.merge_status": ("fix-pipeline",),
+    "mr.review": ("mr-review",),
+    "ticket.updated": ("jira-comments",),
+    "ticket.new": ("jira-comments", "task-review"),
+}
+
+
 @events.on("mr.head")
 @events.on("mr.new")
-def task_review_poke(ctx, ev) -> str:
-    """Новый head / новый MR задачи → task-review возьмёт этот тикет при ближайшем прогоне (без полного обхода)."""
-    from . import task_review
+@events.on("mr.note")
+@events.on("mr.pipeline")
+@events.on("mr.merge_status")
+@events.on("mr.review")
+@events.on("ticket.updated")
+@events.on("ticket.new")
+def wake_jobs(ctx, ev) -> str:
+    """Событие → джобы, которым есть что делать: MR — по его id, задача — по тикету (agents/care/wake)."""
+    from . import wake
 
-    task_review.poke(ctx, ev.get("unit") or "")
+    mr = (ev.get("payload") or {}).get("mr") or {}
+    unit = ev.get("unit") or ""
+    woke = []
+    for job in WAKE.get(ev["kind"], ()):
+        key = unit if job in ("task-review", "jira-comments") else mr.get("id", "")
+        if job == "task-review" and not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", key or ""):
+            continue
+        if key:
+            wake.poke(ctx, job, key)
+            woke.append(job)
     return ""
 
 

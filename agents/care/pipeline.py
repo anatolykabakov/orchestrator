@@ -340,9 +340,21 @@ def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
     targeted = bool(getattr(gl, "targets", None))  # явный --mr: чиним и чужой MR (не требуем авторства)
+    if targeted:
+        mrs = gl.open_mrs(projects or None)
+    else:
+        # полный обход раз в час (target ушёл вперёд — событием не видно); между ними — MR с событием CI / мержа
+        from . import wake
+        from ..inbox.gitlab import _by_id
+
+        g = wake.gate(ctx, "fix-pipeline")
+        if g is None:
+            return []
+        full, keys = g
+        mrs = gl.open_mrs(projects or None) if full else _by_id(ctx, gl, keys)
     cands = [
         m
-        for m in gl.open_mrs(projects or None)
+        for m in mrs
         if (targeted or m.get("mine")) and not _held(ctx, m) and any(need(ctx, gl, m) for _, need, _ in STEPS)
     ]
     ctx.log.info(f"MR к доводке: {len(cands)}")

@@ -366,8 +366,38 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
 
 @registry.agent("gitlab_comments.select")
 def select_my_mrs(ctx, _p):
+    """Полный обход моих MR раз в 2 ч; между ними — только MR с новыми репликами (watch: mr.note / mr.new)."""
+    from ..care import wake
+
+    gl = ctx.services.gitlab
+    if getattr(gl, "targets", None):  # явный --mr
+        return gl.open_mrs()
+    g = wake.gate(ctx, "gitlab-comments")
+    if g is None:
+        return []
+    full, keys = g
     projects = ctx.settings.get("review.projects", [])
-    return ctx.services.gitlab.open_mrs(projects or None)
+    if full:
+        return gl.open_mrs(projects or None)
+    return _by_id(ctx, gl, keys)
+
+
+def _wake_again(ctx, mr) -> None:
+    """Работа по MR осталась на следующий прогон — разбудить gitlab-comments по нему (agents/care/wake)."""
+    from ..care import wake
+
+    wake.poke(ctx, "gitlab-comments", mr.get("id", ""))
+
+
+def _by_id(ctx, gl, keys) -> list[dict]:
+    """MR по id (детали и треды) — только те, по которым было событие."""
+    out = []
+    for k in sorted(keys):
+        try:
+            out.append(gl.get_mr(k))
+        except Exception as e:  # noqa: BLE001 — один MR не роняет остальные
+            ctx.log.info(f"{k}: MR не прочитан ({type(e).__name__})")
+    return out
 
 
 def _who(t, mr=None, note_id="") -> str:
@@ -478,6 +508,7 @@ def _gitlab_comments_one(ctx, mr):
         fix_ns = [n for n, v in enumerate(verdicts, 1) if v["verdict"] == FIX]
         postponed = set(fix_ns[core.limit(ctx, "gitlab_comments", "max_fixes_per_mr", 5) :])
         if postponed:
+            _wake_again(ctx, mr)  # остаток правок — следующим прогоном, не ждать полного обхода
             ctx.log.info(
                 f"{mr['id']}: правок {len(fix_ns)} — беру {len(fix_ns) - len(postponed)}, "
                 f"остальные {len(postponed)} в следующий прогон"
@@ -488,6 +519,7 @@ def _gitlab_comments_one(ctx, mr):
             if addressed is None:
                 coder_failed, addressed = True, {}
                 ctx.log.warn(f"{mr['id']}: кодер не ответил — треды на правку повторю в следующий прогон")
+                _wake_again(ctx, mr)
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
         box = {"sid": sid}
