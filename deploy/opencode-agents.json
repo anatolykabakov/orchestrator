@@ -342,6 +342,6 @@
     "{env:HOME}/atom/orchestrator/config/opencode/instructions.md"
   ],
   "plugin": [
-    "file:///workspace/.config/opencode/plugins/orc-truncate.js"
+    "file:///workspace/.config/opencode/plugins/orc-tools.js"
   ]
 }

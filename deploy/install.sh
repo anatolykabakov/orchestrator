@@ -38,7 +38,7 @@ else:
     cfg.setdefault("agent", {}).update(want)
     # общие правила всем агентам (config/opencode/instructions.md)
     cfg["instructions"] = (cfg.get("instructions") or []) + [i for i in instr if i not in (cfg.get("instructions") or [])]
-    # плагины (config/opencode/plugin → ~/.config/opencode/plugins): обрезка огромных ответов shell/grep/glob
+    # плагины (config/opencode/plugin → ~/.config/opencode/plugins): обрезка ответов shell/grep/glob, ожидание MCP перед execute
     cfg["plugin"] = (cfg.get("plugin") or []) + [p for p in plugins if p not in (cfg.get("plugin") or [])]
     with open(dst, "w") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
