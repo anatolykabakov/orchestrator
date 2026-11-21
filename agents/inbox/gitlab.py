@@ -120,12 +120,32 @@ def _say(author: str, text: str) -> str:
     return f"{'ассистент' if is_ai(text or '') else author}: {plain(_clean(text))}"
 
 
-def render_threads(threads) -> str:
-    out = []
+SNIPPET_LINES, SNIPPETS_CAP = 12, 12000
+
+
+def _snippet(root: str, path: str, line: int) -> str:
+    """Код вокруг строки треда из клона ветки MR (±SNIPPET_LINES) — модель шла за ним первыми вызовами: примерно
+    половина триажей и 7 из 10 правок по ревью (аудит сессий 21.11)."""
+    try:
+        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ""
+    a, b = max(1, line - SNIPPET_LINES), min(len(lines), line + SNIPPET_LINES)
+    return "\n".join(f"      {i}{'>' if i == line else ':'} {lines[i - 1][:200]}" for i in range(a, b + 1))
+
+
+def render_threads(threads, root: str = "") -> str:
+    out, budget = [], SNIPPETS_CAP
     for n, t in enumerate(threads, 1):
         where = f"{t['path']}:{t.get('line', 0)}" if t.get("path") else "общий"
         out.append(f"#{n} [{where}] {_say(t.get('author', 'ревьюер'), t['text'])}")
         out += [f"   ↳ {_say(r['author'], r['text'])}" for r in t.get("replies", [])]
+        if root and t.get("path") and t.get("line") and budget > 0:
+            code = _snippet(root, t["path"], int(t["line"]))
+            if code:
+                out.append(f"   код в ветке MR сейчас ({t['path']}):\n{code}"[:budget])
+                budget -= len(code)
     return "\n".join(out)
 
 
@@ -262,9 +282,13 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
         resume=" " + prompts.text("session.tools_resume") if resumed(eng, sid) else "",
         title=mr.get("title", ""),
         description=_desc_for_triage(ctx, mr, sid),
-        threads=render_threads(threads),
+        threads=render_threads(threads, os.path.join(workspace(ctx), repo) if repo else ""),
     )
-    data, sid = _turn(ctx, prompt, sid=sid, agent=READER, tag="triage", eng=eng)
+    # одна роль на сессию: триаж и правка в одной сессии под orc-dev — opencode при смене агента заново вставляет
+    # каталог инструментов (12–16% истории) и первый MCP-вызов падает «Unknown tool» (аудит сессий 21.11).
+    # Триаж только читает: промпт «ничего не правь», грязный клон откатывается, ручные чекауты сторожит guard
+    agent = DEV if ctx.settings.get("gitlab_comments.one_role", True) else READER
+    data, sid = _turn(ctx, prompt, sid=sid, agent=agent, tag="triage", eng=eng)
     prompts.mark_sent(ctx, sid, sent + sent2 + sent3)
     by_n = core.by_n(data, _norm)
     empty = {"verdict": HUMAN, "task": "", "deferred": "", "reply": "", "desc": ""}
@@ -429,7 +453,11 @@ def _gitlab_comments_one(ctx, mr):
             verdicts, sid = cached, sid0
             ctx.log.info(f"{mr['id']}: триаж из прошлой попытки (новых реплик нет) — сразу к правке")
         else:
+            from ..taskctx import protected_check, protected_snapshot
+
+            guard = protected_snapshot(ctx)
             verdicts, sid = triage_turn(ctx, mr, threads, repo, sid0, eng)
+            protected_check(ctx, guard, f"триаж {mr['id']}", allow=wt.path if wt else "")
             _store_verdicts(ctx, mr, threads, verdicts)
         verdicts = [_policy(ctx, mr, t, v) for t, v in zip(threads, verdicts)]  # рамки автономии (inbox/act)
         if wt and git.dirty(wt.path):  # триаж только читает: что-то изменил — не в коммит

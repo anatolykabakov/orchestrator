@@ -45,7 +45,7 @@ class DevOpencode:
 
     def run_json(self, prompt, *, cwd, agent=None, resume="", **_):
         self.runs.append({"prompt": prompt, "agent": agent, "resume": resume})
-        data = self.fix if agent == "orc-dev" else self.triage
+        data = self.fix if "Внеси правки" in prompt else self.triage  # триаж и правка — оба orc-dev (одна роль)
         return data, resume or "ses_new"
 
     def session_exists(self, sid, cwd):
@@ -213,6 +213,19 @@ class TestFlow(unittest.TestCase):
         hold.clear(ctx, "g/x!1")
         self.assertEqual(hold.active(ctx, {"id": "g/x!1"}), {})
 
+    def test_thread_gets_code_around_its_line(self):
+        from orchestrator.agents.inbox import gitlab as GC
+
+        root = os.path.join(self.tmp, "clone")
+        os.makedirs(root)
+        with open(os.path.join(root, "a.cpp"), "w") as f:
+            f.write("\n".join(f"line{i}" for i in range(1, 41)))
+        out = GC.render_threads([{"path": "a.cpp", "line": 20, "text": "тут баг", "author": "nik"}], root)
+        self.assertIn("код в ветке MR сейчас (a.cpp)", out)
+        self.assertIn("20> line20", out)
+        self.assertIn("8: line8", out)
+        self.assertNotIn("7: line7", out)
+
     def test_hold_pauses_whole_mr(self):
         # appware!375: «не стоит чинить ничего пока» — правки по другим тредам не делать, MR на паузе
         tri = {
@@ -222,7 +235,7 @@ class TestFlow(unittest.TestCase):
         oc = DevOpencode(triage=tri)
         out, gl = self._run(oc, git)
         self.assertFalse(git.pushed)
-        self.assertEqual([r["agent"] for r in oc.runs], ["orc-reader"])  # только триаж, кодера нет
+        self.assertEqual(len(oc.runs), 1)  # только триаж, кодера нет
         self.assertEqual(gl.replies, [])
         self.assertIn("не чинить пока", self.ledger.get_state("mr.hold.g/lmb!150"))
         from orchestrator.core.errors import SkipItem
@@ -266,7 +279,7 @@ class TestFlow(unittest.TestCase):
         oc = DevOpencode()
         out, gl = self._run(oc, git)
         tri, fix = oc.runs[0], oc.runs[1]
-        self.assertEqual((tri["agent"], tri["resume"]), ("orc-reader", "ses_t"))  # сессия задачи
+        self.assertEqual((tri["agent"], tri["resume"]), ("orc-dev", "ses_t"))  # сессия задачи, одна роль
         self.assertEqual(tri["prompt"].count("no longer available"), 1)
         self.assertEqual((fix["agent"], fix["resume"]), ("orc-dev", "ses_t"))  # та же сессия
         self.assertIn("#1 [a.cpp:10] публиковать сегмент", fix["prompt"])
@@ -297,7 +310,7 @@ class TestFlow(unittest.TestCase):
         }
         oc = DevOpencode(triage=tri, fix={"addressed": [{"n": 1, "summary": "сегмент"}]})
         out, gl = self._run(oc, FakeGit(os.path.join(self.tmp, "lmb")))
-        fix = next(r for r in oc.runs if r["agent"] == "orc-dev")
+        fix = next(r for r in oc.runs if "Внеси правки" in r["prompt"])
         self.assertIn("#1 [a.cpp:10]", fix["prompt"])
         self.assertNotIn("#2", fix["prompt"])
         self.assertNotIn("#3", fix["prompt"])

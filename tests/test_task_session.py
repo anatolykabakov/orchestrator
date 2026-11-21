@@ -171,7 +171,7 @@ class TaskSessionTest(unittest.TestCase):
         call = oc.calls[0]
         self.assertEqual(
             (call["resume"], call["agent"], call["cwd"]),
-            ("ses_task", taskctx.READER, os.path.realpath(self.ws)),
+            ("ses_task", taskctx.DEV, os.path.realpath(self.ws)),  # одна роль на сессию (аудит 21.11)
         )
         self.assertIn("#1 [ekf.cpp:220]", call["prompt"])
 
