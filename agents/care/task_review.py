@@ -207,11 +207,27 @@ def _plan(ctx, key: str) -> str:
 
 def _diff_file(ctx, key: str, mrs: list[dict]) -> str:
     """Дифф всех MR задачи одним файлом в traces (модель читает его read — в промпт не влезает)."""
-    gl, parts = ctx.services.gitlab, []
+    gl, parts, index = ctx.services.gitlab, [], []
     cap = int(ctx.settings.get("task_review.max_diff_chars", 150000))
+    lock = re.compile(r"\.lock$|package-lock\.json$")
     for m in mrs:
         try:
-            d = gl.diff(m["id"]) or ""
+            if hasattr(gl, "changes"):  # оглавление (файл +/−) и без lock-файлов — читать диапазонами (аудит 21.11)
+                ch = gl.changes(m["id"])
+                for c in ch:
+                    ls = (c.get("diff") or "").splitlines()
+                    index.append(
+                        f"{m['id'].rsplit('/', 1)[-1]}  {c['new_path']}  "
+                        f"+{sum(x.startswith('+') for x in ls)} -{sum(x.startswith('-') for x in ls)}"
+                        + ("  (lock — не показан)" if lock.search(c["new_path"]) else "")
+                    )
+                d = "\n".join(
+                    f"--- {c['old_path']}\n+++ {c['new_path']}\n{c.get('diff', '')}"
+                    for c in ch
+                    if not lock.search(c["new_path"])
+                )
+            else:
+                d = gl.diff(m["id"]) or ""
         except Exception as e:  # noqa: BLE001
             d = f"(дифф не получен: {type(e).__name__})"
         parts.append(
@@ -219,6 +235,8 @@ def _diff_file(ctx, key: str, mrs: list[dict]) -> str:
             f"ветка {m.get('branch', '')}, head {(m.get('sha') or '')[:9]}\n\n{d}"
         )
     text = "\n\n".join(parts)
+    if index:
+        text = "## ОГЛАВЛЕНИЕ (MR  файл  +/− строк)\n" + "\n".join(index) + "\n\n" + text
     if len(text) > cap:
         text = text[:cap] + "\n\n(дифф обрезан — остальное смотри git на чтение в workspace)"
     path = os.path.join(tracedir(ctx), f"taskreview-{key}-{ctx.run_id}.diff")

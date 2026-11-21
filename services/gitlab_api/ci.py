@@ -275,6 +275,20 @@ class CiMixin:
             self._invalidate()
         return pid
 
+    def failed_trace(self, mr_id: str) -> tuple[dict, str]:
+        """(упавшая джоба {name, stage, id}, её полный трейс) — первой упавшей последнего пайплайна; ({}, '') — нет."""
+        pl = self._latest_pipeline(mr_id)
+        if not pl:
+            return {}, ""
+        proj, _ = self._parts(mr_id)
+        for j in self._failed_jobs(proj, pl["id"]):
+            try:
+                t = self.cli.raw("GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace")[:4_000_000]
+                return {"name": j.get("name", ""), "stage": j.get("stage", ""), "id": j.get("id")}, t
+            except Exception:  # noqa: BLE001
+                continue
+        return {}, ""
+
     def trace(self, mr_id: str) -> str:
         pl = self._latest_pipeline(mr_id)
         if not pl:

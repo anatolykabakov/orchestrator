@@ -128,6 +128,11 @@ def _grep(a):
 
 
 def _stats(a):
+    if not _list(a, "fields"):  # все поля большого сообщения — до 17 тыс. знаков (аудит сессий 21.11): сначала выбор
+        frames = bagread.frames(ROOT, a["bag"], a["topic"], a.get("t0"), a.get("t1"))
+        first = next(iter(frames), None)
+        shape = bagread._shape(first[1]) if first else "(кадров в окне нет)"
+        return f"укажи fields (маски через запятую) — поля топика: {shape[:3000]}"
     return bagread.stats(
         ROOT,
         a["bag"],

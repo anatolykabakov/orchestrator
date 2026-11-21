@@ -4,12 +4,14 @@ from __future__ import annotations
 
 
 class RepoFilesMixin:
-    def diff(self, mr_id: str) -> str:
+    def changes(self, mr_id: str) -> list[dict]:
+        """Изменения MR по файлам: [{old_path, new_path, diff, …}] (API /changes)."""
         proj, iid = self._parts(mr_id)
         ch = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/changes")
-        return "\n".join(
-            f"--- {c['old_path']}\n+++ {c['new_path']}\n{c['diff']}" for c in (ch or {}).get("changes", [])
-        )
+        return list((ch or {}).get("changes", []))
+
+    def diff(self, mr_id: str) -> str:
+        return "\n".join(f"--- {c['old_path']}\n+++ {c['new_path']}\n{c['diff']}" for c in self.changes(mr_id))
 
     def file(
         self,

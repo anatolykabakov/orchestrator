@@ -60,13 +60,69 @@ def _ci_health(a):
 
 
 def _ci_trace(a):
+    """Ошибки упавшей джобы — с её именем и стадией; мало строк — ещё хвост трейса без таймстемпов. Аудит сессий
+    21.11: от трейса оставались «Internal error: 73» и «exit code 8» без имени джобы — ход занял 73 вызова."""
+    import re as _re
+
     from orchestrator.services.gitlab_live import trace_errors
 
-    return trace_errors(_gl().trace(a["mr"]) or "") or "(трейс пуст)"
+    gl = _gl()
+    if not hasattr(gl, "failed_trace"):
+        return trace_errors(gl.trace(a["mr"]) or "") or "(трейс пуст)"
+    job, raw = gl.failed_trace(a["mr"])
+    if not raw:
+        return "(упавших джоб нет или трейс пуст)"
+    errs = trace_errors(raw) or ""
+    head = f"джоба {job.get('name', '?')} (стадия {job.get('stage', '?')}, id {job.get('id')})"
+    if len(errs.splitlines()) < 8:
+        tail = [
+            _re.sub(r"^\S*\d{4}-\d\d-\d\dT[\d:.]+Z \S+\s*", "", ln)
+            for ln in raw.splitlines()[-40:]
+            if ln.strip() and "section_" not in ln
+        ]
+        errs = (errs + "\n\n— хвост трейса —\n" + "\n".join(tail)).strip()
+    return f"{head}\n{errs}"
+
+
+_NOISE = __import__("re").compile(
+    r"(^|/)(tests?|testing|docs?|doc)/|\.lock$|(^|/)conan\.lock$|package-lock\.json$|\.md$|_test\.|/test_"
+)
+MR_DIFF_CAP = 30000
 
 
 def _mr_diff(a):
-    return _gl().diff(a["mr"]) or "(дифф пуст)"
+    """Дифф MR: stat=1 — список файлов с числом строк; path — только файлы, где путь содержит подстроку; по
+    умолчанию без tests/docs/lock (они перечислены внизу, all=1 — целиком). Аудит сессий 21.11: дифф на 41 тыс. —
+    тесты 14, доки 13, lock 2; 52% вызовов mr_diff повторяли уже полученное целиком."""
+    gl = _gl()
+    ch = gl.changes(a["mr"]) if hasattr(gl, "changes") else None
+    if ch is None:
+        return gl.diff(a["mr"]) or "(дифф пуст)"
+
+    def size(c):
+        lines = (c.get("diff") or "").splitlines()
+        return sum(1 for x in lines if x.startswith("+")), sum(1 for x in lines if x.startswith("-"))
+
+    if str(a.get("stat") or "").lower() in ("1", "true", "да"):
+        rows = [f"{c['new_path']}  +{size(c)[0]} -{size(c)[1]}" for c in ch]
+        return "\n".join(rows) or "(дифф пуст)"
+    want = str(a.get("path") or "").strip()
+    full = str(a.get("all") or "").lower() in ("1", "true", "да")
+    shown, skipped = [], []
+    for c in ch:
+        p = c.get("new_path") or c.get("old_path") or ""
+        if want and want not in p:
+            continue
+        if not want and not full and _NOISE.search(p):
+            skipped.append(f"{p} (+{size(c)[0]} -{size(c)[1]})")
+            continue
+        shown.append(f"--- {c['old_path']}\n+++ {c['new_path']}\n{c.get('diff', '')}")
+    out = "\n".join(shown) or "(нет файлов под фильтр)"
+    if len(out) > MR_DIFF_CAP:
+        out = out[:MR_DIFF_CAP] + f"\n… обрезано ({len(out)} знаков): сузь path=<файл> или stat=1"
+    if skipped:
+        out += "\n\n[не показаны (tests/docs/lock) — path=<файл> или all=1: " + "; ".join(skipped[:30]) + "]"
+    return out
 
 
 def _gitlab_file(a):
@@ -392,9 +448,10 @@ TOOLS = {
     ),
     "ci_trace": ({"mr": _STR}, ["mr"], "Лог упавшего job MR (отфильтрованные ошибки).", _ci_trace),
     "mr_diff": (
-        {"mr": _STR},
+        {"mr": _STR, "path": _STR, "stat": _STR, "all": _STR},
         ["mr"],
-        "Дифф MR — что ИМЕННО изменил этот MR (вкл. бампы пинов).",
+        "Дифф MR — что ИМЕННО изменил этот MR (вкл. бампы пинов). stat=1 — сначала список файлов (+/− строк); "
+        "path=<подстрока пути> — только эти файлы; по умолчанию без tests/docs/lock (перечислены внизу), all=1 — всё.",
         _mr_diff,
     ),
     "gitlab_file": (
