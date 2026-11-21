@@ -115,6 +115,34 @@ class TestReview(unittest.TestCase):
         self.assertEqual(out["approval"], "")  # есть замечания — не апрувим
         self.assertIn("ревью: замечаний 2", ctx.reports[0])
 
+    def test_refuted_critical_is_not_posted(self):
+        gl = FakeGitlab([mr()])
+        eng = Eng(
+            run_out="report",
+            ask_out=json.dumps(
+                {
+                    "findings": [
+                        {"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "Тут деление на ноль"},
+                        {"severity": "nit", "file": "src/x.cpp", "line": 99, "comment": "имя"},
+                    ]
+                }
+            ),
+        )
+        runs = []
+
+        def run(prompt, **kw):
+            runs.append(kw)
+            if "оппонент" in prompt:
+                return '{"verdict": "refuted", "evidence": "src/x.cpp:10", "why": "b проверяется"}', "sid"
+            return "report", "sid-review"
+
+        eng.run = run
+        ctx = self._ctx(gl, eng)
+        out = self._run(ctx, mr())
+        self.assertEqual([(p["path"], p["line"]) for p in gl.posted], [("src/x.cpp", 0)])  # остался только nit
+        self.assertEqual(out["posted"], 1)
+        self.assertEqual(runs[-1].get("resume"), "sid-review")  # проверка — в сессии ревью
+
     def test_found_critical_blocks_approve_even_if_not_posted(self):
         gl = FakeGitlab([mr()])
         eng = Eng(

@@ -157,9 +157,9 @@ def _stat(wt, base) -> str:
 
 
 # --- модель ----------------------------------------------------------------------------------------
-def _run(ctx, eng, prompt, wt, tag):
+def _run(ctx, eng, prompt, wt, tag, box: dict | None = None):
     """Ход модели в чекауте MR. Пустой ответ (обрыв соединения с qwen — ECONNRESET, таймаут) — одна
-    повторная попытка; снова пусто — '' (ревью не засчитывается, см. review_one)."""
+    повторная попытка; снова пусто — '' (ревью не засчитывается, см. review_one). box["sid"] ← сессия хода."""
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     for attempt in (1, 2):
         final, _sid = eng.run(
@@ -168,10 +168,48 @@ def _run(ctx, eng, prompt, wt, tag):
             agent=READER,
             stream_path=os.path.join(tracedir, f"oc-review-{tag}-{ctx.run_id}-{attempt}.jsonl"),
         )
+        if box is not None and _sid:
+            box["sid"] = _sid
         if (final or "").strip():
             return final
         ctx.log.warn(f"ревью {tag}: пустой ответ модели (попытка {attempt})")
     return ""
+
+
+def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
+    """Каждое критичное замечание — короткий ход «подтверди или опровергни по коду» в той же сессии ревью (код уже
+    прочитан): опровергнутое не публикуется. 21.11 adcu!2949: «флаг до легаси-ноды не доходит» — вывод из имени
+    класса, mqtt_client.cpp модель не открывала; переспрошенная в той же сессии, за один ход нашла цепочку
+    mqtt_subscibe → AccessibleMqttSubscribe → CreateSubscription(MQTT) и сняла замечание."""
+    if not ctx.settings.get("review.verify", True) or not sid:
+        return findings
+    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
+    out = []
+    for n, f in enumerate(findings, 1):
+        if f["severity"] != "critical":
+            out.append(f)
+            continue
+        where = f"{f['file']}:{f['line']}" if f.get("line") else (f.get("file") or "общее")
+        try:
+            final, _ = eng.run(
+                prompts.render("review.verify", where=where, comment=f["comment"]),
+                cwd=wt,
+                agent=READER,
+                resume=sid,
+                timeout=int(ctx.settings.get("review.verify_timeout_s", 900)),
+                stream_path=os.path.join(tracedir, f"oc-review-verify-{ctx.run_id}-{n}.jsonl"),
+            )
+        except Exception as e:  # noqa: BLE001 — проверка не состоялась: замечание остаётся
+            ctx.log.info(f"{mr['id']}: проверка замечания {where} не состоялась ({type(e).__name__})")
+            out.append(f)
+            continue
+        data = _extract_json(final) if final else None
+        verdict = str((data or {}).get("verdict") or "").lower() if isinstance(data, dict) else ""
+        if verdict == "refuted":
+            ctx.log.info(f"{mr['id']}: замечание {where} опровергнуто проверкой — {str(data.get('evidence') or data.get('why'))[:200]}")
+            continue
+        out.append(f)
+    return out
 
 
 def _norm(t: str) -> str:
@@ -555,6 +593,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
             if getattr(eng, "name", "") == "claude"
             else ""
         )
+        rbox: dict = {}
         report = _run(
             ctx,
             eng,
@@ -572,17 +611,21 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
             ),
             wt,
             "full",
+            rbox,
         )
         if not report.strip():
             # таймаут/сбой модели — это не «замечаний нет»: не помечаем ревьюенным и не апрувим
             _again(ctx, mr)
             raise SkipItem(f"{mr['id']}: ревью не получилось (пустой ответ модели) — повторю в следующий раз")
-        out["findings"] = _filter(ctx, eng, report, mr, diff_anchors, task=task)
+        out["findings"] = _verify(
+            ctx, eng, wt, rbox.get("sid", ""), mr, _filter(ctx, eng, report, mr, diff_anchors, task=task)
+        )
         out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
         _remember(ctx, mr, head=sha, fp=fp, comments=int(st.get("comments", 0)) + out["posted"])
         delta_kind = "none"
     else:
         delta_kind, delta = _delta(wt, st["head"], target)
+        fbox: dict = {}
         data = _extract_json(
             _run(
                 ctx,
@@ -603,6 +646,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
                 ),
                 wt,
                 "followup",
+                fbox,
             )
         )
         if not isinstance(data, dict) or not ("threads" in data or "findings" in data):
@@ -617,7 +661,9 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
                 for f in raw
                 if isinstance(f, dict)
             )
-            out["findings"] = _filter(ctx, eng, report, mr, diff_anchors, follow_up=True)
+            out["findings"] = _verify(
+                ctx, eng, wt, fbox.get("sid", ""), mr, _filter(ctx, eng, report, mr, diff_anchors, follow_up=True)
+            )
             out["posted"] = _post(ctx, gl, mr, out["findings"], st, links["posted"])
         _remember(ctx, mr, head=sha, fp=fp, comments=int(st.get("comments", 0)) + out["posted"])
 
