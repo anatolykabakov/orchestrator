@@ -31,5 +31,14 @@ class TestPromptTrim(unittest.TestCase):
         self.assertIn("appware!376", T.open_mrs_block(ctx, "ADAS-55323", "ни одной репы"))
 
 
+class TestNudge(unittest.TestCase):
+    def test_refusal_is_not_nudged(self):
+        from orchestrator.agents import taskctx
+
+        self.assertTrue(taskctx._refusal('{"skipped": [{"n": 1, "reason": "lock-файл — только CI"}]}'))
+        self.assertTrue(taskctx._refusal("Перегенерировать lock нельзя: нет доступа к conan-remote"))
+        self.assertFalse(taskctx._refusal("cause: не объявлена x\nfix: объявил"))
+
+
 if __name__ == "__main__":
     unittest.main()

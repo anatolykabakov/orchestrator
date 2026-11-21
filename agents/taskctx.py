@@ -316,6 +316,17 @@ def protected_check(ctx, before: dict, what: str, allow: str = "") -> None:
         raise SkipItem(f"{what}: кодер тронул {names} — вне своего клона")
 
 
+_REFUSAL = re.compile(
+    r'"skipped"\s*:\s*\[\s*\{|не (могу|удаётся|удается|получится)|нельзя|нет доступа|невозможно', re.I | re.M
+)
+
+
+def _refusal(final: str) -> bool:
+    """Ответ — обоснованный отказ (skipped с причиной, «нельзя/нет доступа»; `cause:` — нет, его пишет и починка): толкать «правь сейчас» бесполезно —
+    аудит сессий 21.11: из 18 толчков правка появилась в 3, в остальных модель повторила тот же отказ."""
+    return bool(_REFUSAL.search(final or ""))
+
+
 def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str, eng=None):
     """Ход правки в сессии задачи (orc-dev, cwd=workspace) → (final, sid).
     Резюм на qwen бывает уходит в разведку без правок → один повтор с жёстким «правь сейчас»."""
@@ -331,8 +342,16 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
         **({"fork": True} if ctx.dry_run and sid else {}),
     )
     sid = new or sid
-    if sid and not _has_changes(repo_path):
+    head = subprocess.run(["git", "-C", repo_path, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    nudged = f"nudge.{key}.{head[:12]}"
+    if sid and not _has_changes(repo_path) and _refusal(final):
+        ctx.log.info(f"{tag}: ход без правок с обоснованным отказом — без толчка")
+    elif sid and not _has_changes(repo_path) and ctx.ledger.get_state(nudged, ""):
+        ctx.log.info(f"{tag}: ход без правок, толчок на этом head уже был — без второго")
+    elif sid and not _has_changes(repo_path):
         ctx.log.info(f"{tag}: ход без правок — повтор с «правь сейчас»")
+        if not ctx.dry_run:
+            ctx.ledger.set_state(nudged, "1")
         again, new = oc.run(
             prompts.render("session.coder_nudge", repo_dir=repo_dir(ctx, repo_path)),
             cwd=ws,

@@ -111,12 +111,20 @@ def _clean(text: str) -> str:
     return re.sub(r"\s*<!--.*?-->", "", text or "", flags=re.S).strip()  # служебные маркеры ботов
 
 
+def _say(author: str, text: str) -> str:
+    """«автор: реплика» без подписи ассистента «🤖 … AI-generated» (аудит сессий 21.11: подпись в каждой реплике);
+    реплика ассистента — «ассистент»."""
+    from ...services.disclosure import is_ai, plain
+
+    return f"{'ассистент' if is_ai(text or '') else author}: {plain(_clean(text))}"
+
+
 def render_threads(threads) -> str:
     out = []
     for n, t in enumerate(threads, 1):
         where = f"{t['path']}:{t.get('line', 0)}" if t.get("path") else "общий"
-        out.append(f"#{n} [{where}] {t.get('author', 'ревьюер')}: {_clean(t['text'])}")
-        out += [f"   ↳ {r['author']}: {_clean(r['text'])}" for r in t.get("replies", [])]
+        out.append(f"#{n} [{where}] {_say(t.get('author', 'ревьюер'), t['text'])}")
+        out += [f"   ↳ {_say(r['author'], r['text'])}" for r in t.get("replies", [])]
     return "\n".join(out)
 
 
@@ -210,6 +218,26 @@ def _store_verdicts(ctx, mr, threads, verdicts) -> None:
         ctx.ledger.set_state(_verdict_key(mr, t), json.dumps({"at": time.time(), "v": v}, ensure_ascii=False))
 
 
+DESC_CAP = 4000
+
+
+def _desc_for_triage(ctx, mr, sid: str) -> str:
+    """Описание MR в триаж: уже отправленное в эту сессию и не изменившееся — строкой «не менялось»; длинное —
+    с обрезкой (аудит сессий 21.11: 23 тыс. знаков описания на тред в 338 знаков, 59% промпта — повтор)."""
+    import hashlib
+
+    from ...services.disclosure import plain
+
+    text = plain(_clean(mr.get("description", ""))) or "(пусто)"
+    h = hashlib.sha1(text.encode()).hexdigest()[:12]
+    key = f"fc.desc_sent.{sid}"
+    if sid and ctx.ledger.get_state(key, "") == h:
+        return "(описание MR не менялось с прошлого хода этой сессии — оно выше)"
+    if sid and not ctx.dry_run:
+        ctx.ledger.set_state(key, h)
+    return text if len(text) <= DESC_CAP else text[:DESC_CAP] + f"\n… (описание обрезано: {len(text)} знаков; целиком — mr_info)"
+
+
 def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     """Ход 1: вердикт по каждому треду → ([norm по порядку тредов], sid)."""
     eng = eng or ctx.services.opencode
@@ -232,7 +260,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
         repo=repo,
         resume=" " + prompts.text("session.tools_resume") if resumed(eng, sid) else "",
         title=mr.get("title", ""),
-        description=_clean(mr.get("description", "")) or "(пусто)",
+        description=_desc_for_triage(ctx, mr, sid),
         threads=render_threads(threads),
     )
     data, sid = _turn(ctx, prompt, sid=sid, agent=READER, tag="triage", eng=eng)

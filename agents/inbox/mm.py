@@ -437,7 +437,9 @@ def _make_ticket(ctx, msg, query: str) -> dict:
         return {"post": msg["post_id"], "draft": summary}
     jira = ctx.services.jira
     if jira is None or not hasattr(jira, "create"):
-        raise SkipItem(f"{msg['post_id']}: Jira недоступна — тикет заведу следующим тиком")
+        # не SkipItem: он шёл мимо счётчика попыток (chat_attempts) — 13.11 ход чата повторялся каждый тик 3 часа
+        # (аудит сессий 21.11); исключение — повтор с лимитом, потом пометка
+        raise RuntimeError("Jira недоступна — тикет заведу следующим тиком")
     extra = ctx.settings.get("inbox.ticket_fields", {}) or {}  # обязательные поля проекта (ADAS: Team)
     key = (
         jira.create(project, itype, summary, description, extra=extra)

@@ -95,9 +95,13 @@ def _render_anchors(a: dict[str, list[int]]) -> str:
     return "\n".join(f"{p}: {ranges(xs)}" for p, xs in a.items()) or "(добавленных строк нет — line: null)"
 
 
-def _existing(mr) -> str:
+def _existing(mr, skip=()) -> str:
+    """Уже написанное в MR; skip — id тредов, которые и так идут в промпт целиком (мои открытые в сопровождении):
+    дубль `existing` и `threads` (аудит сессий 21.11)."""
     rows = []
     for t in mr.get("threads", []) + mr.get("my_threads", []):
+        if t.get("id") in skip:
+            continue
         body = t.get("text") or ((t.get("notes") or [{}])[0].get("body", ""))
         where = f"{t.get('path', '')}:{t.get('line', '')}" if t.get("path") else "общий"
         rows.append(f"- [{where}] {'(закрыт) ' if t.get('resolved') else ''}{body[:300]}")
@@ -458,9 +462,9 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
         _remember(ctx, mr, head=sha, fp=fp)
         raise SkipItem(f"{mr['id']}: @{sha[:8]} — дифф автора тот же (ребейз/бамп), ревью не нужно")
     eng = engine(ctx, "review")
-    runbook, _sent = prompts.runbooks_once(
-        ctx, "", [ctx.services.usecase_runbooks.item("mr_review"), ctx.services.runbooks.item(mr["project"])]
-    )
+    # рунбук юзкейса mr_review («только подтверждённое») — правила ФИЛЬТРА; проходу ревью («лучше лишнее») он
+    # противоречил (аудит сессий 21.11) — сюда только рунбук репы
+    runbook, _sent = prompts.runbooks_once(ctx, "", [ctx.services.runbooks.item(mr["project"])])
     # строки для привязки — из локального диффа чекаута: API /changes обрезает дифф больших файлов,
     # и замечания по ним уходили общими комментариями (lmb!151: ekf_lane_estimator.cpp:0)
     local = _git(wt, "diff", "--unified=0", f"origin/{target}...HEAD").stdout
@@ -515,7 +519,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
                     title=mr.get("title", ""),
                     context=_context(mr),
                     delta=delta,
-                    existing=_existing(mr),
+                    existing=_existing(mr, {t.get("id") for t in open_mine}),
                     threads=_render_threads(open_mine, me, mr),
                     max_rounds=int(ctx.settings.get("review.max_rounds", 1)),
                     style=prompts.text("review.style"),
