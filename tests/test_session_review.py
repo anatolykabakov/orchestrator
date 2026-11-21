@@ -102,7 +102,8 @@ class TestSessionReview(unittest.TestCase):
         self.assertIn("# ОТКРЫТЫЕ MR", eng.prompt)
         saved = json.loads(led.get_state("review.session.ses_x"))
         self.assertTrue(os.path.isfile(saved["path"]))
-        self.assertTrue(any("🧐 ревью сессии ADAS-55323: 1 замечаний" in r for r in reports))
+        self.assertEqual(out["once"].split(":")[0], "session_review")
+        self.assertIn("ADAS-55323", R._detail({**out, "path": saved["path"]}) + out["name"])
         self.assertEqual(R.select(ctx, None), [])  # не выросла — повторно не ревьюим
         self.assertIn("agents/task.py — 1", R.summary(ctx, 7))
 

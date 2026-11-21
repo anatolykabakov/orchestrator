@@ -116,37 +116,43 @@ def measure(export: dict) -> dict:
     }
 
 
+def _k(n: int) -> str:
+    return f"{n / 1000:.0f} тыс."
+
+
+def _short(key: str) -> str:
+    """Путь/вызов → коротко для человека: файл без каталогов, инструмент без префикса сервера."""
+    key = key.strip()
+    if "/" in key and " " not in key:
+        return key.rstrip("/").rsplit("/", 1)[-1]
+    return key.split(".", 1)[-1] if key.startswith(("orcgitlab.", "orcbags.")) else key[:50]
+
+
 def findings(m: dict, lim: dict) -> list[str]:
-    """Что неоптимально — с рекомендацией. Пусто — сессия в норме."""
+    """Что неоптимально — короткими фразами для человека. Пусто — сессия в норме."""
     out = []
-    k = lambda n: f"{n / 1000:.0f} тыс."  # noqa: E731
     if m["total"] > lim["total_chars"]:
-        out.append(f"перегружена: {k(m['total'])} знаков в контексте (порог {k(lim['total_chars'])})")
+        out.append(f"контекст {_k(m['total'])} знаков — больше нормы ({_k(lim['total_chars'])})")
     if m["compactions"]:
-        out.append(f"контекст сжимался {m['compactions']}× — модель теряла начало сессии; дробить задачу на ходы/форки")
+        out.append(f"контекст сжимался {m['compactions']} раз — модель теряла начало работы")
     cat = m["by"].get("каталог инструментов", 0)
     if m["total"] and cat / m["total"] > lim["catalog_share"]:
-        out.append(
-            f"каталог инструментов {m['catalogs']}× = {k(cat)} ({cat * 100 // m['total']}%): opencode шлёт его каждым "
-            "ходом и при смене агента — меньше ходов/смен агента в одной сессии"
-        )
+        out.append(f"список инструментов пришёл {m['catalogs']} раз ({cat * 100 // m['total']}% контекста)")
     think = m["by"].get("рассуждения модели", 0)
     if m["total"] and think / m["total"] > lim["model_share"]:
-        out.append(
-            f"рассуждения модели {k(think)} ({think * 100 // m['total']}%): длинные ходы без итога — короче задания, "
-            "раньше JSON-итог"
-        )
+        out.append(f"модель долго рассуждала: {think * 100 // m['total']}% контекста")
     for name, n in m["skills"]:
         if n > lim["skill_chars"]:
-            out.append(f"скилл {name} — {k(n)}: нужен ли на этом шаге; дробить скилл на разделы")
+            out.append(f"скилл {name} целиком — {_k(n)}")
     for n, name, key in m["top_calls"]:
         if name != "skill" and n > lim["tool_output_chars"]:
-            out.append(f"{name} {key[:60]} — {k(n)} одним ответом: сузить запрос / ограничить вывод инструмента")
+            what = {"read": "прочитан целиком", "grep": "grep по", "shell": "команда", "execute": "вызов"}.get(name, name)
+            out.append(f"{what} `{_short(key)}` — {_k(n)} за раз")
     for head, n in m["synthetic_repeats"].items():
-        out.append(f"подставлено {n}× одно и то же: {head[:80]}")
+        out.append(f"одно и то же подставлено {n} раз: {head[:60]}")
     for path, n in m["reread"].items():
         if n > lim["reread_chars"]:
-            out.append(f"повторное чтение {path.rsplit('/', 2)[-2:]} — {k(n)} впустую")
+            out.append(f"повторно читал `{_short(path)}` — {_k(n)} впустую")
     return out
 
 
@@ -206,17 +212,78 @@ def one(ctx, item):
     fs = findings(m, _limits(ctx))
     if not ctx.dry_run:
         ctx.ledger.set_state(f"audit.session.{sid}", json.dumps({**m, "findings": fs, "name": name, "at": time.time()}))
+    out = {"sid": sid, "name": name, "total": m["total"], "findings": len(fs)}
     if fs:
-        fp = hashlib.sha1("|".join(sorted(f.split(" — ")[0] for f in fs)).encode()).hexdigest()[:10]
-        ctx.report(name, "🔎 аудит " + line(name, sid, m, fs), once=f"session_audit:{sid}:{fp}")
-    return {"sid": sid, "name": name, "total": m["total"], "findings": len(fs)}
+        fp = hashlib.sha1("|".join(sorted(re.sub(r"\d+", "N", f) for f in fs)).encode()).hexdigest()[:10]
+        key = f"session_audit:{sid}:{fp}"
+        if not ctx.ledger.done("notify", key):  # тот же набор находок по сессии — второй раз не пишем
+            out.update(m=m, fs=fs, once=key)
+    return out
+
+
+def label(ctx, name: str) -> str:
+    """Имя сессии → читаемая ссылка: тикет — Jira, тред — Mattermost, MR — GitLab; #prev / archive. — пометкой."""
+    tail = ""
+    if name.endswith("#prev"):
+        name, tail = name[:-5], " (до ротации)"
+    if name.startswith("archive."):
+        name, tail = name[8:], " (архив)"
+    if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", name):
+        base = str(ctx.settings.get("jira.url", "https://jira.e-kama.com")).rstrip("/")
+        return f"[{name}]({base}/browse/{name}){tail}"
+    if name.startswith("thread-"):
+        pid = name[7:]
+        mm = getattr(ctx.services, "mattermost", None)
+        url = mm.permalink(pid) if hasattr(mm, "permalink") else f"https://time.e-kama.com/atom/pl/{pid}"
+        return f"[тред в чате]({url}){tail}"
+    if name.startswith("mr-"):
+        mr = _mr_of_slug(ctx, name[3:])
+        if mr:
+            proj, iid = mr.rsplit("!", 1)
+            host = ctx.settings.get("gitlab.host", "gitlab.int.e-kama.com")
+            return f"[{proj.rsplit('/', 1)[-1]}!{iid}](https://{host}/{proj}/-/merge_requests/{iid}){tail}"
+    return name + tail
+
+
+def _mr_of_slug(ctx, slug: str) -> str:
+    """«adas-software-…-local_map_builder-151» → «adas/software/…/local_map_builder!151» по ключам ledger."""
+    m = re.search(r"-(\d+)$", slug)
+    if not m:
+        return ""
+    try:
+        rows = ctx.ledger._q("SELECT key FROM state WHERE key LIKE ? LIMIT 200", (f"%!{m.group(1)}%",))
+    except Exception:  # noqa: BLE001
+        return ""
+    for (key,) in rows:
+        for cand in re.findall(r"((?:[\w.-]+/)+[\w.-]+)!" + m.group(1) + r"\b", key):
+            first = cand.split("/", 1)[0]
+            for c in (cand, cand[len(first) - len(first.rsplit(".", 1)[-1]) :]):  # «fc.pending.adas/…» → «adas/…»
+                if re.sub(r"[^\w.-]+", "-", f"{c}!{m.group(1)}") == slug:
+                    return f"{c}!{m.group(1)}"
+    return ""
+
+
+def _detail(m: dict, fs: list[str]) -> str:
+    top = ", ".join(f"{k} {_k(v)}" for k, v in list(m["by"].items())[:3])
+    return f"ходов: {m['turns']}, вызовов инструментов: {m['tool_calls']}; больше всего: {top}\n" + "\n".join(f"- {f}" for f in fs)
 
 
 @registry.agent("session_audit.report")
 def report(ctx, results):
+    """Один пост «🔎 Аудит сессий» со ссылками на работы; подробности по каждой — ответами в его треде."""
     res = [r for r in results or [] if r]
-    ctx.log.info(f"session_audit: сессий {len(res)}, с находками {sum(1 for r in res if r['findings'])}")
-    return {"audited": len(res)}
+    hot = sorted((r for r in res if r.get("fs")), key=lambda r: -r["total"])
+    ctx.log.info(f"session_audit: сессий {len(res)}, с новыми находками {len(hot)}")
+    mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
+    if not hot or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
+        return {"audited": len(res), "reported": 0}
+    lines = [f"🔎 **Аудит сессий** — {len(hot)} с перерасходом контекста"]
+    lines += [f"- {label(ctx, r['name'])} — {_k(r['total'])} знаков, ходов: {r['m']['turns']}" for r in hot]
+    root = mm.post_thread(target, "\n".join(lines))
+    for r in hot:
+        mm.post_thread(target, f"**{label(ctx, r['name'])}**\n{_detail(r['m'], r['fs'])}", root)
+        ctx.ledger.mark("notify", r["once"])
+    return {"audited": len(res), "reported": len(hot)}
 
 
 session_audit = registry.pipeline(

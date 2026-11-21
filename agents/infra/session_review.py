@@ -278,21 +278,44 @@ def one(ctx, item):
                 ensure_ascii=False,
             ),
         )
-    if fs:
-        blockers = [f for f in fs if f["severity"] == "blocker"]
-        top = "; ".join(f"[{f['category']}] {f['evidence'][:90]}" for f in (blockers or fs)[:3])
-        ctx.report(
-            item["name"],
-            f"🧐 ревью сессии {item['name']}: {len(fs)} замечаний (блокеров {len(blockers)}) — {top}. Отчёт: {rv['path']}",
-            once=f"session_review:{item['sid']}:{item['total'] // 100000}",
-        )
-    return {"sid": item["sid"], "findings": len(fs)}
+    out = {"sid": item["sid"], "name": item["name"], "findings": len(fs)}
+    key = f"session_review:{item['sid']}:{item['total'] // 100000}"
+    if fs and not ctx.ledger.done("notify", key):
+        out.update(fs=fs, summary=rv["summary"], path=rv["path"], once=key)
+    return out
+
+
+_SEV = {"blocker": "🔴", "major": "🟠", "minor": "⚪"}
+
+
+def _detail(r: dict) -> str:
+    """Замечания ревью одной сессии — читаемо: что видно → как исправить (где)."""
+    rows = [r.get("summary", "")]
+    for f in sorted(r["fs"], key=lambda f: ["blocker", "major", "minor"].index(f.get("severity", "minor")))[:8]:
+        where = f" (`{f['where']}`)" if f.get("where") else ""
+        rows.append(f"{_SEV.get(f.get('severity'), '⚪')} {f.get('evidence', '')[:200]}\n   → {f.get('fix', '')[:200]}{where}")
+    return "\n".join(x for x in rows if x) + f"\n\nполный отчёт: `{r['path']}`"
 
 
 @registry.agent("session_review.report")
 def report(ctx, results):
+    """Один пост «🧐 Ревью сессий» со ссылками на работы; замечания по каждой — ответами в его треде."""
+    from .session_audit import label
+
     res = [r for r in results or [] if r]
     ctx.log.info(f"session_review: сессий {len(res)}, замечаний {sum(r['findings'] for r in res)}")
+    hot = [r for r in res if r.get("fs")]
+    mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
+    if not hot or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
+        return {"reviewed": len(res)}
+    lines = [f"🧐 **Ревью сессий** — {len(hot)} с замечаниями"]
+    for r in hot:
+        b = sum(1 for f in r["fs"] if f.get("severity") == "blocker")
+        lines.append(f"- {label(ctx, r['name'])} — замечаний: {len(r['fs'])}" + (f", блокеров: {b}" if b else ""))
+    root = mm.post_thread(target, "\n".join(lines))
+    for r in hot:
+        mm.post_thread(target, f"**{label(ctx, r['name'])}**\n{_detail(r)}", root)
+        ctx.ledger.mark("notify", r["once"])
     return {"reviewed": len(res)}
 
 
