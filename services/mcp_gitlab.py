@@ -74,6 +74,16 @@ def _ci_trace(a):
         return "(упавших джоб нет или трейс пуст)"
     errs = trace_errors(raw) or ""
     head = f"джоба {job.get('name', '?')} (стадия {job.get('stage', '?')}, id {job.get('id')})"
+    if _re.search(r"\*\*\*(Failed|Exception|Timeout)|tests failed out of", raw) and hasattr(gl, "job_artifact"):
+        # трейс тестовой джобы — только сводка ctest; подробности упавших тестов — в артефакте полного лога
+        from orchestrator.agents.task import red_excerpt
+        from orchestrator.services import identity as _id
+
+        for path in _id.settings().get("ci.test_logs", ["out/tests/full_ctest.log"]) or []:
+            log = gl.job_artifact(a["mr"], job.get("id"), path)
+            if log:
+                errs += f"\n\n— упавшие тесты из артефакта {path} —\n{red_excerpt(log)}"
+                break
     if len(errs.splitlines()) < 8:
         tail = [
             _re.sub(r"^\S*\d{4}-\d\d-\d\dT[\d:.]+Z \S+\s*", "", ln)

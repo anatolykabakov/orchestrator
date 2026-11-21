@@ -31,6 +31,11 @@ _INFRA_REASONS = frozenset(
 )
 
 
+_TEST_FAIL = re.compile(
+    r"\*\*\*(Failed|Exception|Timeout)|\(Failed\)|\(Timeout\)|Not Run|tests failed out of|\[  FAILED  \]|: Failure$"
+)
+
+
 def trace_errors(text: str, limit: int = 25) -> str:
     """Строки ошибок из трейса CI, отсортированные по полезности.
 
@@ -38,14 +43,22 @@ def trace_errors(text: str, limit: int = 25) -> str:
     прочие error:/FAILED. Хвост after_script («No files to upload», «exit code
     1») — тень падения, в самый конец; на неё диагносты лечили CI вместо кода.
     """
+    tests: list[str] = []
     comp: list[str] = []
     other: list[str] = []
-    for l in text.splitlines():
-        if _COMPILER_ERR.search(l):
+    lines = text.splitlines()
+    for i, l in enumerate(lines):
+        if _TEST_FAIL.search(l):
+            # упавшие тесты — первыми: ревью сессий 21.11 (ADAS-54976) — трейс дал «Internal error: 73», а строки
+            # ctest «Test #16: …***Failed» фильтр не брал, и модель сама выясняла, какой тест упал
+            tests.append(l.strip()[:220])
+            if l.rstrip().endswith(": Failure"):  # gtest: пояснение — на следующих строках
+                tests += [x.strip()[:220] for x in lines[i + 1 : i + 4] if x.strip()]
+        elif _COMPILER_ERR.search(l):
             comp.append(l.strip()[:220])
         elif "error:" in l.lower() or "FAILED" in l:
             other.append(l.strip()[:220])
-    body = comp + other
+    body = list(dict.fromkeys(tests)) + comp + other
     if not body:
         body = [l.strip()[:220] for l in text.splitlines()[-40:]]
     return "\n".join(body[:limit])
@@ -288,6 +301,16 @@ class CiMixin:
             except Exception:  # noqa: BLE001
                 continue
         return {}, ""
+
+    def job_artifact(self, mr_id: str, job_id, path: str) -> str:
+        """Текстовый артефакт джобы (out/tests/full_ctest.log и т.п.) или '' — нет / не скачался."""
+        proj, _ = self._parts(mr_id)
+        try:
+            return self.cli.raw(
+                "GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{job_id}/artifacts/{path.lstrip('/')}"
+            )[:4_000_000]
+        except Exception:  # noqa: BLE001
+            return ""
 
     def trace(self, mr_id: str) -> str:
         pl = self._latest_pipeline(mr_id)
