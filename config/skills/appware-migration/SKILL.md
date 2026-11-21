@@ -297,9 +297,14 @@ core::Result<void> Publish(const void* data, size_t size, /* timestamp, timeout 
 std::optional<protocols::Protocol> GetProtocol() const;
 std::optional<std::string_view>    GetTopic()    const;
 ```
-Usage: `pub->Publish(podValue);` for ITC PODs; for MQTT, serialize a protobuf to a `std::string`
-first and `pub->Publish(std::move(bytes));`. `Publish` is `noexcept` and returns a `Result<void>` —
-check it on critical paths.
+Usage: publish the ADAS SPEC **POD** on every protocol — `CreateTypedPublisher<pod::T>(topic, protocol)`,
+`pub->Publish(podValue);`. On ITC the object goes as is; on MQTT / TCP_ZMQ / IPC_ZMQ appware (≥ 2.7.0,
+`base_impl_publisher.h`) serializes it itself via `ToProto().SerializeToString()` — the same proto bytes a
+legacy node sent by hand, so byte parity with legacy and the bag recorder holds. Do **not** hand-serialize
+proto into a `std::string` publisher for a new node (older migrated nodes — sea/tsr/blis debug proto — still
+do; that is legacy, not the pattern). Exception: **ITC_ZMQ** with a trivially copyable POD sends the raw
+struct bytes, not proto — keep debug/recorded topics off ITC_ZMQ. `Publish` is `noexcept` and returns a
+`Result<void>` — check it on critical paths.
 
 ### `Protocol` enum
 ```cpp
@@ -964,7 +969,7 @@ per the contract above.
 - [ ] Function lives in its own repo, structured like `ahb`, and **builds standalone via Conan**.
 - [ ] Node inherits `atom::aw::node::Node`; all pub/sub/timers in the constructor; config/init in `PreStart`.
 - [ ] No `std::thread`/mutex/atomic/condition_variable anywhere in the function.
-- [ ] All signals use ADAS SPEC types + `GenerateTopic<>()`; PODs over ITC, proto-as-string over MQTT.
+- [ ] All signals use ADAS SPEC types + `GenerateTopic<>()`; typed POD publishers on every protocol (appware serializes to proto off ITC; not ITC_ZMQ for recorded topics).
 - [ ] Output CAN published to `GenerateTopic<Msg>() + "<NodeName>"`, **cyclically**, including the inactive/off state; `CanArbitrator` (not `can_adapter`) gains the cache, subscription, `Fill<YourFunction>()` overload and contract tests. Input CAN topics unsuffixed.
 - [ ] MQTT uses the built-in client (`Protocol::MQTT`, `enable_mqtt` option); no hand-rolled client.
 - [ ] Old→new signal mapping re-derived and **covered by tests that pass**.
