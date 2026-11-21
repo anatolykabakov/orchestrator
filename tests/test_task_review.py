@@ -60,7 +60,7 @@ class TestTaskReview(unittest.TestCase):
             Settings(
                 {
                     "workspace": self.tmp,
-                    "task_review": {"enabled": True, "min_interval_min": 0, **review},
+                    "task_review": {"enabled": True, "min_interval_min": 0, "full_scan_min": 0, **review},
                     "jira_close": {"mrs_cache_s": self.cache_s},
                 }
             ),
@@ -377,3 +377,31 @@ class TestPlanItems(unittest.TestCase):
         txt = plan_text(steps)
         self.assertIn("  1. a/x — T", txt)
         self.assertIn("     1.3 доки", txt)
+
+
+class TestEventDriven(unittest.TestCase):
+    def test_between_full_scans_only_poked_tickets_and_no_api_without_events(self):
+        import os
+        import tempfile
+        from types import SimpleNamespace
+
+        from orchestrator.core.context import Context, Logger
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        calls = []
+
+        class Jira:
+            def search(self, *a, **k):
+                calls.append("jira")
+                return []
+
+        ctx = Context(Settings({"task_review": {"enabled": True, "full_scan_min": 120}}),
+                      SimpleNamespace(jira=Jira(), gitlab=None), led, Logger(quiet=True), dry_run=False)
+        led.set_state("task_review.full_at", str(__import__("time").time()))
+        self.assertEqual(R.select(ctx, None), [])
+        self.assertEqual(calls, [])  # без событий — ни Jira, ни GitLab
+        R.poke(ctx, "ADAS-9")
+        R.poke(ctx, "mr:x")  # MR без тикета — не задача
+        self.assertEqual(led.get_state(R.PENDING, ""), '["ADAS-9"]')

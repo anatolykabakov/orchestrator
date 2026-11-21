@@ -258,6 +258,16 @@ def pins_on_head(ctx, ev) -> str:
     return f"откатов пина {r.get('rollbacks', 0)}" if r.get("rollbacks") else ""
 
 
+@events.on("mr.head")
+@events.on("mr.new")
+def task_review_poke(ctx, ev) -> str:
+    """Новый head / новый MR задачи → task-review возьмёт этот тикет при ближайшем прогоне (без полного обхода)."""
+    from . import task_review
+
+    task_review.poke(ctx, ev.get("unit") or "")
+    return ""
+
+
 @events.on("mr.merged")
 def resume_waiting(ctx, ev) -> str:
     """MR влит → пререквизиты «мерж» с этим MR закрыты (у всех задач); всё выполнено — продолжение задачи."""
