@@ -195,6 +195,7 @@ KNOWN_SECTIONS = frozenset(
         "claude",
         "coder",
         "digest",
+        "editor",
         "engines",
         "event_jobs",
         "gitlab_comments",

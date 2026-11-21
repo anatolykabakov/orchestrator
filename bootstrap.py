@@ -73,6 +73,11 @@ def build_environment(
             log=log,
         )
         git = GitService(settings, gitlab, log=log)
+        from .agents import editor
+        from .services import disclosure
+
+        # редактор перед публикацией в GitLab / Jira (settings editor.*): короткий ход «перепиши для человека»
+        disclosure.POLISH = editor.make(settings, opencode)
         from .services.claude_code import ClaudeCodeService
 
         # второй движок ходов (роутер: settings engines.<юзкейс>; Claude Code по подписке `claude`)

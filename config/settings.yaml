@@ -183,6 +183,16 @@ fix_pipeline:
     dms_aw_perception: adas/software/dms/dms_aw_perception
 
 # Уведомление «что сделал» — одно сообщение на прогон (строка на действие; ❗ — к человеку).
+# редактор перед публикацией (agents/editor, config/prompts/editor.md): всё, что бот пишет в GitLab / Jira, проходит
+# короткий ход «перепиши для человека» (приоритетный слот); ссылки, `код`, path:line, !N, тикеты, sha, числа — дословно,
+# иначе публикуется исходник. where — куда; min/max_chars — короче/длиннее не трогаем
+editor:
+  enabled: true
+  where: [gitlab, jira]
+  min_chars: 160
+  max_chars: 6000
+  timeout_s: 300
+
 # джобы по событиям (agents/care/wake): watch (10 мин) — единственный опрос GitLab/Jira, события будят нужные джобы
 # по их MR / тикету; здесь — раз во сколько минут полный обход (страховка и то, что событием не видно)
 event_jobs:

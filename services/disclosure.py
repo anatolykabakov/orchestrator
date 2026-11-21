@@ -79,6 +79,9 @@ def is_ai(body: str) -> bool:
     return bool(role_of(body))
 
 
+POLISH = None  # callable(text, where) -> text: проход редактора перед публикацией (agents/editor.make)
+
+
 def mark(text: str, role: str = "assistant", where: str = "gitlab") -> str:
     """«🤖: » в начале + метка роли: GitLab — невидимый тег <!-- orc:role:… --> в конце, Jira — пустой макрос
     {anchor:orc-role-…} (HTML-комментарий Jira показала бы текстом), Mattermost — без метки: там нужно только
@@ -90,6 +93,8 @@ def mark(text: str, role: str = "assistant", where: str = "gitlab") -> str:
     t = text.strip()
     if _TAG_RE.search(t) or _ANCHOR_RE.search(t) or t.startswith(PREFIX.strip()):
         return text
+    if POLISH is not None:  # редактор перед публикацией (agents/editor; ставит bootstrap)
+        t = (POLISH(t, where) or t).strip()
     head = PREFIX.rstrip() + "\n\n" if _BLOCK_START.match(t) else PREFIX
     tail = {"gitlab": "\n\n" + tag(role), "jira": "\n" + _ANCHOR.format(role)}.get(where, "")
     return head + t + tail
