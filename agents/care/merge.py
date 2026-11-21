@@ -102,6 +102,36 @@ def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
         return _merge_attempt_locked(ctx, mr, wt, target, tsha)
 
 
+HUNK_CTX = 15
+HUNKS_CAP = 12000
+
+
+def _hunks(root, files) -> str:
+    """Конфликтные куски ±HUNK_CTX строк — на старт хода: модель видит, что разрешать, без чтения файлов."""
+    out, total = [], 0
+    for f in files:
+        try:
+            with open(os.path.join(root, f), errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        marks = [i for i, ln in enumerate(lines) if ln.startswith(("<<<<<<<", ">>>>>>>"))]
+        spans = []
+        for a, b in zip(marks[::2], marks[1::2]):
+            lo, hi = max(0, a - HUNK_CTX), min(len(lines), b + HUNK_CTX + 1)
+            if spans and lo <= spans[-1][1]:
+                spans[-1] = (spans[-1][0], hi)
+            else:
+                spans.append((lo, hi))
+        for lo, hi in spans:
+            body = "\n".join(f"{i + 1:5} {lines[i]}" for i in range(lo, hi))
+            if total + len(body) > HUNKS_CAP:
+                return "\n\nКонфликтные места (начало; остальное читай сам):" + "".join(out) if out else ""
+            out.append(f"\n--- {f}:{lo + 1}-{hi}\n{body}")
+            total += len(body)
+    return "\n\nКонфликтные места (±%d строк):" % HUNK_CTX + "".join(out) if out else ""
+
+
 def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
     git = ctx.services.git
     eng = engine(ctx, "fix_pipeline")
@@ -149,7 +179,7 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
                 target=target,
                 base=base[:12],
                 tsha=tsha[:12],
-                files="\n".join(lines),
+                files="\n".join(lines) + _hunks(wt.path, files),
                 commits=_target_commits(git, wt, base, tsha),
                 mr_files=_mr_files(git, wt, base, rd),
                 repo_dir=rd,
