@@ -486,7 +486,7 @@ def _gitlab_comments_one(ctx, mr):
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
         box = {"sid": sid}
-        repair = work.repairer(ctx, eng, box, repo, "fix-repair", mr["project"]) if wt else None
+        repair = work.repairer(ctx, eng, box, repo, "fix-repair", mr["project"], wt.path) if wt else None
         pushed, sha = (
             _land(ctx, mr, wt, bool(addressed), _commit_msg(threads, addressed), repair=repair) if wt else (False, "")
         )

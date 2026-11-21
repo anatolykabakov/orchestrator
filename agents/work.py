@@ -108,18 +108,24 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
     return True, git.rev_parse(wt.path, "HEAD")[:12]
 
 
-def repairer(ctx, eng, box: dict, repo: str, tag: str, project: str):
+def repairer(ctx, eng, box: dict, repo: str, tag: str, project: str, path: str = ""):
     """→ repair(why) для land: ход кодера в сессии box["sid"] с хвостом лога красной сборки; box["sid"] обновляется."""
-    from ..services.repo import last_build_log
+    from ..services.repo import last_build_log, last_build_log_path
     from . import prompts
 
     def repair(why: str) -> bool:
         if not box.get("sid"):
             return False
         log = last_build_log(project)[-3500:]
-        data, box["sid"] = turn(
-            ctx, eng, prompts.render("session.repair", repo=repo, why=why, log=log), box["sid"], DEV, tag
+        msg = prompts.render(
+            "session.repair",
+            repo=repo,
+            why=why,
+            log=log,
+            log_path=last_build_log_path(project) or "(нет)",
+            repo_abs=path or repo,
         )
+        data, box["sid"] = turn(ctx, eng, msg, box["sid"], DEV, tag)
         return isinstance(data, dict) and bool(str(data.get("done") or "").strip())
 
     return repair
@@ -293,7 +299,7 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
         if wt is not None:
             msg = message_for(done) if message_for else "fix: address review comments"
             box = {"sid": sid}
-            repair = repairer(ctx, eng, box, repo_dir(ctx, wt.path), f"{tag}-repair", mr["project"])
+            repair = repairer(ctx, eng, box, repo_dir(ctx, wt.path), f"{tag}-repair", mr["project"], wt.path)
             pushed, sha = land(ctx, mr, wt, bool(done), msg, repair=repair)
             sid = box["sid"]
         return done, skipped, sha, pushed, sid, False

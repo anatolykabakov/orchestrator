@@ -406,6 +406,34 @@ def _ride_branch(a):
     return ride_pin.facts(_orc_ctx(), branch) or f"ветки {branch} в adcu нет (или fetch упал)"
 
 
+def _build_check(a):
+    """Сборка и тесты системой репы (тот же verify, что гейт перед push) в клоне демона — в ходе починки модель
+    видит свежий результат сама, без отдельного хода (21.11 ADAS-55324: единственный ход ушёл на ошибку
+    компиляции, упавший тест модель так и не увидела). Только клоны демона (.orc/…), ничего не коммитит."""
+    import re
+    import subprocess
+
+    from orchestrator.agents.task import red_excerpt
+    from orchestrator.services.repo import build_ok, last_build_log, last_build_log_path, red_reason
+
+    path = os.path.realpath(os.path.expanduser(a.get("path", "")))
+    if "/.orc/" not in path + "/" or not os.path.isdir(os.path.join(path, ".git")):
+        return "path — клон демона с правкой (…/.orc/<репа>), как в задании; ручные чекауты не собираю"
+    url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
+    m = re.search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url.strip())
+    if not m:
+        return f"не понял репу по origin {url.strip()!r}"
+    project = m.group(1).split("gitlab.int.e-kama.com/")[-1]
+    quiet = type("Q", (), {"info": lambda *x, **k: None, "warn": lambda *x, **k: None})()
+    if build_ok(identity.settings(), project, path, quiet, require=True):
+        return f"{project}: сборка и тесты зелёные"
+    text = last_build_log(project)
+    return (
+        f"{project}: КРАСНАЯ — {red_reason(text) or 'см. лог'}\n"
+        f"полный лог: {last_build_log_path(project)} (читай read/grep диапазонами)\n\n{red_excerpt(text)}"
+    )
+
+
 def _aw_src(ref: str):
     from orchestrator.services import aw_migration
 
@@ -494,6 +522,14 @@ TOOLS = {
         ["ticket"],
         "MR задачи ADAS-NNNNN по всем репам.",
         _mrs_for_ticket,
+    ),
+    "build_check": (
+        {"path": _STR},
+        ["path"],
+        "Собрать и прогнать тесты системой репы (тот же verify, что гейт перед push) в клоне демона path "
+        "(…/.orc/<репа>) с твоей правкой: зелёная или что упало + путь к полному логу. Долго (минуты) — "
+        "только после правки, чтобы проверить её; ничего не коммитит.",
+        _build_check,
     ),
     "git_read": (
         {"repo": _STR, "args": _STR, "max_chars": _STR},

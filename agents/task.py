@@ -31,7 +31,7 @@ from contextlib import ExitStack
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services import units
 from ..services.disclosure import role_of
-from ..services.repo import discard, dry_patch, land_check, last_build_log, save_patch, stage_all
+from ..services.repo import discard, dry_patch, land_check, last_build_log, last_build_log_path, save_patch, stage_all
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work
 
@@ -525,7 +525,14 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             excerpt = red_excerpt(last_build_log(repo))
             _, sid = _turn(
                 ctx,
-                prompts.render("task.fix_red", repo=repo_dir(ctx, wt), why=why, log=excerpt),
+                prompts.render(
+                    "task.fix_red",
+                    repo=repo_dir(ctx, wt),
+                    repo_abs=wt,
+                    why=why,
+                    log=excerpt,
+                    log_path=last_build_log_path(repo) or "(нет)",
+                ),
                 sid=sid,
                 agent=DEV,
                 tag="fixred",

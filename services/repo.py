@@ -152,6 +152,11 @@ def last_build_log(project: str) -> str:
         return ""
 
 
+def last_build_log_path(project: str) -> str:
+    """Путь к последнему красному логу сборки репы ('' — не было) — модели в ход починки: читает сама."""
+    return _LAST_LOG.get(project, "")
+
+
 def _save_build_log(project: str, r) -> str:
     """Полный вывод красной сборки → var/traces/build-<репо>-<время>.log (verify-скрипт свой лог удаляет)."""
     import time
