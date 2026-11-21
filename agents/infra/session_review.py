@@ -220,12 +220,16 @@ def review(ctx, sid: str, name: str, export: dict | None = None, dry: bool = Fal
         return {}
     t0 = ((msgs[0].get("time") or {}).get("created") or 0) / 1000 or time.time() - 3 * 86400
     dig = digest(exp, events(ctx, name, t0), _lim(ctx))
+    m = audit.measure(exp)
+    facts = audit_facts(m, audit.findings(m, audit._limits(ctx)))
+    dig = f"## Замер кода (на что ушёл контекст)\n{facts}\n\n{dig}"
     if dry:
         return {"digest": dig}
     eng = engine(ctx, "session_review")
     data = eng.ask_json(prompts.render("session_review.review", who=name, digest=dig), timeout=1800)
     rv = _norm(data)
     rv["digest"] = dig
+    rv["facts"] = facts
     os.makedirs(REPORTS, exist_ok=True)
     safe = re.sub(r"[^\w.-]+", "_", name)
     path = os.path.join(REPORTS, f"{safe}-{sid[:14]}.md")
@@ -235,10 +239,27 @@ def review(ctx, sid: str, name: str, export: dict | None = None, dry: bool = Fal
     return rv
 
 
+def audit_facts(m: dict, fs: list[str]) -> str:
+    """Замер сессии одной-двумя строками + находки кода — шапка отчёта и факты для ревьюера."""
+    k = audit._k
+    top = ", ".join(f"{name} {k(v)}" for name, v in list(m["by"].items())[:3])
+    head = (
+        f"контекст {k(m['total'])} знаков · ходов {m['turns']} · вызовов {m['tool_calls']}"
+        + (f" · сжатий {m['compactions']}" if m["compactions"] else "")
+        + f"\nбольше всего: {top}"
+    )
+    return head + "".join(f"\n- {f}" for f in fs)
+
+
 @registry.agent("session_review.select")
 def select(ctx, _p):
-    """Сессии с метрикой аудита (audit.session.*): крупные или с находками, ещё не ревьюенные на этом объёме."""
+    """Замер (бывший session-audit) свежих сессий → крупные или с находками, ещё не ревьюенные на этом объёме."""
     lim = _lim(ctx)
+    for it in audit.select(ctx, None):  # обновляет audit.session.<sid> (сессия не росла — пропуск)
+        try:
+            audit.one(ctx, it)
+        except Exception as e:  # noqa: BLE001 — одна сессия не экспортировалась — остальные ревьюим
+            ctx.log.info(f"session_review: замер {it.get('name')}: {type(e).__name__}")
     out = []
     for key, val in ctx.ledger.states("audit.session.").items():
         sid = key[len("audit.session.") :]
@@ -281,7 +302,7 @@ def one(ctx, item):
     out = {"sid": item["sid"], "name": item["name"], "findings": len(fs)}
     key = f"session_review:{item['sid']}:{item['total'] // 100000}"
     if fs and not ctx.ledger.done("notify", key):
-        out.update(fs=fs, summary=rv["summary"], path=rv["path"], once=key)
+        out.update(fs=fs, summary=rv["summary"], path=rv["path"], facts=rv.get("facts", ""), once=key)
     return out
 
 
@@ -289,12 +310,14 @@ _SEV = {"blocker": "🔴", "major": "🟠", "minor": "⚪"}
 
 
 def _detail(r: dict) -> str:
-    """Замечания ревью одной сессии — читаемо: что видно → как исправить (где)."""
-    rows = [r.get("summary", "")]
-    for f in sorted(r["fs"], key=lambda f: ["blocker", "major", "minor"].index(f.get("severity", "minor")))[:8]:
-        where = f" (`{f['where']}`)" if f.get("where") else ""
-        rows.append(f"{_SEV.get(f.get('severity'), '⚪')} {f.get('evidence', '')[:200]}\n   → {f.get('fix', '')[:200]}{where}")
-    return "\n".join(x for x in rows if x) + f"\n\nполный отчёт: `{r['path']}`"
+    """Отчёт по сессии как ревью MR: шапка-замер, затем замечания «где → что видно → как исправить (куда)»."""
+    rows = [f"📏 {r['facts']}" if r.get("facts") else "", r.get("summary", "")]
+    order = ["blocker", "major", "minor"]
+    for f in sorted(r["fs"], key=lambda f: order.index(f.get("severity", "minor")) if f.get("severity") in order else 2)[:8]:
+        at = f" **{f['at']}** —" if f.get("at") else ""
+        where = f" · `{f['where']}`" if f.get("where") else ""
+        rows.append(f"{_SEV.get(f.get('severity'), '⚪')}{at} {f.get('evidence', '')[:220]}\n→ {f.get('fix', '')[:220]}{where}")
+    return "\n\n".join(x for x in rows if x) + f"\n\n_полный отчёт: `{r['path']}`_"
 
 
 @registry.agent("session_review.report")

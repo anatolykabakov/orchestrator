@@ -199,16 +199,10 @@ jobs:
     dry_run: false
 
   # корп-сеть через NetBird (wt0): GitLab/Jira достижимы; сообщает только смену состояния
-  # аудит сессий моделей: где контекст потрачен впустую (каталоги, скиллы, огромные ответы инструментов, сжатия) —
-  # метрика в ledger audit.session.<sid>, находки строкой в канал (agents/infra/session_audit)
-  session-audit:
-    pipeline: session_audit
-    trigger:
-      interval: 2h
-    dry_run: false
-
-  # ревью сессий как ревью MR: замечания по входным данным, заданию, инструментам, работе модели, оркестратору —
-  # отчёт var/reports/session-review/, строка в канал (agents/infra/session_review; ревьюер — engines.session_review)
+  # ревью сессий как ревью MR (одна джоба; бывший session-audit — её замер): код считает, на что ушёл контекст
+  # (каталоги, скиллы, огромные ответы, сжатия, повторные чтения), ревьюер (engines.session_review) по дайджесту и
+  # замеру пишет замечания «где → что видно → как исправить». Один пост «🧐 Ревью сессий» со ссылками на работы,
+  # по сессии — ответ в треде; полный отчёт var/reports/session-review/ (agents/infra/session_review)
   session-review:
     pipeline: session_review
     trigger:
