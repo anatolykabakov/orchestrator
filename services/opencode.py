@@ -107,6 +107,7 @@ class OpencodeService:
             except OSError:
                 pass
         _LAST.texts = _all_texts(r.stdout)
+        USAGE.update(usage(r.stdout))
         text = _final_text(r.stdout)
         _LAST.turn = {"dur": round(_time.time() - t0, 1), "agent": agent or "", "ok": bool(text), "rc": r.returncode}
         if not getattr(_LAST, "in_json", False):
@@ -269,6 +270,34 @@ class FakeOpencode:
 # ---------------------------------------------------------------------------
 # Парсинг json-потока opencode run и рендер экспортированной сессии
 # ---------------------------------------------------------------------------
+USAGE: dict[str, dict] = {}  # sid → {"ctx": токены контекста последнего шага, "compacted": bool} (ротация сессий)
+
+
+def usage(stdout: str) -> dict[str, dict]:
+    """Поток `opencode run --format json` → {sid: {ctx, compacted}}: контекст последнего шага = input + кэш (основная
+    часть контекста в кэше), сжатие — событие/часть compaction."""
+    out: dict[str, dict] = {}
+    for line in (stdout or "").splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        sid = e.get("sessionID") or ""
+        if not sid:
+            continue
+        cur = out.setdefault(sid, {"ctx": 0, "compacted": False})
+        part = e.get("part") or {}
+        if e.get("type") == "step_finish" or part.get("type") == "step-finish":
+            t = part.get("tokens") or {}
+            c = t.get("cache") or {}
+            cur["ctx"] = int(t.get("input", 0) or 0) + int(c.get("read", 0) or 0) + int(c.get("write", 0) or 0)
+        if "compaction" in (e.get("type") or "") or "compaction" in (part.get("type") or ""):
+            cur["compacted"] = True
+    return out
+
+
 def _session_id(stdout: str) -> str:
     for line in (stdout or "").splitlines():
         line = line.strip()

@@ -7,10 +7,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import tempfile
+import time
 
 from ..services import checkout_path
 from . import prompts
@@ -129,14 +131,68 @@ def resumed(eng, sid: str) -> str:
     return sid if getattr(eng, "name", "opencode") == "opencode" else ""
 
 
+ROTATE_TOKENS = 130_000  # аудит сессий 21.11: история — 85% контекста; на 150 тыс.+ шаг вдвое медленнее, сжатия
+
+
+def _size(ctx, sid: str) -> dict:
+    try:
+        return json.loads(ctx.ledger.get_state(f"session.ctx.{sid}", "") or "{}")
+    except ValueError:
+        return {}
+
+
 def task_session(ctx, key: str, eng=None) -> str:
-    """Тёплый sid (есть в ledger и движок его знает) или '' — тогда старт холодный."""
+    """Тёплый sid (есть в ledger и движок его знает) или '' — тогда старт холодный. Разрослась (контекст последнего
+    хода ≥ session.rotate_tokens или было сжатие) — ротация: старой сессии ход «передай дела», итог — в карточку
+    задачи, старт новой (вызывается на старте цепочки ходов — внутри цепочки сессия одна)."""
     eng = _eng(ctx, eng)
     k = ekey(eng, key)
     if _fresh_requested(ctx, k):
         return ""
     sid = ctx.ledger.get_state(k, "") or ""
-    return sid if sid and eng.session_exists(sid, workspace(ctx)) else ""
+    if not (sid and eng.session_exists(sid, workspace(ctx))):
+        return ""
+    size = _size(ctx, sid)
+    limit = int(ctx.settings.get("session.rotate_tokens", ROTATE_TOKENS) or 0)
+    if limit and (size.get("ctx", 0) >= limit or size.get("compacted")):
+        return rotate(ctx, key, sid, eng, size)
+    return sid
+
+
+def rotate(ctx, key: str, sid: str, eng, size: dict) -> str:
+    """Передача дел: короткий ход в старой сессии → «=== handoff ===» в units (handoff), старая сессия — под
+    <key>#prev (подключиться руками), ключ задачи очищен → '' (холодный старт с брифом и передачей дел)."""
+    from ..services import units
+
+    why = f"контекст {size.get('ctx', 0)} ток." + (", было сжатие" if size.get("compacted") else "")
+    ctx.log.info(f"сессия {key} ({sid[:14]}…): {why} — ротация с передачей дел")
+    if ctx.dry_run:
+        return sid
+    final, _ = eng.run(
+        prompts.text("session.handoff"),
+        cwd=workspace(ctx),
+        resume=sid,
+        agent=READER,
+        stream_path=os.path.join(tracedir(ctx), f"oc-handoff-{ctx.run_id}.jsonl"),
+    )
+    m = re.search(r"===\s*handoff\s*===\s*(.+?)(?:===\s*end\s*===|$)", final or "", re.S)
+    note = (m.group(1) if m else (final or "")).strip()[:6000]
+    u = _tk(key)
+    if note:
+        units.put(ctx.ledger, u, "handoff", {"text": note, "from": sid, "at": time.time()})
+    k = ekey(eng, key)
+    ctx.ledger.set_state(f"{k}#prev", sid)
+    ctx.ledger.set_state(k, "")
+    ctx.ledger.audit("session.rotate", key, "ok", f"{sid} ({why})", run_id=ctx.run_id)
+    return ""
+
+
+def handoff_note(ctx, key: str) -> str:
+    """Передача дел от прошлой сессии задачи — блоком в старт новой (ротация); '' если не было."""
+    from ..services import units
+
+    h = units.get(ctx.ledger, _tk(key), "handoff") or {}
+    return prompts.block("# ПЕРЕДАЧА ДЕЛ ОТ ПРОШЛОЙ СЕССИИ ЭТОЙ ЗАДАЧИ\n" + h["text"]) if h.get("text") else ""
 
 
 def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
@@ -148,7 +204,23 @@ def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
         eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md"))
         return
     ctx.ledger.set_state(ekey(eng, key), sid)
+    _remember_size(ctx, sid, eng)
     eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md"))
+
+
+def _remember_size(ctx, sid: str, eng) -> None:
+    """Контекст последнего хода сессии (поток opencode) → session.ctx.<sid>; было сжатие — отметки «правила/рунбуки уже
+    отправлены» в эту сессию сбрасываются: после сжатия «правила — выше» указывали в пустоту (аудит 21.11: 38 из 173)."""
+    from ..services import opencode as oc_mod
+
+    u = getattr(oc_mod, "USAGE", {}).get(sid)
+    if not u or getattr(eng, "name", "opencode") != "opencode":
+        return
+    prev = _size(ctx, sid)
+    cur = {"ctx": u["ctx"] or prev.get("ctx", 0), "compacted": bool(u.get("compacted") or prev.get("compacted"))}
+    ctx.ledger.set_state(f"session.ctx.{sid}", json.dumps(cur))
+    if u.get("compacted"):
+        ctx.ledger.set_state(f"prompt.sent.{sid}", "")
 
 
 def mark_seen(ctx, key: str, mr_id: str, sha: str) -> None:
@@ -235,7 +307,7 @@ def open_task_session(
         if mr:
             mark_seen(ctx, key, mr["id"], mr.get("sha", ""))
         return sid, note
-    brief = task_brief(ctx, ticket, mr)
+    brief = handoff_note(ctx, key) + task_brief(ctx, ticket, mr)
     final, sid = eng.run(
         brief,
         cwd=workspace(ctx),

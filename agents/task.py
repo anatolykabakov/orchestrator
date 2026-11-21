@@ -37,6 +37,7 @@ from . import prompts, work
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # корень оркестратора (config/…)
 from .taskctx import (
+    handoff_note,
     DEV,
     READER,
     engine,
@@ -252,7 +253,8 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         ctx,
         prompts.render(
             "task.plan",
-            tools=prompts.tools_note(resumed(eng, sid)),
+            tools=(handoff_note(ctx, session_key(ticket=tk['key'])) if not sid else "")
+            + prompts.tools_note(resumed(eng, sid)),
             runbook=_runbook_index(ctx),
             key=tk["key"],
             status=tk.get("status", "?"),

@@ -35,6 +35,7 @@ from ...services.repo import discard
 from .. import prompts, work
 from ..taskctx import (
     DEV,
+    handoff_note,
     READER,
     engine,
     delta_note,
@@ -250,7 +251,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     )
     prompt = prompts.render(
         "gitlab_comments.triage",
-        context=delta_note(ctx, session_key(mr), mr) if sid else "",
+        context=delta_note(ctx, session_key(mr), mr) if sid else handoff_note(ctx, session_key(mr)),
         runbook=runbook,
         rules=rules,
         decisions=decisions,

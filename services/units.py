@@ -43,6 +43,7 @@ _KEYS = {
     "ride_result": "ride.{u}.result",  # разбор бэга по чек-листу
     "ride_review": "ride.{u}.review",  # разбор бегов наката по задаче: {бег: вердикт, замечания} (care/ride_review)
     "bag_gate": "ride.{u}.bags",  # проверка на свежих бегах до наката (care/bag_gate)
+    "handoff": "session.{u}.handoff",  # передача дел при ротации сессии: {text, from, at} (agents/taskctx.rotate)
     "infra": "task.{u}.infra",  # последний сбой инфраструктуры (lock, песочница): {why, at} — попытка не засчитана
 }
 _TEXT = {"context"}
