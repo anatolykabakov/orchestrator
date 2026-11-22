@@ -125,6 +125,18 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
         else:
             ctx.ledger.set_state(skey, sid)
     text = (final or "").strip()
+    if not text and sid and not ctx.dry_run:
+        # 22.11 (ревью сессий ADAS-55322): ход прервался («Tool execution interrupted») — повтор слал тот же промпт,
+        # и вся работа хода (197 тыс. токенов) делалась заново; собранное уже в сессии — короткий ход «ответь сейчас»
+        final, _ = ctx.services.opencode.run(
+            "Ход прервался. Дай ответ на сообщение выше по уже собранному — без новых поисков и вызовов.",
+            cwd=cwd,
+            agent=CHAT_AGENT,
+            resume=sid,
+            timeout=600,
+            stream_path=os.path.join(tracedir, f"oc-chat-finish-{ctx.run_id}.jsonl"),
+        )
+        text = (final or "").strip()
     if not text:  # модель не ответила (таймаут/сбой) — не заглушка в тред, а повтор (_give_up_after / очередь)
         raise RuntimeError("модель не ответила")
     if "<tool_call" in text or "<|" in text:  # утечка шаблона — это не ответ

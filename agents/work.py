@@ -27,6 +27,7 @@ import subprocess
 from ..core.errors import SkipItem
 from ..services import git_authurl, push_branch, repo_lock, stage_all
 from ..services.repo import discard, dry_patch, land_check
+from . import prompts
 from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace
 
 
@@ -292,6 +293,12 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
             except Exception:
                 discard(wt.path, "HEAD")  # свою правку тоже не несём — сначала человек
                 raise
+        if data is None and sid and not ctx.dry_run:
+            # 22.11 (ревью сессий): ход оборвался без итога — раньше правка откатывалась и тот же промпт шёл заново
+            # с нуля; собранное уже в сессии — короткий ход «итог сейчас» (как task._turn и inbox/gitlab._turn)
+            ctx.log.info(f"{tag}: ход без итога — прошу итог по собранному в той же сессии")
+            data, sid = turn(ctx, eng, prompts.text("task.finish_now"), sid,
+                             DEV if wt is not None else READER, f"{tag}-finish", timeout=900)
         if data is None:
             if wt is not None and ctx.services.git.dirty(wt.path):
                 discard(wt.path, "HEAD")

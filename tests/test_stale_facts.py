@@ -1,0 +1,39 @@
+"""22.11 (ревью сессий): устаревшие блоки в промпте и ложное «done» ревью задачи."""
+
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from orchestrator.agents.care import task_review as TR
+from orchestrator.agents.task import _stale_blocks
+from orchestrator.core.ledger import Ledger
+
+
+class StaleBlocks(unittest.TestCase):
+    def test_older_passport_with_other_sha_becomes_reference(self):
+        a = "вступление\n# Паспорт ноды raw_read — adcu @ 07bc01127\nстарое\n# Другое\nx"
+        b = "# Паспорт ноды raw_read — adcu @ 81023d215\nновое"
+        out = _stale_blocks([a, b])
+        self.assertNotIn("старое", out[0])
+        self.assertIn("устарел, новее ниже", out[0])
+        self.assertIn("# Другое", out[0])
+        self.assertEqual(out[1], b)
+
+
+class Blockers(unittest.TestCase):
+    def _ctx(self):
+        d = tempfile.mkdtemp(prefix="tr_")
+        return SimpleNamespace(ledger=Ledger(os.path.join(d, "l.sqlite3")))
+
+    def test_red_ci_blocks_done(self):
+        ctx = self._ctx()
+        mine = [{"id": "g/p!5", "pipeline": {"status": "failed"}}, {"id": "g/q!6", "pipeline": {"status": "success"}}]
+        self.assertEqual(TR._blockers(ctx, "ADAS-1", mine), ["CI p!5: failed"])
+
+    def test_green_and_no_items_not_blocked(self):
+        self.assertEqual(TR._blockers(self._ctx(), "ADAS-1", [{"id": "g/p!5", "pipeline": {"status": "success"}}]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

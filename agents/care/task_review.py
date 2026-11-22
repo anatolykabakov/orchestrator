@@ -338,6 +338,23 @@ def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
     return out
 
 
+def _blockers(ctx, key: str, mine: list[dict]) -> list[str]:
+    """Что мешает считать задачу сделанной, кроме пробелов по тикету: красный CI открытого MR, открытые пункты
+    задачи. 22.11 (ревью сессий ADAS-55324): «done, 0 пробелов» при красном CI и невозвращённом указателе
+    подмодуля — тикет шёл к закрытию с несделанным."""
+    from .open_items import open_list
+
+    out = [
+        f"CI {m['id'].rsplit('/', 1)[-1]}: {(m.get('pipeline') or {}).get('status')}"
+        for m in mine
+        if (m.get("pipeline") or {}).get("status") in ("failed", "canceled")
+    ]
+    left = open_list(ctx.ledger, key)
+    if left:
+        out.append(f"открытых пунктов {len(left)}: " + "; ".join(str(p.get("what", ""))[:60] for p in left[:3]))
+    return out
+
+
 def _mine_open(ctx, mrs: list[dict]) -> list[dict]:
     gl, out = ctx.services.gitlab, []
     for m in mrs:
@@ -386,7 +403,8 @@ def review_one(ctx, item: dict):
     dropped = len(raw) - len(gaps)
     if code_task:
         gaps += unlanded(ctx, key, mrs)
-    done = code_task and not gaps
+    blockers = _blockers(ctx, key, mine) if code_task and not gaps else []
+    done = code_task and not gaps and not blockers
     rec = {
         "sig": item["sig"],
         "done": done,
@@ -411,6 +429,9 @@ def review_one(ctx, item: dict):
     )
     if done:
         return {"ticket": key, "done": True, "queued": 0, "human": 0}
+    if blockers:
+        ctx.log.info(f"task_review {key}: по коду всё, но не закрываю — {'; '.join(blockers)}")
+        return {"ticket": key, "done": False, "blocked": blockers, "queued": 0, "human": 0}
     by_mr: dict = {}
     for g in gaps:
         by_mr.setdefault(g["mr"], []).append(g)
@@ -475,6 +496,13 @@ def _run_queued(ctx, p) -> dict:
 
     key, mr = p["ticket"], p["mr"]
     works = [(int(n), v) for n, v in p["tasks"]]
+    gl = ctx.services.gitlab
+    now = gl.get_mr(mr["id"]) if hasattr(gl, "get_mr") else None
+    if now and mr.get("sha") and now.get("sha") and now["sha"] != mr["sha"]:
+        # 22.11 (ревью сессий ADAS-55324): пробелы считались на head в момент постановки в очередь, к запуску
+        # MR ушёл вперёд — модель весь ход сверяла устаревшее задание с кодом. Пересчитает следующее ревью задачи.
+        ctx.log.info(f"{key}: {mr['id']} ушёл с {mr['sha'][:8]} на {now['sha'][:8]} — задание ревью задачи устарело")
+        return {"ticket": key, "done": 0, "left": 0, "stale": True}
     busy = work.foreign_recent(ctx, mr)
     if busy:  # в ветке сейчас работает не демон — не вмешиваемся
         short = mr["id"].rsplit("/", 1)[-1]

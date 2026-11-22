@@ -123,11 +123,41 @@ def _dedupe_blocks(body: str, seen: str) -> str:
     return "".join(out)
 
 
+_SHA = re.compile(r"@\s*[0-9a-f]{7,40}\b|\b[0-9a-f]{9,40}\b")
+
+
+def _title_key(head: str) -> str:
+    return _SHA.sub("", head.lstrip("# ")).strip().lower()
+
+
+def _stale_blocks(bodies: list[str]) -> list[str]:
+    """Один и тот же блок («# Паспорт ноды … @ <sha>») в нескольких комментариях — оставить последний, ранние —
+    ссылкой. 22.11 (ревью сессий ADAS-55324): паспорт дважды с разными sha — модель сверяла, какой верный."""
+    last: dict[str, int] = {}
+    for i, b in enumerate(bodies):
+        for m in _BLOCK_HEAD.finditer(b):
+            if m.group(0).startswith("# "):
+                last[_title_key(m.group(0))] = i
+    out = []
+    for i, b in enumerate(bodies):
+        heads = [m for m in _BLOCK_HEAD.finditer(b) if m.group(0).startswith("# ")]
+        res, pos = [], 0
+        for j, m in enumerate(heads):
+            end = heads[j + 1].start() if j + 1 < len(heads) else len(b)
+            if last.get(_title_key(m.group(0)), i) > i:
+                res.append(b[pos : m.start()] + f"({m.group(0).lstrip('# ').strip()} — устарел, новее ниже)\n")
+                pos = end
+        res.append(b[pos:])
+        out.append("".join(res))
+    return out
+
+
 def _comments(tk: dict, limit: int = 15) -> str:
     out = []
     desc = tk.get("description") or ""
-    for c in (tk.get("comments") or [])[-limit:]:
-        body = re.sub(r"\n{3,}", "\n\n", (c.get("body") or "").strip())
+    cs = (tk.get("comments") or [])[-limit:]
+    bodies = _stale_blocks([re.sub(r"\n{3,}", "\n\n", (c.get("body") or "").strip()) for c in cs])
+    for c, body in zip(cs, bodies):
         body = _dedupe_blocks(body, desc)
         out.append(f"--- {c.get('author', '?')}:\n{body[:6000]}")
     return "\n\n".join(out) or "(нет)"
@@ -236,9 +266,7 @@ def _ctx_text(context) -> str:
 
 def _where(ctx, project: str) -> str:
     """« (ветка X @ sha)» чекаута — факт на старт хода плана, чтобы модель не выясняла его git'ом."""
-    from ..services.repo import checkout_path
-
-    path = checkout_path(ctx.settings, project)
+    path = _plan_path(ctx, project)
     try:
         out = subprocess.run(
             ["git", "-C", path, "log", "-1", "--format=%h %D"], capture_output=True, text=True, timeout=10
@@ -252,11 +280,20 @@ def _where(ctx, project: str) -> str:
     return f" (ветка {br.removeprefix('HEAD -> ')} @ {sha})"
 
 
+def _plan_path(ctx, project: str) -> str:
+    """Чекаут репы для плана: клон демона `.orc/<репа>`, если есть, иначе ручной. 22.11 (ревью сессий lmb!151):
+    план показывал ручные ~/atom/<репа> — а instructions.md говорит, что ручные копии не этот MR."""
+    from ..services.repo import checkout_path, daemon_path
+
+    d = daemon_path(ctx.settings, project)
+    return d if os.path.isdir(os.path.join(d, ".git")) else checkout_path(ctx.settings, project)
+
+
 def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     """Ход 1 (orc-reader): подготовка — тип, опорные факты, шаги с done_when.
     → ({type, deliverable, context, analysis, steps, needs, jira_comment}, sid)."""
     checkouts = ctx.settings.get("checkouts", {}) or {}
-    repos = "\n".join(f"- {p} → {repo_dir_for(ctx, p)}/{_where(ctx, p)}" for p in checkouts)
+    repos = "\n".join(f"- {p} → {repo_dir(ctx, _plan_path(ctx, p))}/{_where(ctx, p)}" for p in checkouts)
     # блок про проезды — только задачам с бэгами (имя бэга или слово «бэг/проезд» в тикете): задаче про код
     # он лишний шум для локальной модели
     txt = " ".join(
@@ -1070,7 +1107,10 @@ def _task_one(ctx, ticket):
     failed: dict[str, str] = {}
     for r in results:
         st = str(r.get("status", ""))
-        if r.get("repo") and any(w in st for w in ("красн", "не удался", "не запушено", "нет чекаута")):
+        # 22.11 (ревью сессий ADAS-55324): «кодер не отчитался» / «пропущен» молча закрывались как сделанные
+        if r.get("repo") and any(
+            w in st for w in ("красн", "не удался", "не запушено", "нет чекаута", "не отчитался", "пропущен")
+        ):
             failed.setdefault(r["repo"].rsplit("/", 1)[-1], st)
     if not ctx.dry_run and (commented or failed):
         line = (

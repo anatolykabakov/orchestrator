@@ -61,6 +61,9 @@ def restore(repo: str, branch: str, target: str, paths: list[str], dry: bool = F
         f"- {p} → {sha[:9]} (как на развилке с {target}; менял только бот CI)" for p, sha in fix
     )
     sha = _git(repo, "commit-tree", tree, "-p", _git(repo, "rev-parse", head).stdout.strip(), "-m", msg).stdout.strip()
-    if not sha or _git(repo, "push", "-q", "origin", f"{sha}:refs/heads/{branch}").returncode != 0:
-        return [], ""
+    if not sha:
+        raise RuntimeError("commit-tree не дал коммита — указатели не вернул")
+    r = _git(repo, "push", "-q", "origin", f"{sha}:refs/heads/{branch}")
+    if r.returncode != 0:  # 22.11: раньше — молча «менял не только бот»
+        raise RuntimeError(f"push возврата указателей не прошёл: {(r.stderr or '').strip()[:200]}")
     return [p for p, _ in fix], sha

@@ -330,6 +330,13 @@ def _do_subdrift(ctx, gl, mr, paths):
             dry=ctx.dry_run,
         )
     if not fixed:
+        # 22.11 (ревью сессий ADAS-55324): MR молча пропускался, а кодер правкой файлов gitlink вернуть не может
+        ctx.report(
+            mr,
+            f"❗ к тебе: указатель подмодуля ({', '.join(paths)}) в MR сдвинут не только ботом CI — сам не возвращаю; "
+            "вернуть: `git update-index --cacheinfo 160000,<sha>,<путь>` и коммит, или подтвердить новый указатель",
+            once=f"subdrift:{mr['id']}:{mr.get('sha', '')}",
+        )
         raise SkipItem(f"{mr['id']}: указатели подмодулей ({', '.join(paths)}) менял не только бот CI — не трогаю")
     ctx.report(mr, f"вернул указатели подмодулей, откатанные коммитом CI: {', '.join(fixed)}" + (f" ({sha[:9]})" if sha else ""))
     return _done(mr, "subdrift", pushed=bool(sha))

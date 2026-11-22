@@ -187,12 +187,53 @@ def rotate(ctx, key: str, sid: str, eng, size: dict) -> str:
     return ""
 
 
+def _git_out(path: str, *args: str) -> str:
+    try:
+        r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def facts_now(ctx, key: str) -> str:
+    """Факты по MR задачи, посчитанные кодом сейчас: head в GitLab, HEAD и незакоммиченное в клоне демона.
+    22.11 (ревью сессий ADAS-55324): передача дел утверждала «правки не закоммичены», а HEAD был запушен —
+    модель весь ход заново собирала состояние."""
+    from ..services.repo import daemon_path
+
+    gl = getattr(ctx.services, "gitlab", None)
+    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", _tk(key)) or not hasattr(gl, "mrs_for_ticket"):
+        return ""
+    try:
+        mrs = gl.mrs_for_ticket(_tk(key))
+    except Exception:  # noqa: BLE001 — факты необязательны
+        return ""
+    lines = []
+    for m in mrs[:6]:
+        head = str(m.get("sha") or "")[:9]
+        path = daemon_path(ctx.settings, m.get("project", "")) if m.get("project") else ""
+        local = _git_out(path, "rev-parse", "--short=9", "HEAD") if path and os.path.isdir(path) else ""
+        dirty = _git_out(path, "status", "--porcelain") if local else ""
+        n_dirty = len([x for x in dirty.splitlines() if x.strip()])
+        lines.append(
+            f"- {m['id']} ({m.get('branch', '')}): head в GitLab {head or '?'}"
+            + (f"; клон демона на {local}, {'незакоммиченных файлов ' + str(n_dirty) if n_dirty else 'чисто'}"
+               if local else "")
+        )
+    return "\n".join(lines)
+
+
 def handoff_note(ctx, key: str) -> str:
-    """Передача дел от прошлой сессии задачи — блоком в старт новой (ротация); '' если не было."""
+    """Передача дел от прошлой сессии задачи — блоком в старт новой (ротация); '' если не было. К тексту модели —
+    факты, посчитанные кодом сейчас (они важнее текста: текст писался до ротации и мог устареть)."""
     from ..services import units
 
     h = units.get(ctx.ledger, _tk(key), "handoff") or {}
-    return prompts.block("# ПЕРЕДАЧА ДЕЛ ОТ ПРОШЛОЙ СЕССИИ ЭТОЙ ЗАДАЧИ\n" + h["text"]) if h.get("text") else ""
+    if not h.get("text"):
+        return ""
+    facts = facts_now(ctx, key)
+    tail = f"\n\n## Факты сейчас (посчитаны оркестратором — важнее текста выше)\n{facts}" if facts else ""
+    return prompts.block("# ПЕРЕДАЧА ДЕЛ ОТ ПРОШЛОЙ СЕССИИ ЭТОЙ ЗАДАЧИ\n" + h["text"] + tail)
 
 
 def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
@@ -235,9 +276,16 @@ def delta_note(ctx, key: str, mr: dict) -> str:
     sha = mr.get("sha", "")
     if not (seen and sha and seen != sha):
         return ""
-    return prompts.block(
-        prompts.render("session.delta", branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8])
-    )
+    # 22.11 (ревью сессий ADAS-52774): только диапазон sha — модель искала коммиты сама (shell отбит, git_read);
+    # список коммитов и файлов — сразу, если клон демона их знает
+    from ..services.repo import daemon_path
+
+    path = daemon_path(ctx.settings, mr.get("project", "")) if mr.get("project") else ""
+    log = _git_out(path, "log", "--oneline", "--stat", "--format=%h %an: %s", f"{seen}..{sha}") if path else ""
+    note = prompts.render("session.delta", branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8])
+    if log:
+        note += "\nКоммиты:\n" + (log if len(log) <= 1500 else log[:1500] + "\n…")
+    return prompts.block(note)
 
 
 def task_brief(ctx, ticket: str, mr: dict | None = None) -> str:
