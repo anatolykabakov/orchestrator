@@ -81,7 +81,9 @@ PAT — `~/.services_data_cache/tokens.json`); бэги — приватные `
 ## Движок: opencode и Claude Code
 
 ИИ-слой — headless `opencode run` на локальном qwen (`~/.config/opencode/opencode.json`: provider
-`local-server` → `localhost:8080`). Агенты с правами — `deploy/opencode-agents.json` (раздел `agent`
+`local-server` → `localhost:8080`). У модели в `opencode.json` — `"options": {"chat_template_kwargs":
+{"preserve_thinking": false}}`: рассуждения прошлых ходов не возвращаются в окно (−17…36% промпта к концу
+сессии, проверено eval-ом 22.11); описание модели — целиком (частичный оверрайд opencode не применяет). Агенты с правами — `deploy/opencode-agents.json` (раздел `agent`
 переносится в `opencode.json`): `orc-reader` (чтение, git на чтение, MCP), `orc-dev` (+ правка),
 `orc-chat` (чат: чтение и безопасный bash). Адаптер — `services/opencode.py` (`ctx.services.opencode`: `run` — агентный ход в рабочем
 дереве, `ask` — чистый трансформ, `dump_session` — транскрипт).

@@ -67,10 +67,16 @@ def measure(export: dict) -> dict:
     reads = collections.defaultdict(list)
     catalogs = 0
     turns = compactions = 0
+    cum = collections.Counter()  # всё за сессию (by — то, что сейчас в окне модели)
+    peak = collections.Counter()  # самый большой отрезок окна между сжатиями
+    turn_think = 0
     for x in msgs:
         t = x.get("type")
         if t == "user":
             turns += 1
+            # 22.11: preserve_thinking=false — рассуждения прошлых ходов сервер модели в окно не кладёт
+            by["рассуждения модели"] -= turn_think
+            turn_think = 0
             by["промпты"] += len(_text(x))
         elif t == "system":
             n = len(_text(x))
@@ -82,6 +88,11 @@ def measure(export: dict) -> dict:
             synthetic[body.splitlines()[0][:120] if body else "?"] += 1
         elif t == "compaction":
             compactions += 1
+            cum.update(by)
+            if sum(v for v in by.values() if v > 0) > sum(peak.values()):
+                peak = collections.Counter({k: v for k, v in by.items() if v > 0})
+            by = collections.Counter()  # после сжатия в окне — сводка и то, что после неё
+            turn_think = 0
         elif t == "assistant":
             for c in x.get("content") or []:
                 if c.get("type") == "tool":
@@ -97,14 +108,24 @@ def measure(export: dict) -> dict:
                     if name == "read":
                         reads[key].append(len(out))
                 elif c.get("type") == "reasoning":
-                    by["рассуждения модели"] += len(c.get("text") or "")
+                    n = len(c.get("text") or "")
+                    by["рассуждения модели"] += n
+                    cum["рассуждения модели (всего)"] += n
+                    turn_think += n
                 elif c.get("type") == "text":
                     by["ответы модели"] += len(c.get("text") or "")
+    cum.update(by)
+    by = collections.Counter({k: v for k, v in by.items() if v > 0})
+    if sum(peak.values()) > sum(by.values()):
+        by = peak
     total = sum(by.values())
+    written = cum["рассуждения модели (всего)"]
     reread = {k: sum(v[1:]) for k, v in reads.items() if len(v) > 1}
     return {
         "total": total,
         "by": dict(by.most_common()),
+        "think_all": written,
+        "all": sum(v for k, v in cum.items() if k != "рассуждения модели (всего)"),
         "turns": turns,
         "tool_calls": len(calls),
         "compactions": compactions,
@@ -138,9 +159,9 @@ def findings(m: dict, lim: dict) -> list[str]:
     cat = m["by"].get("каталог инструментов", 0)
     if m["total"] and cat / m["total"] > lim["catalog_share"]:
         out.append(f"список инструментов пришёл {m['catalogs']} раз ({cat * 100 // m['total']}% контекста)")
-    think = m["by"].get("рассуждения модели", 0)
-    if m["total"] and think / m["total"] > lim["model_share"]:
-        out.append(f"модель долго рассуждала: {think * 100 // m['total']}% контекста")
+    think, allc = m.get("think_all", m["by"].get("рассуждения модели", 0)), m.get("all") or m["total"]
+    if allc and think / allc > lim["model_share"]:
+        out.append(f"модель долго рассуждала: {think * 100 // allc}% всего, что прошло через сессию")
     for name, n in m["skills"]:
         if n > lim["skill_chars"]:
             out.append(f"скилл {name} целиком — {_k(n)}")

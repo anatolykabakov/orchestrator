@@ -47,6 +47,18 @@ class TestSessionAudit(unittest.TestCase):
         ):
             self.assertIn(want, fs)
 
+    def test_previous_turn_reasoning_not_in_window(self):
+        """preserve_thinking=false: рассуждения прошлого хода в окне не лежат; в «долго рассуждала» — счёт за всё."""
+        ex = {"messages": [
+            {"type": "user", "text": "a"},
+            {"type": "assistant", "content": [{"type": "reasoning", "text": "x" * 5000}]},
+            {"type": "user", "text": "b"},
+            {"type": "assistant", "content": [{"type": "reasoning", "text": "y" * 1000}]},
+        ]}
+        m = A.measure(ex)
+        self.assertEqual(m["by"]["рассуждения модели"], 1000)
+        self.assertEqual(m["think_all"], 6000)
+
     def test_clean_session_has_no_findings(self):
         m = A.measure({"messages": [{"type": "user", "text": "коротко"}]})
         self.assertEqual(A.findings(m, A.DEFAULTS), [])
