@@ -119,6 +119,19 @@ class OpencodeService:
         _LAST.turn = {"dur": round(_time.time() - t0, 1), "agent": agent or "", "ok": bool(text), "rc": r.returncode}
         if not getattr(_LAST, "in_json", False):
             record_turn(**_LAST.turn)
+        if not text and "Unknown tool 'orc" in (r.stdout or "") and not getattr(_LAST, "retried", False):
+            # 22.11 (ревью сессий lmb!151): первый вызов MCP — «Unknown tool» (серверы ещё подключались), ход умер
+            # без ответа, и оркестратор слал тот же промпт заново с нуля; продолжаем ту же сессию
+            sid0 = _session_id(r.stdout)
+            if sid0:
+                _LAST.retried = True
+                try:
+                    return self.run(
+                        "MCP-серверы подключились. Повтори последний вызов инструмента и продолжи задачу выше.",
+                        cwd=cwd, agent=agent, resume=sid0, model=model, timeout=timeout, stream_path=stream_path,
+                    )
+                finally:
+                    _LAST.retried = False
         if not text:
             # ошибка opencode — НЕ ответ модели: stderr раньше уходил ответом — «ревью» без ревью засчитывалось,
             # пути и детали окружения публиковались в тред (ревью кода, H4). Пусто → вызывающий видит сбой хода

@@ -85,9 +85,13 @@ def _ci_trace(a):
     gl = _gl()
     if not hasattr(gl, "failed_trace"):
         return trace_errors(gl.trace(a["mr"]) or "") or "(трейс пуст)"
-    job, raw = gl.failed_trace(a["mr"])
+    why: dict = {}
+    try:
+        job, raw = gl.failed_trace(a["mr"], str(a.get("job") or ""), why)
+    except TypeError:  # фейк/старый клиент без job/why
+        job, raw = gl.failed_trace(a["mr"])
     if not raw:
-        return "(упавших джоб нет или трейс пуст)"
+        return f"(трейса нет: {why.get('reason') or 'упавших джоб нет или трейс пуст'})"
     errs = trace_errors(raw) or ""
     head = f"джоба {job.get('name', '?')} (стадия {job.get('stage', '?')}, id {job.get('id')})"
     if _re.search(r"\*\*\*(Failed|Exception|Timeout)|tests failed out of", raw) and hasattr(gl, "job_artifact"):
@@ -559,7 +563,13 @@ TOOLS = {
         "Статус CI для MR (group/proj!iid): status/kind/failed_jobs.",
         _ci_health,
     ),
-    "ci_trace": ({"mr": _STR}, ["mr"], "Лог упавшего job MR (отфильтрованные ошибки).", _ci_trace),
+    "ci_trace": (
+        {"mr": _STR, "job": _STR},
+        ["mr"],
+        "Лог упавшей джобы MR (отфильтрованные ошибки, упавшие тесты). job — имя или id упавшей джобы (по умолчанию "
+        "первая упавшая); пусто — пишет почему (нет пайплайна / нет упавших / трейс пуст).",
+        _ci_trace,
+    ),
     "mr_diff": (
         {"mr": _STR, "path": _STR, "stat": _STR, "all": _STR},
         ["mr"],
@@ -773,8 +783,17 @@ def _tool_list(tools=None):
     ]
 
 
+# Только чтение, результат в пределах хода не меняется (процесс MCP живёт один ход opencode) — повтор того же вызова
+# отдаётся из памяти с пометкой. 22.11 (ревью сессий): mr_discussions/jira_issue звались дважды подряд.
+CACHEABLE = {
+    "mr_info", "mr_diff", "mr_discussions", "jira_issue", "jira_search", "gitlab_file", "gitlab_tree", "gitlab_grep",
+    "gitlab_projects", "aw_publishers", "bag_read", "bag_grep", "bag_stats", "bag_agg",
+}
+
+
 def serve(tools: dict, server_name: str):
     """stdio JSON-RPC цикл MCP над словарём {имя: (props, required, описание, обработчик)}."""
+    cache: dict = {}
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -803,10 +822,16 @@ def serve(tools: dict, server_name: str):
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
-            try:
-                text = tools[name][3](args)
-            except Exception as e:  # noqa: BLE001 — ошибка тулзы = текст агенту, не краш
-                text = f"ERROR: {type(e).__name__}: {e}"
+            key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False)) if name in CACHEABLE else None
+            if key and key in cache:
+                text = "(повтор: этот вызов с теми же аргументами уже был в этом ходе — ответ тот же)\n" + cache[key]
+            else:
+                try:
+                    text = tools[name][3](args)
+                    if key and not str(text).startswith("ERROR"):
+                        cache[key] = str(text)
+                except Exception as e:  # noqa: BLE001 — ошибка тулзы = текст агенту, не краш
+                    text = f"ERROR: {type(e).__name__}: {e}"
             _send(
                 {
                     "jsonrpc": "2.0",

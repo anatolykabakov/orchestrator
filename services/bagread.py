@@ -370,6 +370,11 @@ def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | Non
     hi = parse_time(t1, bag, start) if t1 else None
     ts = [int(x) for x in b.topic_timestamps(name)]
     sel = [x for x in ts if (lo is None or x // 1_000_000 >= lo) and (hi is None or x // 1_000_000 <= hi)]
+    if ts and not sel:  # 22.11 (ревью сессий ADAS-55322): «кадров в окне нет» без причины — модель перебирала t0/t1
+        raise BagError(
+            f"0 кадров в [{fmt_ms(lo) if lo else 'начало'} – {fmt_ms(hi) if hi else 'конец'}] UTC; у топика "
+            f"{len(ts)} кадров, {fmt_ms(ts[0] // 1_000_000)}–{fmt_ms(ts[-1] // 1_000_000)} UTC"
+        )
     for _read_ts, pub_ts, data in b.single_type_generator_by_ts(name, sel):
         ms = int(pub_ts.total_seconds() * 1000) if hasattr(pub_ts, "total_seconds") else int(pub_ts) // 1_000_000
         flat = raw_decode(raw, bytes(data)) if raw else None
@@ -517,7 +522,15 @@ def grep(root, bag, topic, where, t0=None, t1=None, fields=None, limit=60) -> st
     code = compile_where(where)
     prev: dict = {}
     out, hits = [], 0
+    n = bad = noeval = 0
+    shape = ""
     for ms, flat in frames(root, bag, topic, t0, t1):
+        n += 1
+        if "_error" in flat:
+            bad += 1
+            prev = flat
+            continue
+        shape = shape or _shape(flat)
 
         def f(k, _flat=flat):
             return _flat.get(k)
@@ -530,13 +543,85 @@ def grep(root, bag, topic, where, t0=None, t1=None, fields=None, limit=60) -> st
             ok = eval(code, {"__builtins__": {}}, {"f": f, "d": d, "abs": abs, "min": min, "max": max, "len": len})
         except Exception:  # noqa: BLE001 — нет поля/тип — кадр не подходит
             ok = False
+            noeval += 1
         if ok:
             hits += 1
             if len(out) < limit:
                 sel = _select(flat, fields) if fields else {}
                 out.append(f"{fmt_ms(ms)}  " + " ".join(f"{k}={v}" for k, v in sel.items()))
         prev = flat
-    return (f"совпадений: {hits}\n" + "\n".join(out)) if hits else "совпадений нет"
+    if hits:
+        return f"совпадений: {hits}\n" + "\n".join(out)
+    # 22.11 (ревью сессий ADAS-55322): «совпадений нет» и при недекодированных кадрах, и при неверном поле
+    why = [f"кадров {n}"]
+    if bad:
+        why.append(f"не декодировано {bad}")
+    if noeval:
+        why.append(f"условие не вычислилось на {noeval} (нет поля или не число?); поля кадра: {shape}")
+    return "совпадений нет (" + "; ".join(why) + ")"
+
+
+def agg(root, bag, topic, expr, t0=None, t1=None, by=None, bucket_s=None, where=None, limit=100) -> str:
+    """Сводка выражения по кадрам: count/min/max/mean/sum, по группам (значение поля by или окно bucket_s секунд).
+    22.11 (ревью сессий ADAS-55322): посчитать «сколько сбросов по каждому R» можно было только python по бэгу —
+    shell его отбивает; bag_grep считает одно условие, без групп."""
+    code = compile_where(expr)
+    cond = compile_where(where) if where else None
+    groups: dict = {}
+    prev: dict = {}
+    t_first = None
+    n = skipped = 0
+    for ms, flat in frames(root, bag, topic, t0, t1):
+        if "_error" in flat:
+            skipped += 1
+            continue
+        t_first = ms if t_first is None else t_first
+
+        def f(k, _flat=flat):
+            return _flat.get(k)
+
+        def d(k, _flat=flat, _prev=prev):
+            a, b = _flat.get(k), _prev.get(k)
+            return a - b if isinstance(a, (int, float)) and isinstance(b, (int, float)) else 0
+
+        env = {"f": f, "d": d, "abs": abs, "min": min, "max": max, "len": len}
+        prev = flat
+        try:
+            if cond is not None and not eval(cond, {"__builtins__": {}}, env):
+                continue
+            v = eval(code, {"__builtins__": {}}, env)
+        except Exception:  # noqa: BLE001
+            skipped += 1
+            continue
+        if isinstance(v, bool):
+            v = int(v)
+        if not isinstance(v, (int, float)):
+            skipped += 1
+            continue
+        n += 1
+        if by:
+            key = flat.get(by)
+        elif bucket_s:
+            k = int((ms - t_first) // (float(bucket_s) * 1000))
+            key = fmt_ms(t_first + int(k * float(bucket_s) * 1000))
+        else:
+            key = "всё окно"
+        g = groups.setdefault(key, {"n": 0, "sum": 0.0, "min": v, "max": v})
+        g["n"] += 1
+        g["sum"] += v
+        g["min"], g["max"] = min(g["min"], v), max(g["max"], v)
+    if not groups:
+        return f"нет значений (кадров с ошибкой или нечисловых: {skipped})"
+    rows = sorted(groups.items(), key=lambda kv: str(kv[0]))
+    head = f"{expr}" + (f" по {by}" if by else f" окнами {bucket_s} с" if bucket_s else "") + f": кадров {n}"
+    head += f", пропущено {skipped}" if skipped else ""
+    lines = [head] + [
+        f"{k}: n={g['n']} sum={round(g['sum'], 4)} min={g['min']} max={g['max']} mean={round(g['sum'] / g['n'], 4)}"
+        for k, g in rows[: int(limit)]
+    ]
+    if len(rows) > int(limit):
+        lines.append(f"… ещё групп {len(rows) - int(limit)}")
+    return "\n".join(lines)
 
 
 def parse_band(band: str) -> tuple[float, float]:

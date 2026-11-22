@@ -114,6 +114,13 @@ def _read(a):
     )
 
 
+def _agg(a):
+    return bagread.agg(
+        ROOT, a["bag"], a["topic"], a["expr"], a.get("t0"), a.get("t1"), a.get("by") or None,
+        a.get("bucket_s") or None, a.get("where") or None, int(a.get("limit") or 100),
+    )
+
+
 def _grep(a):
     return bagread.grep(
         ROOT,
@@ -340,6 +347,15 @@ TOOLS = {
         "Кадры по условию: f('поле') — значение, d('поле') — изменение с прошлого кадра, abs/min/max, "
         "сравнения: abs(d('current_lane.right.line.a0'))>1. fields — что показать в совпадениях.",
         _grep,
+    ),
+    "bag_agg": (
+        {"bag": _S, "topic": _S, "expr": _S, "by": _S, "bucket_s": _S, "where": _S, "t0": _S, "t1": _S, "limit": _S},
+        ["bag", "topic", "expr"],
+        "Посчитать по кадрам: expr — число или условие (f('поле'), d('поле'), abs/min/max; условие = 1/0) → "
+        "n/sum/min/max/mean, по группам: by=<поле> (значение поля) или bucket_s=<сек> (окна времени); where — "
+        "фильтр кадров. Пример: сбросы по ряду — expr=\"abs(d('pose.x'))>5\", by='lane_id' (sum = число сбросов). "
+        "Вместо python по бэгу.",
+        _agg,
     ),
     "bag_stats": (
         {"bag": _S, "topic": _S, "fields": _S, "t0": _S, "t1": _S, "band": _S, "period": _S, "nominal_ms": _S},

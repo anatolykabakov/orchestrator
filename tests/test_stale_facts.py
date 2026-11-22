@@ -37,3 +37,12 @@ class Blockers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BagTime(unittest.TestCase):
+    def test_small_number_is_not_epoch(self):
+        from orchestrator.services.bags import BagError, parse_time
+
+        with self.assertRaises(BagError):
+            parse_time("1670", "BAG_2026_09_03_10_27_23", 0)
+        self.assertEqual(parse_time("+2", "BAG_2026_09_03_10_27_23", 1000), 3000)

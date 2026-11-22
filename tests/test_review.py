@@ -403,3 +403,10 @@ class ReportLinksTest(unittest.TestCase):
         self.assertEqual(_note_id({"id": "d1", "notes": [{"id": 77}]}), "77")  # новая дискуссия
         self.assertEqual(_note_id({"id": 78, "body": "x"}), "78")  # нота
         self.assertEqual(_note_id(None), "")
+
+
+class StripAsides(unittest.TestCase):
+    def test_null_with_aside_parses(self):
+        t = '{"findings": [{"n": 1, "premises": [{"claim": "x", "code": null (факт ОС: prctl(2) — comm)"}], "verdict": "confirmed"}]}'
+        d = R._extract_json(R._strip_asides(t))
+        self.assertEqual(d["findings"][0]["premises"][0]["code"], None)

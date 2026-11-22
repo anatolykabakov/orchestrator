@@ -310,18 +310,38 @@ class CiMixin:
             self._invalidate()
         return pid
 
-    def failed_trace(self, mr_id: str) -> tuple[dict, str]:
-        """(упавшая джоба {name, stage, id}, её полный трейс) — первой упавшей последнего пайплайна; ({}, '') — нет."""
+    def failed_trace(self, mr_id: str, job: str = "", why: dict | None = None) -> tuple[dict, str]:
+        """(упавшая джоба {name, stage, id}, её полный трейс) — первой упавшей последнего пайплайна (или job — имя/id
+        одной из упавших); ({}, '') — нет. why["reason"] ← почему пусто (нет пайплайна / нет упавших / трейс не
+        скачался / трейс пуст) — 22.11: «(упавших джоб нет или трейс пуст)» одним текстом на всё."""
+        why = why if why is not None else {}
         pl = self._latest_pipeline(mr_id)
         if not pl:
+            why["reason"] = "у MR нет пайплайна"
             return {}, ""
         proj, _ = self._parts(mr_id)
-        for j in self._failed_jobs(proj, pl["id"]):
+        jobs = self._failed_jobs(proj, pl["id"])
+        if job:
+            jobs = [j for j in jobs if str(j.get("id")) == str(job) or j.get("name") == job] or [
+                j for j in jobs if job in str(j.get("name", ""))
+            ]
+        if not jobs:
+            why["reason"] = f"в пайплайне {pl['id']} ({pl.get('status', '?')}) нет упавших джоб" + (
+                f" с именем «{job}»" if job else ""
+            )
+            return {}, ""
+        errs = []
+        for j in jobs:
+            info = {"name": j.get("name", ""), "stage": j.get("stage", ""), "id": j.get("id")}
             try:
                 t = self.cli.raw("GET", f"/api/v4/projects/{self._enc(proj)}/jobs/{j['id']}/trace")[:4_000_000]
-                return {"name": j.get("name", ""), "stage": j.get("stage", ""), "id": j.get("id")}, t
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{info['name']}: трейс не скачался ({type(e).__name__}: {str(e)[:80]})")
                 continue
+            if t.strip():
+                return info, t
+            errs.append(f"{info['name']} (id {info['id']}): трейс пуст")
+        why["reason"] = "; ".join(errs)
         return {}, ""
 
     def job_artifact(self, mr_id: str, job_id, path: str) -> str:

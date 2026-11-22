@@ -190,6 +190,27 @@ def _suggestion(f: dict, rep) -> str:
     return f"\n\n```suggestion:-{line - a}+{b - line}\n{code}\n```"
 
 
+_ASIDE = re.compile(r'(:\s*(?:null|"(?:[^"\\]|\\.)*"))\s*\(')
+
+
+def _strip_asides(text: str) -> str:
+    """`"code": null (пояснение (с) скобками)` → `"code": null`: пояснение после значения ломает JSON."""
+    out, pos = [], 0
+    for m in _ASIDE.finditer(text):
+        if m.start() < pos:
+            continue
+        i, depth = m.end(), 1
+        while i < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            i += 1
+        if m.group(1).rstrip().endswith("null") and text[i : i + 1] == '"':
+            i += 1  # «null (…)"» — модель закрыла кавычкой, как строку
+        out.append(text[pos : m.start()] + m.group(1))
+        pos = i
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
     """Критичные замечания — один ход в форке сессии ревью (код уже прочитан, основная сессия не растёт): по каждому
     проверка «подтверди или опровергни по коду», причина и правка. Опровергнутое не публикуется; подтверждённое
@@ -219,6 +240,11 @@ def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
         ctx.log.info(f"{mr['id']}: проверка замечаний не состоялась ({type(e).__name__})")
         return findings
     data = _extract_json(final) if final else None
+    if not (isinstance(data, dict) and isinstance(data.get("findings"), list)) and final:
+        # 22.11 eval adcu!2949: «"code": null (факт ОС: …)» — невалидный JSON, разбор падал, и все замечания, в т.ч.
+        # опровергнутое по коду, уходили как есть; пояснение после null/строки — выкидываем и разбираем снова
+        fixed = _strip_asides(final)
+        data = _extract_json(fixed) if fixed != final else data
     raw = data.get("findings") if isinstance(data, dict) else data
     by_n = {}
     for d in raw if isinstance(raw, list) else []:

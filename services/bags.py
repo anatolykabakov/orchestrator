@@ -267,6 +267,11 @@ def parse_time(spec: str | float | int, bag: str, start_ms: int | None) -> int:
         day = dt.datetime.combine(bag_day(bag), dt.time(0), tzinfo=dt.timezone.utc)
         return int(day.timestamp() * 1000 + (h * 3600 + m_ * 60 + sec) * 1000)
     v = float(s)
+    if v < 1e9:  # 22.11 (ревью сессий ADAS-55322): t0="1670" принималось как 1970 год — окно молча пустое
+        raise BagError(
+            f"время «{s}» — не epoch и не смещение: смещение от начала бэга — «+{s}», время дня UTC — HH:MM:SS, "
+            "или ISO 2026-09-03T10:30:28"
+        )
     return int(v) if v > 1e12 else int(v * 1000)
 
 
