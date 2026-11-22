@@ -6,8 +6,7 @@
       "tools": {
         "webfetch": false,
         "task": false,
-        "orcgitlab_create_mr": false,
-        "orcgitlab_ci_job_play": false
+        "orcgitlab_create_mr": false
       },
       "permission": {
         "edit": "deny",

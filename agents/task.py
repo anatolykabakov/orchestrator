@@ -508,7 +508,14 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         data, sid = _turn(
             ctx,
             prompts.render(
-                "task.implement", tools=prompts.tools_note(resumed(eng, sid)), key=key, steps="\n".join(lines)
+                "task.implement",
+                tools=prompts.tools_note(resumed(eng, sid)),
+                key=key,
+                steps="\n".join(lines),
+                # 22.11 (ревью сессий): ход правки заново исследовал то, что план уже нашёл (история могла уйти
+                # в ротацию/сжатие) — опорные факты плана (файлы, строки) — прямо в задание
+                context=prompts.block("ОПОРНЫЕ ФАКТЫ ПЛАНА (файлы и строки уже найдены — целиком не перечитывай):\n"
+                                      + str(plan.get("context") or "")[:6000]) if plan.get("context") else "",
             ),
             sid=sid,
             agent=DEV,

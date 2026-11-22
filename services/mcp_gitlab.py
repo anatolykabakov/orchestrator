@@ -113,7 +113,7 @@ def _ci_trace(a):
 _NOISE = __import__("re").compile(
     r"(^|/)(tests?|testing|docs?|doc)/|\.lock$|(^|/)conan\.lock$|package-lock\.json$|\.md$|_test\.|/test_"
 )
-MR_DIFF_CAP = 30000
+MR_DIFF_CAP = 12000  # 22.11: 30 тыс. — крупнейший вброс в контекст (ревью сессий lmb!151); как git_read
 
 
 def _mr_diff(a):
@@ -188,7 +188,15 @@ def _aw_publishers(a):
 
 
 def _gitlab_projects(a):
-    return "\n".join(_gl().group_projects(a["group"])) or "проектов нет (или нет доступа к группе)"
+    """22.11 (ревью сессий): список группы без фильтра — до 18 тыс. знаков; filter — подстрока пути, ≤ 100 строк."""
+    flt = str(a.get("filter") or "").lower()
+    names = _gl().group_projects(a["group"], search=flt)
+    if not names:
+        return f"в {a['group']} нет проектов с «{flt}»" if flt else "проектов нет (или нет доступа к группе)"
+    hit = [n for n in names if flt in n.lower()] if flt else names
+    out = hit[:100]
+    more = f"\n… ещё {len(hit) - 100} — уточни filter" if len(hit) > 100 else ""
+    return ("\n".join(out) + more) if hit else f"в {a['group']} нет проектов с «{flt}»"
 
 
 def _gitlab_tree(a):
@@ -423,16 +431,33 @@ def _mr_discussions(a):
     return "\n".join(out) or "обсуждений нет"
 
 
+# 22.11 (ревью сессий ADAS-55322): три jira_issue — 36 тыс. знаков; по умолчанию — описание до 4000 и последние
+# 8 комментариев по 1500, целиком — full: true
+JIRA_DESC_CAP, JIRA_LAST_COMMENTS, JIRA_COMMENT_CAP = 4000, 8, 1500
+
+
+def _clip(text: str, cap: int, what: str) -> str:
+    if not cap or len(text) <= cap:
+        return text
+    return text[:cap] + f"… [{what} обрезан: {cap} из {len(text)} знаков, целиком — full: true]"
+
+
 def _jira_issue(a):
     """Тикет с описанием и комментами (автор, дата)."""
+    full = str(a.get("full", "")).lower() in ("1", "true", "yes")
     it = _jira().issue(a["key"])
     out = [
         f"[{it.get('key', a['key'])}]({identity.jira_url()}/browse/{a['key']}): "
         f"{it.get('summary', '')} [{it.get('status', '')}] исполнитель: {it.get('assignee', '')}",
-        (it.get("description") or "").strip(),
+        _clip((it.get("description") or "").strip(), 0 if full else JIRA_DESC_CAP, "описание"),
         "## Комментарии",
     ]
-    out += [f"- {_when(c['at'])} {c['author']}: {c['body'][:8000]}" for c in it["comments"]]
+    comments = it["comments"]
+    if not full and len(comments) > JIRA_LAST_COMMENTS:
+        out.append(f"(ранних комментариев {len(comments) - JIRA_LAST_COMMENTS} не показано — full: true)")
+        comments = comments[-JIRA_LAST_COMMENTS:]
+    cap = 8000 if full else JIRA_COMMENT_CAP
+    out += [f"- {_when(c['at'])} {c['author']}: {_clip(c['body'], cap, 'комментарий')}" for c in comments]
     return "\n".join(out if it["comments"] else out[:-1] + ["(комментариев нет)"])
 
 
@@ -566,9 +591,10 @@ TOOLS = {
         _aw_publishers,
     ),
     "gitlab_projects": (
-        {"group": _STR},
+        {"group": _STR, "filter": _STR},
         ["group"],
-        "Репы группы GitLab с подгруппами (напр. adas/software, adas/software/feature_implementation).",
+        "Репы группы GitLab с подгруппами (напр. adas/software, adas/software/feature_implementation): полные пути "
+        "проектов; filter — подстрока пути (navigation → adas/software/navigation/navigation). Не больше 100 строк.",
         _gitlab_projects,
     ),
     "gitlab_tree": (
@@ -614,9 +640,10 @@ TOOLS = {
         _mr_discussions,
     ),
     "jira_issue": (
-        {"key": _STR},
+        {"key": _STR, "full": _STR},
         ["key"],
-        "Тикет Jira целиком: статус, исполнитель, описание и комментарии (автор, дата).",
+        "Тикет Jira: статус, исполнитель, описание (до 4000 знаков) и последние 8 комментариев (по 1500); "
+        "full: true — всё целиком.",
         _jira_issue,
     ),
     "jira_search": (

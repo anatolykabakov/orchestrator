@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import urllib.parse
+
 
 class RepoFilesMixin:
     def changes(self, mr_id: str) -> list[dict]:
@@ -68,15 +70,17 @@ class RepoFilesMixin:
         p = self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}")
         return (p or {}).get("default_branch", "master")
 
-    def group_projects(self, group: str, limit: int = 300) -> list[str]:
-        """Проекты группы с подгруппами (без архивных) — какие репы есть у функций, чьи они."""
+    def group_projects(self, group: str, limit: int = 300, search: str = "") -> list[str]:
+        """Проекты группы с подгруппами (без архивных) — какие репы есть у функций, чьи они. search — поиск GitLab
+        по имени/пути (на сервере: без него в большой группе нужный проект мог не попасть в первые limit)."""
         out, page = [], 1
+        q = f"&search={urllib.parse.quote(search)}" if search else ""
         while len(out) < limit:
             rows = (
                 self.cli.json(
                     "GET",
                     f"/api/v4/groups/{self._enc(group)}/projects?include_subgroups=true&archived=false"
-                    f"&simple=true&per_page=100&page={page}",
+                    f"&simple=true&per_page=100&page={page}{q}",
                 )
                 or []
             )
