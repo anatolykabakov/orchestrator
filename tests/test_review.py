@@ -133,7 +133,7 @@ class TestReview(unittest.TestCase):
         def run(prompt, **kw):
             runs.append(kw)
             if "оппонент" in prompt:
-                return '{"verdict": "refuted", "evidence": "src/x.cpp:10", "why": "b проверяется"}', "sid"
+                return '{"findings": [{"n": 1, "verdict": "refuted", "evidence": "src/x.cpp:10", "why": "b"}]}', "sid"
             return "report", "sid-review"
 
         eng.run = run
@@ -155,11 +155,11 @@ class TestReview(unittest.TestCase):
 
         def run(prompt, **kw):
             if "оппонент" in prompt:
-                return json.dumps({
-                    "verdict": "confirmed", "evidence": "src/x.cpp:12", "why": "b != 0 не проверяется",
+                return json.dumps({"findings": [{
+                    "n": 1, "verdict": "confirmed", "evidence": "src/x.cpp:12", "why": "b != 0 не проверяется",
                     "comment": "Деление на ноль: автор вписал константу 0. Делить на b.",
                     "replace": {"from": 12, "to": 12, "code": "int c = b / b;"},
-                }), "sid"
+                }]}), "sid"
             return "report", "sid-review"
 
         eng.run = run
@@ -168,6 +168,17 @@ class TestReview(unittest.TestCase):
         body = gl.posted[0]["note"]
         self.assertIn("Деление на ноль: автор", body)
         self.assertIn("```suggestion:-0+0\nint c = b / b;\n```", body)
+
+    def test_confirmed_with_unbacked_premise_is_dropped(self):
+        gl = FakeGitlab([mr()])
+        eng = Eng(run_out="report", ask_out=json.dumps(
+            {"findings": [{"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "флаг не доходит"}]}))
+        eng.run = lambda prompt, **kw: (json.dumps({"findings": [{"n": 1, "verdict": "confirmed", "premises": [
+            {"claim": "клиент мимо appware", "code": None}, {"claim": "x", "code": "src/x.cpp:12"}]}]}), "sid") \
+            if "оппонент" in prompt else ("report", "sid-review")
+        ctx = self._ctx(gl, eng)
+        out = self._run(ctx, mr())
+        self.assertEqual(out["posted"], 0)
 
     def test_suggestion_outside_anchor_is_dropped(self):
         self.assertEqual(R._suggestion({"line": 12}, {"from": 20, "to": 22, "code": "x"}), "")

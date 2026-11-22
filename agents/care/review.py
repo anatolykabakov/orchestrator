@@ -191,45 +191,62 @@ def _suggestion(f: dict, rep) -> str:
 
 
 def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
-    """Каждое критичное замечание — форк сессии ревью (код уже прочитан, чужих выводов в контексте нет): проверка
-    «подтверди или опровергни по коду», причина и правка. Опровергнутое не публикуется; подтверждённое уходит
-    текстом «проблема → почему → как исправить» и, если правка — несколько строк у якоря, блоком suggestion.
+    """Критичные замечания — один ход в форке сессии ревью (код уже прочитан, основная сессия не растёт): по каждому
+    проверка «подтверди или опровергни по коду», причина и правка. Опровергнутое не публикуется; подтверждённое
+    уходит текстом «проблема → почему → как исправить» и, если правка — несколько строк у якоря, блоком suggestion.
+    Пачкой в один ход, как триаж → правка тредов: на локальной модели запуск на каждое замечание дорог.
 
     21.11 adcu!2949: «флаг до легаси-ноды не доходит» — вывод из имени класса, mqtt_client.cpp модель не открывала;
-    переспрошенная, за один ход нашла цепочку mqtt_subscibe → AccessibleMqttSubscribe → CreateSubscription(MQTT).
-    Проверки подряд в одной сессии влияли друг на друга и растили контекст — поэтому форк на каждое замечание."""
-    if not ctx.settings.get("review.verify", True) or not sid:
+    переспрошенная, за один ход нашла цепочку mqtt_subscibe → AccessibleMqttSubscribe → CreateSubscription(MQTT)."""
+    crit = [f for f in findings if f["severity"] == "critical"]
+    if not ctx.settings.get("review.verify", True) or not sid or not crit:
         return findings
-    tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    out = []
-    for n, f in enumerate(findings, 1):
+    lines = []
+    for n, f in enumerate(crit, 1):
+        where = f"{f['file']}:{f['line']}" if f.get("line") else (f.get("file") or "общее")
+        lines.append(f"### #{n} ({where})\n{f['comment']}")
+    try:
+        final, _ = eng.run(
+            prompts.render("review.verify", findings="\n\n".join(lines), style=prompts.text("review.style")),
+            cwd=wt,
+            agent=READER,
+            resume=sid,
+            fork=True,
+            timeout=int(ctx.settings.get("review.verify_timeout_s", 1800)),
+            stream_path=os.path.join(os.path.dirname(ctx.ledger.path), "traces", f"oc-review-verify-{ctx.run_id}.jsonl"),
+        )
+    except Exception as e:  # noqa: BLE001 — проверка не состоялась: замечания остаются как есть
+        ctx.log.info(f"{mr['id']}: проверка замечаний не состоялась ({type(e).__name__})")
+        return findings
+    data = _extract_json(final) if final else None
+    raw = data.get("findings") if isinstance(data, dict) else data
+    by_n = {}
+    for d in raw if isinstance(raw, list) else []:
+        try:
+            by_n[int(d.get("n"))] = d
+        except (AttributeError, TypeError, ValueError):
+            continue
+    if not by_n:
+        ctx.log.info(f"{mr['id']}: проверка замечаний без разбираемого ответа — публикую как есть")
+    out, n = [], 0
+    for f in findings:
         if f["severity"] != "critical":
             out.append(f)
             continue
-        where = f"{f['file']}:{f['line']}" if f.get("line") else (f.get("file") or "общее")
-        try:
-            final, _ = eng.run(
-                prompts.render("review.verify", where=where, comment=f["comment"], style=prompts.text("review.style")),
-                cwd=wt,
-                agent=READER,
-                resume=sid,
-                fork=True,
-                timeout=int(ctx.settings.get("review.verify_timeout_s", 900)),
-                stream_path=os.path.join(tracedir, f"oc-review-verify-{ctx.run_id}-{n}.jsonl"),
-            )
-        except Exception as e:  # noqa: BLE001 — проверка не состоялась: замечание остаётся как есть
-            ctx.log.info(f"{mr['id']}: проверка замечания {where} не состоялась ({type(e).__name__})")
-            out.append(f)
-            continue
-        data = _extract_json(final) if final else None
-        data = data if isinstance(data, dict) else {}
-        verdict = str(data.get("verdict") or "").lower()
+        n += 1
+        d = by_n.get(n, {})
+        verdict = str(d.get("verdict") or "").lower()
+        prem = d.get("premises") if isinstance(d.get("premises"), list) else []
+        if verdict == "confirmed" and any(isinstance(p, dict) and not p.get("code") for p in prem):
+            verdict = "refuted"  # предпосылка без решающего звена path:line — замечание не доказано (правило промпта)
+            d = {**d, "why": "предпосылка без path:line: " + "; ".join(
+                str(p.get("claim"))[:80] for p in prem if isinstance(p, dict) and not p.get("code"))}
         if verdict == "refuted":
-            ctx.log.info(f"{mr['id']}: замечание {where} опровергнуто проверкой — "
-                         f"{str(data.get('why') or data.get('evidence'))[:200]}")
+            ctx.log.info(f"{mr['id']}: замечание {f['file']}:{f['line']} опровергнуто проверкой — "
+                         f"{str(d.get('why') or d.get('evidence'))[:200]}")
             continue
-        if verdict == "confirmed" and str(data.get("comment") or "").strip():
-            f = {**f, "comment": str(data["comment"]).strip()[:3000] + _suggestion(f, data.get("replace"))}
+        if verdict == "confirmed" and str(d.get("comment") or "").strip():
+            f = {**f, "comment": str(d["comment"]).strip()[:3000] + _suggestion(f, d.get("replace"))}
         out.append(f)
     return out
 
