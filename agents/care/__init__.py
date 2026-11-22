@@ -32,6 +32,7 @@ from . import (  # noqa: F401 — регистрация в реестре
     close,
     close_plan,
     lessons,
+    node_health,
     pipeline,
     precheck,
     open_items,
