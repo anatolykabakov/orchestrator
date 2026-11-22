@@ -694,10 +694,15 @@ def render(ctx, units):
     target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
     mm = getattr(ctx.services, "mattermost", None)
     if target and mm:
+        from ...runtime.runner import _chunks
+
+        lines = text.splitlines()
+        # 22.11: дайджест перерос лимит поста MM (message_length_exceeded) — джоба падала каждый день; режем
+        # по строкам, как уведомления раннера
         ctx.effect(
             "post digest",
             target,
-            lambda: mm.post(target, text),
+            lambda: [mm.post(target, m) for m in _chunks(lines[0] if lines else "", lines[1:])],
             audit="digest.post",
             detail=text.splitlines()[0][:120] if text else "",
         )

@@ -89,7 +89,20 @@
           "find *-ok*": "deny",
           "find *-okdir*": "deny",
           "find *-fprint*": "deny",
-          "find *-fls*": "deny"
+          "find *-fls*": "deny",
+          "*secrets.env*": "deny",
+          "*services_data_cache*": "deny",
+          "echo *$*": "deny",
+          "*environ*": "deny",
+          "*tokens.json*": "deny",
+          "grep -r*": "deny",
+          "grep -R*": "deny",
+          "grep -*r* *": "deny",
+          "grep -*R* *": "deny",
+          "grep *--recursive*": "deny",
+          "grep * -r*": "deny",
+          "grep * -R*": "deny",
+          "grep *-d recurse*": "deny"
         },
         "skill": {
           "*": "deny",
@@ -106,6 +119,22 @@
           "runbook-navigation": "allow",
           "aw-node-migration": "allow",
           "appware-migration": "allow"
+        },
+        "read": {
+          "*": "allow",
+          "**/secrets.env": "deny",
+          "**/secrets.env*": "deny",
+          "**/.services_data_cache*": "deny",
+          "**/tokens.json": "deny",
+          "/proc/**": "deny"
+        },
+        "grep": {
+          "*": "allow",
+          "**/secrets.env": "deny",
+          "**/secrets.env*": "deny",
+          "**/.services_data_cache*": "deny",
+          "**/tokens.json": "deny",
+          "/proc/**": "deny"
         }
       }
     },
@@ -199,7 +228,20 @@
           "find *-ok*": "deny",
           "find *-okdir*": "deny",
           "find *-fprint*": "deny",
-          "find *-fls*": "deny"
+          "find *-fls*": "deny",
+          "*secrets.env*": "deny",
+          "*services_data_cache*": "deny",
+          "echo *$*": "deny",
+          "*environ*": "deny",
+          "*tokens.json*": "deny",
+          "grep -r*": "deny",
+          "grep -R*": "deny",
+          "grep -*r* *": "deny",
+          "grep -*R* *": "deny",
+          "grep *--recursive*": "deny",
+          "grep * -r*": "deny",
+          "grep * -R*": "deny",
+          "grep *-d recurse*": "deny"
         },
         "skill": {
           "*": "deny",
@@ -220,7 +262,25 @@
         "external_directory": {
           "*": "deny",
           "/workspace/atom/orchestrator/config/skills/**": "allow",
-          "/home/gmktec/atom/orchestrator/config/skills/**": "allow"
+          "/home/gmktec/atom/orchestrator/config/skills/**": "allow",
+          "/workspace/atom/orchestrator/var/traces/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/traces/**": "allow"
+        },
+        "read": {
+          "*": "allow",
+          "**/secrets.env": "deny",
+          "**/secrets.env*": "deny",
+          "**/.services_data_cache*": "deny",
+          "**/tokens.json": "deny",
+          "/proc/**": "deny"
+        },
+        "grep": {
+          "*": "allow",
+          "**/secrets.env": "deny",
+          "**/secrets.env*": "deny",
+          "**/.services_data_cache*": "deny",
+          "**/tokens.json": "deny",
+          "/proc/**": "deny"
         }
       }
     },
@@ -321,7 +381,20 @@
           "free": "allow",
           "hostname": "allow",
           "nproc": "allow",
-          "ps *": "allow"
+          "ps *": "allow",
+          "*secrets.env*": "deny",
+          "*services_data_cache*": "deny",
+          "echo *$*": "deny",
+          "*environ*": "deny",
+          "*tokens.json*": "deny",
+          "grep -r*": "deny",
+          "grep -R*": "deny",
+          "grep -*r* *": "deny",
+          "grep -*R* *": "deny",
+          "grep *--recursive*": "deny",
+          "grep * -r*": "deny",
+          "grep * -R*": "deny",
+          "grep *-d recurse*": "deny"
         },
         "skill": {
           "*": "deny",
@@ -336,6 +409,22 @@
           "runbook-ldw": "allow",
           "runbook-local_map_builder": "allow",
           "runbook-navigation": "allow"
+        },
+        "read": {
+          "*": "allow",
+          "**/secrets.env": "deny",
+          "**/secrets.env*": "deny",
+          "**/.services_data_cache*": "deny",
+          "**/tokens.json": "deny",
+          "/proc/**": "deny"
+        },
+        "grep": {
+          "*": "allow",
+          "**/secrets.env": "deny",
+          "**/secrets.env*": "deny",
+          "**/.services_data_cache*": "deny",
+          "**/tokens.json": "deny",
+          "/proc/**": "deny"
         }
       }
     }

@@ -44,10 +44,26 @@ def _facts():
     return facts
 
 
+def _load_secrets() -> None:
+    """Пароли — не из окружения opencode (оттуда их убрали, services/opencode._env), а из config/secrets.env:
+    MCP — отдельный процесс, модели файл закрыт правами агентов (deploy/opencode-agents.json)."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "secrets.env")
+    try:
+        with open(path, encoding="utf-8") as f:
+            for ln in f:
+                k, sep, v = ln.strip().partition("=")
+                if sep and k and not k.startswith("#") and k not in os.environ:
+                    os.environ[k] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+
+
 def _jira():
     global _JIRA
     if _JIRA is None:
         from orchestrator.services import JiraLive
+
+        _load_secrets()
 
         _JIRA = JiraLive()
     return _JIRA

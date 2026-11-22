@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 
@@ -27,11 +28,17 @@ def _bin() -> str:
     return os.path.expanduser(os.environ.get("OPENCODE_BIN", "~/.opencode/bin/opencode"))
 
 
+_SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY", re.I)
+
+
 def _env(cwd: str | None = None) -> dict:
     """Окружение opencode. PWD = cwd хода: opencode берёт каталог проекта как `root ?? PWD ?? cwd()`, и PWD демона
     (/workspace/atom) перебивал cwd — ревью во временном клоне читало ручные ~/atom/<репа> на чужих ветках
     (аудит сессий 21.11: каталог /workspace/atom у 709 из 736 сессий, в т.ч. 71 из 72 ходов фильтра ревью)."""
-    env = {**os.environ, "PATH": os.path.dirname(_bin()) + os.pathsep + os.environ.get("PATH", "")}
+    # 22.11: модель читала окружение и secrets.env в поисках токена (ревью сессий ADAS-55324) — пароли и токены
+    # в окружение opencode не передаём (демону они нужны, модели и MCP — нет: MCP берёт PAT из tokens.json)
+    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
+    env["PATH"] = os.path.dirname(_bin()) + os.pathsep + os.environ.get("PATH", "")
     if cwd:
         env["PWD"] = os.path.abspath(cwd)
     return env
