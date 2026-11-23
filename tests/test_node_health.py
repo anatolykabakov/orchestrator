@@ -140,3 +140,44 @@ class MeasureCatchesRealBugs(unittest.TestCase):
         self.assertIn("молчит при паре на входе", kinds)
         self.assertIn("центр полосы смещён", kinds)
         self.assertGreater(res["metrics"]["shift_gt1_frac"], 0)
+
+
+class GenericScheme(unittest.TestCase):
+    """23.11: общая схема — критерии оркестратора поверх реестра, «не выполнено» в реестре — известно, кадровые метрики."""
+
+    def test_overlay_adds_checks_and_registry_unmet_is_known(self):
+        from orchestrator.agents.care.node_health import core
+
+        reqs = [
+            {"id": "T3", "title": "темп", "check": "source", "status": "unmet"},
+            {"id": "S3", "title": "слоты", "check": "source", "status": "partial"},
+            {"id": "X", "title": "без критериев", "check": "source"},
+        ]
+        overlay = {"T3": [{"metric": "processed_frac", "op": ">=", "value": 0.95, "support": ["frames", 1]}],
+                   "S3": [{"metric": "lcs_on_lane_change", "op": ">=", "value": 0.9, "support": ["lane_change_events", 1]}]}
+        out = core.evaluate(reqs, {"frames": 10, "processed_frac": 0.72, "lane_change_events": 3, "lcs_on_lane_change": 0.0},
+                            {}, overlay)
+        self.assertEqual([(q["id"], q["verdict"]) for q in out], [("T3", "известно"), ("S3", "нарушено")])
+        self.assertEqual(out[1]["checks"][0][4], "оркестратор")
+
+    def test_frame_metrics_from_output_fields(self):
+        from orchestrator.agents.care.node_health import lmb as L
+
+        def ln(a0, st=2, typ=2, life=0):
+            return {"curve": {"a0": a0, "length": 30.0}, "track_status": st, "type": typ, "color": 1, "life_time": life}
+
+        raw, out = {}, {}
+        for i in range(60):  # 30 Гц вход, LMB берёт каждый второй кадр, лаг 20 мс
+            t = 1_000 + i * 33
+            raw[t] = {"host": [ln(1.8), ln(-1.8)], "rec": t + 250.0, "lane_change_status": 1 if 30 <= i < 35 else 0}
+            if i % 2 == 0:
+                st = 3 if 10 <= i < 30 else 2  # 20 кадров счисления подряд (~660 мс)
+                out[t] = {"host": [ln(1.8, st), ln(-1.8, st)], "rec": t + 270.0, "frame_num": 0, "lane_change_status": 0}
+        m, w = L.frame_metrics(raw, out, L.CONFIG_DEFAULTS)
+        self.assertEqual(m["processed_frac"], 0.5)
+        self.assertEqual(m["frame_num_nonzero"], 0.0)
+        self.assertEqual(m["lmb_lag_med_ms"], 20.0)
+        self.assertEqual((m["lane_change_events"], m["lcs_on_lane_change"]), (1, 0.0))
+        self.assertGreater(m["hold_max_ms"], 500)
+        self.assertTrue(w["hold_max_ms"])
+        self.assertEqual(m["measured_without_obs"], 0.0)

@@ -101,9 +101,10 @@ jobs:
       daily: "07:30"
     dry_run: false
 
-  # здоровье ноды по требованиям на заездах наката (agents/care/node_health): LMB — метрики lmb_requirements.json по
-  # записи (выход LMB против сырого J3 того же бэга), окна-нарушения; тред «📈 Здоровье LMB · накат …» в канале.
-  # Пока только отчёт — без кейсов, тикетов и работы
+  # здоровье нод по требованиям на заездах (agents/care/node_health, docs/node_health.md): ядро + профили нод
+  # (node_health.nodes, пока lmb). LMB — реестр lmb_requirements.json + критерии оркестратора
+  # (config/node_health/lmb.json) по записи: выход LMB против сырого J3, кадровые поля и время публикации;
+  # тред «📈 Здоровье LMB · накат …» в канале. Пока только отчёт — без кейсов, тикетов и работы
   node-health:
     pipeline: node_health
     trigger:
