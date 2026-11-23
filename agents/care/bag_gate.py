@@ -59,12 +59,18 @@ def replay_flag(var: str, key: str, flags: list[str]) -> str:
     return ""
 
 
-def pick(rows: list[dict], cls: str, n: int = 3, min_s: int = 120) -> list[dict]:
-    """Свежие беги под ноду: распакованы, не короче min_s, новые первыми; парковке — с тегом парковки."""
+def pick(rows: list[dict], cls: str, n: int = 3, min_s: int = 120, settings=None) -> list[dict]:
+    """Свежие беги под ноду: распакованы, не короче min_s, годны по каталогу (services/bag_fitness: не реплей с
+    ноутбука, сборка не грязная), новые первыми; парковке — с тегом парковки."""
+    from ...services.bag_fitness import catalog_check
+
     ok = [
         r
         for r in rows
-        if r.get("to_unpack_status") == "Done" and int(r.get("duration") or 0) >= min_s and r.get("bag_name")
+        if r.get("to_unpack_status") == "Done"
+        and int(r.get("duration") or 0) >= min_s
+        and r.get("bag_name")
+        and not catalog_check({**r, "duration": max(int(r.get("duration") or 0), 10**6)}, settings, need_commit=False)
     ]
     if cls == "parking":
         tagged = [r for r in ok if ((r.get("ai_tags") or {}).get("overall") or {}).get("parking", 0) >= 50]
@@ -134,7 +140,14 @@ def run(ctx, p: dict) -> dict:
         cl.get("class", "can"),
         int(ctx.settings.get("bag_gate.bags", 3)),
         int(ctx.settings.get("bag_gate.min_s", 120)),
+        ctx.settings,
     ):
+        from ...services.bag_fitness import motion_check
+
+        why, _m = motion_check(ctx.ledger, env_root(), r["bag_name"], ctx.settings)
+        if why:  # 23.11: беги, где машина стояла, — не база для сравнения
+            ctx.log.info(f"bag_gate {key}: {r['bag_name']} не годен — {why}")
+            continue
         try:
             res = ride_checklist.check_bag(store.topics(r["bag_name"]), cl)
         except Exception as e:  # noqa: BLE001 — бег без индекса: пропускаем

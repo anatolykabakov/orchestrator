@@ -242,22 +242,19 @@ def select(ctx, _p):
 
     today = dt.date.today()
     rows = catalog(DEFAULT_API, today - dt.timedelta(days=int(ctx.settings.get("node_health.days", 2))), today, limit=500)
-    min_s = int(ctx.settings.get("node_health.min_s", 120))
+    from ...services import bag_fitness
+
     # 23.11: на выходных катали сборки не из наката (pt-1045, 4 сборки) — замера не было ни одного; все бэги
-    # (node_health.all_bags) — не из наката группируются по сборке «сборка <sha>». Ноутбуки (реплеи) — мимо.
+    # (node_health.all_bags) — не из наката группируются по сборке «сборка <sha>». Годность по каталогу (длина,
+    # распакован, не ноутбук) — services/bag_fitness; движение по GNSS — в one(), до скачивания полос.
     all_bags = bool(ctx.settings.get("node_health.all_bags", True))
-    skip_veh = [str(x).lower() for x in ctx.settings.get("node_health.skip_vehicles", ["laptop"]) or []]
     out, by_sha = [], {}
     for r in rows:
         bag = r.get("bag_name")
-        if not bag or int(r.get("duration") or 0) < min_s or ctx.ledger.done("node_health_bag", bag):
+        if not bag or ctx.ledger.done("node_health_bag", bag) or bag_fitness.catalog_check(r, ctx.settings):
             continue
         veh = str(r.get("vehicle") or "")
-        if any(v in veh.lower() for v in skip_veh):
-            continue
         sha = str(r.get("adas_root_commit") or "")
-        if not sha:
-            continue
         if sha not in by_sha:
             try:
                 by_sha[sha] = ride_versions(ctx, bag, sha)
@@ -279,11 +276,28 @@ def select(ctx, _p):
 BUILD = "сборка "  # метка бэгов не из наката (группа по коммиту прошивки)
 
 
+def _span_s(frames: dict, secs: float) -> float | None:
+    """Сколько секунд бега покрывают кадры {timestamp: …} (единицы штампа — мкс или мс, по масштабу)."""
+    ts = sorted(t for t in frames if isinstance(t, (int, float)))
+    if len(ts) < 2 or not secs:
+        return None
+    d = ts[-1] - ts[0]
+    return d / 1e6 if d > 1e4 * secs else d / 1e3 if d > 10 * secs else float(d)
+
+
 @registry.agent("node_health.one")
 def one(ctx, item):
     from ...services.bagread import env_root
     from ...services.bags import BagStore
 
+    from ...services import bag_fitness
+
+    why, mov = bag_fitness.motion_check(ctx.ledger, env_root(), item["bag"], ctx.settings)
+    if why:  # стоял / нет GNSS — полосы (гигабайты) не качаем
+        ctx.log.info(f"node_health {item['bag']}: не годен — {why}")
+        if not ctx.dry_run and mov:  # причина посчитана (не сбой скачивания) — больше не берём
+            ctx.ledger.mark("node_health_bag", item["bag"])
+        return {**item, "skipped": why}
     clone = _clone(ctx)
     crl = _tools(clone)
     store = BagStore(env_root())
@@ -294,7 +308,14 @@ def one(ctx, item):
         if not ctx.dry_run:
             ctx.ledger.mark("node_health_bag", item["bag"])
         return {**item, "skipped": "LMB в бэге нет"}
+    # после скачивания: J3 должен покрывать бег — рваная запись даёт ложные «нарушения»
+    span = _span_s(raw, mov.get("seconds") or 0)
+    if span is not None and mov.get("seconds") and span < 0.8 * mov["seconds"]:
+        if not ctx.dry_run:
+            ctx.ledger.mark("node_health_bag", item["bag"])
+        return {**item, "skipped": f"J3 покрывает {span:.0f} с из {mov['seconds']} с"}
     res = measure(crl, raw, lmb)
+    res["motion"] = mov
     try:
         parity = dict(getattr(__import__("req_check"), "PARITY_SPEC", PARITY))
     except Exception:  # noqa: BLE001
