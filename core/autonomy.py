@@ -21,6 +21,8 @@ DEFAULTS: dict[str, dict[str, str]] = {
     "read": {"owner": "auto", "other": "auto"},
     # правка в моём MR (сборка, push)
     "fix_my_mr": {"owner": "auto", "other": "notify"},
+    # пауза на мой MR / снять её (gitlab-comments и fix-pipeline его пропускают) — только по моей просьбе
+    "mr_hold": {"owner": "auto", "other": "ask"},
     # пайплайн task по моему тикету
     "task_my_ticket": {"owner": "auto", "other": "notify"},
     # завести тикет на меня
