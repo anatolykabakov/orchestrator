@@ -363,7 +363,8 @@ def _summary(version: str, runs: list[dict], prev: dict) -> tuple[str, dict]:
                 a["n"] += 1
                 a["bad"] += q["verdict"] == "нарушено"
     what = version if version.startswith(BUILD) else f"накат {version}"
-    lines = [f"📈 **Здоровье LMB · {what}** — бэгов {len(runs)} (по записи, весь бэг, только отчёт)"]
+    bad = sum(1 for a in agg.values() if a["n"] and a["bad"])  # замечание — требование, нарушенное хоть в одном бэге
+    lines = [f"📈 **Здоровье LMB · {what}** — замечаний {bad}"]
     for rid, a in sorted(agg.items(), key=lambda kv: (-kv[1]["bad"], kv[0])):
         if not a["n"]:
             continue

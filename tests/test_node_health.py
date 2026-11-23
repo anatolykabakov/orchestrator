@@ -89,3 +89,19 @@ class SelectAllBags(unittest.TestCase):
             out = NH.select(ctx, None)
         self.assertEqual([(o["bag"], o["versions"]) for o in out],
                          [("BAG_A", ["сборка 0aca5c9e0"]), ("BAG_B", ["2026.47.3"])])
+
+
+class SummaryTitle(unittest.TestCase):
+    def test_title_counts_violated_requirements(self):
+        runs = [
+            {"reqs": [{"id": "R1", "title": "пара", "verdict": "нарушено"}, {"id": "R2", "title": "горизонт", "verdict": "ok"}]},
+            {"reqs": [{"id": "R1", "title": "пара", "verdict": "ok"}, {"id": "R3", "title": "поворот", "verdict": "нет данных"}]},
+        ]
+        text, _ = N._summary("2026.46.4", runs, {})
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "📈 **Здоровье LMB · накат 2026.46.4** — замечаний 1")
+        self.assertEqual(lines[1], "🔴 R1 «пара» — нарушено в 1 из 2")
+        self.assertEqual(lines[2], "🟢 R2 «горизонт» — нарушено в 0 из 1")
+        self.assertEqual(len(lines), 3)  # без оценки (нет данных) — не строка и не замечание
+        title = N._summary("сборка abc123", [runs[0]], {})[0].splitlines()[0]
+        self.assertEqual(title, "📈 **Здоровье LMB · сборка abc123** — замечаний 1")
