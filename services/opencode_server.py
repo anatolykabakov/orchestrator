@@ -1,0 +1,194 @@
+"""Постоянный сервер opencode для ходов демона (`opencode serve` внутри контейнера).
+
+23.11: каждый ход был отдельным `opencode run --standalone` — свой сервер на ход, MCP (orcgitlab, orcbags)
+подключался заново, и каталог инструментов приходил модели 5–8 раз за сессию (24–37% контекста, ревью сессий),
+плюс «Unknown tool» на первом вызове. Через один постоянный сервер (`run --server`) на трёх ходах: каталог 1 раз
+вместо 5, «Unknown tool» 0 вместо 3, 26 с вместо 43.
+
+Отличие, которое надо держать: клиент `run`, убитый по таймауту, НЕ останавливает ход на сервере — модель
+дописывала 19,6 тыс. знаков впустую. Поэтому на таймауте — `interrupt(sid)` (session.interrupt; проверено).
+
+Сервер общий для процессов в контейнере (демон, ручные прогоны cli): состояние — `~/.local/state/orc-opencode-
+server.json` (порт, пароль, pid, отпечаток конфига; 0600). Жив и конфиг не менялся — переиспользуем; иначе
+поднимаем заново. Конфиг (opencode.json, агенты, плагины) сервер читает только на старте — при его смене
+сервер перезапускается, когда на нём нет ходов (active() == 0). Свой порт, не 49374: там opencode хоста, путей
+контейнера он не знает («Location not found»).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import socket
+import subprocess
+import threading
+import time
+
+_LOCK = threading.Lock()
+_ACTIVE = 0
+_STATE = os.path.expanduser("~/.local/state/orc-opencode-server.json")
+_LOG = os.path.expanduser("~/.local/state/orc-opencode-server.log")
+_CONFIG = os.path.expanduser("~/.config/opencode")
+
+
+def _fingerprint() -> str:
+    """Отпечаток конфига opencode: opencode.json и плагины (ссылки — по цели)."""
+    h = hashlib.sha1()
+    for root, _dirs, files in os.walk(_CONFIG, followlinks=True):
+        if "node_modules" in root:
+            continue
+        for f in sorted(files):
+            if f.endswith((".json", ".jsonc", ".js", ".ts", ".md")):
+                p = os.path.join(root, f)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                h.update(f"{p}:{st.st_mtime_ns}:{st.st_size}".encode())
+    return h.hexdigest()[:16]
+
+
+def _port_open(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, TypeError):
+        return False
+
+
+def _read() -> dict:
+    try:
+        with open(_STATE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(d: dict) -> None:
+    os.makedirs(os.path.dirname(_STATE), exist_ok=True)
+    fd = os.open(_STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+
+
+def _stop(d: dict) -> None:
+    pid = int(d.get("pid") or 0)
+    if pid and _alive(pid):
+        try:
+            os.killpg(pid, 15)
+        except OSError:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
+        for _ in range(50):
+            if not _alive(pid):
+                break
+            time.sleep(0.1)
+
+
+def _start(binary: str, env: dict, port: int, log=None) -> dict:
+    password = secrets.token_urlsafe(24)
+    env = {**env, "OPENCODE_SERVER_PASSWORD": password}
+    env.pop("PWD", None)
+    os.makedirs(os.path.dirname(_LOG), exist_ok=True)
+    with open(_LOG, "ab") as out:
+        p = subprocess.Popen(
+            [binary, "serve", "--port", str(port), "--hostname", "127.0.0.1"],
+            cwd=os.path.expanduser("~"),
+            env=env,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,  # своя группа: останов демона не рвёт ход посреди, останов сервера — вся группа
+        )
+    for _ in range(200):
+        if _port_open(port):
+            break
+        if p.poll() is not None:
+            raise RuntimeError(f"opencode serve вышел сразу (rc={p.returncode}), лог {_LOG}")
+        time.sleep(0.1)
+    else:
+        raise RuntimeError(f"opencode serve не открыл порт {port} за 20 с")
+    d = {"pid": p.pid, "port": port, "password": password, "fp": _fingerprint(), "at": time.time()}
+    _write(d)
+    if log:
+        log.info(f"opencode serve: поднят на 127.0.0.1:{port} (pid {p.pid})")
+    return d
+
+
+def ensure(binary: str, env: dict, port: int = 49480, log=None) -> dict | None:
+    """→ {url, password} живого сервера (поднимет / перезапустит при смене конфига, если на нём нет ходов);
+    None — сервер недоступен (вызывающий идёт по-старому, --standalone)."""
+    with _LOCK:
+        d = _read()
+        ok = d and _alive(int(d.get("pid") or 0)) and _port_open(int(d.get("port") or 0))
+        stale = ok and d.get("fp") != _fingerprint()
+        try:
+            if stale and _ACTIVE == 0:
+                if log:
+                    log.info("opencode serve: конфиг opencode изменился — перезапуск")
+                _stop(d)
+                ok = False
+            if not ok:
+                _stop(d) if d else None
+                d = _start(binary, env, port, log)
+        except Exception as e:  # noqa: BLE001 — сервер — оптимизация, не условие хода
+            if log:
+                log.warn(f"opencode serve: не поднялся ({e}) — ход по-старому (--standalone)")
+            return None
+        return {"url": f"http://127.0.0.1:{d['port']}", "password": d["password"]}
+
+
+def mark_bad(log=None) -> None:
+    """Ход через сервер упал на связи — следующий ensure поднимет сервер заново."""
+    with _LOCK:
+        d = _read()
+        _stop(d)
+        try:
+            os.remove(_STATE)
+        except OSError:
+            pass
+    if log:
+        log.warn("opencode serve: сервер не отвечает — остановлен, следующий ход поднимет заново")
+
+
+class active:
+    """Ход на сервере: пока такие есть, перезапуск по смене конфига откладывается."""
+
+    def __enter__(self):
+        global _ACTIVE
+        with _LOCK:
+            _ACTIVE += 1
+
+    def __exit__(self, *exc):
+        global _ACTIVE
+        with _LOCK:
+            _ACTIVE -= 1
+
+
+def interrupt(binary: str, env: dict, srv: dict, session_id: str) -> bool:
+    """Остановить ход сессии на сервере (клиент убит по таймауту — сервер сам не остановится)."""
+    if not session_id.startswith("ses_"):
+        return False
+    try:
+        r = subprocess.run(
+            [binary, "api", "session.interrupt", "--param", f"sessionID={session_id}", "--server", srv["url"], "-d", "{}"],
+            env={**env, "OPENCODE_PASSWORD": srv["password"]},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return '"interrupted":true' in (r.stdout or "").replace(" ", "")

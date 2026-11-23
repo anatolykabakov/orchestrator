@@ -9,7 +9,8 @@ opencode = движок исполнения на локальном qwen (ко�
 Наблюдаемость: session_id возвращается наружу (хранится в ledger), транскрипт читаем через
 `opencode session export` (export_session/render_session_md/dump_session).
 
-Уроки спайка: только `--standalone` (общий фоновый сервис рвётся под частыми вызовами);
+Уроки спайка: не общий фоновый сервис хоста (рвался под частыми вызовами, не знает путей контейнера) — либо
+`--standalone` (свой сервер на ход), либо свой постоянный `opencode serve` (services/opencode_server, 23.11);
 резюмить сессию ТОЛЬКО по реальному `ses_<id>` (произвольная строка в -s ломает прогон).
 """
 
@@ -28,6 +29,9 @@ def _bin() -> str:
     return os.path.expanduser(os.environ.get("OPENCODE_BIN", "~/.opencode/bin/opencode"))
 
 
+_SERVER_DOWN = re.compile(
+    r"ECONNREFUSED|Unable to connect|requires a password|Location not found|fetch failed|socket hang up", re.I
+)
 _SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY", re.I)
 
 
@@ -47,10 +51,19 @@ def _env(cwd: str | None = None) -> dict:
 class OpencodeService:
     name = "opencode"
 
-    def __init__(self, model: str = "local-server/halogen-qwen3.8-flash-next", timeout: int = 3000, log=None):
+    def __init__(
+        self,
+        model: str = "local-server/halogen-qwen3.8-flash-next",
+        timeout: int = 3000,
+        log=None,
+        server: bool = False,
+        server_port: int = 49480,
+    ):
         self.model = model
         self.timeout = timeout
         self.log = log
+        self.server = server  # постоянный `opencode serve` (services/opencode_server) вместо сервера на каждый ход
+        self.server_port = server_port
 
     def _model(self, model) -> str:
         m = str(model or self.model)
@@ -70,36 +83,45 @@ class OpencodeService:
     ) -> tuple[str, str]:
         """Агентный прогон в cwd. Возвращает (final_text, session_id). Правки не коммитит.
         fork=True (с resume): ход в форке — видит историю, основная сессия не меняется; id форка."""
-        cmd = [
-            _bin(),
-            "run",
-            "--standalone",
-            "--format",
-            "json",
-            "--auto",
-            "-m",
-            self._model(model),
-        ]
+        from . import opencode_server
+
+        srv = (
+            opencode_server.ensure(_bin(), _env(None), getattr(self, "server_port", 49480), self.log)
+            if getattr(self, "server", False)
+            else None
+        )
+        env = _env(cwd)
+        cmd = [_bin(), "run"] + (["--server", srv["url"]] if srv else ["--standalone"])
+        if srv:
+            env["OPENCODE_PASSWORD"] = srv["password"]
+        cmd += ["--format", "json", "--auto", "-m", self._model(model)]
         if agent:
             cmd += ["--agent", agent]
         if resume.startswith("ses_"):  # резюмим только по настоящему id opencode
             cmd += ["-s", resume] + (["--fork"] if fork else [])
         cmd.append(prompt)
+        import contextlib
         import time as _time
 
         t0 = _time.time()
         try:
-            with model_turn():  # слот модели на процесс (core/slots): только на время хода
+            with model_turn(), (opencode_server.active() if srv else contextlib.nullcontext()):
                 r = subprocess.run(
                     cmd,
                     cwd=cwd,
-                    env=_env(cwd),
+                    env=env,
                     capture_output=True,
                     text=True,
                     timeout=timeout or self.timeout,
                 )
-        except subprocess.TimeoutExpired:
-            if self.log:
+        except subprocess.TimeoutExpired as e:
+            sid_t = _session_id(e.output.decode("utf-8", "replace") if isinstance(e.output, bytes) else (e.output or ""))
+            if srv and sid_t:
+                # клиент убит — на сервере ход продолжился бы и занимал модель (23.11: +19,6 тыс. знаков впустую)
+                ok = opencode_server.interrupt(_bin(), _env(None), srv, sid_t)
+                if self.log:
+                    self.log.warn(f"opencode run: таймаут — ход {sid_t[:14]}… на сервере {'прерван' if ok else 'НЕ прерван'}")
+            elif self.log:
                 self.log.warn("opencode run: таймаут")
             return "", ""
         except FileNotFoundError:
@@ -119,6 +141,15 @@ class OpencodeService:
         _LAST.turn = {"dur": round(_time.time() - t0, 1), "agent": agent or "", "ok": bool(text), "rc": r.returncode}
         if not getattr(_LAST, "in_json", False):
             record_turn(**_LAST.turn)
+        if not text and srv and _SERVER_DOWN.search((r.stdout or "") + (r.stderr or "")):
+            # сервер не отвечает / не знает каталог — его в сторону и тот же ход по-старому, на своём сервере
+            opencode_server.mark_bad(self.log)
+            server, self.server = getattr(self, "server", False), False
+            try:
+                return self.run(prompt, cwd=cwd, agent=agent, resume=resume, model=model, timeout=timeout,
+                                stream_path=stream_path, fork=fork)
+            finally:
+                self.server = server
         if not text and "Unknown tool 'orc" in (r.stdout or "") and not getattr(_LAST, "retried", False):
             # 22.11 (ревью сессий lmb!151): первый вызов MCP — «Unknown tool» (серверы ещё подключались), ход умер
             # без ответа, и оркестратор слал тот же промпт заново с нуля; продолжаем ту же сессию

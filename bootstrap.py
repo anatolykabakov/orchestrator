@@ -71,6 +71,8 @@ def build_environment(
             model=settings.get("coder.opencode_model", f"local-server/{qmodel}"),
             timeout=int(settings.get("coder.timeout", 3000)),
             log=log,
+            server=bool(settings.get("opencode.server", False)),
+            server_port=int(settings.get("opencode.server_port", 49480)),
         )
         git = GitService(settings, gitlab, log=log)
         from .agents import editor

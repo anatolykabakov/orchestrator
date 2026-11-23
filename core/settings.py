@@ -194,6 +194,7 @@ KNOWN_SECTIONS = frozenset(
         "checkouts",
         "claude",
         "coder",
+        "opencode",
         "digest",
         "editor",
         "engines",
