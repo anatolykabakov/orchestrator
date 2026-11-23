@@ -111,3 +111,47 @@ class SummaryTitle(unittest.TestCase):
         runs = [{"reqs": [{"id": "R2", "title": "горизонт", "verdict": "ok"}]}]
         text, _ = N._summary("сборка abc123", runs, {})
         self.assertEqual(text.splitlines(), ["📈 **Здоровье LMB · сборка abc123** — замечаний 0", "все 1 — без нарушений"])
+
+
+class ReportThread(unittest.TestCase):
+    def test_root_is_one_line_and_summary_reply_is_edited_in_place(self):
+        import json
+        import os
+        import tempfile
+
+        from orchestrator.core.context import Context, Logger
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+
+        posts, edits = [], []
+
+        class MM:
+            def post_thread(self, channel, text, root=None):
+                posts.append((text, root))
+                return f"p{len(posts)}"
+
+            def update_post(self, pid, text):
+                edits.append((pid, text))
+
+        ctx = Context(
+            Settings({"notify": {"channel": "orc"}}),
+            SimpleNamespace(mattermost=MM()),
+            Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r1",
+        )
+        run = {
+            "bag": "BAG_A", "versions": ["2026.46.4"], "t_start": 0, "metrics": {}, "episodes": [],
+            "reqs": [{"id": "R1", "title": "пара", "verdict": "нарушено", "checks": []}],
+        }
+        ctx.ledger.set_state("node_health.lmb.BAG_A", json.dumps(run, ensure_ascii=False))
+
+        N.report(ctx, [run])
+        self.assertEqual(posts[0], ("📈 **Здоровье LMB · накат 2026.46.4** — замечаний 1", None))
+        self.assertEqual(posts[1], ("- R1 «пара» — бэгов: 1 из 1", "p1"))
+        self.assertTrue(posts[2][0].startswith("**BAG_A**") and posts[2][1] == "p1")
+
+        N.report(ctx, [run])  # следующий замер той же версии: корень и сводка правятся, сводка не дублируется
+        self.assertEqual(edits, [("p1", posts[0][0]), ("p2", posts[1][0])])
+        self.assertEqual([p[0][:9] for p in posts[3:]], ["**BAG_A**"])

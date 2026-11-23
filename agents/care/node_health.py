@@ -2,8 +2,8 @@
 
 Разбор заезда (ride_review) смотрит одну правку задачи. Здесь — нода целиком: на каждом свежем бэге сборки наката
 код (без модели) считает метрики требований модуля по записи — выход ноды против её сырого входа в том же бэге —
-и находит окна-нарушения. Итог по версии наката — тред «📈 Здоровье LMB · накат …» в канале оркестратора: корень —
-сводка по требованиям с динамикой к прошлой версии, ответы — по бэгам с окнами-нарушениями. Пока только отчёт:
+и находит окна-нарушения. Итог по версии наката — тред «📈 Здоровье LMB · накат … — замечаний N» в канале оркестратора: корень —
+одна строка, первый ответ — сводка по требованиям с динамикой к прошлой версии, дальше — по бэгам с окнами-нарушениями. Пока только отчёт:
 без кейсов, тикетов и работы (следующий шаг — после оценки точности метрик).
 
 LMB: требования — docs/testing/requirements/lmb_requirements.json (origin/master клона демона), пороги parity —
@@ -354,9 +354,9 @@ def _bag_detail(r: dict) -> str:
 
 
 def _summary(version: str, runs: list[dict], prev: dict) -> tuple[str, dict]:
-    """Корень треда — кратко, как «🧐 Ревью сессий»: заголовок с числом замечаний (требований, нарушенных хоть
-    в одном бэге), по строке на каждое (в скольких бэгах, динамика к прошлой версии), остальные — одной строкой.
-    Подробности — ответами в треде, по бэгу."""
+    """Первая строка — корень треда: «замечаний N» (требований, нарушенных хоть в одном бэге). Дальше — первый
+    ответ треда (правится на месте): по строке на нарушенное требование (в скольких бэгах, динамика к прошлой
+    версии), остальные — одной строкой. Подробности по бэгам — следующими ответами."""
     agg: dict[str, dict] = {}
     for r in runs:
         for q in r.get("reqs") or []:
@@ -408,12 +408,19 @@ def report(ctx, results):
             prev_v = ctx.ledger.get_state("node_health.lmb_prev_version", "")
         prev = json.loads(ctx.ledger.get_state(f"node_health.agg.{prev_v}", "") or "{}") if prev_v else {}
         text, agg = _summary(version, runs, prev)
+        title, _, body = text.partition("\n")  # корень — одна строка; список требований — первым ответом
         root = ctx.ledger.get_state(f"node_health.thread.{version}", "")
         if root and hasattr(mm, "update_post"):
-            mm.update_post(root, text)
+            mm.update_post(root, title)
         else:
-            root = mm.post_thread(target, text)
+            root = mm.post_thread(target, title)
             ctx.ledger.set_state(f"node_health.thread.{version}", root)
+        if body:
+            sid = ctx.ledger.get_state(f"node_health.summary.{version}", "")
+            if sid and hasattr(mm, "update_post"):
+                mm.update_post(sid, body)
+            else:
+                ctx.ledger.set_state(f"node_health.summary.{version}", mm.post_thread(target, body, root))
         for r in new:
             if version in r["versions"]:
                 mm.post_thread(target, _bag_detail(r), root)
