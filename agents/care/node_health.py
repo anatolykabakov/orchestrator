@@ -92,10 +92,19 @@ def _sign(x):
     return (x > 0) - (x < 0)
 
 
+GAP_MS = 250  # LMB берёт ~2/3 кадров J3 (такт 50 мс): дальше — кадров на входе не было, окно рвётся
+
+
 def _episodes(ts: list[int], bad: list[bool], min_ms: int) -> list[tuple[int, int]]:
-    """Подряд идущие плохие кадры дольше min_ms → [(t0, t1)]."""
+    """Подряд идущие плохие кадры дольше min_ms → [(t0, t1)]. Разрыв во времени больше GAP_MS рвёт окно:
+    23.11 BAG_2026_11_22_11_39_56 — ts только кадры «пара на входе», на участке без разметки их нет, и два одиночных
+    кадра молчания (+24,5 с и +144,6 с) склеились в «окно 120 с»."""
     out, start, last = [], None, None
     for t, b in zip(ts, bad):
+        if b and start is not None and t - last > GAP_MS:
+            if last - start + FRAME_MS >= min_ms:
+                out.append((start, last))
+            start = None
         if b:
             start = t if start is None else start
             last = t

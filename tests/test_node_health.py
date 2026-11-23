@@ -89,3 +89,13 @@ class SelectAllBags(unittest.TestCase):
             out = NH.select(ctx, None)
         self.assertEqual([(o["bag"], o["versions"]) for o in out],
                          [("BAG_A", ["сборка 0aca5c9e0"]), ("BAG_B", ["2026.47.3"])])
+
+
+class EpisodesGap(unittest.TestCase):
+    def test_gap_between_bad_frames_splits_episode(self):
+        from orchestrator.agents.care import node_health as NH
+
+        ts = [0, 40, 80, 120_000, 120_040]  # два кадра далеко друг от друга — не одно окно на 2 минуты
+        self.assertEqual(NH._episodes(ts, [True] * 5, 1000), [])
+        run = list(range(0, 1600, 40))
+        self.assertEqual(NH._episodes(run, [True] * len(run), 1000), [(0, 1560)])
