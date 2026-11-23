@@ -99,3 +99,44 @@ class EpisodesGap(unittest.TestCase):
         self.assertEqual(NH._episodes(ts, [True] * 5, 1000), [])
         run = list(range(0, 1600, 40))
         self.assertEqual(NH._episodes(run, [True] * len(run), 1000), [(0, 1560)])
+
+
+class MeasureCatchesRealBugs(unittest.TestCase):
+    """23.11: после правок (правдоподобная пара, переходы J3, захват) замер не должен терять настоящие дефекты."""
+
+    class Crl:
+        @staticmethod
+        def valid(line):
+            return line["confi"] > 50 and line["curve"]["length"] > 1.0
+
+        @staticmethod
+        def center(lines, x):
+            return 0.5 * (lines[0]["curve"]["a0"] + lines[1]["curve"]["a0"])
+
+        @staticmethod
+        def kappa_chord(curve):
+            return 0.0
+
+    @staticmethod
+    def lanes(l, r, n=2):
+        mk = lambda a0: {"confi": 90, "curve": {"a0": a0, "length": 30.0}}
+        return {"host": [mk(l), mk(r)] if n else [{"confi": 0, "curve": {"a0": 0, "length": 0}}] * 2}
+
+    def test_silence_and_stuck_lane_are_still_flagged(self):
+        from orchestrator.agents.care import node_health as NH
+
+        raw, lmb = {}, {}
+        for i in range(500):  # 20 с по 40 мс, полоса 3,6 м
+            t = 1_000_000 + i * 40
+            raw[t] = self.lanes(1.8, -1.8)
+            if 100 <= i < 150:  # 2 с молчания LMB при нормальной полосе
+                lmb[t] = self.lanes(0, 0, n=0)
+            elif 300 <= i < 330:  # 1,2 с LMB на соседней полосе (+3,6 м), J3 не прыгал
+                lmb[t] = self.lanes(5.4, 1.8)
+            else:
+                lmb[t] = self.lanes(1.8, -1.8)
+        res = NH.measure(self.Crl, raw, lmb)
+        kinds = {e["kind"].split(" до")[0] for e in res["episodes"]}
+        self.assertIn("молчит при паре на входе", kinds)
+        self.assertIn("центр полосы смещён", kinds)
+        self.assertGreater(res["metrics"]["shift_gt1_frac"], 0)

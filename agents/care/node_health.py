@@ -70,9 +70,21 @@ def requirements(clone: str) -> list[dict]:
 
 
 # --- метрики по записи ---------------------------------------------------------------------------------------
+LANE_MIN_M, LANE_MAX_M = 2.5, 4.6  # ширина полосы, при которой пара host-линий J3 правдоподобна
+
+
 def _pair_ok(crl, lanes) -> bool:
     h = lanes.get("host") or []
     return len(h) >= 2 and crl.valid(h[0]) and crl.valid(h[1])
+
+
+def _pair_plausible(crl, lanes) -> bool:
+    """Пара host-линий J3, от которой есть что вести: обе валидны и ширина полосы 2,5–4,6 м. 23.11 BAG_…11_39_56:
+    «пара» шириной 6–8,7 м (+174,8 с) и 1,2 м (+584,1 с) — LMB верно её не взял, а замер считал нарушением."""
+    if not _pair_ok(crl, lanes):
+        return False
+    w = abs(lanes["host"][0]["curve"]["a0"] - lanes["host"][1]["curve"]["a0"])
+    return LANE_MIN_M <= w <= LANE_MAX_M
 
 
 def _any_ok(crl, lanes) -> bool:
@@ -92,6 +104,7 @@ def _sign(x):
     return (x > 0) - (x < 0)
 
 
+TRANSITION_MS = 400  # после скачка центра J3 — LMB переназначает за 2–3 такта (~120 мс), с запасом
 GAP_MS = 250  # LMB берёт ~2/3 кадров J3 (такт 50 мс): дальше — кадров на входе не было, окно рвётся
 
 
@@ -142,7 +155,18 @@ def measure(crl, raw: dict, lmb: dict) -> dict:
     ts = sorted(set(raw) & set(lmb))
     if not ts:
         return {}
-    pair = [t for t in ts if _pair_ok(crl, raw[t])]
+    plaus = {t for t in ts if _pair_plausible(crl, raw[t])}
+    # захват: пара J3 только что стала правдоподобной (после перестроения / пропуска) — LMB берёт её за 2–5 тактов;
+    # 23.11 BAG_…09_35_23 +482,6 с: пара появилась на +482,57, LMB выдал на +482,77 — это не «молчание»
+    acq, start, prev = set(), None, None
+    for t in ts:
+        if t in plaus:
+            if prev is None or prev not in plaus or t - prev > GAP_MS:
+                start = t
+            if t - start <= TRANSITION_MS:
+                acq.add(t)
+        prev = t
+    pair = [t for t in ts if t in plaus and t not in acq]
     anyv = [t for t in ts if _any_ok(crl, raw[t])]
     has = {t for t in ts if _any_ok(crl, lmb[t])}  # слоты позиционные: пустой слот — нули, не граница
 
@@ -173,6 +197,11 @@ def measure(crl, raw: dict, lmb: dict) -> dict:
                 "w_lmb": abs(lh[0]["curve"]["a0"] - lh[1]["curve"]["a0"]),
             }
         )
+    # переходы J3 (перестроение, переназначение host, сбой линии): центр J3 прыгнул > 1 м между соседними кадрами —
+    # LMB законно отстаёт на такт-два или держит прежнюю полосу; 23.11: +776,4 с (перестроение, LMB на 120 мс позже)
+    jumps = [b["t"] for a, b in zip(rows, rows[1:]) if abs(b["c0_raw"] - a["c0_raw"]) > 1.0 and b["t"] - a["t"] <= GAP_MS]
+    for r in rows:
+        r["transition"] = any(0 <= r["t"] - j <= TRANSITION_MS for j in jumps)
     curve = [r for r in rows if abs(r["k_raw"]) > CURVE_K]
     c15 = [abs(r["c15"]) for r in rows if r["c15"] is not None]
     d_raw = [abs(b["c0_raw"] - a["c0_raw"]) for a, b in zip(rows, rows[1:])]
@@ -192,8 +221,8 @@ def measure(crl, raw: dict, lmb: dict) -> dict:
         if curve
         else None,
         "sign_agree": frac([r for r in curve if _sign(r["k_raw"]) == _sign(r["k_lmb"])], curve),
-        "shift_gt1_frac": frac([r for r in rows if abs(r["c0"]) > 1.0], rows),
-        "shift_max_m": round(max((abs(r["c0"]) for r in rows), default=0.0), 2) if rows else None,
+        "shift_gt1_frac": frac([r for r in rows if abs(r["c0"]) > 1.0 and not r["transition"]], rows),
+        "shift_max_m": round(max((abs(r["c0"]) for r in rows if not r["transition"]), default=0.0), 2) if rows else None,
         "c15_err_med": round(_median(c15), 3) if c15 else None,
         "c15_err_p90": round(_p90(c15), 3) if c15 else None,
         "span_ratio_med": round(_median([r["span"] for r in rows]), 3) if rows else None,
@@ -205,7 +234,7 @@ def measure(crl, raw: dict, lmb: dict) -> dict:
     eps = []
     for t0, t1 in _episodes(pair, [t not in has for t in pair], 1000):
         eps.append({"kind": "молчит при паре на входе", "req": "ADAS.LMB.AVAIL.REQ.002", "t0": t0, "t1": t1})
-    for t0, t1 in _episodes(pair, [t in by_t and abs(by_t[t]["c0"]) > 1.0 for t in pair], 500):
+    for t0, t1 in _episodes(pair, [t in by_t and abs(by_t[t]["c0"]) > 1.0 and not by_t[t]["transition"] for t in pair], 500):
         mx = max(abs(by_t[t]["c0"]) for t in pair if t0 <= t <= t1 and t in by_t)
         eps.append({"kind": f"центр полосы смещён до {mx:.1f} м", "req": "ADAS.LMB.AVAIL.REQ.004", "t0": t0, "t1": t1})
     cts = [r["t"] for r in curve]
@@ -218,7 +247,7 @@ def measure(crl, raw: dict, lmb: dict) -> dict:
         "out_frac_any": _windows(anyv, [t not in has for t in anyv]),
         "out_frac_pair": _windows(pair, [t not in has for t in pair]),
         "silence_on_curve_pair": _windows(curve_pair, [t not in has for t in curve_pair]),
-        "shift_gt1_frac": _windows([r["t"] for r in rows], [abs(r["c0"]) > 1.0 for r in rows]),
+        "shift_gt1_frac": _windows([r["t"] for r in rows], [abs(r["c0"]) > 1.0 and not r["transition"] for r in rows]),
         "span_ratio_med": _windows([r["t"] for r in rows], [not 0.8 <= r["span"] <= 1.2 for r in rows]),
         "sign_agree": _windows(cts, [_sign(r["k_raw"]) != _sign(r["k_lmb"]) for r in curve]),
         "k_ratio_med": _windows(
@@ -270,7 +299,12 @@ def evaluate(reqs: list[dict], m: dict, parity: dict) -> list[dict]:
             res.append((name, "ok" if ok else "нарушено", v, norm))
         states = {c[1] for c in res}
         verdict = "нарушено" if "нарушено" in states else "ok" if "ok" in states else "нет данных"
-        out.append({"id": r["id"], "title": r.get("title", ""), "verdict": verdict, "checks": res})
+        dev = r.get("deviation") or {}
+        if verdict == "нарушено" and dev.get("ticket"):
+            # 23.11: GEO.REQ.002 — горизонт режется константой, ADAS-50723 (свип отклонён): не новость, а принятое
+            verdict = "известно"
+        out.append({"id": r["id"], "title": r.get("title", ""), "verdict": verdict, "checks": res,
+                    "deviation": f"{dev.get('ticket', '')}: {dev.get('what', '')}".strip(": ") if dev else ""})
     return out
 
 
@@ -432,8 +466,9 @@ def _bag_detail(r: dict) -> str:
     )
     wins = r.get("windows") or {}
     bad = [q for q in r.get("reqs") or [] if q["verdict"] == "нарушено"]
+    known = [q for q in r.get("reqs") or [] if q["verdict"] == "известно"]
     if not bad:
-        lines.append("🟢 нарушений нет")
+        lines.append("🟢 новых нарушений нет")
     for q in bad:
         lines.append(f"🔴 **{q['id']}** «{q['title']}»")
         for c in q["checks"]:
@@ -443,6 +478,8 @@ def _bag_detail(r: dict) -> str:
             norm = c[3] if len(c) > 3 and c[3] else ""
             lines.append(f"  {name} = {v}" + (f" (норма {norm})" if norm else ""))
             lines.append(f"  {_win_line(wins.get(name) or [], t0)}")
+    for q in known:
+        lines.append(f"⚪ **{q['id']}** «{q['title']}» — известное отклонение ({q.get('deviation') or 'тикет в реестре'})")
     return "\n".join(lines)
 
 
