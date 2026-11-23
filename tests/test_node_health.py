@@ -181,3 +181,34 @@ class GenericScheme(unittest.TestCase):
         self.assertGreater(m["hold_max_ms"], 500)
         self.assertTrue(w["hold_max_ms"])
         self.assertEqual(m["measured_without_obs"], 0.0)
+
+
+class FunctionChecks(unittest.TestCase):
+    """24.11: критерии функций по сигналам — never / implies, scope, неизвестное значение не «нарушено»."""
+
+    def _run(self, c, series):
+        from orchestrator.agents.care.node_health import fn
+        from orchestrator.services.signals import Series
+
+        ser = {n: Series(r, 2000) for n, r in series.items()}
+        ts = sorted({t for s in ser.values() for t in s.t})
+        return fn.run_check(c, ts, lambda t: (lambda n: ser[n].at(t) if n in ser else None))
+
+    def test_implies_with_delay_and_scope(self):
+        spd = [(t, 150.0 if 2000 <= t < 8000 else 100.0) for t in range(0, 10000, 250)]
+        mode = [(t, "OVERRIDE" if 3500 <= t < 8000 else "ACTIVE") for t in range(0, 10000, 250)]
+        c = {"kind": "implies", "if": {"sig": "v", "op": ">", "value": 135}, "then": {"sig": "m", "op": "==", "value": "OVERRIDE"},
+             "after_ms": 1000}
+        r = self._run(c, {"v": spd, "m": mode})
+        self.assertEqual(r["violations"], 1)  # 3000…3250: держится ≥ 1 с, а режим ещё не сменился
+        c["after_ms"] = 2000
+        self.assertEqual(self._run(c, {"v": spd, "m": mode})["violations"], 0)
+
+    def test_never_for_ms_and_unknown(self):
+        st = [(t, "ACTIVE" if 1000 <= t < 4000 else "STANDBY") for t in range(0, 6000, 250)]
+        gear = [(t, "P") for t in range(0, 2500, 250)]  # дальше сигнал пропал (устарел) — неизвестно
+        c = {"kind": "never", "cond": {"all": [{"sig": "s", "op": "==", "value": "ACTIVE"}, {"sig": "g", "op": "==", "value": "P"}]},
+             "for_ms": 500}
+        r = self._run(c, {"s": st, "g": gear})
+        self.assertEqual(r["violations"], 1)
+        self.assertLessEqual(r["windows"][0][1], 4000)

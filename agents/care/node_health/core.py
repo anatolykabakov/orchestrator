@@ -40,6 +40,7 @@ class Node:
     title = ""
     frame_ms = FRAME_MS
     snapshot_metrics: set | None = None  # окна каких метрик снимать (снимок осмыслен не для всех); None — всех
+    needs_motion = True  # бег годен, только если машина ехала (LMB); функциям (SEA на стоянке) — не нужно
 
     def load(self, ctx, bag: str, motion: dict):
         raise NotImplementedError
@@ -63,7 +64,11 @@ class Node:
         return ""
 
     def info_line(self, res: dict) -> str:
-        return res.get("info", "")
+        return res.get("info", "") if isinstance(res.get("info"), str) else ""
+
+    def describe(self, metric: str) -> str:
+        """Человеческое описание метрики для отчёта ('' — имя метрики само говорит)."""
+        return ""
 
 
 def node(cls):
@@ -74,7 +79,11 @@ def node(cls):
 
 
 def enabled(ctx) -> list[Node]:
-    names = ctx.settings.get("node_health.nodes", None) or ["lmb"]
+    """node_health.nodes — список; не задан — LMB и функции с "enabled": true в config/node_health/fn_*.json
+    (функция включается после сверки её критериев на бегах — иначе в канал уйдут непроверенные «нарушения»)."""
+    names = ctx.settings.get("node_health.nodes", None) or sorted(
+        n for n, nd in NODES.items() if getattr(nd, "enabled", True)
+    )
     return [NODES[n] for n in names if n in NODES]
 
 
@@ -278,9 +287,14 @@ def select(ctx, _p):
         if vers:
             for n in todo:
                 out.append({"bag": bag, "node": n, "versions": vers, "vehicle": str(r.get("vehicle") or ""), "sha": sha})
-    out = out[: int(ctx.settings.get("node_health.per_run", 8))]  # прогон раз в 6 ч (1–2 мин на бэг)
-    ctx.log.info(f"node_health: к замеру {len(out)} (бэг × нода)")
-    return out
+    # прогон раз в 6 ч: бэгов на ноду — node_health.per_run (LMB 1–2 мин на бэг; функции — секунды, MQTT мал)
+    per, cnt, kept = int(ctx.settings.get("node_health.per_run", 8)), {}, []
+    for it in out:
+        cnt[it["node"]] = cnt.get(it["node"], 0) + 1
+        if cnt[it["node"]] <= per:
+            kept.append(it)
+    ctx.log.info(f"node_health: к замеру {len(kept)} (бэг × нода: {', '.join(f'{k} {min(v, per)}' for k, v in sorted(cnt.items()))})")
+    return kept
 
 
 @registry.agent("node_health.one")
@@ -291,6 +305,8 @@ def one(ctx, item):
     nd = NODES[item.get("node") or "lmb"]
     done = k_done(nd.name)
     why, mov = bag_fitness.motion_check(ctx.ledger, env_root(), item["bag"], ctx.settings)
+    if why and not nd.needs_motion and mov:  # функции: стоянка — тоже поведение; не годен только без GNSS-ответа
+        why = ""
     if why:  # стоял / нет GNSS — топики (гигабайты) не качаем
         ctx.log.info(f"node_health {nd.name} {item['bag']}: не годен — {why}")
         if not ctx.dry_run and mov:  # причина посчитана (не сбой скачивания) — больше не берём
@@ -369,7 +385,8 @@ def bag_detail(nd: Node, r: dict) -> str:
                 continue
             norm = c[3] if len(c) > 3 and c[3] else ""
             src = " · критерий оркестратора" if len(c) > 4 and c[4] == "оркестратор" else ""
-            lines.append(f"  {c[0]} = {c[2]}" + (f" (норма {norm}{src})" if norm else ""))
+            desc = nd.describe(c[0])
+            lines.append(f"  {desc + ' — ' if desc else ''}{c[0]} = {c[2]}" + (f" (норма {norm}{src})" if norm else ""))
             lines.append(f"  {_win_line(wins.get(c[0]) or [], t0, nd.frame_ms)}")
     for q in known:
         lines.append(f"⚪ **{q['id']}** «{q['title']}» — известное отклонение ({q.get('deviation') or 'тикет в реестре'})")

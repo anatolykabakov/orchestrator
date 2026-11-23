@@ -6,7 +6,7 @@ core.py — общее (выбор бегов, годность, оценка т
 """
 
 from ....core import ForEach, Produce, registry
-from . import lmb  # noqa: F401 — регистрация профиля
+from . import fn, lmb  # noqa: F401 — регистрация профилей (LMB; функции из config/node_health/fn_*.json)
 from .core import (  # noqa: F401 — публичное API (тесты, бэклог)
     BUILD,
     NODES,

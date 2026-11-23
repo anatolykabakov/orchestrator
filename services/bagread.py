@@ -98,6 +98,13 @@ def _bag_pool(params_path: str, mtime: float):
     return by_name, types, message_factory
 
 
+def mqtt_message_name(topic: str) -> str:
+    """MQTT-топик машины → сообщение adas-spec vehicle_api.proto: vehicle/<VIN>/assist/adaptiveHighBeam/operationState →
+    VehicleAssistAdaptiveHighBeamOperationState (24.11: в params.json у части топиков тип не записан)."""
+    parts = [p for p in topic.split("/")[2:] if p]
+    return "Vehicle" + "".join(p[:1].upper() + p[1:] for p in parts)
+
+
 def _from_bag(root: str, bag: str, topic: str):
     pp = Path(root) / bag / "params.json"
     if not pp.is_file():
@@ -108,6 +115,11 @@ def _from_bag(root: str, bag: str, topic: str):
         return None
     t = dir_topic(topic_dir(topic))
     tname = types.get(t) or types.get(topic) or ""
+    if not tname and t.startswith("vehicle/"):  # MQTT: тип часто записан под маской VIN — vehicle/#/… (24.11)
+        parts = t.split("/")
+        tname = next((types.get("/".join([parts[0], w] + parts[2:])) for w in ("#", "*", "+") if types.get("/".join([parts[0], w] + parts[2:]))), "")
+    if not tname and t.startswith("vehicle/"):  # тип не записан (None) — имя из пути: vehicle_api.proto
+        tname = mqtt_message_name(t)
     if tname in ("string", "std::string", "text"):  # текстовый топик (DADebugMessages)
         return TextMessage
     ov = next((v for k, v in _overrides().items() if t.endswith(k)), None)
@@ -153,7 +165,9 @@ def proto_for(topic: str, root: str | None = None, bag: str | None = None):
     t = dir_topic(topic_dir(topic))
     msgs = _messages()
     ov = _overrides()
-    want = next((v for k, v in ov.items() if t.endswith(k)), None) or t.rsplit("/", 1)[-1]
+    want = next((v for k, v in ov.items() if t.endswith(k)), None) or (
+        mqtt_message_name(t) if t.startswith("vehicle/") else t.rsplit("/", 1)[-1]
+    )
     cands = msgs.get(want) or []
     uniq = {c.DESCRIPTOR.full_name: c for c in cands}
     if len(uniq) == 1:
