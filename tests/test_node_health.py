@@ -92,16 +92,22 @@ class SelectAllBags(unittest.TestCase):
 
 
 class SummaryTitle(unittest.TestCase):
-    def test_title_counts_violated_requirements(self):
+    def test_root_is_short_title_and_violations(self):
         runs = [
             {"reqs": [{"id": "R1", "title": "пара", "verdict": "нарушено"}, {"id": "R2", "title": "горизонт", "verdict": "ok"}]},
             {"reqs": [{"id": "R1", "title": "пара", "verdict": "ok"}, {"id": "R3", "title": "поворот", "verdict": "нет данных"}]},
         ]
-        text, _ = N._summary("2026.46.4", runs, {})
-        lines = text.splitlines()
-        self.assertEqual(lines[0], "📈 **Здоровье LMB · накат 2026.46.4** — замечаний 1")
-        self.assertEqual(lines[1], "🔴 R1 «пара» — нарушено в 1 из 2")
-        self.assertEqual(lines[2], "🟢 R2 «горизонт» — нарушено в 0 из 1")
-        self.assertEqual(len(lines), 3)  # без оценки (нет данных) — не строка и не замечание
-        title = N._summary("сборка abc123", [runs[0]], {})[0].splitlines()[0]
-        self.assertEqual(title, "📈 **Здоровье LMB · сборка abc123** — замечаний 1")
+        text, _ = N._summary("2026.46.4", runs, {"R1": {"bad": 0, "n": 2}})
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "📈 **Здоровье LMB · накат 2026.46.4** — замечаний 1",
+                "- R1 «пара» — бэгов: 1 из 2, ↑ хуже",
+                "остальные 1 — без нарушений",  # R3 без оценки — не считается
+            ],
+        )
+
+    def test_clean_and_build(self):
+        runs = [{"reqs": [{"id": "R2", "title": "горизонт", "verdict": "ok"}]}]
+        text, _ = N._summary("сборка abc123", runs, {})
+        self.assertEqual(text.splitlines(), ["📈 **Здоровье LMB · сборка abc123** — замечаний 0", "все 1 — без нарушений"])

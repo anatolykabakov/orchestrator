@@ -354,7 +354,9 @@ def _bag_detail(r: dict) -> str:
 
 
 def _summary(version: str, runs: list[dict], prev: dict) -> tuple[str, dict]:
-    """Корень треда: по требованиям — в скольких бэгах нарушено (и динамика к прошлой версии)."""
+    """Корень треда — кратко, как «🧐 Ревью сессий»: заголовок с числом замечаний (требований, нарушенных хоть
+    в одном бэге), по строке на каждое (в скольких бэгах, динамика к прошлой версии), остальные — одной строкой.
+    Подробности — ответами в треде, по бэгу."""
     agg: dict[str, dict] = {}
     for r in runs:
         for q in r.get("reqs") or []:
@@ -363,18 +365,19 @@ def _summary(version: str, runs: list[dict], prev: dict) -> tuple[str, dict]:
                 a["n"] += 1
                 a["bad"] += q["verdict"] == "нарушено"
     what = version if version.startswith(BUILD) else f"накат {version}"
-    bad = sum(1 for a in agg.values() if a["n"] and a["bad"])  # замечание — требование, нарушенное хоть в одном бэге
-    lines = [f"📈 **Здоровье LMB · {what}** — замечаний {bad}"]
-    for rid, a in sorted(agg.items(), key=lambda kv: (-kv[1]["bad"], kv[0])):
-        if not a["n"]:
-            continue
+    rated = {rid: a for rid, a in agg.items() if a["n"]}
+    bad = sorted(((rid, a) for rid, a in rated.items() if a["bad"]), key=lambda kv: (-kv[1]["bad"], kv[0]))
+    lines = [f"📈 **Здоровье LMB · {what}** — замечаний {len(bad)}"]
+    for rid, a in bad:
         p = prev.get(rid)
         trend = ""
         if p and p.get("n"):
             was, now = p["bad"] / p["n"], a["bad"] / a["n"]
-            trend = " ↑ хуже" if now > was + 0.1 else " ↓ лучше" if now < was - 0.1 else ""
-        mark = "🔴" if a["bad"] else "🟢"
-        lines.append(f"{mark} {rid} «{a['title']}» — нарушено в {a['bad']} из {a['n']}{trend}")
+            trend = ", ↑ хуже" if now > was + 0.1 else ", ↓ лучше" if now < was - 0.1 else ""
+        lines.append(f"- {rid} «{a['title']}» — бэгов: {a['bad']} из {a['n']}{trend}")
+    ok = len(rated) - len(bad)
+    if ok:
+        lines.append(f"остальные {ok} — без нарушений" if bad else f"все {ok} — без нарушений")
     return "\n".join(lines), agg
 
 
