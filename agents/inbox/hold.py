@@ -4,6 +4,9 @@
 остальные треды разбирал по одному — и демон взялся править пять из них. Пауза — на MR целиком: gitlab-comments
 и fix-pipeline его пропускают. Снимается сама, когда в треде паузы появилась новая реплика (или тред закрыт):
 тогда триаж решает заново.
+
+23.11: пауза ставится и снимается по просьбе в чате (mm: возможности pause / resume и команды «пауза !N» /
+«сними паузу !N»); до этого снять ручную паузу было нечем — просьбу «сними паузу» модель отдала кодеру как правку.
 """
 
 from __future__ import annotations
@@ -75,3 +78,18 @@ def active(ctx, mr: dict) -> dict:
         clear(ctx, mr["id"])
         return {}
     return h
+
+
+def pause(ctx, mr_id: str, why: str, who: str = "владелец") -> dict:
+    """Ручная пауза по просьбе → прежняя пауза ({} — не было)."""
+    was = get(ctx, mr_id)
+    put_manual(ctx, mr_id, why or "по просьбе", who)
+    return was
+
+
+def resume(ctx, mr_id: str) -> dict:
+    """Снять паузу (ручную или по треду) → какая была ({} — паузы не было)."""
+    was = get(ctx, mr_id)
+    if was:
+        clear(ctx, mr_id)
+    return was

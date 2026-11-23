@@ -183,6 +183,19 @@ _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 MAX_ACTIONS = 3
 
 
+_MR_REF = r"(?:mr\s+|мр\s+)?(\S*![0-9]+|https?://\S+/merge_requests/\d+)"
+# «пауза !N [— почему]» / «поставь (на) паузу !N» / «поставь !N на паузу»; «сними паузу (с) !N» / «сними !N с паузы»
+PAUSE_CMD = re.compile(
+    r"^\s*(?:(?:пауза|поставь\s+(?:на\s+)?паузу)\s+(?:на\s+)?" + _MR_REF + r"|поставь\s+" + _MR_REF + r"\s+на\s+паузу)"
+    r"\s*(?:[:—–-]\s*(.*?))?\s*[.!]?\s*$",
+    re.I | re.S,
+)
+RESUME_CMD = re.compile(
+    r"^\s*(?:(?:сними|убери)\s+паузу\s+(?:с\s+)?" + _MR_REF + r"|сними\s+" + _MR_REF + r"\s+с\s+паузы)\s*[.!]?\s*$",
+    re.I,
+)
+
+
 def actions(text: str) -> tuple[str, list[dict], bool]:
     """Ответ модели → (текст человеку, действия по порядку, блок битый).
     Действия — последний блок ```json {"actions": [{"ticket": …}, {"do": "KEY"|"new"}, {"background": …}]}```
@@ -380,6 +393,11 @@ def answer(ctx, msg, query: str) -> dict:
         from ..care.analysis_review import review_by_command
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, review_by_command(ctx, to_review.group(1).upper()))}
+    held = PAUSE_CMD.match(query) or RESUME_CMD.match(query)
+    if held:  # «пауза !N» / «сними паузу !N» — пауза MR для gitlab-comments и fix-pipeline: решает код, не модель
+        ref = next(g for g in held.groups()[:2] if g)
+        why = (held.group(3) or "") if held.re is PAUSE_CMD else ""
+        return {"post": msg["post_id"], **_take_hold(ctx, msg, f"{ref} {why}".strip(), {}, held.re is PAUSE_CMD)}
     close = CLOSE_CMD.match(query)
     if close:  # «закрой ADAS-N» — ответ на вопрос jira_close «закрыть?»: решает код, не модель
         from ..care.close import close_by_command
@@ -610,6 +628,34 @@ def _fix_mr(ctx, msg, what: str, tgt: dict) -> dict | None:
     ticket = tgt.get("ticket") or (index.get(key) or {}).get("ticket", "")
     mrs = [v["mr"] for k, v in index.items() if k.startswith("mr:") and ticket and v.get("ticket") == ticket]
     return mrs[0] if len(mrs) == 1 else None
+
+
+def _take_hold(ctx, msg, what: str, tgt: dict, on: bool) -> dict:
+    """«pause» / «resume»: пауза на мой MR — gitlab-comments и fix-pipeline его не трогают, пока не сниму.
+    MR — из текста (!N, ссылка) среди моих, иначе MR разговора / единственный MR задачи."""
+    from . import hold
+
+    mr = _fix_mr(ctx, msg, what, {}) if re.search(r"![0-9]+|merge_requests/[0-9]+", what) else None
+    mr = mr or tgt.get("mr") or _fix_mr(ctx, msg, what, tgt)
+    if not (mr and mr.get("mine") is True):
+        _send(ctx, msg, "не понял, какой мой MR " + ("поставить на паузу" if on else "снять с паузы") + " — назови !N")
+        return {"refused": what}
+    name = mr["id"].rsplit("/", 1)[-1]
+    if on:
+        why = re.sub(r"\S*![0-9]+|https?://\S+/merge_requests/\d+", "", what).strip(" :—–-") or "по просьбе"
+        hold.pause(ctx, mr["id"], why, (msg or {}).get("author") or "владелец")
+        _send(ctx, msg, f"поставил на паузу {name}: {why} — комменты и пайплайн не трогаю, пока не снимешь")
+    else:
+        was = hold.resume(ctx, mr["id"])
+        _send(
+            ctx,
+            msg,
+            f"снял паузу с {name} (была: {was.get('who') or '?'} — {was.get('why') or '?'})"
+            if was
+            else f"на {name} паузы нет",
+        )
+    core.mark(ctx, "chat", msg["post_id"])
+    return {"hold": mr["id"], "on": on}
 
 
 def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
@@ -1108,6 +1154,8 @@ def _register() -> None:
     caps.register(S("ride_merge", "ride_merge", {mm: lambda ctx, c: _take_ride_merge(ctx, c.msg, c.arg, c.tgt)}))
     caps.register(S("wait", "answer", {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, True, c.new)}))
     caps.register(S("unwait", "answer", {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, False, c.new)}))
+    caps.register(S("pause", "mr_hold", {mm: lambda ctx, c: _take_hold(ctx, c.msg, c.arg, c.tgt, True)}))
+    caps.register(S("resume", "mr_hold", {mm: lambda ctx, c: _take_hold(ctx, c.msg, c.arg, c.tgt, False)}))
     caps.register(S("background", "read", {mm: lambda ctx, c: _take_work(ctx, c.msg, c.arg)}))
     caps.register(S("answer", "answer"))  # ответ фактами (политика act: answer) — не действие блока
 

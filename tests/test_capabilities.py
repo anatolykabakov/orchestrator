@@ -46,6 +46,8 @@ class TestRegistry(unittest.TestCase):
                 "ride_merge",
                 "wait",
                 "unwait",
+                "pause",
+                "resume",
                 "background",
             ),
         )
