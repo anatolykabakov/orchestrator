@@ -243,21 +243,40 @@ def select(ctx, _p):
     today = dt.date.today()
     rows = catalog(DEFAULT_API, today - dt.timedelta(days=int(ctx.settings.get("node_health.days", 2))), today, limit=500)
     min_s = int(ctx.settings.get("node_health.min_s", 120))
+    # 23.11: на выходных катали сборки не из наката (pt-1045, 4 сборки) — замера не было ни одного; все бэги
+    # (node_health.all_bags) — не из наката группируются по сборке «сборка <sha>». Ноутбуки (реплеи) — мимо.
+    all_bags = bool(ctx.settings.get("node_health.all_bags", True))
+    skip_veh = [str(x).lower() for x in ctx.settings.get("node_health.skip_vehicles", ["laptop"]) or []]
     out, by_sha = [], {}
     for r in rows:
         bag = r.get("bag_name")
         if not bag or int(r.get("duration") or 0) < min_s or ctx.ledger.done("node_health_bag", bag):
             continue
+        veh = str(r.get("vehicle") or "")
+        if any(v in veh.lower() for v in skip_veh):
+            continue
         sha = str(r.get("adas_root_commit") or "")
         if not sha:
             continue
         if sha not in by_sha:
-            by_sha[sha] = ride_versions(ctx, bag, sha)
-        if by_sha[sha]:
-            out.append({"bag": bag, "versions": by_sha[sha], "vehicle": r.get("vehicle") or ""})
+            try:
+                by_sha[sha] = ride_versions(ctx, bag, sha)
+            except Exception as e:  # noqa: BLE001 — GitLab не ответил: наката не знаем, бэг — в следующий прогон
+                ctx.log.info(f"node_health: сборка {sha[:9]} — ветки наката не прочитаны ({type(e).__name__})")
+                by_sha[sha] = None
+        vers = by_sha[sha]
+        if vers is None:
+            continue
+        if not vers and all_bags:
+            vers = [f"{BUILD}{sha[:9]}"]
+        if vers:
+            out.append({"bag": bag, "versions": vers, "vehicle": veh})
     out = out[: int(ctx.settings.get("node_health.per_run", 8))]  # прогон раз в 6 ч — бэгов за раз больше (1–2 мин на бэг)
     ctx.log.info(f"node_health: бэгов наката к замеру {len(out)}")
     return out
+
+
+BUILD = "сборка "  # метка бэгов не из наката (группа по коммиту прошивки)
 
 
 @registry.agent("node_health.one")
@@ -322,7 +341,8 @@ def _summary(version: str, runs: list[dict], prev: dict) -> tuple[str, dict]:
             if q["verdict"] in ("ok", "нарушено"):
                 a["n"] += 1
                 a["bad"] += q["verdict"] == "нарушено"
-    lines = [f"📈 **Здоровье LMB · накат {version}** — бэгов {len(runs)} (по записи, весь бэг, только отчёт)"]
+    what = version if version.startswith(BUILD) else f"накат {version}"
+    lines = [f"📈 **Здоровье LMB · {what}** — бэгов {len(runs)} (по записи, весь бэг, только отчёт)"]
     for rid, a in sorted(agg.items(), key=lambda kv: (-kv[1]["bad"], kv[0])):
         if not a["n"]:
             continue
@@ -353,7 +373,9 @@ def report(ctx, results):
     for version in sorted({v for r in new for v in r["versions"]}):
         runs = [r for r in all_runs if version in (r.get("versions") or [])]
         last = ctx.ledger.get_state("node_health.lmb_last_version", "")
-        if version != last:  # новая версия наката: прошлая — база для динамики
+        if version.startswith(BUILD):  # сборка не из наката — без динамики к версии наката
+            prev_v = ""
+        elif version != last:  # новая версия наката: прошлая — база для динамики
             prev_v = last
             ctx.ledger.set_state("node_health.lmb_prev_version", last)
             ctx.ledger.set_state("node_health.lmb_last_version", version)

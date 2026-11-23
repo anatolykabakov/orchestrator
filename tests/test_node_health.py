@@ -58,3 +58,34 @@ class TestNodeHealth(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelectAllBags(unittest.TestCase):
+    def test_non_rollout_build_is_grouped_by_sha_and_laptops_skipped(self):
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from orchestrator.agents.care import node_health as NH
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+
+        d = tempfile.mkdtemp(prefix="nh_")
+        logs = []
+        ctx = SimpleNamespace(
+            settings=Settings({}), ledger=Ledger(os.path.join(d, "l.sqlite3")),
+            log=SimpleNamespace(info=logs.append),
+        )
+        rows = [
+            {"bag_name": "BAG_A", "duration": 600, "vehicle": "pt-1045", "adas_root_commit": "0aca5c9e01ff"},
+            {"bag_name": "BAG_B", "duration": 600, "vehicle": "pt-1045", "adas_root_commit": "1111111111"},
+            {"bag_name": "BAG_C", "duration": 900, "vehicle": "laptop-4", "adas_root_commit": "0aca5c9e01ff"},
+            {"bag_name": "BAG_D", "duration": 60, "vehicle": "pt-1045", "adas_root_commit": "0aca5c9e01ff"},
+        ]
+        vers = {"0aca5c9e01ff": [], "1111111111": ["2026.47.3"]}
+        with mock.patch("orchestrator.services.bags.catalog", return_value=rows), \
+                mock.patch("orchestrator.agents.care.ride_review.ride_versions", lambda c, b, s: vers[s]):
+            out = NH.select(ctx, None)
+        self.assertEqual([(o["bag"], o["versions"]) for o in out],
+                         [("BAG_A", ["сборка 0aca5c9e0"]), ("BAG_B", ["2026.47.3"])])
