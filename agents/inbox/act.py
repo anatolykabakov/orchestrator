@@ -297,6 +297,12 @@ def run_work(ctx, p) -> dict:
     ride_mr, src = None, ride_port.source_of(ctx, mr)
     if src:
         ride_mr, mr = mr, src
+    queued = (mr or {}).get("sha", "")  # head на момент постановки — для «уже сделано предыдущим ходом»
+    if mr and hasattr(ctx.services.gitlab, "get_mr"):
+        # head на момент постановки устарел (свой пуш прошлым ходом) — дальше всё по текущему MR
+        now = ctx.services.gitlab.get_mr(mr["id"]) or {}
+        if now.get("sha") and now["sha"] != mr.get("sha"):
+            mr = {**mr, "sha": now["sha"]}
     before = (mr or {}).get("sha", "")
     eng = engine(ctx, p.get("engine") or "chat")
     tasks = "\n".join(f"#{it['n']} {it['task']}" for it in items)
@@ -327,9 +333,9 @@ def run_work(ctx, p) -> dict:
         # и ушло «к тебе: не сделал». Ветка ушла вперёд с постановки — значит, сделано там: «уже в <sha>».
         gl = ctx.services.gitlab
         now = (gl.get_mr(mr["id"]) or {}).get("sha", "") if hasattr(gl, "get_mr") else ""
-        if before and now and now != before:
+        if queued and now and now != queued:
             sha, pushed = now, True
-            ctx.log.info(f"{mr['id']}: правок нет — уже в ветке ({before[:8]} → {now[:8]})")
+            ctx.log.info(f"{mr['id']}: правок нет — уже в ветке ({queued[:8]} → {now[:8]})")
             # коротко: подробный отчёт уже ушёл от первого хода (тред общий — не раздуваем, 23.11 замечание Тимура)
             done = {n: {**d, "summary": "уже сделано предыдущим ходом", "result": ""} for n, d in done.items()}
     out = {"done": 0, "human": 0, "sha": sha}

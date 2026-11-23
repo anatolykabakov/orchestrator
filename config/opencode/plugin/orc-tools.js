@@ -16,7 +16,7 @@
 import fs from "node:fs"
 
 const LIMIT = 12000
-const TOOLS = new Set(["bash", "shell", "grep", "glob"])
+const TOOLS = new Set(["bash", "shell", "grep", "glob", "read"])  // read — 23.11: целиком 35 тыс. знаков (publishers.md)
 const WAIT_MS = 20000
 const PATCH_MAX = 2500
 

@@ -276,6 +276,15 @@ def delta_note(ctx, key: str, mr: dict) -> str:
     sha = mr.get("sha", "")
     if not (seen and sha and seen != sha):
         return ""
+    from ..services.repo import daemon_path
+
+    path0 = daemon_path(ctx.settings, mr.get("project", "")) if mr.get("project") else ""
+    if path0 and subprocess.run(
+        ["git", "-C", path0, "merge-base", "--is-ancestor", sha, seen], capture_output=True
+    ).returncode == 0:
+        # 23.11 (ревью сессий ADAS-55267): задание из очереди несло head на момент постановки, сессия уже знает
+        # свой более новый пуш — «коммиты не от тебя (e3802f49..de4e61d2)» с перевёрнутым диапазоном
+        return ""
     # 22.11 (ревью сессий ADAS-52774): только диапазон sha — модель искала коммиты сама (shell отбит, git_read);
     # список коммитов и файлов — сразу, если клон демона их знает
     from ..services.repo import daemon_path

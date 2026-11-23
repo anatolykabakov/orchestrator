@@ -417,7 +417,8 @@ def _mr_info(a):
 def _mr_discussions(a):
     """Треды MR с ответами: кто, когда, что; открыт/решён; где (файл:строка)."""
     notes = _gl().mr_notes(a["mr"])
-    if a.get("open_only", "") in ("1", "true", "yes"):
+    # 23.11 (ревью сессий): без фильтра — 22 тыс. знаков, следом повтор с open_only; по умолчанию — открытые
+    if str(a.get("open_only", "true")).lower() not in ("0", "false", "no"):
         notes = [n for n in notes if not n["resolved"]]
     by_thread: dict = {}
     for n in notes:
@@ -645,8 +646,8 @@ TOOLS = {
     "mr_discussions": (
         {"mr": _STR, "open_only": _STR},
         ["mr"],
-        "Треды обсуждения MR с ответами (кто/когда/что, файл:строка, открыт/решён). "
-        "open_only=true — только открытые.",
+        "Треды обсуждения MR с ответами (кто/когда/что, файл:строка, открыт/решён). По умолчанию только "
+        "открытые; open_only=false — все, включая решённые.",
         _mr_discussions,
     ),
     "jira_issue": (

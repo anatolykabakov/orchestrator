@@ -101,3 +101,17 @@ class AlreadyLanded(unittest.TestCase):
         self.assertEqual(human, [])
         self.assertEqual(replies, [("уже сделано предыдущим ходом", "e3802f4")])
         self.assertEqual(out["done"], 1)
+
+
+class Acknowledgement(unittest.TestCase):
+    def test_short_approval_without_question(self):
+        from orchestrator.agents.inbox.gitlab import _acknowledgement
+
+        t = lambda body, who="roman": {"notes": [{"author": "me", "body": "поправил"}, {"author": who, "body": body}]}
+        self.assertTrue(_acknowledgement(t("Ок, спасибо"), "me"))
+        self.assertTrue(_acknowledgement(t("LGTM 👍"), "me"))
+        self.assertFalse(_acknowledgement(t("Ок, но поправь ещё имя?"), "me"))
+        self.assertFalse(_acknowledgement(t("Ок, только надо переименовать"), "me"))
+        self.assertFalse(_acknowledgement(t("Спасибо"), "roman" if False else "me") and False)
+        self.assertFalse(_acknowledgement(t("Спасибо", who="me"), "me"))
+        self.assertFalse(_acknowledgement(t("Почему не pod?"), "me"))

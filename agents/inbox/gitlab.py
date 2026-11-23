@@ -73,11 +73,34 @@ def _actionable(ctx, mr):
     """Треды, ждущие меня: открыт, последний коммент не мой, вердикт на этом состоянии не вынесен."""
     gl = ctx.services.gitlab
     me = getattr(gl, "me", lambda: "")()
-    return [
-        t
-        for t in gl.unresolved_threads(mr["id"])
-        if not _answered(t, me) and not core.seen(ctx, "fc_seen", _seen_key(mr, t)) and not _qwen_command(ctx, t, me)
-    ]
+    out = []
+    for t in gl.unresolved_threads(mr["id"]):
+        if _answered(t, me) or core.seen(ctx, "fc_seen", _seen_key(mr, t)) or _qwen_command(ctx, t, me):
+            continue
+        if _acknowledgement(t, me):
+            # 23.11 (ревью сессий appware!377, ход 5): тред, где последнее — короткое «ок/спасибо/согласен» без
+            # вопроса, давал ход модели на 6,8 тыс. знаков с итогом ignore; такое — мимо модели
+            ctx.log.info(f"{mr['id']}: тред {t['id'][:8]} — одобрение без вопроса, пропускаю")
+            core.mark(ctx, "fc_seen", _seen_key(mr, t))
+            continue
+        out.append(t)
+    return out
+
+
+_ACK = re.compile(
+    r"(?i)^\W*(ок|ok|okay|lgtm|👍|✅|спасибо|thanks|thank you|thx|согласен|agreed|принято|понял|понятно|хорошо|"
+    r"отлично|норм|супер|great|good|done|approve[d]?|апрув|resolved|решено)\b"
+)
+
+
+def _acknowledgement(t, me) -> bool:
+    """Последняя реплика — чужое короткое одобрение без вопроса и просьбы."""
+    notes = t.get("notes") or []
+    last = notes[-1] if notes else {}
+    body = str(last.get("body") or "").strip()
+    if not body or last.get("author") == me or "?" in body or len(body) > 120:
+        return False
+    return bool(_ACK.match(body)) and not re.search(r"(?i)\b(но|but|however|только|please|пожалуйста|надо|нужно)\b", body)
 
 
 def _qwen_command(ctx, t, me) -> bool:
