@@ -222,11 +222,22 @@ def _curl(url: str, dest: Path, start: int, end: int) -> None:
 
 
 # --- имена топиков и время ---------------------------------------------------------------------
+MQTT_ROOT = "vehicle"  # MQTT-топики машины (vehicle/<VIN>/assist/…, …/hardware/…) — каталоги vehicle__<VIN>__…
+
+
+def _is_topic_dir(p: str) -> bool:
+    """Каталог топика в tar бэга: ZMQ — «__engineering__…», MQTT — «vehicle__<VIN|*>__…» (24.11: MQTT не видели)."""
+    return p.startswith("__") or p.startswith(f"{MQTT_ROOT}__")
+
+
 def topic_dir(topic: str) -> str:
-    """Каталог топика в бэге: «objects/VisionLaneMarkList» → __engineering__adcu__debug__ZMQ__objects__…"""
+    """Каталог топика в бэге: «objects/VisionLaneMarkList» → __engineering__adcu__debug__ZMQ__objects__…;
+    MQTT «vehicle/<VIN>/assist/x» → vehicle__<VIN>__assist__x."""
     t = topic.strip()
-    if t.startswith("__"):
+    if _is_topic_dir(t):
         return t
+    if t.startswith(f"{MQTT_ROOT}/"):
+        return t.replace("/", "__")
     full = t if t.startswith("/") else PREFIX + t
     return full.replace("/", "__")
 
@@ -322,7 +333,7 @@ class BagStore:
         by: dict[str, list[int]] = {}
         for name, _off, size in members:
             parts = name.split("/")
-            d = next((p for p in parts[:-1] if p.startswith("__")), None)
+            d = next((p for p in parts[:-1] if _is_topic_dir(p)), None)
             if d:
                 by.setdefault(d, [0, 0])
                 by[d][0] += 1
@@ -369,7 +380,7 @@ class BagStore:
             url, _ = presign(self.api, row) if row else presign(self.api, find(self.api, bag))
             out = self.root / bag
             dirs = {topic_dir(t) for t in topics}
-            known = {next((p for p in m[0].split("/")[:-1] if p.startswith("__")), "") for m in members}
+            known = {next((p for p in m[0].split("/")[:-1] if _is_topic_dir(p)), "") for m in members}
             missing = sorted(d for d in dirs if d not in known)
             base = [m for m in members if m[0].split("/")[-1] == "params.json" or "/meta/" in f"/{m[0]}"]
             self._get(url, base, out)  # params.json: время старта, пояс имён сегментов, типы топиков
@@ -422,7 +433,7 @@ class BagStore:
         """Путь члена внутри каталога бэга (без корневой папки архива, если она есть)."""
         parts = name.split("/")
         for i, p in enumerate(parts):
-            if p.startswith("__") or p == "meta":
+            if _is_topic_dir(p) or p == "meta":
                 return Path(*parts[i:])
         return Path(parts[-1])
 
