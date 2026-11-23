@@ -145,6 +145,27 @@ def _range_get(url: str, start: int, end: int, attempts: int = 5) -> bytes:
     raise BagError(f"range get @{start}+{end - start}: {last}")
 
 
+def nav_index(api: str, row: dict) -> list[tuple[str, int, int]] | None:
+    """Индекс архива от бег-навигатора (archive_index → index.json: dirs + files [i, имя, смещение, размер, …]) —
+    секунды вместо обхода tar (24.11: обход — 125 тыс. range-запросов, 10–25 мин на бег, параллельные прогоны
+    ждали на локе бега). None — индекса нет / не скачался: обходим tar."""
+    bid = row.get("bag_id")
+    if not bid:
+        return None
+    try:
+        info = _unwrap(_api_get(api, f"/api/v1/bag_catalog/bags/{bid}/archive_index/"))
+        url = (info or {}).get("url") if isinstance(info, dict) else None
+        if not url:
+            return None
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+        dirs = d["dirs"]
+        return [(f"{dirs[f[0]]}/{f[1]}" if f[0] is not None and dirs[f[0]] else f[1], int(f[2]), int(f[3])) for f in d["files"]]
+    except (BagError, OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
 def tar_index(url: str, total: int) -> list[tuple[str, int, int]]:
     """Обход удалённого tar → [(имя члена, смещение данных, размер)]; заголовки — с read-ahead."""
     members: list[tuple[str, int, int]] = []
@@ -320,9 +341,11 @@ class BagStore:
             d = json.loads(cache.read_text())
             return d.get("catalog") or {}, [tuple(m) for m in d["members"]]
         row = find(self.api, bag)
-        url, size = presign(self.api, row)
-        self._info(f"{bag}: обход индекса tar ({size >> 20} МБ) — один раз")
-        members = tar_index(url, size)
+        members = nav_index(self.api, row)
+        if not members:
+            url, size = presign(self.api, row)
+            self._info(f"{bag}: обход индекса tar ({size >> 20} МБ) — один раз")
+            members = tar_index(url, size)
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps({"bag": bag, "catalog": row, "members": members}))
         return row, members

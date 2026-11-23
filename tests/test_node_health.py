@@ -87,6 +87,7 @@ class SelectAllBags(unittest.TestCase):
         with mock.patch("orchestrator.services.bags.catalog", return_value=rows), \
                 mock.patch("orchestrator.agents.care.ride_review.ride_versions", lambda c, b, s: vers[s]):
             out = NH.select(ctx, None)
+        out = [o for o in out if o["node"] == "lmb"]  # 24.11: бег выбирается на каждую включённую ноду
         self.assertEqual([(o["bag"], o["versions"]) for o in out],
                          [("BAG_A", ["сборка 0aca5c9e0"]), ("BAG_B", ["2026.47.3"])])
 
@@ -212,3 +213,27 @@ class FunctionChecks(unittest.TestCase):
         r = self._run(c, {"s": st, "g": gear})
         self.assertEqual(r["violations"], 1)
         self.assertLessEqual(r["windows"][0][1], 4000)
+
+
+class FunctionChecks2(unittest.TestCase):
+    """24.11 (сверка агентами): опора — по реально проверенному; запрещённый прямой переход."""
+
+    def _run(self, c, series, stale=2000):
+        from orchestrator.agents.care.node_health import fn
+        from orchestrator.services.signals import Series
+
+        ser = {n: Series(r, stale) for n, r in series.items()}
+        ts = sorted({t for s in ser.values() for t in s.t})
+        return fn.run_check(c, ts, lambda t: (lambda n: ser[n].at(t) if n in ser else None))
+
+    def test_implies_never_triggered_has_no_support(self):
+        v = [(t, 50.0) for t in range(0, 20000, 250)]
+        m = [(t, "ACTIVE") for t in range(0, 20000, 250)]
+        c = {"kind": "implies", "if": {"sig": "v", "op": ">", "value": 135}, "then": {"sig": "m", "op": "==", "value": "OVR"}}
+        self.assertEqual(self._run(c, {"v": v, "m": m})["support_ms"], 0)
+
+    def test_no_transition(self):
+        st = [(0, "FAILURE"), (250, "OFF"), (500, "STANDBY"), (750, "FAILURE"), (1000, "STANDBY")]
+        c = {"kind": "no_transition", "sig": "s", "from": ["FAILURE"], "to": ["OFF"]}
+        r = self._run(c, {"s": st})
+        self.assertEqual(r["violations"], 1)

@@ -1,0 +1,172 @@
+{
+ "name": "tlr",
+ "title": "TLR",
+ "enabled": false,
+ "source": "reqs: SRS/SRS - TLR.md",
+ "core_signals": [
+  "ADCU_TLROnOffSts",
+  "ADCU_TLR_Failure_sts"
+ ],
+ "info_signals": [
+  "ADCU_TLROnOffSts",
+  "ADCU_TLR_Failure_sts",
+  "ADCU_TLRAudioSts"
+ ],
+ "requirements": {
+  "ADAS.TLR.SM.REQ.004": {
+   "title": "недоступность входов (Valid = Invalid) → Failure",
+   "ref": "SRS/SRS - TLR.md:149",
+   "checks": [
+    {
+     "desc": "входы невалидны ≥ 1 с при TLR не OFF → ADCU_TLROnOffSts = INVALID",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TLROnOffSts",
+      "op": "!=",
+      "value": "OFF"
+     },
+     "if": {
+      "any": [
+       {
+        "sig": "IBS_VehicleSpeedValid",
+        "op": "in",
+        "value": [
+         "INVALID",
+         "INVALID"
+        ]
+       }
+      ]
+     },
+     "then": {
+      "sig": "ADCU_TLROnOffSts",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "after_ms": 1000
+    }
+   ]
+  },
+  "ADAS.TLR.SM.REQ.009": {
+   "title": "выход Failure: OnOffSts = INVALID и Failure_sts = SENSOR_BLOCKED",
+   "ref": "SRS/SRS - TLR.md:155",
+   "checks": [
+    {
+     "desc": "ADCU_TLR_Failure_sts ≠ NO_FAILURE ≥ 1 с → ADCU_TLROnOffSts = INVALID",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TLR_Failure_sts",
+      "op": "!=",
+      "value": "NO_FAILURE"
+     },
+     "if": {
+      "sig": "ADCU_TLR_Failure_sts",
+      "op": "!=",
+      "value": "NO_FAILURE"
+     },
+     "then": {
+      "sig": "ADCU_TLROnOffSts",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "after_ms": 1000
+    },
+    {
+     "desc": "ADCU_TLROnOffSts = INVALID ≥ 1 с → ADCU_TLR_Failure_sts = SENSOR_BLOCKED",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TLROnOffSts",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "if": {
+      "sig": "ADCU_TLROnOffSts",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "then": {
+      "sig": "ADCU_TLR_Failure_sts",
+      "op": "==",
+      "value": "SENSOR_BLOCKED"
+     },
+     "after_ms": 1000
+    }
+   ]
+  },
+  "ADAS.TLR.SM.REQ.008": {
+   "title": "выход Standby/Active: OnOffSts = ON и Failure_sts = NO_FAILURE",
+   "ref": "SRS/SRS - TLR.md:135",
+   "checks": [
+    {
+     "desc": "ADCU_TLROnOffSts = ON → ADCU_TLR_Failure_sts = NO_FAILURE (допуск 1 с)",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TLROnOffSts",
+      "op": "==",
+      "value": "ON"
+     },
+     "if": {
+      "sig": "ADCU_TLROnOffSts",
+      "op": "==",
+      "value": "ON"
+     },
+     "then": {
+      "sig": "ADCU_TLR_Failure_sts",
+      "op": "==",
+      "value": "NO_FAILURE"
+     },
+     "after_ms": 1000
+    }
+   ]
+  }
+ },
+ "not_checked": {
+  "TLR-FUN-REQ-010": "доступность по калибровке/блокировке MFC — внутренний loc_TLR_fault; выходная пара проверяется в SM.REQ.004/009",
+  "TLR-FUN-REQ-060": "сохранение настроек между циклами зажигания — нужен сценарий с перезапуском, не бег",
+  "TLR-FUN-REQ-040": "детекция только в D — выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "TLR-FUN-REQ-030": "уведомление о неисправности — выходная пара в SM.REQ.009; звук в беге не виден",
+  "TLR-FUN-REQ-020": "вход IVI_TLR*Set в беге нет; параметр конфигурации (TLRstatus/TLRaudio) внутренний — по выходу не отличить настройку пользователя от значения по умолчанию",
+  "TLR-FUN-REQ-050": "вход IVI_TLR*Set в беге нет; параметр конфигурации (TLRstatus/TLRaudio) внутренний — по выходу не отличить настройку пользователя от значения по умолчанию",
+  "TLR-FUN-REQ-070": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.INIT.REQ.001": "Off на старте — старт ADCU в беге не записан",
+  "ADAS.TLR.INIT.REQ.002": "проверка на старте ADCU — в ходе езды тот же критерий в SM.REQ.004",
+  "ADAS.TLR.INIT.REQ.003": "CGW_VehicleState в беге нет",
+  "ADAS.TLR.INIT.REQ.004": "loc_TLR_fault — внутренний флаг, в беге нет",
+  "ADAS.TLR.INIT.REQ.005": "чтение конфигурации — внутреннее",
+  "ADAS.TLR.INIT.REQ.006": "TLRstatus — внутренний параметр конфигурации",
+  "ADAS.TLR.INIT.REQ.007": "loc_TLR_fault — внутренний флаг, в беге нет",
+  "ADAS.TLR.SM.REQ.001": "выход из Failure при IBS Valid требует ещё loc_TLR_fault == 0 (внутренний) — без него ложные нарушения",
+  "ADAS.TLR.SM.REQ.007": "то же, что SM.REQ.001: условие включает внутренний loc_TLR_fault",
+  "ADAS.TLR.SM.REQ.002": "Standby/Active по выходу неразличимы: оба — ADCU_TLROnOffSts = ON",
+  "ADAS.TLR.SM.REQ.003": "Standby/Active по выходу неразличимы: оба — ADCU_TLROnOffSts = ON",
+  "ADAS.TLR.SM.REQ.005": "Active→Failure: то же условие, что SM.REQ.004 (Standby/Active по выходу неразличимы) — критерий в SM.REQ.004",
+  "ADAS.TLR.SM.REQ.006": "IVI_TLROnOffSet в беге нет; TLRstatus внутренний (выход OFF без неисправности в TLR явно не задан)",
+  "ADAS.TLR.CONFIG.REQ.001": "значение по умолчанию — вход IVI_TLR*Set в беге нет; параметр конфигурации (TLRstatus/TLRaudio) внутренний — по выходу не отличить настройку пользователя от значения по умолчанию",
+  "ADAS.TLR.CONFIG.REQ.002": "TLRstatus → ADCU_TLROnOffSts — вход IVI_TLR*Set в беге нет; параметр конфигурации (TLRstatus/TLRaudio) внутренний — по выходу не отличить настройку пользователя от значения по умолчанию",
+  "ADAS.TLR.CONFIG.REQ.003": "вход IVI_TLR*Set в беге нет; параметр конфигурации (TLRstatus/TLRaudio) внутренний — по выходу не отличить настройку пользователя от значения по умолчанию",
+  "ADAS.TLR.CONFIG.REQ.004": "значение по умолчанию — вход IVI_TLR*Set в беге нет; параметр конфигурации (TLRstatus/TLRaudio) внутренний — по выходу не отличить настройку пользователя от значения по умолчанию",
+  "ADAS.TLR.CONFIG.REQ.005": "TLRaudio → ADCU_TLRAudioSts — вход IVI_TLR*Set в беге нет; параметр конфигурации (TLRstatus/TLRaudio) внутренний — по выходу не отличить настройку пользователя от значения по умолчанию",
+  "ADAS.TLR.CONFIG.REQ.006": "вход IVI_TLR*Set в беге нет; параметр конфигурации (TLRstatus/TLRaudio) внутренний — по выходу не отличить настройку пользователя от значения по умолчанию",
+  "TLR-PERC-REQ-010": "восприятие/качество распознавания светофоров — нужен GT, по сигналам бега не проверяется",
+  "TLR-PERC-REQ-030": "восприятие/качество распознавания светофоров — нужен GT, по сигналам бега не проверяется",
+  "TLR-PERC-REQ-050": "восприятие/качество распознавания светофоров — нужен GT, по сигналам бега не проверяется",
+  "TLR-PERC-REQ-060": "восприятие/качество распознавания светофоров — нужен GT, по сигналам бега не проверяется",
+  "ADAS.TLR.NFUN.REQ.001": "восприятие/качество распознавания светофоров — нужен GT, по сигналам бега не проверяется",
+  "ADAS.TLR.RECOGNIZE.REQ.005": "статус NEW; восприятие/качество распознавания светофоров — нужен GT, по сигналам бега не проверяется",
+  "ADAS.TLR.RECOGNIZE.REQ.006": "postponed",
+  "TLR-FUN-REQ-100": "postponed",
+  "ADAS.TLR.RECOGNIZE.REQ.001": "TLR_redlight_timer — внутренняя переменная",
+  "ADAS.TLR.RECOGNIZE.REQ.004": "TLR_redlight_speed — внутренняя переменная",
+  "ADAS.TLR.RECOGNIZE.REQ.002": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.008": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.001": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.002": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.003": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.004": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.005": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.006": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.007": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.009": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.DISPLAY.REQ.010": "выход ADCU_TLR_Type / ADCU_TLR_Count / ADCU_TLRchange_Audio в беге нет (нет топика MQTT)",
+  "ADAS.TLR.NFUN.REQ.002": "диапазон скоростей работы — нет наблюдаемого признака «работает» (ON не означает распознавание); нужен GT"
+ }
+}

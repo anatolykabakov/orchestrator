@@ -44,7 +44,7 @@ def _fields(topic: str) -> tuple[tuple[str, object], ...]:
             continue
         if fd.enum_type is not None:
             ev = fd.enum_type.values_by_number.get(0)
-            dflt = ev.name if ev else 0
+            dflt = norm(fd.name, ev.name) if ev else 0
         elif fd.type in (fd.TYPE_FLOAT, fd.TYPE_DOUBLE):
             dflt = 0.0
         elif fd.type == fd.TYPE_BOOL:
@@ -55,6 +55,16 @@ def _fields(topic: str) -> tuple[tuple[str, object], ...]:
             dflt = 0
         out.append((fd.name, dflt))
     return tuple(out)
+
+
+def norm(name: str, v):
+    """Enum CAN несёт префикс имени сигнала (ACU_YAWRATESTATUS_INVALID), MQTT — нет (INVALID): приводим к MQTT,
+    чтобы критерий не зависел от того, из какого источника каталог взял сигнал в этом беге (24.11)."""
+    if isinstance(v, str):
+        p = name.upper() + "_"
+        if v.startswith(p) and len(v) > len(p):
+            return v[len(p):]
+    return v
 
 
 class Signals:
@@ -96,7 +106,7 @@ class Signals:
             fd = proto_for(hit[0]).DESCRIPTOR.fields_by_name[name]
         except (BagError, KeyError):
             return []
-        return [f"{v.number}={v.name}" for v in fd.enum_type.values] if fd.enum_type else []
+        return [f"{v.number}={norm(name, v.name)}" for v in fd.enum_type.values] if fd.enum_type else []
 
     def where(self, name: str) -> tuple[str, str] | None:
         hit = self.catalog().get(name)
@@ -122,20 +132,25 @@ class Signals:
         out: dict[str, list[tuple[int, object]]] = {}
         for t, ns in by_topic.items():
             rows = {n: [] for n in ns}
-            for ms, flat in frames(self.root, self.bag, t):
+            try:
+                fr = list(frames(self.root, self.bag, t))
+            except BagError:  # 24.11: топика нет в читалке бэга — сигнал отсутствует, бег не пропускается
+                continue
+            for ms, flat in fr:
                 if "_error" in flat:
                     continue
                 for n in ns:
-                    rows[n].append((ms, flat.get(n, cat[n][2])))
+                    rows[n].append((ms, norm(n, flat.get(n, cat[n][2]))))
             for n in ns:
                 rows[n].sort(key=lambda x: x[0])
                 out[n] = rows[n]
         return out
 
     def load(self, names: list[str]) -> tuple[dict[str, list[tuple[int, object]]], list[str]]:
-        """fetch + series → (ряды, сигналы, которых в беге нет)."""
-        missing = self.fetch(names)
-        return self.series(names), missing
+        """fetch + series → (ряды, сигналы, которых в беге нет или не прочитались)."""
+        self.fetch(names)
+        rows = self.series(names)
+        return rows, [n for n in names if not rows.get(n)]
 
 
 class Series:

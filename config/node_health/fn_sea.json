@@ -1,0 +1,381 @@
+{
+ "name": "sea",
+ "title": "SEA",
+ "enabled": true,
+ "source": "reqs: SRS/SRS - SEA.md (v2.0.9); пороги: cal.OverSpd_SEA = 0.2 км/ч (SRS; SSTS SS505 — 0 км/ч), cal.Collision_T_SEA = 1.8 с",
+ "core_signals": [
+  "ADCU_SEA_Sta"
+ ],
+ "info_signals": [
+  "ADCU_SEA_Sta",
+  "ADCU_SEAOnOffSts",
+  "ADCU_SEA_LftWarningLevel",
+  "ADCU_SEA_RtWarningLevel"
+ ],
+ "requirements": {
+  "ADAS.SEA.SM.REQ.004": {
+   "title": "Active → Standby при скорости > cal.OverSpd_SEA дольше 0.2 с",
+   "ref": "SRS/SRS - SEA.md:89",
+   "checks": [
+    {
+     "desc": "нет ACTIVE, когда все 4 колёсные скорости IBS (CAN, 50 Гц) > 0.2 км/ч дольше 0.2 с (+0.5 с); IBS_VehicleSpeed в беге — MQTT по изменению, на стоянке устаревает",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_SEA_Sta",
+        "op": "==",
+        "value": "ACTIVE"
+       },
+       {
+        "all": [
+         {
+          "sig": "IBS_FLWheelSpeed",
+          "op": ">",
+          "value": 0.2
+         },
+         {
+          "sig": "IBS_FRWheelSpeed",
+          "op": ">",
+          "value": 0.2
+         },
+         {
+          "sig": "IBS_RLWheelSpeed",
+          "op": ">",
+          "value": 0.2
+         },
+         {
+          "sig": "IBS_RRWheelSpeed",
+          "op": ">",
+          "value": 0.2
+         }
+        ]
+       }
+      ]
+     },
+     "scope": {
+      "sig": "IBS_VehicleSpeedValid",
+      "op": "==",
+      "value": "VALID"
+     },
+     "for_ms": 700,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.SEA.SM.REQ.006": {
+   "title": "Standby → Active при скорости ≤ cal.OverSpd_SEA",
+   "ref": "SRS/SRS - SEA.md:97",
+   "checks": [
+    {
+     "desc": "включена, все 4 колеса стоят (скорость 0 — проходит и при cal 0.2 по SRS, и при 0 по SSTS) — не держится STANDBY дольше 1 с (с SM.REQ.009/011: из Standby на стоянке — всегда в Active-группу)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_SEA_Sta",
+        "op": "==",
+        "value": "STANDBY"
+       },
+       {
+        "all": [
+         {
+          "sig": "IBS_FLWheelSpeed",
+          "op": "<=",
+          "value": 0
+         },
+         {
+          "sig": "IBS_FRWheelSpeed",
+          "op": "<=",
+          "value": 0
+         },
+         {
+          "sig": "IBS_RLWheelSpeed",
+          "op": "<=",
+          "value": 0
+         },
+         {
+          "sig": "IBS_RRWheelSpeed",
+          "op": "<=",
+          "value": 0
+         }
+        ]
+       }
+      ]
+     },
+     "scope": {
+      "all": [
+       {
+        "sig": "IBS_VehicleSpeedValid",
+        "op": "==",
+        "value": "VALID"
+       },
+       {
+        "sig": "ADCU_SEAOnOffSts",
+        "op": "==",
+        "value": "ON"
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.SEA.SM.REQ.005": {
+   "title": "Standby: ADCU_SEAOnOffSts = ON",
+   "ref": "SRS/SRS - SEA.md:91",
+   "checks": [
+    {
+     "desc": "в STANDBY OnOffSts = ON (рассинхрон топиков — 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_SEA_Sta",
+        "op": "==",
+        "value": "STANDBY"
+       },
+       {
+        "sig": "ADCU_SEAOnOffSts",
+        "op": "!=",
+        "value": "ON"
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.SEA.SM.REQ.010": {
+   "title": "Level1Warning: ADCU_SEA_Sta = ACTIVE",
+   "ref": "SRS/SRS - SEA.md:107",
+   "checks": [
+    {
+     "desc": "предупреждение 1-й ступени (Lft/RtWarningLevel) — только при Sta = ACTIVE",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "any": [
+         {
+          "sig": "ADCU_SEA_LftWarningLevel",
+          "op": "==",
+          "value": "VALUE_1ST_WARNING"
+         },
+         {
+          "sig": "ADCU_SEA_RtWarningLevel",
+          "op": "==",
+          "value": "VALUE_1ST_WARNING"
+         }
+        ]
+       },
+       {
+        "sig": "ADCU_SEA_Sta",
+        "op": "!=",
+        "value": "ACTIVE"
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.SEA.SM.REQ.013": {
+   "title": "Level2Warning: ADCU_SEA_Sta = ACTIVE",
+   "ref": "SRS/SRS - SEA.md:115",
+   "checks": [
+    {
+     "desc": "предупреждение 2-й ступени — только при Sta = ACTIVE",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "any": [
+         {
+          "sig": "ADCU_SEA_LftWarningLevel",
+          "op": "==",
+          "value": "VALUE_2ND_WARNING"
+         },
+         {
+          "sig": "ADCU_SEA_RtWarningLevel",
+          "op": "==",
+          "value": "VALUE_2ND_WARNING"
+         }
+        ]
+       },
+       {
+        "sig": "ADCU_SEA_Sta",
+        "op": "!=",
+        "value": "ACTIVE"
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.SEA.SM.REQ.014": {
+   "title": "Failure при IBS_VehicleSpeedValid = Invalid",
+   "ref": "SRS/SRS - SEA.md:121",
+   "checks": [
+    {
+     "desc": "скорость невалидна ≥ 1 с → Sta = FAILURE (часть с CGW_VehicleState — сигнала нет в беге)",
+     "kind": "implies",
+     "if": {
+      "sig": "IBS_VehicleSpeedValid",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "then": {
+      "sig": "ADCU_SEA_Sta",
+      "op": "==",
+      "value": "FAILURE"
+     },
+     "after_ms": 1000,
+     "min_support_ms": 1000
+    }
+   ]
+  },
+  "ADAS.SEA.SM.REQ.021": {
+   "title": "Failure: ADCU_SEAOnOffSts = OFF",
+   "ref": "SRS/SRS - SEA.md:123",
+   "checks": [
+    {
+     "desc": "в FAILURE OnOffSts = OFF",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_SEA_Sta",
+        "op": "==",
+        "value": "FAILURE"
+       },
+       {
+        "sig": "ADCU_SEAOnOffSts",
+        "op": "!=",
+        "value": "OFF"
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.SEA.SM.REQ.019": {
+   "title": "Off: ADCU_SEAOnOffSts = OFF",
+   "ref": "SRS/SRS - SEA.md:130",
+   "checks": [
+    {
+     "desc": "в OFF OnOffSts = OFF",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_SEA_Sta",
+        "op": "==",
+        "value": "OFF"
+       },
+       {
+        "sig": "ADCU_SEAOnOffSts",
+        "op": "!=",
+        "value": "OFF"
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.SEA.WARNING.REQ.002": {
+   "title": "2-я ступень слева: звук ADCU_SEALeftAudioInd = Request",
+   "ref": "SRS/SRS - SEA.md:160",
+   "checks": [
+    {
+     "desc": "LftWarningLevel = 2ND ≥ 1 с → LeftAudioInd = REQUEST",
+     "kind": "implies",
+     "if": {
+      "sig": "ADCU_SEA_LftWarningLevel",
+      "op": "==",
+      "value": "VALUE_2ND_WARNING"
+     },
+     "then": {
+      "sig": "ADCU_SEALeftAudioInd",
+      "op": "==",
+      "value": "REQUEST"
+     },
+     "after_ms": 1000,
+     "min_support_ms": 1000
+    }
+   ]
+  },
+  "ADAS.SEA.WARNING.REQ.003": {
+   "title": "2-я ступень справа: звук ADCU_SEARightAudioInd = Request",
+   "ref": "SRS/SRS - SEA.md:161",
+   "checks": [
+    {
+     "desc": "RtWarningLevel = 2ND ≥ 1 с → RightAudioInd = REQUEST",
+     "kind": "implies",
+     "if": {
+      "sig": "ADCU_SEA_RtWarningLevel",
+      "op": "==",
+      "value": "VALUE_2ND_WARNING"
+     },
+     "then": {
+      "sig": "ADCU_SEARightAudioInd",
+      "op": "==",
+      "value": "REQUEST"
+     },
+     "after_ms": 1000,
+     "min_support_ms": 1000
+    }
+   ]
+  }
+ },
+ "not_checked": {
+  "SEA-FUN-REQ-010": "сигнала нет в беге: IVI_SEAOnOffSet (команда с SWP/IVI) не записывается",
+  "SEA-FUN-REQ-020": "сигнала нет в беге: IVI_SEAOnOffSet (команда с SWP/IVI) не записывается",
+  "ADAS.SEA.SM.REQ.001": "сигнала нет в беге: IVI_SEAOnOffSet (команда с SWP/IVI) не записывается",
+  "ADAS.SEA.SM.REQ.017": "сигнала нет в беге: IVI_SEAOnOffSet (команда с SWP/IVI) не записывается",
+  "ADAS.SEA.CONFIGURE.REQ.003": "сигнала нет в беге: IVI_SEAOnOffSet (команда с SWP/IVI) не записывается",
+  "ADAS.SEA.CONFIGURE.REQ.001": "хранение параметра на ADCU — по записи не видно (нужен перезапуск ADCU в беге + IVI_SEAOnOffSet)",
+  "ADAS.SEA.CONFIGURE.REQ.002": "только момент старта ADAS ПО; конфиг-параметр внутренний; в бегах старта нет",
+  "ADAS.SEA.INIT.REQ.007": "конфиг-параметр внутренний, старт ADAS ПО в беге не виден",
+  "ADAS.SEA.SM.REQ.003": "конфиг-параметр внутренний (без IVI_SEAOnOffSet не восстановить)",
+  "SEA-FUN-REQ-040": "определение состояния при старте ADAS ПО; CGW_VehicleState и loc_SEA_fault нет в беге (часть IBS_VehicleSpeedValid — проверяется в SM.REQ.014)",
+  "ADAS.SEA.INIT.REQ.002": "определение состояния при старте ADAS ПО; CGW_VehicleState и loc_SEA_fault нет в беге (часть IBS_VehicleSpeedValid — проверяется в SM.REQ.014)",
+  "ADAS.SEA.INIT.REQ.003": "определение состояния при старте ADAS ПО; CGW_VehicleState и loc_SEA_fault нет в беге (часть IBS_VehicleSpeedValid — проверяется в SM.REQ.014)",
+  "ADAS.SEA.INIT.REQ.004": "определение состояния при старте ADAS ПО; CGW_VehicleState и loc_SEA_fault нет в беге (часть IBS_VehicleSpeedValid — проверяется в SM.REQ.014)",
+  "ADAS.SEA.INIT.REQ.005": "при старте; та же логика в работе — SM.REQ.014 (CGW_VehicleState, ADCU_SEASts CAN_ET нет в беге)",
+  "ADAS.SEA.SM.REQ.015": "loc_SEA_fault — внутренний флаг, в беге нет",
+  "ADAS.SEA.SM.REQ.022": "восстановление зависит от loc_SEA_fault и CGW_VehicleState — нет в беге. Замечание: в бегах выход из FAILURE идёт через OFF (FAILURE→OFF→STANDBY за ~0.1 с), а не прямо в STANDBY; движок не умеет проверять переходы, а 0.1 с ниже разрешения MQTT",
+  "SEA-FUN-REQ-050": "уведомление через SWP/звук — выходов HMI нет в беге",
+  "SEA-FUN-REQ-060": "родительское; условия (TTC, объект, двери) — нужен GT и DCM_*_Door*Sts (нет в беге)",
+  "SEA-FUN-REQ-080": "родительское; TTC/объект — нужен GT, двери DCM_*_Door*Sts нет в беге",
+  "ADAS.SEA.SM.REQ.007": "переходы между подсостояниями Active (NoWarning/Level1/Level2) по TTC и дверям: TTC/объект — нужен GT; DCM_*_DoorSts, DCM_*_InsideSwitchReq, IVI_*SEARequest нет в беге; ADCU_SEA_Sta подсостояния не различает",
+  "ADAS.SEA.SM.REQ.009": "переходы между подсостояниями Active (NoWarning/Level1/Level2) по TTC и дверям: TTC/объект — нужен GT; DCM_*_DoorSts, DCM_*_InsideSwitchReq, IVI_*SEARequest нет в беге; ADCU_SEA_Sta подсостояния не различает",
+  "ADAS.SEA.SM.REQ.011": "переходы между подсостояниями Active (NoWarning/Level1/Level2) по TTC и дверям: TTC/объект — нужен GT; DCM_*_DoorSts, DCM_*_InsideSwitchReq, IVI_*SEARequest нет в беге; ADCU_SEA_Sta подсостояния не различает",
+  "ADAS.SEA.SM.REQ.012": "переходы между подсостояниями Active (NoWarning/Level1/Level2) по TTC и дверям: TTC/объект — нужен GT; DCM_*_DoorSts, DCM_*_InsideSwitchReq, IVI_*SEARequest нет в беге; ADCU_SEA_Sta подсостояния не различает",
+  "ADAS.SEA.SM.REQ.023": "переходы между подсостояниями Active (NoWarning/Level1/Level2) по TTC и дверям: TTC/объект — нужен GT; DCM_*_DoorSts, DCM_*_InsideSwitchReq, IVI_*SEARequest нет в беге; ADCU_SEA_Sta подсостояния не различает",
+  "ADAS.SEA.SM.REQ.008": "Active.NoWarning → ADCU_SEA_Sta = ACTIVE — подсостояние в беге не видно (тавтология по ADCU_SEA_Sta); ADCU_SEASts (CAN_ET) нет в беге",
+  "ADAS.SEA.WARNING.REQ.001": "условие — объект и TTC ≤ 1.8 с (нужен GT) и закрытые двери (DCM_*_Door*Sts нет в беге); выходы ADCU_Lft/RtlndSta (CAN_BD) нет в беге",
+  "ADAS.SEA.WARNING.REQ.005": "условие — объект и TTC ≤ 1.8 с (нужен GT) и закрытые двери (DCM_*_Door*Sts нет в беге); выходы ADCU_Lft/RtlndSta (CAN_BD) нет в беге",
+  "ADAS.SEA.WARNING.REQ.004": "условия: IVI_*SEARequest, DCM_*_InsideSwitchReq, DCM_*_LockSts, BCM_ChdLockSts — нет в беге; TTC — нужен GT",
+  "ADAS.SEA.WARNING.REQ.006": "условия: IVI_*SEARequest, DCM_*_InsideSwitchReq, DCM_*_LockSts, BCM_ChdLockSts — нет в беге; TTC — нужен GT",
+  "SEA-PERC-REQ-010": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT",
+  "SEA-PERC-REQ-020": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT",
+  "SEA-PERC-REQ-030": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT",
+  "SEA-PERC-REQ-040": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT",
+  "SEA-PERC-REQ-050": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT",
+  "SEA-PERC-REQ-060": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT",
+  "SEA-PERC-REQ-070": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT",
+  "ADAS.SEA.DETECTION.REQ.001": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT",
+  "ADAS.SEA.DETECTION.REQ.002": "восприятие (дальность/точность/зона тревоги/TTC) — нужен GT"
+ },
+ "_note": "Скорость: IBS_VehicleSpeed в беге — MQTT по изменению (на стоянке не публикуется → устаревает за 2 с), поэтому стоянка/движение — по 4 колёсным скоростям IBS_*WheelSpeed (CAN ch, 50 Гц). Проверки WARNING.REQ.002/003 и SM.REQ.014 на прогонах не срабатывали ни разу (2-й ступени и невалидной скорости в бегах не было) — «ok» по ним без опоры."
+}

@@ -343,8 +343,17 @@ def _shadow(root: Path, bag: str) -> str:
     import json
     import shutil
 
+    import os
+
     src = root / bag
-    sroot = root / ".shadow"
+    # 24.11: каталог свой у процесса — общий .shadow/<бэг> пересоздавался под читающим соседом (параллельные
+    # прогоны одного бэга: «Failed to open file …/.shadow/…», «Table directory does not exist»)
+    base = root / ".shadow"
+    sroot = base / str(os.getpid())
+    if base.is_dir():
+        for old in base.iterdir():
+            if old.name.isdigit() and old.name != str(os.getpid()) and not Path(f"/proc/{old.name}").exists():
+                shutil.rmtree(old, ignore_errors=True)
     d = sroot / bag
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)

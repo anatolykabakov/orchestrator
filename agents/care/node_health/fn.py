@@ -5,11 +5,15 @@
 
 - never:   {"kind": "never", "cond": P, "for_ms": N}            — P не держится дольше N мс;
 - implies: {"kind": "implies", "if": P, "then": Q, "after_ms": N} — когда P держится ≥ N мс, должно быть Q;
+- no_transition: {"kind": "no_transition", "sig": S, "from": [...], "to": [...]} — прямой смены S из from в to нет;
 - scope:   P (необязательно)                                     — когда требование применимо (вне — не считаем).
 
 Предикат P: {"sig": имя, "op": "==|!=|in|not_in|>|>=|<|<=", "value": …} | {"all": [P…]} | {"any": [P…]} | {"not": P}.
-Метрики проверки <req>#<n>: violations (окон нарушения), viol_ms, support_ms (сколько мс проверка применима).
-Значение сигнала старше stale_ms (по умолчанию 2 с) — неизвестно: момент не считается (не «нарушено»).
+Метрики проверки <req>#<n>: violations (окон нарушения), viol_ms, support_ms — сколько мс проверка реально
+проверяла (never: условие известно; implies: if держится и then известно; no_transition: значение известно).
+Значение сигнала старше 2 с — неизвестно (момент не считается); сигналы, которые MQTT шлёт только по изменению
+(vehicle/…/hardware/*: ремень, передача, педали, ESC/ABS…), держат последнее значение до следующего кадра;
+свои — "hold_signals": [...] в конфиге.
 
 Вердикт требования — общий evaluate ядра: нарушено, если violations > 0 при support_ms ≥ min_support_ms.
 """
@@ -39,6 +43,13 @@ def signals_of(p) -> set[str]:
             out |= signals_of(q)
     if "not" in p:
         out |= signals_of(p["not"])
+    return out
+
+
+def check_signals(c: dict) -> set[str]:
+    out = {c["sig"]} if c.get("sig") else set()
+    for k in ("cond", "if", "then", "scope"):
+        out |= signals_of(c.get(k))
     return out
 
 
@@ -91,6 +102,7 @@ def run_check(c: dict, ts: list[int], at_t) -> dict:
     scope = c.get("scope")
     windows, support, viol_ms = [], 0, 0
     run_start = None  # начало удержания P (never: cond; implies: if)
+    last_v = None  # no_transition: прошлое значение сигнала
     bad_start = bad_last = None
     prev = None
     for t in ts:
@@ -103,27 +115,41 @@ def run_check(c: dict, ts: list[int], at_t) -> dict:
             if bad_start is not None:
                 windows.append([bad_start, bad_last, 0])
                 bad_start = None
-            run_start = None
+            run_start, last_v = None, None
             continue
-        if not gap and dt:
-            support += dt
+        # опора — только моменты, где проверка что-то проверяла (24.11: проверка на «вечно неизвестном» сигнале
+        # или с ни разу не выполненным if давала «ok» с полной опорой)
         if kind == "never":
             p = holds(c["cond"], at)
+            if p is not None and dt:
+                support += dt
             if p:
                 run_start = t if run_start is None else run_start
                 bad = t - run_start >= int(c.get("for_ms") or 0)
             else:
                 run_start, bad = None, False
-            if p is None:
-                run_start, bad = None, False
         elif kind == "implies":
             p = holds(c["if"], at)
             if p:
                 run_start = t if run_start is None else run_start
-                q = holds(c["then"], at) if t - run_start >= int(c.get("after_ms") or 0) else True
+                ready = t - run_start >= int(c.get("after_ms") or 0)
+                q = holds(c["then"], at) if ready else True
+                if ready and q is not None and dt:
+                    support += dt
                 bad = q is False
             else:
                 run_start, bad = None, False
+        elif kind == "no_transition":
+            # прямой переход сигнала из from в to запрещён (SEA: Failure→Off→Standby вместо Failure→Standby)
+            v = at(c["sig"])
+            pv = last_v
+            last_v = v if v is not None else last_v
+            if v is not None and pv is not None and dt:
+                support += dt
+            bad = v is not None and pv is not None and v != pv and pv in c["from"] and v in c["to"]
+            if bad:
+                windows.append([t, t, 0])
+            continue
         else:
             raise ValueError(f"kind {kind}")
         if bad:
@@ -163,8 +189,7 @@ class FunctionNode(Node):
     def signal_names(self) -> list[str]:
         out = set()
         for _rid, _cid, c in self._checks():
-            for k in ("cond", "if", "then", "scope"):
-                out |= signals_of(c.get(k))
+            out |= check_signals(c)
         out |= set(self.cfg.get("info_signals") or [])
         return sorted(out)
 
@@ -180,8 +205,14 @@ class FunctionNode(Node):
         core = self.cfg.get("core_signals") or []
         if core and all(n in missing or not rows.get(n) for n in core):
             return f"нет сигналов функции ({', '.join(core)})"
-        return {"series": {n: Series(r, STALE_MS) for n, r in rows.items() if r}, "missing": missing,
-                "where": {n: sg.where(n) for n in names}}
+        hold = set(self.cfg.get("hold_signals") or [])
+        where = {n: sg.where(n) for n in names}
+
+        def stale(n):  # по изменению (hardware/* MQTT, hold_signals) — держим до следующего кадра
+            w = where.get(n)
+            return 10**13 if n in hold or (w and "/hardware/" in w[0]) else STALE_MS
+
+        return {"series": {n: Series(r, stale(n)) for n, r in rows.items() if r}, "missing": missing, "where": where}
 
     def measure(self, data) -> dict:
         ser = data["series"]
@@ -192,7 +223,7 @@ class FunctionNode(Node):
         m, windows = {}, {}
         t_start = min((s.t[0] for s in ser.values() if len(s)), default=0)
         for _rid, cid, c in self._checks():
-            sigs = signals_of(c.get("cond")) | signals_of(c.get("if")) | signals_of(c.get("then")) | signals_of(c.get("scope"))
+            sigs = check_signals(c)
             if any(n not in ser for n in sigs):
                 continue  # нет сигнала в беге — метрик нет → «по записи не считается»
             ts = sorted({t for n in sigs for t in ser[n].t})

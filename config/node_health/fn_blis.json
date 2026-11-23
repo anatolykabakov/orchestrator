@@ -1,0 +1,432 @@
+{
+ "name": "blis",
+ "title": "BLIS",
+ "enabled": true,
+ "source": "reqs: SRS/SRS - BLIS.md (v2.0.9); пороги: cal.OverSpd_BLIS = 10 км/ч (SRS; SSTS SS505 — 20 км/ч, TBD), cal.SteeringWheel_BLIS = 100°, cal.Collision_T_LCW = 3.5 с",
+ "core_signals": [
+  "ADCU_BLIS_Sta"
+ ],
+ "info_signals": [
+  "ADCU_BLIS_Sta",
+  "ADCU_BLISOnOffSts",
+  "ADCU_BLISLftwarningInd",
+  "ADCU_BLISRtwarningInd",
+  "ADCU_BLISAlarmSoundSts",
+  "ADCU_BLISAlarmLightSts"
+ ],
+ "requirements": {
+  "ADAS.BLIS.SM.REQ.004": {
+   "title": "Active → Standby: не D / скорость < cal.OverSpd_BLIS 3 с / |руль| ≥ cal.SteeringWheel_BLIS 3 с",
+   "ref": "SRS/SRS - BLIS.md:85",
+   "checks": [
+    {
+     "desc": "нет ACTIVE, когда все 4 колёсные скорости IBS (CAN) < 10 км/ч дольше 3 с (+0.5 с); IBS_VehicleSpeed — MQTT по изменению, на стоянке устаревает",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLIS_Sta",
+        "op": "==",
+        "value": "ACTIVE"
+       },
+       {
+        "all": [
+         {
+          "sig": "IBS_FLWheelSpeed",
+          "op": "<",
+          "value": 10
+         },
+         {
+          "sig": "IBS_FRWheelSpeed",
+          "op": "<",
+          "value": 10
+         },
+         {
+          "sig": "IBS_RLWheelSpeed",
+          "op": "<",
+          "value": 10
+         },
+         {
+          "sig": "IBS_RRWheelSpeed",
+          "op": "<",
+          "value": 10
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 3500,
+     "min_support_ms": 5000
+    },
+    {
+     "desc": "нет ACTIVE при |EPS_SteeringGearAngle| ≥ 100° дольше 3 с (+0.5 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLIS_Sta",
+        "op": "==",
+        "value": "ACTIVE"
+       },
+       {
+        "any": [
+         {
+          "sig": "EPS_SteeringGearAngle",
+          "op": ">=",
+          "value": 100
+         },
+         {
+          "sig": "EPS_SteeringGearAngle",
+          "op": "<=",
+          "value": -100
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 3500,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.BLIS.SM.REQ.008": {
+   "title": "Failure при невалидной скорости / угле руля",
+   "ref": "SRS/SRS - BLIS.md:100",
+   "checks": [
+    {
+     "desc": "IBS_VehicleSpeedValid или EPS_SteeringGearAngleValid = INVALID ≥ 1 с → Sta = FAILURE (CGW_VehicleState, loc_BLIS_fault — нет в беге)",
+     "kind": "implies",
+     "if": {
+      "any": [
+       {
+        "sig": "IBS_VehicleSpeedValid",
+        "op": "==",
+        "value": "INVALID"
+       },
+       {
+        "sig": "EPS_SteeringGearAngleValid",
+        "op": "==",
+        "value": "INVALID"
+       }
+      ]
+     },
+     "then": {
+      "sig": "ADCU_BLIS_Sta",
+      "op": "==",
+      "value": "FAILURE"
+     },
+     "after_ms": 1000,
+     "min_support_ms": 1000
+    }
+   ]
+  },
+  "ADAS.BLIS.SM.REQ.005": {
+   "title": "Standby: индикация предупреждений выключена",
+   "ref": "SRS/SRS - BLIS.md:87",
+   "checks": [
+    {
+     "desc": "в STANDBY BLISLft/RtwarningInd = OFF",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLIS_Sta",
+        "op": "==",
+        "value": "STANDBY"
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_BLISLftwarningInd",
+          "op": "==",
+          "value": "ON"
+         },
+         {
+          "sig": "ADCU_BLISRtwarningInd",
+          "op": "==",
+          "value": "ON"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    },
+    {
+     "desc": "в STANDBY AmbientWarning_FL/FR_Door = NO_WARNING",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLIS_Sta",
+        "op": "==",
+        "value": "STANDBY"
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_AmbientWarning_FL_Door",
+          "op": "!=",
+          "value": "NO_WARNING"
+         },
+         {
+          "sig": "ADCU_AmbientWarning_FR_Door",
+          "op": "!=",
+          "value": "NO_WARNING"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.BLIS.SM.REQ.009": {
+   "title": "Failure: индикация предупреждений выключена",
+   "ref": "SRS/SRS - BLIS.md:101",
+   "checks": [
+    {
+     "desc": "в FAILURE BLISLft/RtwarningInd = OFF",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLIS_Sta",
+        "op": "==",
+        "value": "FAILURE"
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_BLISLftwarningInd",
+          "op": "==",
+          "value": "ON"
+         },
+         {
+          "sig": "ADCU_BLISRtwarningInd",
+          "op": "==",
+          "value": "ON"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 1000
+    },
+    {
+     "desc": "в FAILURE AmbientWarning_FL/FR_Door = NO_WARNING",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLIS_Sta",
+        "op": "==",
+        "value": "FAILURE"
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_AmbientWarning_FL_Door",
+          "op": "!=",
+          "value": "NO_WARNING"
+         },
+         {
+          "sig": "ADCU_AmbientWarning_FR_Door",
+          "op": "!=",
+          "value": "NO_WARNING"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 1000
+    }
+   ]
+  },
+  "ADAS.BLIS.SM.REQ.010": {
+   "title": "Off: индикация предупреждений выключена",
+   "ref": "SRS/SRS - BLIS.md:107",
+   "checks": [
+    {
+     "desc": "в OFF BLISLft/RtwarningInd = OFF",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLIS_Sta",
+        "op": "==",
+        "value": "OFF"
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_BLISLftwarningInd",
+          "op": "==",
+          "value": "ON"
+         },
+         {
+          "sig": "ADCU_BLISRtwarningInd",
+          "op": "==",
+          "value": "ON"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    },
+    {
+     "desc": "в OFF AmbientWarning_FL/FR_Door = NO_WARNING",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLIS_Sta",
+        "op": "==",
+        "value": "OFF"
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_AmbientWarning_FL_Door",
+          "op": "!=",
+          "value": "NO_WARNING"
+         },
+         {
+          "sig": "ADCU_AmbientWarning_FR_Door",
+          "op": "!=",
+          "value": "NO_WARNING"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.BLIS.ALARM.REQ.004": {
+   "title": "BLISLft/RtwarningInd — только при звуке BLIS = On",
+   "ref": "SRS/SRS - BLIS.md:146",
+   "checks": [
+    {
+     "desc": "нет warningInd = ON при ADCU_BLISAlarmSoundSts = OFF",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLISAlarmSoundSts",
+        "op": "==",
+        "value": "OFF"
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_BLISLftwarningInd",
+          "op": "==",
+          "value": "ON"
+         },
+         {
+          "sig": "ADCU_BLISRtwarningInd",
+          "op": "==",
+          "value": "ON"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  },
+  "ADAS.BLIS.ALARM.REQ.003": {
+   "title": "Ambient-предупреждение на дверях — только при BLISambient = On",
+   "ref": "SRS/SRS - BLIS.md:145",
+   "checks": [
+    {
+     "desc": "нет AmbientWarning_FL/FR_Door ≠ NO_WARNING при ADCU_BLISAlarmLightSts = OFF",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_BLISAlarmLightSts",
+        "op": "==",
+        "value": "OFF"
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_AmbientWarning_FL_Door",
+          "op": "!=",
+          "value": "NO_WARNING"
+         },
+         {
+          "sig": "ADCU_AmbientWarning_FR_Door",
+          "op": "!=",
+          "value": "NO_WARNING"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000,
+     "min_support_ms": 5000
+    }
+   ]
+  }
+ },
+ "not_checked": {
+  "ADAS.BLIS.SM.REQ.001": "сигнала нет в беге: IVI_BLIS*Set (команды с IVI) не записываются",
+  "ADAS.BLIS.CONFIG.REQ.003": "сигнала нет в беге: IVI_BLIS*Set (команды с IVI) не записываются",
+  "ADAS.BLIS.CONFIG.REQ.006": "сигнала нет в беге: IVI_BLIS*Set (команды с IVI) не записываются",
+  "ADAS.BLIS.CONFIG.REQ.009": "сигнала нет в беге: IVI_BLIS*Set (команды с IVI) не записываются",
+  "ADAS.BLIS.CONFIG.REQ.012": "сигнала нет в беге: IVI_BLIS*Set (команды с IVI) не записываются",
+  "BLIS-FUN-REQ-010": "значение по умолчанию / хранение между циклами зажигания — по одному бегу не видно (нужен первый запуск/сброс или IVI_BLIS*Set + перезапуск). Замечание: во всех 4 бегах ADCU_BLISAlarmSound/Light/HapticSts = OFF 100 % (по умолчанию «On») — может быть настройкой водителя, без IVI не отличить",
+  "BLIS-FUN-REQ-040": "значение по умолчанию / хранение между циклами зажигания — по одному бегу не видно (нужен первый запуск/сброс или IVI_BLIS*Set + перезапуск). Замечание: во всех 4 бегах ADCU_BLISAlarmSound/Light/HapticSts = OFF 100 % (по умолчанию «On») — может быть настройкой водителя, без IVI не отличить",
+  "ADAS.BLIS.CONFIG.REQ.001": "значение по умолчанию / хранение между циклами зажигания — по одному бегу не видно (нужен первый запуск/сброс или IVI_BLIS*Set + перезапуск). Замечание: во всех 4 бегах ADCU_BLISAlarmSound/Light/HapticSts = OFF 100 % (по умолчанию «On») — может быть настройкой водителя, без IVI не отличить",
+  "ADAS.BLIS.CONFIG.REQ.004": "значение по умолчанию / хранение между циклами зажигания — по одному бегу не видно (нужен первый запуск/сброс или IVI_BLIS*Set + перезапуск). Замечание: во всех 4 бегах ADCU_BLISAlarmSound/Light/HapticSts = OFF 100 % (по умолчанию «On») — может быть настройкой водителя, без IVI не отличить",
+  "ADAS.BLIS.CONFIG.REQ.007": "значение по умолчанию / хранение между циклами зажигания — по одному бегу не видно (нужен первый запуск/сброс или IVI_BLIS*Set + перезапуск). Замечание: во всех 4 бегах ADCU_BLISAlarmSound/Light/HapticSts = OFF 100 % (по умолчанию «On») — может быть настройкой водителя, без IVI не отличить",
+  "ADAS.BLIS.CONFIG.REQ.010": "значение по умолчанию / хранение между циклами зажигания — по одному бегу не видно (нужен первый запуск/сброс или IVI_BLIS*Set + перезапуск). Замечание: во всех 4 бегах ADCU_BLISAlarmSound/Light/HapticSts = OFF 100 % (по умолчанию «On») — может быть настройкой водителя, без IVI не отличить",
+  "ADAS.BLIS.CONFIG.REQ.002": "сравнение с внутренним конфиг-параметром (BLISstatus/sound/ambient/haptic) — в беге его нет",
+  "ADAS.BLIS.CONFIG.REQ.005": "сравнение с внутренним конфиг-параметром (BLISstatus/sound/ambient/haptic) — в беге его нет",
+  "ADAS.BLIS.CONFIG.REQ.008": "сравнение с внутренним конфиг-параметром (BLISstatus/sound/ambient/haptic) — в беге его нет",
+  "ADAS.BLIS.CONFIG.REQ.011": "сравнение с внутренним конфиг-параметром (BLISstatus/sound/ambient/haptic) — в беге его нет",
+  "ADAS.BLIS.SM.REQ.003": "сравнение с внутренним конфиг-параметром (BLISstatus/sound/ambient/haptic) — в беге его нет",
+  "ADAS.BLIS.INIT.REQ.007": "сравнение с внутренним конфиг-параметром (BLISstatus/sound/ambient/haptic) — в беге его нет",
+  "ADAS.BLIS.INIT.REQ.001": "определение при старте ADAS ПО; CGW_VehicleState и loc_BLIS_fault нет в беге (валидности IBS/EPS — в SM.REQ.008)",
+  "ADAS.BLIS.INIT.REQ.002": "определение при старте ADAS ПО; CGW_VehicleState и loc_BLIS_fault нет в беге (валидности IBS/EPS — в SM.REQ.008)",
+  "ADAS.BLIS.INIT.REQ.003": "определение при старте ADAS ПО; CGW_VehicleState и loc_BLIS_fault нет в беге (валидности IBS/EPS — в SM.REQ.008)",
+  "ADAS.BLIS.INIT.REQ.004": "определение при старте ADAS ПО; CGW_VehicleState и loc_BLIS_fault нет в беге (валидности IBS/EPS — в SM.REQ.008)",
+  "ADAS.BLIS.INIT.REQ.005": "при старте; та же логика в работе — SM.REQ.008",
+  "ADAS.BLIS.SM.REQ.011": "восстановление из Failure зависит от loc_BLIS_fault и CGW_VehicleState — нет в беге",
+  "ADAS.BLIS.SM.REQ.006": "нужна передача D: VCU_ActualGear в беге — MQTT по изменению (1–5 кадров за бег), через 2 с значение «неизвестно»; CAN VCU_TargetGear = UNSPECIFIED 100 %. Нужна в движке выдержка последнего значения для сигналов «по изменению»",
+  "ADAS.BLIS.SM.REQ.007": "Active → ADCU_BLIS_Sta = ACTIVE — тавтология по записи",
+  "BLIS-FUN-REQ-120": "условие — цель в смежной/задней зоне, TTC ≤ 3.5 с (нужен GT); выходы ADCU_Lft/RtlndSta, ADCU_VibrationReq (CAN) нет в беге; Switches_TurnSW — MQTT по изменению (устаревает через 2 с)",
+  "BLIS-FUN-REQ-130": "условие — цель в смежной/задней зоне, TTC ≤ 3.5 с (нужен GT); выходы ADCU_Lft/RtlndSta, ADCU_VibrationReq (CAN) нет в беге; Switches_TurnSW — MQTT по изменению (устаревает через 2 с)",
+  "BLIS-FUN-REQ-100": "условие — цель в смежной/задней зоне, TTC ≤ 3.5 с (нужен GT); выходы ADCU_Lft/RtlndSta, ADCU_VibrationReq (CAN) нет в беге; Switches_TurnSW — MQTT по изменению (устаревает через 2 с)",
+  "BLIS-FUN-REQ-110": "условие — цель в смежной/задней зоне, TTC ≤ 3.5 с (нужен GT); выходы ADCU_Lft/RtlndSta, ADCU_VibrationReq (CAN) нет в беге; Switches_TurnSW — MQTT по изменению (устаревает через 2 с)",
+  "ADAS.BLIS.ALARM.REQ.001": "условие — цель в смежной/задней зоне, TTC ≤ 3.5 с (нужен GT); выходы ADCU_Lft/RtlndSta, ADCU_VibrationReq (CAN) нет в беге; Switches_TurnSW — MQTT по изменению (устаревает через 2 с)",
+  "ADAS.BLIS.ALARM.REQ.002": "условие — цель в смежной/задней зоне, TTC ≤ 3.5 с (нужен GT); выходы ADCU_Lft/RtlndSta, ADCU_VibrationReq (CAN) нет в беге; Switches_TurnSW — MQTT по изменению (устаревает через 2 с)",
+  "BLIS-FUN-REQ-150": "условие — цель в смежной/задней зоне, TTC ≤ 3.5 с (нужен GT); выходы ADCU_Lft/RtlndSta, ADCU_VibrationReq (CAN) нет в беге; Switches_TurnSW — MQTT по изменению (устаревает через 2 с)",
+  "ADAS.BLIS.ALARM.REQ.005": "ADCU_VibrationReq нет в беге",
+  "BLIS-FUN-REQ-160": "задержка 300 мс от момента выполнения условий тревоги — момент по GT",
+  "BLIS-FUN-REQ-170": "снятие ≤ 1 с: момент «тревога не разрешена» — по GT (цель ушла из зоны); вариант «warningInd без поворотника» отброшен — Switches_TurnSW по изменению, через 2 с неизвестен; к тому же warningInd = OFF 100 % (звук BLIS выключен)",
+  "ADAS.BLIS.DETECT.REQ.001": "детекции BLIS-узла в беге нет",
+  "BLIS-PERC-REQ-010": "восприятие / TTC (внутренний BLIS_calculated_TTC) — нужен GT",
+  "BLIS-PERC-REQ-020": "восприятие / TTC (внутренний BLIS_calculated_TTC) — нужен GT",
+  "BLIS-PERC-REQ-030": "восприятие / TTC (внутренний BLIS_calculated_TTC) — нужен GT",
+  "BLIS-PERC-REQ-050": "восприятие / TTC (внутренний BLIS_calculated_TTC) — нужен GT",
+  "ADAS.BLIS.TTC.REQ.002": "восприятие / TTC (внутренний BLIS_calculated_TTC) — нужен GT",
+  "BLIS-FUN-REQ-090": "восприятие / TTC (внутренний BLIS_calculated_TTC) — нужен GT",
+  "BLIS-PERC-REQ-040": "POSTPONED"
+ },
+ "_note": "Скорость — по 4 колёсным скоростям IBS_*WheelSpeed (CAN ch, 50 Гц): IBS_VehicleSpeed в беге — MQTT по изменению. Передача (VCU_ActualGear) и поворотник (Switches_TurnSW) — MQTT по изменению, устаревают за 2 с, проверки с ними убраны. SM.REQ.008, SM.REQ.009 и проверки warningInd/ambient на прогонах ни разу не получили триггера (валидности 100 % VALID, warningInd/ambient = OFF 100 %) — «ok» по ним без опоры."
+}
