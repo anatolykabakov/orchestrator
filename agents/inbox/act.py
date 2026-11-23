@@ -321,6 +321,17 @@ def run_work(ctx, p) -> dict:
             save_session(ctx, skey, sid, "actwork", eng)
     if bad:
         raise RuntimeError(f"{p.get('label') or skey}: ход работы не разобран — повторю")
+    if mr and done and not pushed and not ctx.dry_run:
+        # 23.11 adas-spec!163: одну и ту же доработку поставили в очередь дважды (упоминание меня в треде и моя
+        # команда @qwen); первый ход запушил e3802f4, второй нашёл всё сделанным, отчитался «addressed» без правок —
+        # и ушло «к тебе: не сделал». Ветка ушла вперёд с постановки — значит, сделано там: «уже в <sha>».
+        gl = ctx.services.gitlab
+        now = (gl.get_mr(mr["id"]) or {}).get("sha", "") if hasattr(gl, "get_mr") else ""
+        if before and now and now != before:
+            sha, pushed = now, True
+            ctx.log.info(f"{mr['id']}: правок нет — уже в ветке ({before[:8]} → {now[:8]})")
+            # коротко: подробный отчёт уже ушёл от первого хода (тред общий — не раздуваем, 23.11 замечание Тимура)
+            done = {n: {**d, "summary": "уже сделано предыдущим ходом", "result": ""} for n, d in done.items()}
     out = {"done": 0, "human": 0, "sha": sha}
     if ride_mr and pushed and sha and not ctx.dry_run:
         why = ride_port.port(ctx, ride_mr, before, sha)

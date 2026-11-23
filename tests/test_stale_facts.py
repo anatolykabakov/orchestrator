@@ -74,3 +74,30 @@ class BackgroundIsReadOnly(unittest.TestCase):
             r = MM._take_work(ctx, {"post_id": "p2"}, "разбери беги наката за два дня")
         self.assertEqual(r["queued"], 7)
         q.assert_called_once()
+
+
+class AlreadyLanded(unittest.TestCase):
+    def test_no_changes_but_branch_moved_is_done(self):
+        from unittest import mock
+
+        from orchestrator.agents.inbox import act as A
+
+        replies, human = [], []
+        gl = SimpleNamespace(get_mr=lambda i: {"sha": "e3802f4"})
+        ctx = SimpleNamespace(dry_run=False, services=SimpleNamespace(gitlab=gl),
+                              log=SimpleNamespace(info=lambda *a: None),
+                              ledger=SimpleNamespace(audit=lambda *a, **k: None), run_id="r")
+        p = {"mr": {"id": "g/p!1", "sha": "de4e61d"}, "skey": "k", "items": [{"n": 1, "task": "t", "to": {"mm": {}}}]}
+        with mock.patch.object(A.work, "execute", return_value=({1: {"summary": "s", "result": "r"}}, {}, "", False, "", False)), \
+                mock.patch.object(A, "session_chain", mock.MagicMock()), mock.patch.object(A, "lockdir", lambda c: ""), \
+                mock.patch.object(A, "open_session", return_value=("", "")), \
+                mock.patch.object(A, "engine", return_value=None), \
+                mock.patch.object(A, "save_session", lambda *a: None), \
+                mock.patch.object(A, "_reply", lambda c, to, d, mr, sha: replies.append((d["summary"], sha))), \
+                mock.patch.object(A, "_to_human", lambda *a: human.append(a)), \
+                mock.patch.object(A.units, "event", lambda *a, **k: None), \
+                mock.patch.object(A.units, "unit", lambda *a: "u"):
+            out = A.run_work(ctx, p)
+        self.assertEqual(human, [])
+        self.assertEqual(replies, [("уже сделано предыдущим ходом", "e3802f4")])
+        self.assertEqual(out["done"], 1)
