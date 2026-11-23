@@ -339,6 +339,7 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         if not isinstance(s, dict):
             continue
         base = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when", "base")}
+        base["new_mr"] = str(s.get("new_mr", "")).lower() in ("true", "1", "yes", "да")
         items = (
             [str(x).strip() for x in (s.get("items") or []) if str(x).strip()]
             if isinstance(s.get("items"), list)
@@ -467,9 +468,12 @@ def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
     return {"id": m["id"], "branch": m.get("branch", ""), "web_url": m.get("web_url", "")}
 
 
-def _checkout(ctx, key: str, repo: str, base_branch: str = ""):
+def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = ""):
     """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от base_branch (цепочка поверх открытого
-    MR) или от дефолтной. → (wt, branch, mr_ref); wt=None — чекаута нет."""
+    MR) или от дефолтной. new_mr (заголовок) — просят отдельный MR: новая ветка от дефолтной, открытый MR задачи
+    не трогаем. MR задачи на ручной паузе — не правим: → (None, "", "hold:<id>"). → (wt, branch, mr_ref)."""
+    from .inbox import hold as holds
+
     gl = ctx.services.gitlab
     # только МОЙ открытый MR задачи: MR коллеги с тем же ключом — не наша ветка, правка туда не идёт
     # (docs/safety.md; ревью кода, H5) — тогда своя ветка orc/<тикет>
@@ -478,10 +482,16 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = ""):
         for m in (gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else [])
         if m.get("mine", True) and m.get("state", "opened") == "opened"
     ]
-    if existing:
+    if existing and not new_mr:
+        # 23.11 appware!376: «отдельный MR» ушёл коммитом в открытый MR задачи, стоявший на ручной паузе
+        if holds.get(ctx, existing[0]["id"]):
+            return None, "", f"hold:{existing[0]['id']}"
         branch = existing[0]["branch"]
         return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, existing[0]["id"]
-    branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-"))[:48]
+    tail = ("-" + re.sub(r"[^a-z0-9]+", "-", new_mr.lower()).strip("-")[:24]) if new_mr else ""
+    branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-") + tail)[:64].rstrip("-")
+    if new_mr:
+        base_branch = ""  # отдельный MR — от дефолтной ветки, не поверх открытого MR задачи
     wt = fresh_worktree(ctx.settings, gl, repo, base_branch or gl.default_branch(repo), branch, ctx.log)
     return wt, branch, ""
 
@@ -514,13 +524,23 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         for repo in repos:
             stack.enter_context(repo_lock(lockdir(ctx), repo))
         bases = {repo: stack_base(ctx, repo, steps) for repo in repos}
-        co = {repo: _checkout(ctx, key, repo, bases[repo].get("branch", "")) for repo in repos}
+        co = {
+            repo: _checkout(
+                ctx, key, repo, bases[repo].get("branch", ""),
+                next((s.get("title") or "new" for s in steps if s["repo"] == repo and s.get("new_mr")), ""),
+            )
+            for repo in repos
+        }
         labels = step_labels(steps)
         lines = []
         for n, st in enumerate(steps, 1):
-            wt, branch, _ = co[st["repo"]]
+            wt, branch, ref = co[st["repo"]]
             if not wt:
-                results[n - 1]["status"] = "нет чекаута"
+                results[n - 1]["status"] = (
+                    f"MR {ref[5:].rsplit('/', 1)[-1]} на паузе — не правлю (сними паузу или попроси отдельный MR)"
+                    if ref.startswith("hold:")
+                    else "нет чекаута"
+                )
                 continue
             lines.append(
                 f"#{n} ({labels[n]}) [{repo_dir(ctx, wt)}/, ветка {branch}] {st['action']}"
@@ -1109,7 +1129,7 @@ def _task_one(ctx, ticket):
         st = str(r.get("status", ""))
         # 22.11 (ревью сессий ADAS-55324): «кодер не отчитался» / «пропущен» молча закрывались как сделанные
         if r.get("repo") and any(
-            w in st for w in ("красн", "не удался", "не запушено", "нет чекаута", "не отчитался", "пропущен")
+            w in st for w in ("красн", "не удался", "не запушено", "нет чекаута", "не отчитался", "пропущен", "на паузе")
         ):
             failed.setdefault(r["repo"].rsplit("/", 1)[-1], st)
     if not ctx.dry_run and (commented or failed):

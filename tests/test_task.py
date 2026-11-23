@@ -232,7 +232,7 @@ class TestTask(unittest.TestCase):
         gl.create_mr = mock.Mock(return_value="g/lmb!9")
         co = {"g/lmb": ("/lmb", "orc/ADAS-1", ""), "g/soc": ("/soc", "orc/ADAS-1", "")}
         with (
-            mock.patch.object(T, "_checkout", side_effect=lambda c, k, r, b="": co[r]),
+            mock.patch.object(T, "_checkout", side_effect=lambda c, k, r, b="", n="": co[r]),
             mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
             mock.patch.object(T, "land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True) as push,
@@ -777,3 +777,30 @@ class TestStackedChain(unittest.TestCase):
             "ADAS-54817", [{"action": "a", "summary": "s"}], [1], [1], {"id": "g/replay!67", "web_url": "https://g/67"}
         )
         self.assertIn("**Поверх replay!67**", body)
+
+
+class CheckoutNewMrAndHold(unittest.TestCase):
+    def _ctx(self, mrs, held=False):
+        import json as _json
+        import tempfile as _tf
+        from types import SimpleNamespace as NS
+
+        from orchestrator.core.ledger import Ledger
+
+        led = Ledger(os.path.join(_tf.mkdtemp(prefix="co_"), "l.sqlite3"))
+        if held:
+            led.set_state(f"mr.hold.{mrs[0]['id']}", _json.dumps({"thread": "", "why": "план Б"}))
+        gl = NS(mrs_for_ticket=lambda k, r: mrs, default_branch=lambda r: "master")
+        return NS(services=NS(gitlab=gl), ledger=led, settings={}, log=NS(info=lambda *a: None), dry_run=False)
+
+    def test_paused_mr_is_not_touched(self):
+        ctx = self._ctx([{"id": "g/aw!376", "branch": "legacy", "mine": True, "state": "opened"}], held=True)
+        self.assertEqual(T._checkout(ctx, "ADAS-1", "g/aw"), (None, "", "hold:g/aw!376"))
+
+    def test_new_mr_ignores_open_task_mr(self):
+        ctx = self._ctx([{"id": "g/aw!376", "branch": "legacy", "mine": True, "state": "opened"}])
+        with mock.patch.object(T, "fresh_worktree", return_value="/wt") as fw:
+            wt, branch, ref = T._checkout(ctx, "ADAS-1", "g/aw", "", "ContentEquals в TypedPublisher")
+        self.assertEqual((wt, ref), ("/wt", ""))
+        self.assertTrue(branch.startswith("orc/ADAS-1-contentequals"))
+        self.assertEqual(fw.call_args[0][3], "master")
