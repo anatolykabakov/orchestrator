@@ -447,7 +447,7 @@ def _bag_detail(r: dict) -> str:
 
 
 def _summary(version: str, runs: list[dict], prev: dict) -> tuple[str, dict]:
-    """Корень треда: по требованиям — в скольких бэгах нарушено (и динамика к прошлой версии)."""
+    """Корень треда — заголовок версии; agg (по требованиям: в скольких бэгах нарушено) — база динамики версий."""
     agg: dict[str, dict] = {}
     for r in runs:
         for q in r.get("reqs") or []:
@@ -456,18 +456,8 @@ def _summary(version: str, runs: list[dict], prev: dict) -> tuple[str, dict]:
                 a["n"] += 1
                 a["bad"] += q["verdict"] == "нарушено"
     what = version if version.startswith(BUILD) else f"накат {version}"
-    lines = [f"📈 **Здоровье LMB · {what}** — бэгов {len(runs)} (по записи, весь бэг, только отчёт)"]
-    for rid, a in sorted(agg.items(), key=lambda kv: (-kv[1]["bad"], kv[0])):
-        if not a["n"]:
-            continue
-        p = prev.get(rid)
-        trend = ""
-        if p and p.get("n"):
-            was, now = p["bad"] / p["n"], a["bad"] / a["n"]
-            trend = " ↑ хуже" if now > was + 0.1 else " ↓ лучше" if now < was - 0.1 else ""
-        mark = "🔴" if a["bad"] else "🟢"
-        lines.append(f"{mark} {rid} «{a['title']}» — нарушено в {a['bad']} из {a['n']}{trend}")
-    return "\n".join(lines), agg
+    # 23.11: корень треда — одна строка-заголовок; подробности по требованиям — в ответах по бегам
+    return f"📈 **Здоровье LMB · {what}** — бэгов {len(runs)} (по записи, весь бэг, только отчёт)", agg
 
 
 @registry.agent("node_health.report")
