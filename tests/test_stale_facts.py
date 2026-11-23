@@ -46,3 +46,31 @@ class BagTime(unittest.TestCase):
         with self.assertRaises(BagError):
             parse_time("1670", "BAG_2026_09_03_10_27_23", 0)
         self.assertEqual(parse_time("+2", "BAG_2026_09_03_10_27_23", 1000), 3000)
+
+
+class BackgroundIsReadOnly(unittest.TestCase):
+    def test_write_task_not_queued(self):
+        from unittest import mock
+
+        from orchestrator.agents.inbox import mm as MM
+
+        sent = []
+        ctx = SimpleNamespace(dry_run=False)
+        with mock.patch.object(MM, "_send", lambda c, m, t: sent.append(t)), \
+                mock.patch.object(MM.core, "mark", lambda *a, **k: None), \
+                mock.patch.object(MM.queue, "enqueue", side_effect=AssertionError("не должно в очередь")):
+            r = MM._take_work(ctx, {"post_id": "p1"}, "Починить джобу node-health и перезапусти демон")
+        self.assertEqual(r["refused"], "write")
+        self.assertIn("в фон не беру", sent[0])
+
+    def test_read_task_queued(self):
+        from unittest import mock
+
+        from orchestrator.agents.inbox import mm as MM
+
+        ctx = SimpleNamespace(dry_run=False, ledger=SimpleNamespace(audit=lambda *a, **k: None), run_id="r")
+        with mock.patch.object(MM, "_send", lambda *a: None), mock.patch.object(MM.core, "mark", lambda *a, **k: None), \
+                mock.patch.object(MM.queue, "enqueue", return_value=7) as q:
+            r = MM._take_work(ctx, {"post_id": "p2"}, "разбери беги наката за два дня")
+        self.assertEqual(r["queued"], 7)
+        q.assert_called_once()
