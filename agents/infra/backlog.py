@@ -94,8 +94,15 @@ def _assign(ctx, findings: list[dict], themes: dict[str, dict]) -> dict[int, tup
     return out
 
 
+PENDING = "backlog_pending.orc"  # замечания без темы (склейка не ответила) — в следующий прогон
+
+
 def ingest_orc(ctx) -> int:
-    findings = _new_findings(ctx)
+    try:
+        pending = json.loads(ctx.ledger.get_state(PENDING, "") or "[]")
+    except ValueError:
+        pending = []
+    findings = pending + _new_findings(ctx)
     themes = _themes(ctx, "orc")
     pick: dict[int, tuple[str, str]] = {}
     for i in range(0, len(findings), CHUNK):
@@ -103,9 +110,12 @@ def ingest_orc(ctx) -> int:
         for n, (tid, title) in part.items():
             pick[i + n] = (tid, title)
             themes.setdefault(tid, {"title": title, "where": "", "count": 0, "examples": [], "first": time.time()})
-    added = 0
+    added, left = 0, []
     for n, f in enumerate(findings, 1):
-        tid, title = pick.get(n) or (_slug(f.get("category") or "прочее"), f.get("category") or "прочее")
+        if n not in pick:  # 23.11: без темы заводилась тема по категории («tools») — ждёт следующей склейки
+            left.append(f)
+            continue
+        tid, title = pick[n]
         t = themes.setdefault(tid, {"title": title, "where": f.get("where", ""), "count": 0, "examples": [], "first": time.time()})
         t["count"] += 1
         t["last"] = time.time()
@@ -114,8 +124,60 @@ def ingest_orc(ctx) -> int:
         t["examples"] = (t["examples"] + [f"{f.get('name', '')}: {f.get('evidence', '')[:200]} → {f.get('fix', '')[:160]}"])[-6:]
         added += 1
     for tid, t in themes.items():
-        _save(ctx, "orc", tid, t)
+        if t["count"]:
+            _save(ctx, "orc", tid, t)
+    if not ctx.dry_run:
+        ctx.ledger.set_state(PENDING, json.dumps(left[-200:], ensure_ascii=False))
     return added
+
+
+def merge_orc(ctx) -> int:
+    """Ход модели по всем заголовкам тем: дубли (одна причина, одно место правки) → в одну тему.
+    23.11: склейка идёт пачками по 30, и каждая пачка заводила свои темы — 235 замечаний дали 68 тем."""
+    themes = _themes(ctx, "orc")
+    if len(themes) < 2:
+        return 0
+    ids = sorted(themes)  # модели — номера, не id: русские слаги она переводила и возвращала несуществующие
+    listing = "\n".join(
+        f"#{n} {themes[tid]['title']} (×{themes[tid]['count']}, куда: {themes[tid].get('where') or '—'})"
+        for n, tid in enumerate(ids, 1)
+    )
+
+    def _id(x):
+        try:
+            n = int(str(x).lstrip("#"))
+        except ValueError:
+            return ""
+        return ids[n - 1] if 1 <= n <= len(ids) else ""
+
+    data = ctx.services.opencode.ask_json(prompts.render("backlog.merge", themes=listing), timeout=900)
+    groups = (data or {}).get("groups") if isinstance(data, dict) else None
+    merged = 0
+    for g in groups or []:
+        if not isinstance(g, dict):
+            continue
+        into = _id(g.get("into"))
+        src = [s for s in map(_id, g.get("from") or []) if s in themes and s != into]
+        if into not in themes or not src:
+            continue
+        t = themes[into]
+        if g.get("title"):
+            t["title"] = str(g["title"]).strip()[:120]
+        for s in src:
+            o = themes.pop(s)
+            t["count"] += o.get("count", 0)
+            t["examples"] = (t.get("examples", []) + o.get("examples", []))[-6:]
+            t["first"] = min(t.get("first", time.time()), o.get("first", time.time()))
+            t["last"] = max(t.get("last", 0), o.get("last", 0))
+            t["fresh"] = t.get("fresh") or o.get("fresh")
+            t["where"] = t.get("where") or o.get("where", "")
+            if not ctx.dry_run:
+                ctx.ledger.del_state(f"{STATE}orc.{s}")
+            merged += 1
+        if t.get("verdict") in ("fixed", "false") and t["fresh"]:
+            t["verdict_at"] = 0  # в тему влились свежие находки — закрытый вердикт перепроверить
+        _save(ctx, "orc", into, t)
+    return merged
 
 
 def _verify_orc(ctx, tid: str, t: dict) -> None:
@@ -232,10 +294,11 @@ def digest(ctx) -> str:
 @registry.agent("backlog.run")
 def run(ctx, _p):
     a = ingest_orc(ctx)
+    m = merge_orc(ctx) if a else 0
     v = verify_orc(ctx)
     b = ingest_node(ctx)
-    ctx.log.info(f"backlog: замечаний в темы {a}, проверено тем {v}, нарушений на бегах {b}")
-    return {"orc_added": a, "orc_verified": v, "node_added": b}
+    ctx.log.info(f"backlog: замечаний в темы {a}, слито тем {m}, проверено тем {v}, нарушений на бегах {b}")
+    return {"orc_added": a, "orc_merged": m, "orc_verified": v, "node_added": b}
 
 
 @registry.agent("backlog.daily")

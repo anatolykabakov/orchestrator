@@ -32,6 +32,27 @@ class Backlog(unittest.TestCase):
         self.assertEqual(next(iter(th.values()))["count"], 2)
         self.assertEqual(B.ingest_orc(ctx), 0)  # уже взятые сессии повторно не берутся
 
+    def test_finding_without_theme_waits_not_category_theme(self):
+        ctx = ctx_with(ask=lambda p, **k: {"items": []})
+        ctx.ledger.set_state("review.session.s1", json.dumps(
+            {"name": "s1", "at": __import__("time").time(), "findings": [{"category": "tools", "evidence": "e", "fix": "f"}]}))
+        self.assertEqual(B.ingest_orc(ctx), 0)
+        self.assertEqual(B._themes(ctx, "orc"), {})
+        ctx.services.opencode.ask_json = lambda p, **k: {"items": [{"n": 1, "theme": "", "title": "белый список shell"}]}
+        self.assertEqual(B.ingest_orc(ctx), 1)  # отложенное взято следующей склейкой
+        self.assertEqual([t["title"] for t in B._themes(ctx, "orc").values()], ["белый список shell"])
+
+    def test_merge_duplicates(self):
+        ctx = ctx_with(ask=lambda p, **k: {"groups": [{"into": 1, "from": [2, 99], "title": "общий"}]})
+        B._save(ctx, "orc", "a", {"title": "x", "count": 5, "examples": ["1"], "fresh": False, "verdict": "fixed", "verdict_at": 9})
+        B._save(ctx, "orc", "b", {"title": "y", "count": 2, "examples": ["2"], "fresh": True})
+        B._save(ctx, "orc", "c", {"title": "z", "count": 1, "examples": []})
+        self.assertEqual(B.merge_orc(ctx), 1)
+        th = B._themes(ctx, "orc")
+        self.assertEqual(sorted(th), ["a", "c"])
+        self.assertEqual((th["a"]["count"], th["a"]["title"], th["a"]["examples"]), (7, "общий", ["1", "2"]))
+        self.assertEqual(th["a"]["verdict_at"], 0)  # свежее влилось в закрытую — перепроверить
+
     def test_verify_without_ref_is_unproven(self):
         out = json.dumps({"verdict": "confirmed", "premises": [{"claim": "x", "ref": None}], "why": "w"})
         ctx = ctx_with(run=lambda p, **k: (out, "sid"))

@@ -222,6 +222,9 @@ class Ledger:
             (key, val, self._clock()),
         )
 
+    def del_state(self, key: str):
+        self._w("DELETE FROM state WHERE key=?", (key,))
+
     def states(self, prefix: str) -> dict[str, str]:
         """Все ключи state с префиксом → {key: val} (очереди ожиданий: task.<KEY>.wait)."""
         rows = self._q(
