@@ -410,12 +410,54 @@ def one(ctx, item):
     except Exception:  # noqa: BLE001
         parity = PARITY
     res["reqs"] = evaluate(requirements(clone), res.get("metrics") or {}, parity)
+    res["evidence"] = evidence(crl, raw, lmb, res)
     res.update(bag=item["bag"], versions=item["versions"], vehicle=item.get("vehicle", ""), at=time.time(),
                sha=item.get("sha", ""), lmb_version=_lmb_version(ctx, item.get("sha", "")))
     if not ctx.dry_run:
         ctx.ledger.set_state(f"node_health.lmb.{item['bag']}", json.dumps(res, ensure_ascii=False))
         ctx.ledger.mark("node_health_bag", item["bag"])
     return res
+
+
+def _snapshot(crl, raw: dict, lmb: dict, w: list) -> dict:
+    """Кадры вокруг окна нарушения: ширина пары J3 и скачок её центра (±500 мс), флаг перестроения, доля кадров с
+    выходом LMB. suspect — похоже на переход/сбой J3, а не на дефект LMB (бэклог: проверка по данным)."""
+    t0, t1 = w[0], w[1]
+    ts = [t for t in sorted(raw) if t0 - 500 <= t <= t1 + 500]
+    widths, centers, lcs = [], [], set()
+    for t in ts:
+        h = raw[t].get("host") or []
+        lcs.add(raw[t].get("lane_change_status"))
+        if _pair_ok(crl, raw[t]):
+            widths.append(abs(h[0]["curve"]["a0"] - h[1]["curve"]["a0"]))
+            centers.append(crl.center(h, 0.0))
+    jump = max((abs(b - a) for a, b in zip(centers, centers[1:])), default=0.0)
+    inside = [t for t in ts if t0 <= t <= t1 and t in lmb]
+    out_frac = round(sum(1 for t in inside if _any_ok(crl, lmb[t])) / len(inside), 2) if inside else None
+    implausible = any(not LANE_MIN_M <= x <= LANE_MAX_M for x in widths)
+    return {
+        "t0": t0, "t1": t1,
+        "width_min": round(min(widths), 2) if widths else None,
+        "width_max": round(max(widths), 2) if widths else None,
+        "j3_jump_m": round(jump, 2),
+        "lane_change": sorted(x for x in lcs if x),
+        "lmb_out_frac": out_frac,
+        "suspect": bool(implausible or jump > 1.0 or any(lcs - {0, None})),
+    }
+
+
+def evidence(crl, raw: dict, lmb: dict, res: dict, top: int = 3) -> dict:
+    """{id требования: [снимки кадров по самым длинным окнам его нарушенных метрик]}."""
+    out = {}
+    for q in res.get("reqs") or []:
+        if q["verdict"] not in ("нарушено", "известно"):
+            continue
+        snaps = []
+        for c in q["checks"]:
+            if c[1] == "нарушено":
+                snaps += [_snapshot(crl, raw, lmb, w) for w in (res.get("windows") or {}).get(c[0], [])[:top]]
+        out[q["id"]] = snaps
+    return out
 
 
 def _fmt_t(ms: int, t0: int) -> str:

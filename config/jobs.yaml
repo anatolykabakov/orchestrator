@@ -223,6 +223,20 @@ jobs:
       interval: 6h
     dry_run: false
 
+  # бэклог доработок (agents/infra/backlog): замечания ревью сессий → темы → проверка по коду оркестратора;
+  # нарушения здоровья LMB → по требованиям, со снимками кадров (ошибка замера / кандидат в дефект LMB)
+  backlog:
+    pipeline: backlog
+    trigger:
+      interval: 6h
+    dry_run: false
+
+  backlog-daily:
+    pipeline: backlog_daily
+    trigger:
+      daily: "09:10"
+    dry_run: false
+
   # раз в неделю: какие замечания ревью сессий повторяются — очередь доработок оркестратора
   session-review-week:
     pipeline: session_review_week
