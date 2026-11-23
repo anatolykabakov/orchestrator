@@ -117,6 +117,24 @@ def _episodes(ts: list[int], bad: list[bool], min_ms: int) -> list[tuple[int, in
     return out
 
 
+def _windows(ts: list[int], bad: list[bool]) -> list[list[int]]:
+    """Все интервалы плохих кадров (разрыв > GAP_MS рвёт) → [[t0, t1, кадров]], самые длинные первыми."""
+    out, start, last, n = [], None, None, 0
+    for t, b in zip(ts, bad):
+        if b and start is not None and t - last > GAP_MS:
+            out.append([start, last, n])
+            start = None
+        if b:
+            start, n = (t, 0) if start is None else (start, n)
+            last, n = t, n + 1
+        elif start is not None:
+            out.append([start, last, n])
+            start = None
+    if start is not None:
+        out.append([start, last, n])
+    return sorted(out, key=lambda w: (w[0] - w[1], w[0]))
+
+
 def measure(crl, raw: dict, lmb: dict) -> dict:
     """Записанный выход LMB против сырого J3 того же кадра → метрики требований и окна-нарушения."""
     # только кадры J3, которые LMB обработал: таймер узла 50 мс против 25 Гц камеры — ~1/3 кадров LMB не берёт
@@ -194,7 +212,21 @@ def measure(crl, raw: dict, lmb: dict) -> dict:
     for t0, t1 in _episodes(cts, [_sign(r["k_raw"]) != _sign(r["k_lmb"]) for r in curve], 500):
         eps.append({"kind": "кривизна обратного знака", "req": "ADAS.LMB.GEO.REQ.001", "t0": t0, "t1": t1})
     eps.sort(key=lambda e: e["t0"] - e["t1"])  # самые длинные — первыми
-    return {"metrics": m, "episodes": eps[:20], "t_start": ts[0]}
+    # 23.11: интервалы — по каждой метрике (отчёт показывает их под каждым нарушенным требованием)
+    curve_pair = [t for t in pair if abs(0.5 * sum(crl.kappa_chord(h["curve"]) for h in raw[t]["host"][:2])) > CURVE_K]
+    windows = {
+        "out_frac_any": _windows(anyv, [t not in has for t in anyv]),
+        "out_frac_pair": _windows(pair, [t not in has for t in pair]),
+        "silence_on_curve_pair": _windows(curve_pair, [t not in has for t in curve_pair]),
+        "shift_gt1_frac": _windows([r["t"] for r in rows], [abs(r["c0"]) > 1.0 for r in rows]),
+        "span_ratio_med": _windows([r["t"] for r in rows], [not 0.8 <= r["span"] <= 1.2 for r in rows]),
+        "sign_agree": _windows(cts, [_sign(r["k_raw"]) != _sign(r["k_lmb"]) for r in curve]),
+        "k_ratio_med": _windows(
+            cts, [not 0.8 <= abs(r["k_raw"]) / max(1e-9, abs(r["k_lmb"])) <= 1.25 for r in curve]
+        ),
+        "wide_frac": _windows([r["t"] for r in rows], [r["w_lmb"] > WIDE_M for r in rows]),
+    }
+    return {"metrics": m, "episodes": eps[:20], "windows": windows, "t_start": ts[0]}
 
 
 def evaluate(reqs: list[dict], m: dict, parity: dict) -> list[dict]:
@@ -233,8 +265,10 @@ def evaluate(reqs: list[dict], m: dict, parity: dict) -> list[dict]:
             else:
                 res.append((name, f"op {op}", v))
                 continue
-            res.append((name, "ok" if ok else "нарушено", v))
-        states = {s for _, s, _ in res}
+            norm = {">=": f"≥ {limit}", "<=": f"≤ {limit}", "range": f"{limit[0]}…{limit[1]}" if op == "range" else "",
+                    "rel_raw": f"≤ J3 + {limit}"}.get(op, "")
+            res.append((name, "ok" if ok else "нарушено", v, norm))
+        states = {c[1] for c in res}
         verdict = "нарушено" if "нарушено" in states else "ok" if "ok" in states else "нет данных"
         out.append({"id": r["id"], "title": r.get("title", ""), "verdict": verdict, "checks": res})
     return out
@@ -276,13 +310,25 @@ def select(ctx, _p):
         if not vers and all_bags:
             vers = [f"{BUILD}{sha[:9]}"]
         if vers:
-            out.append({"bag": bag, "versions": vers, "vehicle": veh})
+            out.append({"bag": bag, "versions": vers, "vehicle": veh, "sha": sha})
     out = out[: int(ctx.settings.get("node_health.per_run", 8))]  # прогон раз в 6 ч — бэгов за раз больше (1–2 мин на бэг)
     ctx.log.info(f"node_health: бэгов наката к замеру {len(out)}")
     return out
 
 
 BUILD = "сборка "  # метка бэгов не из наката (группа по коммиту прошивки)
+
+
+def _lmb_version(ctx, sha: str) -> str:
+    """Версия LMB в сборке прошивки (conan.lock коммита adcu); '' — не узнать."""
+    if not sha:
+        return ""
+    try:
+        from ...services import facts
+
+        return facts.pins(ctx.services.gitlab, sha).get("local_map_builder", "")
+    except Exception:  # noqa: BLE001 — версия для отчёта необязательна
+        return ""
 
 
 def _span_s(frames: dict, secs: float) -> float | None:
@@ -330,7 +376,8 @@ def one(ctx, item):
     except Exception:  # noqa: BLE001
         parity = PARITY
     res["reqs"] = evaluate(requirements(clone), res.get("metrics") or {}, parity)
-    res.update(bag=item["bag"], versions=item["versions"], vehicle=item.get("vehicle", ""), at=time.time())
+    res.update(bag=item["bag"], versions=item["versions"], vehicle=item.get("vehicle", ""), at=time.time(),
+               sha=item.get("sha", ""), lmb_version=_lmb_version(ctx, item.get("sha", "")))
     if not ctx.dry_run:
         ctx.ledger.set_state(f"node_health.lmb.{item['bag']}", json.dumps(res, ensure_ascii=False))
         ctx.ledger.mark("node_health_bag", item["bag"])
@@ -341,24 +388,61 @@ def _fmt_t(ms: int, t0: int) -> str:
     return f"+{(ms - t0) / 1000:.0f} с"
 
 
-def _bag_detail(r: dict) -> str:
-    m = r.get("metrics") or {}
-    bad = [q for q in r.get("reqs") or [] if q["verdict"] == "нарушено"]
-    lines = [
-        f"**{r['bag']}**" + (f" ({r['vehicle']})" if r.get("vehicle") else "")
-        + f" — кадров J3 {m.get('frames')}, с парой {m.get('frames_pair')}, на поворотах {m.get('curve_frames')}"
+def _clock(ms: int) -> str:
+    import datetime as dt
+
+    return dt.datetime.fromtimestamp(ms / 1000, tz=dt.timezone.utc).strftime("%H:%M:%S")
+
+
+def _win_line(ws: list, t0: int, top: int = 5) -> str:
+    if not ws:
+        return "интервалов нет (метрика по всему бегу)"
+    total = sum((w[1] - w[0]) / 1000 + FRAME_MS / 1000 for w in ws)
+    parts = [
+        f"+{(w[0] - t0) / 1000:.1f}…+{(w[1] - t0) / 1000:.1f} с ({(w[1] - w[0]) / 1000 + FRAME_MS / 1000:.1f} с, {_clock(w[0])} UTC)"
+        for w in ws[:top]
     ]
+    more = f" · ещё {len(ws) - top}" if len(ws) > top else ""
+    return f"интервалов {len(ws)}, всего {total:.1f} с: " + " · ".join(parts) + more
+
+
+def _bag_detail(r: dict) -> str:
+    """Отчёт по бегу: кто, когда, что катали — затем каждое нарушенное требование: метрика против нормы и интервалы
+    бега, где нарушается (23.11: «окна-нарушения» общим списком не давали понять, что к какому требованию)."""
+    m = r.get("metrics") or {}
+    t0 = r.get("t_start") or 0
+    mov = r.get("motion") or {}
+    head = [f"**{r['bag']}**"]
+    if r.get("vehicle"):
+        head.append(r["vehicle"])
+    if t0:
+        head.append(f"{_clock(t0)} UTC")
+    if mov.get("seconds"):
+        head.append(f"{mov['seconds'] / 60:.0f} мин, трек {mov.get('track_m', 0) / 1000:.1f} км")
+    what = []
+    for v in r.get("versions") or []:
+        what.append(v if v.startswith(BUILD) else f"накат {v}")
+    if r.get("sha"):
+        what.append(f"сборка {r['sha'][:8]}")
+    if r.get("lmb_version"):
+        what.append(f"LMB {r['lmb_version']}")
+    lines = [" · ".join(head) + (f"\n{' · '.join(what)}" if what else "")]
+    lines.append(
+        f"J3: кадров {m.get('frames')}, с парой host-линий {m.get('frames_pair')}, на поворотах {m.get('curve_frames')}"
+    )
+    wins = r.get("windows") or {}
+    bad = [q for q in r.get("reqs") or [] if q["verdict"] == "нарушено"]
+    if not bad:
+        lines.append("🟢 нарушений нет")
     for q in bad:
-        vals = ", ".join(f"{n}={v}" for n, s, v in q["checks"] if s == "нарушено")
-        lines.append(f"🔴 {q['id']} «{q['title']}»: {vals}")
-    eps = r.get("episodes") or []
-    if eps:
-        lines.append("окна-нарушения (самые длинные):")
-        for e in eps[:8]:
-            lines.append(
-                f"- {_fmt_t(e['t0'], r['t_start'])}…{_fmt_t(e['t1'], r['t_start'])} ({(e['t1'] - e['t0']) / 1000 + 0.04:.1f} с): "
-                f"{e['kind']} · {e['req']}"
-            )
+        lines.append(f"🔴 **{q['id']}** «{q['title']}»")
+        for c in q["checks"]:
+            name, st, v = c[0], c[1], c[2]
+            if st != "нарушено":
+                continue
+            norm = c[3] if len(c) > 3 and c[3] else ""
+            lines.append(f"  {name} = {v}" + (f" (норма {norm})" if norm else ""))
+            lines.append(f"  {_win_line(wins.get(name) or [], t0)}")
     return "\n".join(lines)
 
 
