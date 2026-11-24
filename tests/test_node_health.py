@@ -237,3 +237,49 @@ class FunctionChecks2(unittest.TestCase):
         c = {"kind": "no_transition", "sig": "s", "from": ["FAILURE"], "to": ["OFF"]}
         r = self._run(c, {"s": st})
         self.assertEqual(r["violations"], 1)
+
+
+class ReportGrouping(unittest.TestCase):
+    """24.11: за ночь 20 тредов (функция × коммит) и 57 ответов «🟢 нет нарушений» — теперь тред на LMB / функции ×
+    версию (вне наката — на день), ответ — только бег с новым нарушением."""
+
+    def test_one_thread_per_group_and_replies_only_for_violations(self):
+        import json as _j
+        import os
+        import tempfile
+        import time as _t
+
+        from orchestrator.agents.care.node_health import NODES, core
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+
+        fns = [n for n in NODES if n != "lmb"][:2]
+        if len(fns) < 2:
+            self.skipTest("нет конфигов функций")
+        led = Ledger(os.path.join(tempfile.mkdtemp(prefix="nhr_"), "l.sqlite3"))
+        posts = []
+
+        class MM:
+            def post_thread(self, target, text, root=None):
+                posts.append((root, text))
+                return f"p{len(posts)}"
+
+            def update_post(self, pid, text):
+                posts.append(("upd:" + pid, text))
+
+        def run(node, bag, bad, sha):
+            r = {"bag": bag, "node": node, "versions": [f"сборка {sha}"], "sha": sha, "at": _t.time(), "t_start": 0,
+                 "reqs": [{"id": "ADAS.X.SM.REQ.001", "title": "t", "verdict": "нарушено" if bad else "ok", "checks": []}]}
+            led.set_state(core.k_run(node, bag), _j.dumps(r, ensure_ascii=False))
+            return r
+
+        new = [run(fns[0], "B1", True, "aaa"), run(fns[1], "B1", False, "aaa"), run(fns[0], "B2", False, "bbb"),
+               run("lmb", "B1", False, "aaa")]
+        ctx = SimpleNamespace(ledger=led, dry_run=False, settings=Settings({"notify": {"channel": "c"}}),
+                              services=SimpleNamespace(mattermost=MM()), log=SimpleNamespace(info=lambda *a: None))
+        core.report(ctx, new)
+        roots = [t for r, t in posts if r is None]
+        replies = [t for r, t in posts if r and not r.startswith("upd:")]
+        self.assertEqual(len(roots), 2)  # функции (обе сборки за день — один тред) + LMB
+        self.assertEqual(len(replies), 1)
+        self.assertIn("🔴 1", next(t for t in roots if "функций" in t))

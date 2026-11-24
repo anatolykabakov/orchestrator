@@ -364,11 +364,13 @@ def bag_detail(nd: Node, r: dict) -> str:
     if mov.get("seconds"):
         head.append(f"{mov['seconds'] / 60:.0f} мин, трек {mov.get('track_m', 0) / 1000:.1f} км")
     what = [v if v.startswith(BUILD) else f"накат {v}" for v in r.get("versions") or []]
-    if r.get("sha"):
+    if r.get("sha") and not any(v.startswith(BUILD) for v in r.get("versions") or []):  # «сборка X» уже есть
         what.append(f"сборка {r['sha'][:8]}")
     ver = r.get("node_version") or r.get("lmb_version")
     if ver:
         what.append(f"{nd.title} {ver}")
+    if nd.name != "lmb":  # тред функций общий — в ответе видно, какая функция
+        head.insert(0, f"**{nd.title}**")
     lines = [" · ".join(head) + (f"\n{' · '.join(what)}" if what else "")]
     info = nd.info_line(r)
     if info:
@@ -393,8 +395,8 @@ def bag_detail(nd: Node, r: dict) -> str:
     return "\n".join(lines)
 
 
-def summary(nd: Node, version: str, runs: list[dict]) -> tuple[str, dict]:
-    """Корень треда — заголовок версии; agg (по требованиям: в скольких бэгах нарушено) — база динамики версий."""
+def agg_of(runs: list[dict]) -> dict:
+    """По требованиям: в скольких бегах проверено (ok/нарушено) и нарушено — база динамики версий."""
     agg: dict[str, dict] = {}
     for r in runs:
         for q in r.get("reqs") or []:
@@ -402,9 +404,52 @@ def summary(nd: Node, version: str, runs: list[dict]) -> tuple[str, dict]:
             if q["verdict"] in ("ok", "нарушено"):
                 a["n"] += 1
                 a["bad"] += q["verdict"] == "нарушено"
-    what = version if version.startswith(BUILD) else f"накат {version}"
-    # 23.11: корень треда — одна строка-заголовок; подробности по требованиям — в ответах по бегам
-    return f"📈 **Здоровье {nd.title} · {what}** — бэгов {len(runs)} (по записи, весь бэг, только отчёт)", agg
+    return agg
+
+
+def _bad(r: dict) -> list[str]:
+    return [q["id"] for q in r.get("reqs") or [] if q["verdict"] == "нарушено"]
+
+
+def _short(rid: str) -> str:
+    return rid.split(".", 2)[-1] if rid.count(".") >= 2 else rid  # ADAS.DA.SM.REQ.131 → SM.REQ.131
+
+
+def node_line(nd: Node, runs: list[dict]) -> str:
+    """«ACC/DA — бегов 8: 🔴 3 (SM.REQ.131 ×3, SM.REQ.105 ×2) · 🟢 5»."""
+    bad = [r for r in runs if _bad(r)]
+    cnt: dict[str, int] = {}
+    for r in bad:
+        for rid in _bad(r):
+            cnt[rid] = cnt.get(rid, 0) + 1
+    reqs = ", ".join(f"{_short(k)} ×{v}" for k, v in sorted(cnt.items(), key=lambda x: -x[1])[:5])
+    parts = [f"🔴 {len(bad)} ({reqs})"] if bad else []
+    if len(runs) - len(bad):
+        parts.append(f"🟢 {len(runs) - len(bad)}")
+    return f"**{nd.title}** — бегов {len(runs)}: " + " · ".join(parts)
+
+
+def vkey(version: str, r: dict) -> str:
+    """Ключ треда: версия наката; сборки вне наката — одна на день (24.11: тред на каждый коммит × функцию — 20
+    тредов за ночь)."""
+    if not version.startswith(BUILD):
+        return version
+    import datetime as dt
+
+    return BUILD + dt.datetime.fromtimestamp(r.get("at") or time.time(), tz=dt.timezone.utc).strftime("%d.%m")
+
+
+def group_of(n: str) -> str:
+    return "lmb" if n == "lmb" else "fn"  # функции — один общий тред
+
+
+def summary(group: str, key: str, by_node: dict[str, list[dict]]) -> str:
+    what = f"вне наката · {key[len(BUILD):]}" if key.startswith(BUILD) else f"накат {key}"
+    title = "LMB" if group == "lmb" else "функций"
+    lines = [f"📈 **Здоровье {title} · {what}** (по записи, весь бег, только отчёт; в ответах — беги с новыми 🔴)"]
+    for n in sorted(by_node):
+        lines.append("- " + node_line(NODES[n], by_node[n]))
+    return "\n".join(lines)
 
 
 def runs_of(ctx, n: str) -> list[dict]:
@@ -419,31 +464,41 @@ def runs_of(ctx, n: str) -> list[dict]:
 
 @registry.agent("node_health.report")
 def report(ctx, results):
-    """Новые замеры → тред версии на ноду в канале оркестратора: корень — сводка (правится), ответ — по бегу."""
+    """Новые замеры → тред на (LMB | функции) × версию наката (сборки вне наката — тред на день): корень — строка
+    на ноду (бегов, 🔴/🟢, какие требования), правится; ответ — только бег с новым нарушением (24.11: ответ на
+    каждый чистый бег — 57 строк «🟢 новых нарушений нет» за ночь)."""
     new = [r for r in results or [] if r and r.get("reqs") is not None]
     ctx.log.info(f"node_health: измерено {len(new)}")
     mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
     if not new or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
         return {"measured": len(new)}
-    for n in sorted({r.get("node") or "lmb" for r in new}):
-        nd = NODES[n]
-        mine = [r for r in new if (r.get("node") or "lmb") == n]
-        all_runs = runs_of(ctx, n)
-        for version in sorted({v for r in mine for v in r["versions"]}):
-            runs = [r for r in all_runs if version in (r.get("versions") or [])]
+    keys = {(group_of(r.get("node") or "lmb"), vkey(v, r)) for r in new for v in r["versions"]}
+    all_runs = {n: runs_of(ctx, n) for n in {r.get("node") or "lmb" for r in new} | {n for n in NODES if group_of(n) == "fn"}}
+    for group, key in sorted(keys):
+        by_node = {
+            n: [r for r in rs if any(vkey(v, r) == key for v in r.get("versions") or [])]
+            for n, rs in all_runs.items()
+            if group_of(n) == group
+        }
+        by_node = {n: rs for n, rs in by_node.items() if rs}
+        text = summary(group, key, by_node)
+        meta = k_meta("lmb" if group == "lmb" else "fn", f"thread.{key}")
+        root = ctx.ledger.get_state(meta, "")
+        if root and hasattr(mm, "update_post"):
+            mm.update_post(root, text)
+        else:
+            root = mm.post_thread(target, text)
+            ctx.ledger.set_state(meta, root)
+        for r in new:
+            n = r.get("node") or "lmb"
+            if group_of(n) == group and any(vkey(v, r) == key for v in r["versions"]) and _bad(r):
+                mm.post_thread(target, bag_detail(NODES[n], r), root)
+    for n in {r.get("node") or "lmb" for r in new}:  # динамика версий наката
+        for v in {v for r in new if (r.get("node") or "lmb") == n for v in r["versions"] if not v.startswith(BUILD)}:
             last = ctx.ledger.get_state(k_meta(n, "last_version"), "")
-            if not version.startswith(BUILD) and version != last:  # новая версия наката: прошлая — база динамики
+            if v != last:
                 ctx.ledger.set_state(k_meta(n, "prev_version"), last)
-                ctx.ledger.set_state(k_meta(n, "last_version"), version)
-            text, agg = summary(nd, version, runs)
-            root = ctx.ledger.get_state(k_meta(n, f"thread.{version}"), "")
-            if root and hasattr(mm, "update_post"):
-                mm.update_post(root, text)
-            else:
-                root = mm.post_thread(target, text)
-                ctx.ledger.set_state(k_meta(n, f"thread.{version}"), root)
-            for r in mine:
-                if version in r["versions"]:
-                    mm.post_thread(target, bag_detail(nd, r), root)
-            ctx.ledger.set_state(k_meta(n, f"agg.{version}"), json.dumps(agg, ensure_ascii=False))
+                ctx.ledger.set_state(k_meta(n, "last_version"), v)
+            runs = [r for r in all_runs.get(n, []) if v in (r.get("versions") or [])]
+            ctx.ledger.set_state(k_meta(n, f"agg.{v}"), json.dumps(agg_of(runs), ensure_ascii=False))
     return {"measured": len(new)}
