@@ -30,6 +30,7 @@ class MattermostLive:
         self._cfg_cache = None
         self._me = None
         self.posted: list[dict] = []
+        self.search_error = ""  # последняя ошибка поиска @qwen по каналам (poll_mentions); пусто — ок
 
     def _c(self):
         if self._client is None:
@@ -59,6 +60,10 @@ class MattermostLive:
                     tid = (pick or (teams[0] if teams else None)).id if teams else ""
                 except Exception:  # noqa: BLE001
                     tid = ""
+            # 25.11: пустой team_id кешировался навсегда (первый запрос — в сбой сети/сессии), и поиск по каналам
+            # больше не шёл: «@qwen … реши задачу» в канале оркестратора не видели часами (ЛС — видели)
+            if not tid:
+                return ""
             self._team = tid
         return self._team
 
@@ -280,8 +285,11 @@ class MattermostLive:
                 for p in c.search_posts(team, f"from:{me.username} {trigger}", per_page=limit):
                     if p.create_at >= since_ms:
                         _take(p)
-            except Exception:  # noqa: BLE001 — поиск best-effort
-                pass
+            except Exception as e:  # noqa: BLE001 — поиск best-effort, но не молча: команды в каналах терялись
+                self.search_error = f"{type(e).__name__}: {str(e)[:120]}"
+                self._client = None  # протухшая сессия — следующий опрос соберёт клиента заново (куки с диска)
+        else:
+            self.search_error = "нет team_id — поиск по каналам не идёт"
         try:  # 2) ЛС — прямой скан (поиск их не видит)
             for dm in c.list_dm_channels(me.id, limit=10):
                 for p in c.get_channel_posts(dm.id, per_page=20).posts:
