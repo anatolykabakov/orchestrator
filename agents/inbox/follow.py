@@ -27,6 +27,7 @@ from .. import prompts
 from ..taskctx import READER, engine, workspace
 from . import core, sessions
 
+FOLLOW_TRIES = 3  # подряд неразобранных ответов модели на тред — дальше сообщения пропускаются
 PREFIX = "mm.follow."
 QUIET_DAYS = 7
 _BOT = re.compile(r"bot", re.I)
@@ -198,7 +199,7 @@ def check(ctx, item: dict) -> dict:
         and (not me or f"@{me}".lower() not in p.get("text", "").lower())
     ]
     state = {k: item[k] for k in ("unit", "channel", "since") if k in item}
-    state.update(last_at=last_at, checked=time.time())
+    state.update(last_at=last_at, checked=time.time())  # fails не переносим: новый разбор — с нуля
     if len(posts) > int(ctx.settings.get("chat.follow_big_thread", 40)):
         # тред-канал команды (сотни сообщений): одна ссылка на тикет не делает его тредом работы — берём только
         # сообщения со ссылкой на работу или с моим именем
@@ -229,7 +230,15 @@ def check(ctx, item: dict) -> dict:
         stream_path=os.path.join(tracedir, f"oc-follow-{ctx.run_id}.jsonl"),
     )
     if not isinstance(data, dict) or "items" not in data:
-        raise RuntimeError(f"mm_follow {root}: ответ не разобран — повторю")  # last_at не двигаем
+        # 23.11 тред 18izm6ir: 19 прогонов подряд «не разобран» — модель на одних и тех же сообщениях каждый тик.
+        # Повторяем до FOLLOW_TRIES раз, потом сообщения считаем просмотренными (last_at сдвигается)
+        fails = int(item.get("fails", 0)) + 1
+        if fails < FOLLOW_TRIES:
+            _set(ctx, root, {**{k: item[k] for k in item if k != "fails"}, "fails": fails})
+            raise RuntimeError(f"mm_follow {root}: ответ не разобран — повторю ({fails}/{FOLLOW_TRIES})")
+        ctx.log.warn(f"mm_follow {root}: ответ не разобран {fails} раз — сообщения ({len(todo)}) пропускаю")
+        _set(ctx, root, state)
+        return {"root": root, "new": len(todo), "skipped": "не разобран"}
     counts = {"info": 0, "ask": 0, "noise": 0}
     for it in core.by_n(data).items():
         n, v = it

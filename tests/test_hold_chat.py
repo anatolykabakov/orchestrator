@@ -91,3 +91,15 @@ class TestHoldChat(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnbackedClaim(unittest.TestCase):
+    """23.11: «Снял паузу» без действия — ответ помечается."""
+
+    def test_claims(self):
+        from orchestrator.agents.inbox import mm
+
+        self.assertTrue(mm.unbacked_claim("Снял паузу — задача снова в работе демона."))
+        self.assertTrue(mm.unbacked_claim("Готово: закрыл тикет ADAS-1"))
+        self.assertFalse(mm.unbacked_claim("По appware!376 сейчас 4 открытых треда, пауза стоит."))
+        self.assertFalse(mm.unbacked_claim("Роман снял замечание в треде"))

@@ -192,3 +192,37 @@ def interrupt(binary: str, env: dict, srv: dict, session_id: str) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return '"interrupted":true' in (r.stdout or "").replace(" ", "")
+
+
+def warm(srv: dict, directory: str, timeout_s: float = 20.0, log=None) -> bool:
+    """Прогреть инстанс директории на сервере: MCP-серверы подключаются ОТДЕЛЬНО для каждой директории и только после
+    первого обращения к ней (~1 с). 24.11: ход в новой директории стартовал до подключения — инструменты MCP не
+    попадали в набор хода, первый вызов tools.orcgitlab.* падал «Unknown tool» (ожидание в плагине перед execute не
+    спасало: набор инструментов хода уже собран). GET /api/mcp?location[directory]=… — до всех connected.
+    → True — готово (или MCP нет в конфиге); False — не дождались (ход идёт как раньше)."""
+    import base64
+    import urllib.parse
+    import urllib.request
+
+    url = f"{srv['url']}/api/mcp?" + urllib.parse.urlencode({"location[directory]": directory})
+    auth = base64.b64encode(f"opencode:{srv['password']}".encode()).decode()
+    deadline = time.time() + timeout_s
+    seen_any = False
+    while time.time() < deadline:
+        try:
+            req = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = (json.loads(r.read() or b"{}") or {}).get("data") or []
+        except Exception:  # noqa: BLE001 — нет API / сервер не ответил: не мешаем ходу
+            return False
+        states = [((d.get("status") or {}).get("status") or "") for d in data]
+        if data:
+            seen_any = True
+            if all(st in ("connected", "failed", "disabled", "needs_auth") for st in states):
+                return True
+        elif seen_any or time.time() > deadline - timeout_s + 3:  # MCP в конфиге нет — не ждём все 20 с
+            return True
+        time.sleep(0.25)
+    if log:
+        log.info(f"opencode serve: MCP в {directory} не подключился за {timeout_s:.0f} с — ход как есть")
+    return False

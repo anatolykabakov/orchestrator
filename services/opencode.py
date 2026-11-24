@@ -91,6 +91,8 @@ class OpencodeService:
             else None
         )
         env = _env(cwd)
+        if srv:  # MCP подключается на директорию — до хода, иначе первый вызов «Unknown tool» (24.11)
+            opencode_server.warm(srv, cwd, log=self.log)
         cmd = [_bin(), "run"] + (["--server", srv["url"]] if srv else ["--standalone"])
         if srv:
             env["OPENCODE_PASSWORD"] = srv["password"]
