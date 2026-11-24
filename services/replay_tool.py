@@ -958,6 +958,47 @@ def ab_status(jid: str) -> str:
     return f"{jid}: {state}, {int(time.time() - started)} с; готовых прогонов окна: {len(runs)} из 3"
 
 
+# --- состояние фона по id (стенд s-…, задание ab-…) -------------------------------------------
+# Чат запускает сборку стенда / A/B и отвечает «запущено» — итог приходит позже. agents/inbox/bg_watch по этим id
+# возвращается в тред сам (24.11: оба стенда A/B navigation!426 упали через 5 мин, тред висел на «запущен»).
+BG_ID = re.compile(r"\b(s-[0-9a-f]{10}|ab-[0-9a-f]{8})\b")
+
+
+def _build_errors(log: Path, n: int = 6) -> list[str]:
+    if not log.exists():
+        return []
+    lines = log.read_text(errors="replace").splitlines()
+    err = [ln for ln in lines if re.search(r"error:|CMake Error|ERROR:|undefined reference", ln)]
+    return [e[:300] for e in err[:n]]  # первые: последние — эхо conan о той же ошибке
+
+
+def bg_state(bid: str) -> tuple[str, str]:
+    """→ (running | ready | failed | gone, текст итога). gone — такого фона нет (чужой id в тексте, почищен)."""
+    if bid.startswith("s-"):
+        meta = STANDS / f"{bid}.json"
+        if not meta.exists():
+            return "gone", ""
+        if _alive(STANDS / f"{bid}.building"):
+            return "running", ""
+        m = json.loads(meta.read_text())
+        what = ", ".join(m.get("pins") or []) + (f", {m['replay']}" if m.get("replay") else "")
+        if (STANDS / bid / "build/Release/replay").exists():
+            return "ready", f"стенд {bid} собран ({what})"
+        err = _build_errors(STANDS / f"{bid}.log")
+        body = "\n".join(err) or "ошибок в логе нет — сборку оборвали (перезапуск контейнера?)"
+        return "failed", f"стенд {bid} не собрался ({what}); лог {STANDS / f'{bid}.log'}:\n```\n{body}\n```"
+    if bid.startswith("ab-"):
+        if (RUNS / f"{bid}.txt").exists():
+            text = (RUNS / f"{bid}.txt").read_text()
+            return ("failed" if text.startswith("❗") else "ready"), text
+        if not (RUNS / f"{bid}.json").exists():
+            return "gone", ""
+        if _alive(RUNS / f"{bid}.pid"):
+            return "running", ""
+        return "failed", f"A/B {bid}: фон завершился без итога (лог {RUNS / f'{bid}.log'})"
+    return "gone", ""
+
+
 # --- проверка фикса MR по бэгу ----------------------------------------------------------------
 LIVE_BY_PKG = {"local_map_builder": "lmb"}  # пакет → live-модуль; navigation (DA) в replay живой всегда
 

@@ -107,6 +107,49 @@ class TestGitlabChatAdapter(unittest.TestCase):
         self.assertTrue(ctx.ledger.done("glc", "g/p!7#t2#n5"))
         self.assertEqual(ctx.ledger.get_state("opencode.session.glthread-g-p-7-t2"), "ses_g")
 
+    def test_background_watch_returns_to_thread(self):
+        """Ответ «стенд собирается» → слежение; упал — ответ в тред без модели; готов — продолжение хода (24.11)."""
+        from unittest import mock
+
+        from orchestrator.agents.inbox import gitlab as G
+        from orchestrator.services import replay_tool as R
+
+        mr = {"id": "g/p!7", "project": "g/p", "branch": "f", "mine": False, "title": "x"}
+        cmd = {"mr": mr, "id": "t2", "last_note_id": "n5", "text": "@qwen сделай A/B тест"}
+        ctx, replies = self._ctx([cmd])
+        state = {"s-0123456789": ("running", ""), "ab-89abcdef": ("running", "")}
+        answers = iter(["стенд s-0123456789 собирается\nпинговни меня через 15 минут", "A/B ab-89abcdef запущен"])
+        prompts_seen = []
+
+        def run(prompt, **kw):
+            prompts_seen.append(prompt)
+            return next(answers), "ses_g"
+
+        ctx.services.opencode = SimpleNamespace(run=run)
+        texts = []
+        ctx.services.gitlab.reply_thread = lambda mr_id, tid, text, role: (
+            replies.append((mr_id, tid, role)), texts.append(text))
+        with mock.patch.object(R, "bg_state", side_effect=lambda i: state[i]), \
+                mock.patch.object(G, "ensure_repo", return_value=""), mock.patch.object(G, "repo_lock"):
+            G.chat_one(ctx, G.chat_poll(ctx, None)[0])
+            self.assertIn("вернусь в этот тред сам", texts[-1])
+            self.assertNotIn("пинговни", texts[-1])
+            self.assertEqual(G.chat_poll(ctx, None), [])  # ещё собирается — молчим
+            state["s-0123456789"] = ("ready", "стенд s-0123456789 собран")
+            cont = G.chat_poll(ctx, None)
+            self.assertEqual([c["last_note_id"][:3] for c in cont], ["bg-"])
+            self.assertIn("сделай A/B тест", cont[0]["text"])
+            self.assertEqual(G.chat_poll(ctx, None)[0]["last_note_id"], cont[0]["last_note_id"])  # не потеряно
+            G.chat_one(ctx, cont[0])  # продолжение запускает A/B — теперь следим за ним
+            self.assertEqual(G.chat_poll(ctx, None), [])
+            state["ab-89abcdef"] = ("failed", "❗ A/B упал: BagError: нет бэга")
+            n = len(replies)
+            self.assertEqual(G.chat_poll(ctx, None), [])
+            self.assertEqual(len(replies), n + 1)  # упало — ответ в тред без хода модели
+            self.assertIn("нет бэга", texts[-1])
+            self.assertEqual(len(prompts_seen), 2)
+            self.assertEqual(ctx.ledger.states("bgwatch."), {})
+
 
 if __name__ == "__main__":
     unittest.main()

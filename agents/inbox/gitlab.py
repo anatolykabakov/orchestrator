@@ -51,7 +51,7 @@ from ..taskctx import (
     tracedir,
     workspace,
 )
-from . import core
+from . import bg_watch, core
 from . import hold as holds
 from . import split as splitter
 
@@ -859,8 +859,12 @@ def chat_poll(ctx, _params):
     trigger = ctx.settings.get("chat.trigger", "@qwen")
     found = gl.qwen_threads(trigger, limit=ctx.settings.get("gitlab_chat.poll_limit", 10))
     fresh = [m for m in found if not core.seen(ctx, "glc", _chat_key(m))]
+    # фон, запущенный прошлыми ходами (стенд, A/B): упал — ответ в тред тут же; готов — продолжение хода
+    cont = bg_watch.due(ctx, trigger, seen=lambda k: core.seen(ctx, "glc", k))
+    if cont:
+        ctx.log.info(f"gitlab_chat: фон готов — продолжаю в {len(cont)} тредах")
     ctx.log.info(f"gitlab_chat: {len(found)} с «{trigger}», {len(fresh)} новых")
-    return fresh
+    return cont + fresh  # продолжения первыми: их ждут дольше
 
 
 @registry.agent("gitlab_chat.handle_one")
@@ -949,6 +953,10 @@ def _chat(ctx, item, stack):
         answer = "(модель сбойнула формат ответа — переспроси, я на месте)"
     answer = answer[: ctx.settings.get("gitlab_chat.max_reply_chars", 8000)]
     answer = _chat_actions(ctx, mr, item, skey, ticket, answer)  # «fix» — правка в этом MR через очередь work
+    watched = bg_watch.remember(ctx, item, query, answer)  # стенд/A/B ещё идёт — демон вернётся в тред сам
+    if watched:
+        answer = re.sub(r"(?im)^.*(пингани|пинговни|напомни|переспроси)[^\n]*$", "", answer).strip()
+        answer += f"\n\n_Слежу за {', '.join(watched)}: когда закончится — вернусь в этот тред сам._"
     if task_chat:
         pass  # форк — основную сессию задачи не трогаем (контекст, восстановленный open_task_session, в ней уже)
     elif sid and not ctx.dry_run:
