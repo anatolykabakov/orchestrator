@@ -56,6 +56,11 @@ def minutes_left(ctx, post: dict) -> float:
     return adcu_left(post["ts"], post["deadline"]) - float(ctx.settings.get("aw_ride.lead_min", 60))
 
 
+def _at(p: dict) -> str:
+    a = str(p.get("author") or "")
+    return f"@{a} " if a and a != "?" else ""
+
+
 def _say(ctx, text: str, root: str = "") -> str:
     """Пост / ответ в ~adas-aw (с пометкой ассистента) → id поста."""
     from ...services.disclosure import mark
@@ -190,12 +195,14 @@ def _collect(ctx, st: dict, left: float) -> None:
                     "ok": False,
                     "why": "после дедлайна",
                 }
-                _say(ctx, f"{mid.rsplit('/', 1)[-1]}: прислан после дедлайна — в этот накат не беру", p["post_id"])
+                # 24.11: root — корень треда (ответ на ответ MM отклоняет 400 «Ошибочный RootId», и ссылка не
+                # записывалась — каждый прогон падал на ней же); автору — упоминанием
+                _say(ctx, f"{_at(p)}{mid.rsplit('/', 1)[-1]}: прислан после дедлайна — в этот накат не беру", st["post_id"])
                 continue
             mr, why = gate(ctx, mid)
             st["links"][mid] = {"by": p.get("author", ""), "post": p["post_id"], "ok": not why, "why": why, "mr": mr}
             short = mid.rsplit("/", 1)[-1]
-            _say(ctx, f"{short}: беру в накат" if not why else f"{short}: не беру — {why}", p["post_id"])
+            _say(ctx, _at(p) + (f"{short}: беру в накат" if not why else f"{short}: не беру — {why}"), st["post_id"])
 
 
 # --- сборка ветки appware ----------------------------------------------------------------------------------------

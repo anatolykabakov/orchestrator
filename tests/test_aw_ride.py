@@ -144,7 +144,7 @@ class TestFlow(_Base):
                 },
             ]
             AW.one(self.ctx(), POST)
-        self.assertEqual(self.said[1:], ["adcu_soc_sw!10: беру в накат", "adcu_soc_sw!11: не беру — MR в Draft"])
+        self.assertEqual(self.said[1:], ["@dev adcu_soc_sw!10: беру в накат", "@dev adcu_soc_sw!11: не беру — MR в Draft"])
         with (
             mock.patch.object(AW, "_say", side_effect=lambda ctx, text, root="": self.said.append(text) or ""),
             mock.patch.object(AW, "minutes_left", return_value=-1),
