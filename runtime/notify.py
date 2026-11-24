@@ -171,7 +171,7 @@ def daily_flag(ctx, mm, kind: str, text: str, keep: int = 5) -> None:
     """❗ в дневном треде — строкой в корне (последние keep): видно в канале без открытия треда."""
     k = f"notify.daily_flags.{kind}.{today()}"
     flags = [f for f in (ctx.ledger.get_state(k, "") or "").split("\n") if f]
-    short = _LINK.sub(r"\1", text).removeprefix("❗ к тебе:").strip()[:140]
+    short = re.sub(r"^(?:[\w-]+:\s*)?❗\s*(?:к тебе:)?\s*", "", _LINK.sub(r"\1", text)).strip()[:140]
     flags = (flags + [f"❗ {time.strftime('%H:%M')} {short}"])[-keep:]
     ctx.ledger.set_state(k, "\n".join(flags))
     base = (ctx.ledger.get_state(f"notify.daily_title.{kind}.{today()}", "") or "").split("\n❗")[0]
