@@ -330,6 +330,12 @@ def _do_subdrift(ctx, gl, mr, paths):
             dry=ctx.dry_run,
         )
     if not fixed:
+        mixed = subdrift.bot_touched(
+            checkout_path(ctx.settings, mr["project"]), mr.get("branch", ""), mr.get("target") or "master", paths
+        )
+        if not mixed:  # указатель двигали только люди/задача — намеренно, бот не откатывал: молчим
+            raise SkipItem(f"{mr['id']}: указатели подмодулей ({', '.join(paths)}) сдвинуты намеренно — не трогаю")
+        paths = mixed
         # 22.11 (ревью сессий ADAS-55324): MR молча пропускался, а кодер правкой файлов gitlink вернуть не может
         ctx.report(
             mr,

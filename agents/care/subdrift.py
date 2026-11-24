@@ -35,6 +35,23 @@ def _git(repo, *a, env=None):
     return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, env=env)
 
 
+def bot_touched(repo: str, branch: str, target: str, paths: list[str]) -> list[str]:
+    """Пути, указатель которых в ветке менял бот CI (хотя бы один из коммитов). 25.11 adcu!2970: указатель
+    depend/atom_addon сдвинула сама задача (парный MR в addon) — «к тебе: сдвинут не только ботом» на каждый head
+    был ложной тревогой: бот его не трогал, править нечего."""
+    _git(repo, "fetch", "-q", "origin", branch, target)
+    head, tgt = f"origin/{branch}", f"origin/{target}"
+    base = _git(repo, "merge-base", tgt, head).stdout.strip()
+    if not base:
+        return []
+    out = []
+    for p in paths:
+        authors = _git(repo, "log", "--format=%an", f"{base}..{head}", "--", p).stdout.splitlines()
+        if any(BOTS.search(a) for a in authors if a):
+            out.append(p)
+    return out
+
+
 def restore(repo: str, branch: str, target: str, paths: list[str], dry: bool = False) -> tuple[list[str], str]:
     """→ (возвращённые пути, sha нового коммита или ''). Только пути, которые меняли одни боты CI."""
     _git(repo, "fetch", "-q", "origin", branch, target)
