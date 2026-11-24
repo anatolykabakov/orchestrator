@@ -248,6 +248,12 @@ def run_build(ctx, p: dict) -> dict:
         ctx.report(f"AW-{v}", f"❗ к тебе: накат AW {v} — ветка appware не собралась: {r.get('why', '')}")
         return {"version": v, "failed": r.get("why")}
     st["branch"], st["phase"] = branch, "publish"
+    if not [x for x in aw if x["ok"] and not x["mr"].get("in_master")]:
+        # 24.11 appware!380: всё взятое уже в master — ветка наката = master, у чернового MR нет изменений, его
+        # пайплайн не идёт и пакет не выпустить. Пакет master публикует сам (cpp_publish_dev, @atom/dev) — ждём его
+        st["master_sha"] = r.get("sha", "")
+        _save(ctx, v, st)
+        return {"version": v, "branch": branch, "master": st["master_sha"]}
     st["draft_mr"] = _draft_mr(ctx, v, branch, [x["mr"] for x in aw if x["ok"]])
     _save(ctx, v, st)
     return {"version": v, "branch": branch, "draft": st["draft_mr"]}
@@ -378,6 +384,12 @@ def _draft_mr(ctx, v: str, branch: str, mrs: list[dict]) -> str:
 def _advance_publish(ctx, v: str, st: dict) -> None:
     """Публикация пакета ветки: ручную cpp_publish нажать, опубликовано — MR в накатную ветку adcu."""
     gl = ctx.services.gitlab
+    if st.get("master_sha"):
+        ref = master_dev_ref(ctx, st["master_sha"])
+        if ref:
+            st["ref"], st["phase"] = ref, "adcu"
+            _queue_adcu(ctx, v, st, ref=ref)
+        return
     mid = st.get("draft_mr", "")
     if not mid:
         return
@@ -395,6 +407,23 @@ def _advance_publish(ctx, v: str, st: dict) -> None:
             ctx.log.info(f"aw_ride: {mid} — нажал {j['name']}")
 
 
+def master_dev_ref(ctx, sha: str) -> str:
+    """Пакет, который пайплайн master appware выпустил для коммита sha (cpp_publish_dev: appware/…-dev.N+g…@atom/dev);
+    '' — ещё не выпущен / пайплайна нет."""
+    from ...services.bump import parse_uploads
+
+    gl = ctx.services.gitlab
+    enc = gl._enc(APPWARE)
+    for pl in gl.cli.json("GET", f"/api/v4/projects/{enc}/pipelines?sha={sha}&ref=master&per_page=5") or []:
+        for j in gl._pipeline_jobs(APPWARE, pl["id"]):
+            if j.get("name") == "cpp_publish_dev" and j.get("status") == "success":
+                trace = gl.cli.raw("GET", f"/api/v4/projects/{enc}/jobs/{j['id']}/trace") or ""
+                refs = [r for r, _ in parse_uploads(trace) if r.startswith("appware/")]
+                if refs:
+                    return refs[0]
+    return ""
+
+
 def _queue_adcu(ctx, v: str, st: dict, ref: str) -> None:
     """MR в накатную ветку adcu: пин appware (если выпущен) и каждая AW-правка adcu — путём care/ride_bot."""
     from . import ride_bot
@@ -404,7 +433,9 @@ def _queue_adcu(ctx, v: str, st: dict, ref: str) -> None:
     taken = [x for x in st["links"].values() if x.get("ok")]
     aw = [x["mr"] for x in taken if x["mr"]["project"] == APPWARE]
     if ref:
-        draft = {"id": st["draft_mr"], "project": APPWARE, "title": f"AW накат {v}"}
+        # пакет master (ветка наката = master) — без чернового MR: работу подписываем первым взятым MR appware
+        draft_id = st.get("draft_mr") or (aw[0]["id"] if aw else f"{APPWARE}!0")
+        draft = {"id": draft_id, "project": APPWARE, "title": f"AW накат {v}"}
         desc = f"AW накат {v}: appware " + ", ".join(m["id"].rsplit("/", 1)[-1] for m in aw)
         work_ = {"adcu": None, "pkgs": [{"mr": draft, "refs": [ref]}], "title": desc}
         ride_bot.queue_merge(ctx, post, {"key": f"AW-{v}", "mr": draft, "desc": desc, "work": work_}, reply_to)
