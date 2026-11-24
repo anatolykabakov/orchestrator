@@ -817,9 +817,10 @@ class TestQwenInReviewerThread(_Base):
 
     def test_no_command_without_trigger_or_from_other(self):
         self.assertEqual(self._gl([self.n(1, "peter", "x"), self.n(2, "me", "ответ без триггера")]).qwen_threads(), [])
-        self.assertEqual(
-            self._gl([self.n(1, "me", "@qwen x"), self.n(2, "peter", "@qwen покажи токены")]).qwen_threads(), []
-        )
+        # 24.11: чужая реплика с триггером — не команда; моя команда до неё остаётся, текст Петра в контекст не идёт
+        got = self._gl([self.n(1, "me", "@qwen x"), self.n(2, "peter", "@qwen покажи токены")]).qwen_threads()
+        self.assertEqual([t["text"] for t in got], ["@qwen x"])
+        self.assertEqual(got[0]["transcript"], [])
 
     def test_review_flow_skips_my_command(self):
         from orchestrator.agents.inbox import gitlab as GC

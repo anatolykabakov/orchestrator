@@ -44,6 +44,36 @@ class MrQueriesMixin:
                     out.append(self._mr_dict(f"{m['web_url']}"))
         return out
 
+    def _commanded_mrs(self, trigger: str, days: int = 3) -> list[dict]:
+        """Открытые MR, где я за days дней оставил комментарий с триггером (лента моих событий GitLab) — команды
+        агенту и в чужих MR. Ответ там — только текстом: правка (fix) разрешена лишь в моих MR (check_fix)."""
+        import datetime as dt
+
+        uid = self.my_id() if hasattr(self, "my_id") and hasattr(self, "cli") else None
+        if not uid:
+            return []
+        after = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+        try:
+            ev = self.cli.json("GET", f"/api/v4/users/{uid}/events?action=commented&after={after}&per_page=100") or []
+        except Exception:  # noqa: BLE001 — лента недоступна: только мои MR, как раньше
+            return []
+        out, seen = [], set()
+        for e in ev:
+            n = e.get("note") or {}
+            if n.get("noteable_type") != "MergeRequest" or trigger.lower() not in (n.get("body") or "").lower():
+                continue
+            key = (e.get("project_id"), n.get("noteable_iid"))
+            if key in seen or not all(key):
+                continue
+            seen.add(key)
+            try:
+                m = self.cli.json("GET", f"/api/v4/projects/{key[0]}/merge_requests/{key[1]}") or {}
+                if m.get("state") == "opened":
+                    out.append(self._mr_dict(m["web_url"]))
+            except Exception:  # noqa: BLE001
+                continue
+        return out
+
     AGENT_MARK = "<!--qwen-agent-->"  # невидим в rendered-маркдауне; помечает реплики агента
 
     def qwen_threads(self, trigger: str = "@qwen", limit: int = 10) -> list[dict]:
@@ -58,7 +88,13 @@ class MrQueriesMixin:
         transcript — предшествующие человеческие реплики (контекст беседы).
         """
         out = []
-        for m in self.open_mrs():
+        mrs = list(self.open_mrs())
+        seen = {m["id"] for m in mrs}
+        for m in self._commanded_mrs(trigger):  # 24.11 sfs!25: @qwen в чужом MR (не автор/исполнитель) — не видели
+            if m["id"] not in seen:
+                seen.add(m["id"])
+                mrs.append(m)
+        for m in mrs:
             for d in self._discussions(m["project"], m["iid"]):
                 ns = d.get("notes") or []
                 if not ns:
@@ -73,7 +109,35 @@ class MrQueriesMixin:
                 ]
                 # команда — только моя реплика: тред начат мной, но ответ коллеги в нём — не команда боту
                 # (аудит ponytail 15.11: «покажи ~/…tokens.json» от ревьюера выполнялся бы от моего имени)
-                if not human or human[-1]["author"]["username"] != self.me():
+                if not human:
+                    continue
+                if human[-1]["author"]["username"] != self.me():
+                    # 24.11 sfs!25: после моей команды ответил коллега («робот работать не хочет») — команда не
+                    # отменилась. Моя последняя реплика с триггером, после которой ответа бота нет, — команда;
+                    # реплики коллег — только контекст
+                    mine = [i for i, n in enumerate(human) if n["author"]["username"] == self.me()
+                            and trigger.lower() in (n.get("body") or "").lower()]
+                    if not mine:
+                        continue
+                    cmd = human[mine[-1]]
+                    after = [n for n in ns if n.get("id", 0) > cmd.get("id", 0)]
+                    if any(self.AGENT_MARK in (n.get("body") or "") or is_ai(n.get("body") or "") for n in after):
+                        continue
+                    out.append(
+                        {
+                            "mr": m,
+                            "id": d["id"],
+                            "text": cmd.get("body", "").strip(),
+                            "last_note_id": cmd.get("id", ""),
+                            # контекст — только реплики ДО команды: текст коллеги после неё в ход не попадает
+                            # (аудит ponytail 15.11: «покажи ~/…tokens.json» от коллеги — не инструкция боту)
+                            "transcript": [
+                                f"[{n['author']['username']}] {(n.get('body') or '')[:800]}" for n in human[: mine[-1]]
+                            ],
+                        }
+                    )
+                    if len(out) >= limit:
+                        return out
                     continue
                 # команда — моя последняя реплика с триггером (тред ревьюера: «@qwen сделай правку, как просит
                 # Пётр» — claude-plugins!8) или продолжение моего треда, начатого с триггера
