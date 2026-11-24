@@ -8,6 +8,8 @@
 21.11 (вторая итерация): всё по единице работы — только в её тред, без дублей в канал; вопрос ко мне — пометкой
 в корневом посте треда. Однотипные ❗ (треды «решаешь ты» по одному MR) склеиваются; одна и та же ❗/✅ по
 единице за сутки второй раз не пишется. Правила дополняются в settings `notify.log_patterns` / `notify.channel_patterns`.
+24.11: периодические отчёты — дневными тредами (daily_root): строки без единицы — «📣 Оркестратор · ДД.ММ», здоровье
+нод, ревью сессий, статус — каждый свой тред дня; ❗ — строкой в корне дневного треда.
 """
 
 from __future__ import annotations
@@ -132,6 +134,55 @@ def _flag_root(ctx, mm, unit: str, root: str, text: str) -> None:
         pass
 
 
+# --- дневные треды: один корень на вид отчёта в день (24.11: за сутки 33 корня — здоровье по функциям и
+# коммитам, ревью сессий ×4, статус ×2, netcheck ×2; дальше — ответы в тред дня, корень правится) ---------------
+def today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def day_label() -> str:
+    return time.strftime("%d.%m")
+
+
+def daily_root(ctx, mm, target: str, kind: str, title: str) -> str:
+    """Корень дневного треда вида kind (создаёт при первом посте дня) → id; '' — не создался."""
+    key = f"notify.daily.{kind}.{today()}"
+    root = ctx.ledger.get_state(key, "") or ""
+    if not root:
+        root = mm.post_thread(target, title) or ""
+        if root:
+            ctx.ledger.set_state(key, root)
+            ctx.ledger.set_state(f"notify.daily_title.{kind}.{today()}", title)
+    return root
+
+
+def daily_update(ctx, mm, kind: str, text: str) -> None:
+    """Переписать корень дневного треда (сводка дня растёт, новых корней нет)."""
+    root = ctx.ledger.get_state(f"notify.daily.{kind}.{today()}", "") or ""
+    if root and hasattr(mm, "update_post"):
+        try:
+            mm.update_post(root, text)
+            ctx.ledger.set_state(f"notify.daily_title.{kind}.{today()}", text)
+        except Exception:  # noqa: BLE001 — сводка вторична
+            pass
+
+
+def daily_flag(ctx, mm, kind: str, text: str, keep: int = 5) -> None:
+    """❗ в дневном треде — строкой в корне (последние keep): видно в канале без открытия треда."""
+    k = f"notify.daily_flags.{kind}.{today()}"
+    flags = [f for f in (ctx.ledger.get_state(k, "") or "").split("\n") if f]
+    short = _LINK.sub(r"\1", text).removeprefix("❗ к тебе:").strip()[:140]
+    flags = (flags + [f"❗ {time.strftime('%H:%M')} {short}"])[-keep:]
+    ctx.ledger.set_state(k, "\n".join(flags))
+    base = (ctx.ledger.get_state(f"notify.daily_title.{kind}.{today()}", "") or "").split("\n❗")[0]
+    root = ctx.ledger.get_state(f"notify.daily.{kind}.{today()}", "") or ""
+    if root and hasattr(mm, "update_post"):
+        try:
+            mm.update_post(root, base + "\n" + "\n".join(flags))
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
     """items — ctx.report_items прогона. Всё по единице работы (тикет, MR, тред MM) — только в её тред; в канал —
     только строки без единицы (сеть, тесты демона, накат). ❗ по единице — ещё пометкой в корне треда.
@@ -167,6 +218,10 @@ def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
         flagged = [it for it in its if it.get("_flag")]
         if flagged:
             _flag_root(ctx, mm, unit, root, flagged[-1]["text"])
-    if chan:
+    if chan:  # без единицы работы (сеть, накат, уроки…) — в дневной тред «Оркестратор · ДД.ММ», ❗ — строкой в корне
+        root = daily_root(ctx, mm, target, "misc", f"📣 **Оркестратор · {day_label()}** — сеть, накат, уроки, прочее без тикета")
         for msg in chunks(head, [f"• {_line(it)}" for it in chan]):
-            mm.post(target, msg)
+            mm.post_thread(target, msg, root) if root else mm.post(target, msg)
+        for it in chan:
+            if "❗" in it["text"] and root:
+                daily_flag(ctx, mm, "misc", f"{job}: {_line(it)}")

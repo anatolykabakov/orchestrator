@@ -341,7 +341,7 @@ def _detail(r: dict) -> str:
 
 @registry.agent("session_review.report")
 def report(ctx, results):
-    """Один пост «🧐 Ревью сессий» со ссылками на работы; замечания по каждой — ответами в его треде."""
+    """Тред дня «🧐 Ревью сессий · ДД.ММ»: корень — сессии дня (правится), замечания по каждой — ответами."""
     from .session_audit import label
 
     res = [r for r in results or [] if r]
@@ -350,11 +350,18 @@ def report(ctx, results):
     mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
     if not hot or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
         return {"reviewed": len(res)}
-    lines = [f"🧐 **Ревью сессий** — {len(hot)} с замечаниями"]
+    from ...runtime import notify
+
+    # 24.11: корень на каждый прогон (4 за сутки) → один тред в день, корень — список сессий дня
+    k = f"session_review.day.{notify.today()}"
+    day = [x for x in (ctx.ledger.get_state(k, "") or "").split("\n") if x]
     for r in hot:
         b = sum(1 for f in r["fs"] if f.get("severity") == "blocker")
-        lines.append(f"- {label(ctx, r['name'])} — замечаний: {len(r['fs'])}" + (f", блокеров: {b}" if b else ""))
-    root = mm.post_thread(target, "\n".join(lines))
+        day.append(f"- {label(ctx, r['name'])} — замечаний: {len(r['fs'])}" + (f", блокеров: {b}" if b else ""))
+    ctx.ledger.set_state(k, "\n".join(day))
+    title = f"🧐 **Ревью сессий · {notify.day_label()}** — {len(day)} с замечаниями\n" + "\n".join(day[-15:])
+    root = notify.daily_root(ctx, mm, target, "session_review", title)
+    notify.daily_update(ctx, mm, "session_review", title)
     for r in hot:
         mm.post_thread(target, f"**{label(ctx, r['name'])}**\n{_detail(r)}", root)
         ctx.ledger.mark("notify", r["once"])

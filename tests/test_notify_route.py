@@ -96,10 +96,13 @@ class TestNotifyRoute(unittest.TestCase):
         self.assertIn("3 тредов ждут твоего решения (fix_my_mr)", line)
         self.assertIn("https://gl/7#n2", line)
 
-    def test_no_unit_goes_to_channel(self):
+    def test_no_unit_goes_to_daily_thread(self):
+        # 24.11: строки без единицы работы — в тред дня «📣 Оркестратор · ДД.ММ», не корнями в канал
         self._run("ride-bot", lambda ctx: ctx.report("ride-bot", "накат 2026.47.4: проверяю"))
-        self.assertEqual(len(self.mm.chan), 1)
-        self.assertEqual(self.mm.thread, [])
+        self._run("netcheck", lambda ctx: ctx.report("netcheck", "❗ корп-сеть недоступна"))
+        self.assertEqual(len(self.mm.chan), 1)  # один корень — тред дня (фейк кладёт корни в chan)
+        self.assertIn("Оркестратор", self.mm.chan[0])
+        self.assertEqual(len(self.mm.thread), 2)  # строки обоих прогонов — ответами в нём
 
 
 if __name__ == "__main__":

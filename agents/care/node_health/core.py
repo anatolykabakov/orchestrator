@@ -429,26 +429,18 @@ def node_line(nd: Node, runs: list[dict]) -> str:
     return f"**{nd.title}** — бегов {len(runs)}: " + " · ".join(parts)
 
 
-def vkey(version: str, r: dict) -> str:
-    """Ключ треда: версия наката; сборки вне наката — одна на день (24.11: тред на каждый коммит × функцию — 20
-    тредов за ночь)."""
-    if not version.startswith(BUILD):
-        return version
-    import datetime as dt
-
-    return BUILD + dt.datetime.fromtimestamp(r.get("at") or time.time(), tz=dt.timezone.utc).strftime("%d.%m")
+def _vlabel(v: str) -> str:
+    return "вне наката" if v.startswith(BUILD) else f"накат {v}"
 
 
-def group_of(n: str) -> str:
-    return "lmb" if n == "lmb" else "fn"  # функции — один общий тред
+def summary(by_node: dict[str, list[dict]]) -> str:
+    """Корень треда дня: строка на ноду — бегов за день, 🔴/🟢, какие требования, какие версии."""
+    from ....runtime import notify
 
-
-def summary(group: str, key: str, by_node: dict[str, list[dict]]) -> str:
-    what = f"вне наката · {key[len(BUILD):]}" if key.startswith(BUILD) else f"накат {key}"
-    title = "LMB" if group == "lmb" else "функций"
-    lines = [f"📈 **Здоровье {title} · {what}** (по записи, весь бег, только отчёт; в ответах — беги с новыми 🔴)"]
-    for n in sorted(by_node):
-        lines.append("- " + node_line(NODES[n], by_node[n]))
+    lines = [f"📈 **Здоровье · {notify.day_label()}** (по записи, весь бег; в ответах — беги с новыми 🔴)"]
+    for n in sorted(by_node, key=lambda x: (x != "lmb", x)):
+        vers = sorted({_vlabel(v) for r in by_node[n] for v in r.get("versions") or []})
+        lines.append(f"- {node_line(NODES[n], by_node[n])}" + (f" ({', '.join(vers)})" if vers else ""))
     return "\n".join(lines)
 
 
@@ -464,35 +456,26 @@ def runs_of(ctx, n: str) -> list[dict]:
 
 @registry.agent("node_health.report")
 def report(ctx, results):
-    """Новые замеры → тред на (LMB | функции) × версию наката (сборки вне наката — тред на день): корень — строка
-    на ноду (бегов, 🔴/🟢, какие требования), правится; ответ — только бег с новым нарушением (24.11: ответ на
-    каждый чистый бег — 57 строк «🟢 новых нарушений нет» за ночь)."""
+    """Новые замеры → один тред в день на все ноды и версии (24.11: тред на функцию × коммит — 20 за ночь; затем
+    на группу × версию — всё равно по 3–5 в день). Корень — строка на ноду за день (правится), ответ — только бег с
+    новым нарушением."""
+    from ....runtime import notify
+
     new = [r for r in results or [] if r and r.get("reqs") is not None]
     ctx.log.info(f"node_health: измерено {len(new)}")
     mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
     if not new or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
         return {"measured": len(new)}
-    keys = {(group_of(r.get("node") or "lmb"), vkey(v, r)) for r in new for v in r["versions"]}
-    all_runs = {n: runs_of(ctx, n) for n in {r.get("node") or "lmb" for r in new} | {n for n in NODES if group_of(n) == "fn"}}
-    for group, key in sorted(keys):
-        by_node = {
-            n: [r for r in rs if any(vkey(v, r) == key for v in r.get("versions") or [])]
-            for n, rs in all_runs.items()
-            if group_of(n) == group
-        }
-        by_node = {n: rs for n, rs in by_node.items() if rs}
-        text = summary(group, key, by_node)
-        meta = k_meta("lmb" if group == "lmb" else "fn", f"thread.{key}")
-        root = ctx.ledger.get_state(meta, "")
-        if root and hasattr(mm, "update_post"):
-            mm.update_post(root, text)
-        else:
-            root = mm.post_thread(target, text)
-            ctx.ledger.set_state(meta, root)
-        for r in new:
-            n = r.get("node") or "lmb"
-            if group_of(n) == group and any(vkey(v, r) == key for v in r["versions"]) and _bad(r):
-                mm.post_thread(target, bag_detail(NODES[n], r), root)
+    start = time.mktime(time.strptime(notify.today(), "%Y-%m-%d"))
+    all_runs = {n: runs_of(ctx, n) for n in NODES}
+    by_node = {n: [r for r in rs if (r.get("at") or 0) >= start] for n, rs in all_runs.items()}
+    by_node = {n: rs for n, rs in by_node.items() if rs}
+    text = summary(by_node)
+    root = notify.daily_root(ctx, mm, target, "health", text)
+    notify.daily_update(ctx, mm, "health", text)
+    for r in new:
+        if root and _bad(r):
+            mm.post_thread(target, bag_detail(NODES[r.get("node") or "lmb"], r), root)
     for n in {r.get("node") or "lmb" for r in new}:  # динамика версий наката
         for v in {v for r in new if (r.get("node") or "lmb") == n for v in r["versions"] if not v.startswith(BUILD)}:
             last = ctx.ledger.get_state(k_meta(n, "last_version"), "")

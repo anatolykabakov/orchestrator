@@ -240,8 +240,8 @@ class FunctionChecks2(unittest.TestCase):
 
 
 class ReportGrouping(unittest.TestCase):
-    """24.11: за ночь 20 тредов (функция × коммит) и 57 ответов «🟢 нет нарушений» — теперь тред на LMB / функции ×
-    версию (вне наката — на день), ответ — только бег с новым нарушением."""
+    """24.11: за ночь 20 тредов (функция × коммит) и 57 ответов «🟢 нет нарушений» — теперь один тред здоровья в
+    день, ответ — только бег с новым нарушением."""
 
     def test_one_thread_per_group_and_replies_only_for_violations(self):
         import json as _j
@@ -280,6 +280,9 @@ class ReportGrouping(unittest.TestCase):
         core.report(ctx, new)
         roots = [t for r, t in posts if r is None]
         replies = [t for r, t in posts if r and not r.startswith("upd:")]
-        self.assertEqual(len(roots), 2)  # функции (обе сборки за день — один тред) + LMB
-        self.assertEqual(len(replies), 1)
-        self.assertIn("🔴 1", next(t for t in roots if "функций" in t))
+        self.assertEqual(len(roots), 1)  # 24.11: один тред здоровья в день — все ноды и версии
+        self.assertEqual(len(replies), 1)  # ответ — только бег с нарушением
+        self.assertIn("🔴 1", roots[0])
+        core.report(ctx, [run(fns[1], "B3", True, "ccc")])  # второй прогон за день — тот же тред, корень правится
+        self.assertEqual(len([t for r, t in posts if r is None]), 1)
+        self.assertTrue(any(r and r.startswith("upd:") for r, _t in posts))

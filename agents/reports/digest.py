@@ -696,16 +696,20 @@ def render(ctx, units):
     if target and mm:
         from ...runtime.runner import _chunks
 
+        from ...runtime import notify
+
         lines = text.splitlines()
-        # 22.11: дайджест перерос лимит поста MM (message_length_exceeded) — джоба падала каждый день; режем
-        # по строкам, как уведомления раннера
-        ctx.effect(
-            "post digest",
-            target,
-            lambda: [mm.post(target, m) for m in _chunks(lines[0] if lines else "", lines[1:])],
-            audit="digest.post",
-            detail=text.splitlines()[0][:120] if text else "",
-        )
+
+        def _post():
+            # 22.11: дайджест перерос лимит поста MM — режем по строкам; 24.11: в тред дня «📋 Статус · ДД.ММ» (корень —
+            # строка счётчиков последней выдачи, правится), а не корнями в канал по 2 поста на выдачу
+            head = f"📋 **Статус · {notify.day_label()}** — {time.strftime('%H:%M')}: " + (lines[0] if lines else "")
+            root = notify.daily_root(ctx, mm, target, "status", head) if hasattr(mm, "post_thread") else ""
+            notify.daily_update(ctx, mm, "status", head)
+            for m in _chunks(lines[0] if lines else "", lines[1:]):
+                mm.post_thread(target, m, root) if root else mm.post(target, m)
+
+        ctx.effect("post digest", target, _post, audit="digest.post", detail=text.splitlines()[0][:120] if text else "")
     return {"digest": text, "counts": dict(counts)}
 
 
