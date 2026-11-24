@@ -138,6 +138,9 @@ class MrModelMixin:
             "target": mr.get("target_branch", ""),
             "web_url": mr["web_url"],
             "draft": mr.get("draft", False),
+            # 24.11 ADAS-52774: поля не было — get_mr(...).get("state", "opened") принимал смерженный navigation!418
+            # за открытую базу цепочки, и задача строила ветку от удалённой ветки MR («нет чекаута» на всех шагах)
+            "state": mr.get("state", ""),
             "threads": threads,
             "updated_at": mr.get("updated_at", ""),
             "notes_count": int(mr.get("user_notes_count") or 0),  # watch: новая реплика → событие mr.note
