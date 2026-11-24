@@ -92,11 +92,13 @@ def run_combine(ctx, p: dict) -> dict:
     h = _HASH.search(item["their"].split("@", 1)[0] + "@")
     if not h:
         return fail("в их пине нет git-хеша (не сборка ветки) — совмещать не из чего")
-    base = ensure_repo(ctx.settings, gl, project, mr.get("target") or "dev", ctx.log)
-    if not base:
-        return fail(f"клон {project} не получился")
     branch = branch_name(post["version"], unit, item["pkg"])
+    # 24.11 navigation!426: ensure_repo (переключает ветку общего чекаута) шёл ДО repo_lock — совмещение увело клон
+    # на dev посреди правки gitlab-comments, кодер увидел чужую ветку («ветка MR не вычекана»). Теперь — под локом
     with repo_lock(lockdir(ctx), project):
+        base = ensure_repo(ctx.settings, gl, project, mr.get("target") or "dev", ctx.log)
+        if not base:
+            return fail(f"клон {project} не получился")
         remote = git_authurl(gl, project) or "origin"
         iid = mr.get("iid") or mr["id"].rsplit("!", 1)[-1]
         f = git_net(

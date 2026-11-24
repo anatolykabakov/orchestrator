@@ -45,10 +45,10 @@ def port(ctx, ride_mr: dict, before: str, after: str) -> str:
     gl = ctx.services.gitlab
     project = ride_mr.get("project") or ride_mr["id"].rsplit("!", 1)[0]
     branch = ride_mr["branch"]
-    base = ensure_repo(ctx.settings, gl, project, branch, ctx.log)
-    if not base:
-        return f"клон {project} не получился"
-    with repo_lock(lockdir(ctx), project):
+    with repo_lock(lockdir(ctx), project):  # ensure_repo переключает общий чекаут — только под локом (24.11)
+        base = ensure_repo(ctx.settings, gl, project, branch, ctx.log)
+        if not base:
+            return f"клон {project} не получился"
         remote = git_authurl(gl, project) or "origin"
         f = git_net(["git", "-C", base, "fetch", "-q", remote, "+refs/heads/*:refs/remotes/origin/*"], log=ctx.log)
         if f.returncode != 0:

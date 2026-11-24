@@ -267,10 +267,10 @@ def build_branch(ctx, branch: str, items: list[dict], key: str) -> dict:
 
     gl = ctx.services.gitlab
     dropped: dict[str, str] = {}
-    base = ensure_repo(ctx.settings, gl, APPWARE, "master", ctx.log)
-    if not base:
-        return {"why": "клон appware не получился", "dropped": dropped}
-    with repo_lock(lockdir(ctx), APPWARE):
+    with repo_lock(lockdir(ctx), APPWARE):  # ensure_repo переключает общий чекаут — только под локом (24.11)
+        base = ensure_repo(ctx.settings, gl, APPWARE, "master", ctx.log)
+        if not base:
+            return {"why": "клон appware не получился", "dropped": dropped}
         remote = git_authurl(gl, APPWARE) or "origin"
         refs = [f"+refs/merge-requests/{x['mr']['iid']}/head:refs/orc-awride/mr-{x['mr']['iid']}" for x in items]
         f = git_net(
