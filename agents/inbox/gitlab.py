@@ -954,6 +954,12 @@ def _chat(ctx, item, stack):
     answer = answer[: ctx.settings.get("gitlab_chat.max_reply_chars", 8000)]
     answer = _chat_actions(ctx, mr, item, skey, ticket, answer)  # «fix» — правка в этом MR через очередь work
     watched = bg_watch.remember(ctx, item, query, answer)  # стенд/A/B ещё идёт — демон вернётся в тред сам
+    if watched and item.get("bg"):  # промежуточный шаг (фон → новый фон): в тред не пишем, ждём итога
+        if sid and not ctx.dry_run and not task_chat:
+            ctx.ledger.set_state(skey, sid)
+        ctx.log.info(f"gitlab_chat: {mr['id']}#{item['id']} — продолжение запустило {', '.join(watched)}, жду итога")
+        core.mark(ctx, "glc", req.dedup_key)
+        return {"mr": mr["id"], "thread": item["id"], "silent": watched}
     if watched:
         answer = re.sub(r"(?im)^.*(пингани|пинговни|напомни|переспроси)[^\n]*$", "", answer).strip()
         answer += f"\n\n_Слежу за {', '.join(watched)}: когда закончится — вернусь в этот тред сам._"

@@ -129,6 +129,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
         texts = []
         ctx.services.gitlab.reply_thread = lambda mr_id, tid, text, role: (
             replies.append((mr_id, tid, role)), texts.append(text))
+        ctx.services.gitlab.get_mr = lambda mr_id: {"sha": "5dca2b53a15d00", "state": "opened"}
         with mock.patch.object(R, "bg_state", side_effect=lambda i: state[i]), \
                 mock.patch.object(G, "ensure_repo", return_value=""), mock.patch.object(G, "repo_lock"):
             G.chat_one(ctx, G.chat_poll(ctx, None)[0])
@@ -139,8 +140,12 @@ class TestGitlabChatAdapter(unittest.TestCase):
             cont = G.chat_poll(ctx, None)
             self.assertEqual([c["last_note_id"][:3] for c in cont], ["bg-"])
             self.assertIn("сделай A/B тест", cont[0]["text"])
+            self.assertIn("5dca2b53a1", cont[0]["text"])  # факты GitLab, не клон агента
+            self.assertIn("повторно не запускай", cont[0]["text"])
             self.assertEqual(G.chat_poll(ctx, None)[0]["last_note_id"], cont[0]["last_note_id"])  # не потеряно
-            G.chat_one(ctx, cont[0])  # продолжение запускает A/B — теперь следим за ним
+            n = len(replies)
+            G.chat_one(ctx, cont[0])  # продолжение запускает A/B — следим за ним, в тред не пишем (спам)
+            self.assertEqual(len(replies), n)
             self.assertEqual(G.chat_poll(ctx, None), [])
             state["ab-89abcdef"] = ("failed", "❗ A/B упал: BagError: нет бэга")
             n = len(replies)
