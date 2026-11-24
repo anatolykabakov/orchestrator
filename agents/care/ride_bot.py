@@ -104,7 +104,7 @@ def when_ready(ctx, key: str, mr: dict, desc: str = "") -> None:
 
 def _mr_open(ctx, mr: dict) -> bool | None:
     """Открыт ли MR сейчас (None — не узнать: GitLab не ответил / офлайн-фейк)."""
-    gl = ctx.services.gitlab
+    gl = getattr(ctx.services, "gitlab", None)
     if not hasattr(gl, "mr_state") or not mr.get("id") or "!" not in mr["id"]:
         return None
     proj, iid = mr["id"].rsplit("!", 1)
