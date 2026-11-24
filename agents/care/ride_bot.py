@@ -102,12 +102,32 @@ def when_ready(ctx, key: str, mr: dict, desc: str = "") -> None:
     units.put(ctx.ledger, key, "ride", {**card, "when_ready": True, "mr": mr, "desc": desc}, dry=ctx.dry_run)
 
 
+def _mr_open(ctx, mr: dict) -> bool | None:
+    """Открыт ли MR сейчас (None — не узнать: GitLab не ответил / офлайн-фейк)."""
+    gl = ctx.services.gitlab
+    if not hasattr(gl, "mr_state") or not mr.get("id") or "!" not in mr["id"]:
+        return None
+    proj, iid = mr["id"].rsplit("!", 1)
+    try:
+        return (gl.mr_state(proj, int(iid)) or {}).get("state") == "opened"
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def candidates(ctx, version: str) -> list[dict]:
-    """Работы с ride.want, ещё не накатанные в эту версию: [{key, mr, desc}]."""
+    """Работы с ride.want, ещё не накатанные в эту версию и с ОТКРЫТЫМ MR: [{key, mr, desc}].
+    24.11: adcu!2918 (ADAS-54976) смержен в master 20.11, ветка наката 2026.48.2 от master его уже содержит, а пометка
+    «катать» осталась в карточке — задание наката встало в очередь. Смерженный / закрытый MR — пометка снимается."""
     out = []
     for key, r in units.scan(ctx.ledger, "ride").items():
-        if isinstance(r, dict) and r.get("want") and version not in (r.get("done") or []) and r.get("mr"):
-            out.append({"key": key, "mr": r["mr"], "desc": r.get("desc", ""), "owner": bool(r.get("owner"))})
+        if not (isinstance(r, dict) and r.get("want") and version not in (r.get("done") or []) and r.get("mr")):
+            continue
+        if _mr_open(ctx, r["mr"]) is False:
+            ctx.log.info(f"ride_bot: {key} — {r['mr'].get('id')} уже не открыт (смержен/закрыт), пометку «катать» снимаю")
+            if not ctx.dry_run:
+                units.put(ctx.ledger, key, "ride", {**r, "want": False, "when_ready": False}, dry=ctx.dry_run)
+            continue
+        out.append({"key": key, "mr": r["mr"], "desc": r.get("desc", ""), "owner": bool(r.get("owner"))})
     return out
 
 
