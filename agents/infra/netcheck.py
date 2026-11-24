@@ -94,9 +94,11 @@ def run(ctx, _v):
                 ctx, f"❗ корп-сеть недоступна с {st['since']} UTC: {'; '.join(p['problems'])}. {FIX}"
             )
     elif not st.get("ok", True):
+        # Сеть есть — сразу «ok», сообщение о восстановлении best-effort: 24.11 Mattermost отвечал 503 после
+        # 5-минутного провала сети, «восстановилась» не уходило, и очередь work стояла ещё 20 мин.
         until = _now()
-        if _post(ctx, f"корп-сеть восстановилась: недоступна была {st.get('since', '?')} – {until[11:]} UTC"):
-            st = {"ok": True}
+        _post(ctx, f"корп-сеть восстановилась: недоступна была {st.get('since', '?')} – {until[11:]} UTC")
+        st = {"ok": True}
     else:
         st = {"ok": True}
     if not ctx.dry_run:

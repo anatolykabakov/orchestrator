@@ -88,6 +88,19 @@ class TestNetcheck(unittest.TestCase):
         self.assertEqual(len(mm.sent), 2)
         self.assertIn("восстановилась", mm.sent[1])
 
+    def test_recovery_does_not_wait_for_mattermost(self):
+        """24.11: сеть вернулась, Mattermost 503 — «восстановилась» не ушло, но work не должен стоять."""
+        import json
+
+        from orchestrator.agents.infra import netcheck as N
+
+        mm = MM(up=False)
+        ctx = self._ctx(mm)
+        ctx.ledger.set_state("netcheck.state", json.dumps({"ok": False, "since": "x", "notified": True}))
+        with mock.patch.object(N, "probe", return_value={"ok": True, "problems": []}):
+            N.run(ctx, None)
+        self.assertEqual(json.loads(ctx.ledger.get_state("netcheck.state")), {"ok": True})
+
     def test_all_ok_silent(self):
         from orchestrator.agents.infra import netcheck as N
 
