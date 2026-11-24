@@ -218,3 +218,23 @@ class TestBranch(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MergedAppwareGate(unittest.TestCase):
+    """24.11 appware!374: влитый в master appware MR берётся в накат (ветка наката — от master), влитый adcu — нет."""
+
+    def _ctx(self, proj_state):
+        from types import SimpleNamespace
+
+        cli = SimpleNamespace(json=lambda m, path, body=None: {"state": "merged", "target_branch": "master", "title": "t",
+                                                                 "sha": "s", "source_branch": "b", "web_url": "u",
+                                                                 "author": {"username": "r"}})
+        gl = SimpleNamespace(cli=cli, _enc=lambda p: p.replace("/", "%2F"))
+        return SimpleNamespace(services=SimpleNamespace(gitlab=gl), settings={})
+
+    def test_merged(self):
+        from orchestrator.agents.care import aw_ride as A
+
+        mr, why = A.gate(self._ctx("merged"), f"{A.APPWARE}!374")
+        self.assertEqual(why, "")
+        self.assertTrue(mr["in_master"])

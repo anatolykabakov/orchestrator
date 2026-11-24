@@ -95,6 +95,12 @@ def gate(ctx, mr_id: str) -> tuple[dict | None, str]:
         "web_url": m.get("web_url", ""),
         "author": (m.get("author") or {}).get("username", ""),
     }
+    if m.get("state") == "merged" and m.get("target_branch") == "master":
+        # 24.11 appware!374: «не беру — MR merged». Ветка наката appware — от master, влитое в неё и так попадает:
+        # берём без сквоша; adcu-ветка наката тоже от master — там влитое уже есть
+        if proj == APPWARE:
+            return {**mr, "in_master": True}, ""
+        return mr, "уже влит в master adcu — в ветке наката он и так есть"
     if m.get("state") != "opened":
         return mr, f"MR {m.get('state')}"
     if m.get("draft") or m.get("work_in_progress"):
@@ -202,7 +208,8 @@ def _collect(ctx, st: dict, left: float) -> None:
             mr, why = gate(ctx, mid)
             st["links"][mid] = {"by": p.get("author", ""), "post": p["post_id"], "ok": not why, "why": why, "mr": mr}
             short = mid.rsplit("/", 1)[-1]
-            _say(ctx, _at(p) + (f"{short}: беру в накат" if not why else f"{short}: не беру — {why}"), st["post_id"])
+            took = "беру в накат" + (" — уже в master appware, войдёт веткой наката от master" if (mr or {}).get("in_master") else "")
+            _say(ctx, _at(p) + (f"{short}: {took}" if not why else f"{short}: не беру — {why}"), st["post_id"])
 
 
 # --- сборка ветки appware ----------------------------------------------------------------------------------------
@@ -274,10 +281,14 @@ def build_branch(ctx, branch: str, items: list[dict], key: str) -> dict:
             try:
                 for x in items:
                     mr = x["mr"]
+                    if mr.get("in_master"):  # влит в master — ветка от master его уже содержит
+                        continue
                     why = _squash(ctx, wt, mr, f"refs/orc-awride/mr-{mr['iid']}", key)
                     if why:
                         dropped[mr["id"]] = why
-                if len(dropped) == len(items):
+                if dropped and len(dropped) == len([x for x in items if not x["mr"].get("in_master")]) and not any(
+                    x["mr"].get("in_master") for x in items
+                ):
                     return {"why": "ни один MR не лёг на master", "dropped": dropped}
                 if not build_ok(ctx.settings, APPWARE, wt, ctx.log, require=True):
                     return {"why": "сборка или тесты appware на ветке наката красные", "dropped": dropped}
