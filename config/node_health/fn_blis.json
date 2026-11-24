@@ -352,7 +352,7 @@
    "ref": "SRS/SRS - BLIS.md:145",
    "checks": [
     {
-     "desc": "нет AmbientWarning_FL/FR_Door ≠ NO_WARNING при ADCU_BLISAlarmLightSts = OFF",
+     "desc": "нет AmbientWarning_FL/FR_Door ≠ NO_WARNING при ADCU_BLISAlarmLightSts = OFF; задние двери не горят (их BLIS не зажигает — горят все двери у DMS L2 / FCW)",
      "kind": "never",
      "cond": {
       "all": [
@@ -374,11 +374,22 @@
           "value": "NO_WARNING"
          }
         ]
+       },
+       {
+        "sig": "ADCU_AmbientWarning_RL_Door",
+        "op": "==",
+        "value": "NO_WARNING"
+       },
+       {
+        "sig": "ADCU_AmbientWarning_RR_Door",
+        "op": "==",
+        "value": "NO_WARNING"
        }
       ]
      },
      "for_ms": 1000,
-     "min_support_ms": 5000
+     "min_support_ms": 5000,
+     "note": "24.11: подсветку всех дверей при DMS LEVEL_2 (DMS.md:305-309) и FCW (FCW.md:341-346) считали за BLIS — 4 ложных окна"
     }
    ]
   }

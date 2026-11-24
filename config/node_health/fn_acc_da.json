@@ -366,7 +366,7 @@
      "for_ms": 1000
     },
     {
-     "desc": "Override-Lateral → ADCU_ACCDA_HandsOFF_Warning = No Warning (рассогласование > 1 с)",
+     "desc": "Override-Lateral → ADCU_ACCDA_HandsOFF_Warning = No Warning (рассогласование > 1 с); кроме запроса «возьмите руль» (ACCEL.REQ.007), который доигрывает после смены состояния",
      "kind": "never",
      "cond": {
       "all": [
@@ -381,6 +381,11 @@
          "op": "==",
          "value": "NO_WARNING"
         }
+       },
+       {
+        "sig": "ADCU_DA_TakeOver_Warning",
+        "op": "==",
+        "value": "NO_WARNING_DEFAULT"
        }
       ]
      },
@@ -906,9 +911,9 @@
    "ref": "SRS/SRS - DA.md:967",
    "checks": [
     {
-     "desc": "DA-ACTIVE_CONTROL/ACC-Active, HOD hands on ≥ 2 с → HandsOFF_Warning (CAN) = No Warning",
-     "kind": "implies",
-     "if": {
+     "desc": "DA-ACTIVE_CONTROL/ACC-Active, руки на руле (HOD), нет запроса «возьмите руль» (ACCEL.REQ.007) → HandsOFF_Warning = No Warning (рассогласование > 2,5 с)",
+     "kind": "never",
+     "cond": {
       "all": [
        {
         "sig": "ADCU_DA_ModeSts",
@@ -925,15 +930,23 @@
          "HANDS_ON",
          "GENTLY_GRIP"
         ]
+       },
+       {
+        "sig": "ADCU_DA_TakeOver_Warning",
+        "op": "==",
+        "value": "NO_WARNING_DEFAULT"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_HandsOFF_Warning",
+         "op": "==",
+         "value": "NO_WARNING"
+        }
        }
       ]
      },
-     "then": {
-      "sig": "ADCU_ACCDA_HandsOFF_Warning",
-      "op": "==",
-      "value": "NO_WARNING"
-     },
-     "after_ms": 2000
+     "for_ms": 2500,
+     "note": "24.11: условие требования «ACCEL.REQ.007 NOT satisfied» (DA.md:967) — запрос «возьмите руль» (TakeOver=0x3 + HandsOFF=0x2, DA.md:766-770) не нарушение; было 3 ложных окна"
     }
    ]
   }

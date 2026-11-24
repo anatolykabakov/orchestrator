@@ -42,6 +42,7 @@ TRANSITION_MS = 400  # после скачка центра J3 — LMB пере�
 # enum из adas-spec messages/suppliers/horizon/j3/objects.proto
 LTS_MEASURED, LTS_PREDICTED = 2, 3
 LT_VIRTUAL = {0, 9, 11}  # LT_NONE, LT_LANE_VIRTUAL_MARKING, LT_CURB_VIRTUAL_MARKING — не «тип разметки»
+MATCH_A0_M = 0.5  # линия LMB и линия J3 — одна и та же, если боковое смещение у бампера ближе
 CONFIG_DEFAULTS = {"max_prediction_interval_ms": 500, "marking_memory_ms": 1000}
 
 
@@ -130,6 +131,38 @@ def _any_ok(crl, lanes) -> bool:
     return any(crl.valid(x) for x in (lanes.get("host") or [])[:2])
 
 
+# border_verification LMB (lane_tracking.hpp:42-43, lane_tracking.cpp:1671): граница короче required_span или
+# начинающаяся дальше allowed_x_min отсекается штатно. 24.11 BAG_…14_27_55 (площадка): 784 из 798 «молчаний» — обрывок
+# J3 ~5,03 м с x≈10,7 м; LMB его верно не взял, а замер считал «граница была»
+BORDER_SPAN_M, BORDER_XMIN_M = 5.0, 10.0
+
+
+def _raw_border_ok(crl, line) -> bool:
+    c = line.get("curve") or {}
+    return crl.valid(line) and (c.get("length") or 0) > BORDER_SPAN_M and (c.get("x_min") or 0.0) < BORDER_XMIN_M
+
+
+def _raw_any_ok(crl, lanes) -> bool:
+    return any(_raw_border_ok(crl, x) for x in (lanes.get("host") or [])[:2])
+
+
+REINIT_MS = 200  # AVAIL.REQ.002: пустой выход на переинициализацию до 200 мс — не «молчание»
+
+
+def _fill_short_gaps(ts: list, has: set, max_ms: int = REINIT_MS) -> set:
+    """Кадры в пустых сериях не длиннее max_ms (по кадрам ts) — считать «есть выход». 24.11 BAG_…09_19_32
+    +494,77 с: один пустой кадр (40 мс) на переинициализации давал нарушение AVAIL.REQ.002."""
+    out, run = set(has), []
+    for t in ts + [None]:
+        if t is not None and t not in has:
+            run.append(t)
+            continue
+        if run and run[-1] - run[0] + FRAME_MS <= max_ms:
+            out.update(run)
+        run = []
+    return out
+
+
 def _median(xs):
     return statistics.median(xs)
 
@@ -166,8 +199,9 @@ def measure(crl, raw: dict, lmb: dict, params: dict | None = None) -> dict:
                 acq.add(t)
         prev = t
     pair = [t for t in ts if t in plaus and t not in acq]
-    anyv = [t for t in ts if _any_ok(crl, raw[t])]
+    anyv = [t for t in ts if _raw_any_ok(crl, raw[t])]
     has = {t for t in ts if _any_ok(crl, lmb[t])}  # слоты позиционные: пустой слот — нули, не граница
+    has = _fill_short_gaps(ts, has)
 
     def frac(a, b):
         return round(len(a) / len(b), 3) if b else None
@@ -311,22 +345,28 @@ def frame_metrics(raw: dict, lmb: dict, params: dict) -> tuple[dict, dict]:
     mem = int(params.get("marking_memory_ms") or 1000)
     for t in out_ts:
         r = raw.get(t)
-        obs = {_side(x): x for x in (r.get("host") or [] if r else []) if _present(x)}
+        seen = [x for x in (r.get("host") or [] if r else []) if _present(x)]
         sides = [(("L", "R")[i], x) for i, x in enumerate((lmb[t].get("host") or [])[:2]) if _present(x)]
         bm = bt = bk = False
-        for s, x in sides:
+        for _s, x in sides:
+            # 24.11 BAG_…14_27_55: та же линия J3 (Δa0 < 0,3) в слоте против знака a0 — наблюдение было; сопоставляем
+            # по близости a0, а не по слоту/знаку
+            o = min(seen, key=lambda y: abs(y["curve"]["a0"] - x["curve"]["a0"]), default=None)
+            o = o if o is not None and abs(o["curve"]["a0"] - x["curve"]["a0"]) < MATCH_A0_M else None
             st = x.get("track_status")
             if st == LTS_MEASURED:
                 meas += 1
-                if s not in obs:
+                if o is None:
                     meas_noobs += 1
                     bm = True
                 elif r is not None:
                     typ_n += 1
-                    same = obs[s].get("type") == x.get("type") and obs[s].get("color") == x.get("color")
+                    # цвет UNKNOWN у J3 LMB отдаёт как WHITE (convert.cpp ToPodColor) — не расхождение
+                    color_ok = o.get("color") == x.get("color") or (o.get("color") == 0 and x.get("color") == 1)
+                    same = o.get("type") == x.get("type") and color_ok
                     typ_ok += same
                     bt = bt or not same
-            if s not in obs and x.get("type") not in LT_VIRTUAL and (x.get("life_time") or 0) > mem:
+            if o is None and x.get("type") not in LT_VIRTUAL and (x.get("life_time") or 0) > mem:
                 mark_old += 1
                 bk = True
         bad_meas.append(bm)
@@ -423,7 +463,18 @@ class Lmb(Node):
         return res
 
     def requirements(self, ctx) -> list[dict]:
-        return requirements(_clone(ctx))
+        """Реестр LMB + известные отклонения из config/node_health/lmb.json (пока их нет в реестре)."""
+        p = os.path.join(os.path.dirname(__file__), "..", "..", "..", "config", "node_health", "lmb.json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                extra = json.load(f).get("requirements") or {}
+        except (OSError, ValueError):
+            extra = {}
+        out = []
+        for r in requirements(_clone(ctx)):
+            dev = (extra.get(r["id"]) or {}).get("deviation")
+            out.append({**r, "deviation": r.get("deviation") or dev} if dev else r)
+        return out
 
     def thresholds(self, ctx) -> dict:
         _tools(_clone(ctx))
