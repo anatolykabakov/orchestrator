@@ -255,4 +255,5 @@ opencode:
   # без указаний, low — «кратко, сразу к выводу». Выбор — A/B 26.11 (docs/eval/effort_ab.md)
   effort:
     default: xhigh
+    triage: medium  # A/B 26.11: вердикты 18/20 как у xhigh, рассуждений −37%; ходы с кодом — xhigh (medium хуже компилировал)
 
