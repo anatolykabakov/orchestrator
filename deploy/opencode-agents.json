@@ -443,7 +443,7 @@
     "{env:HOME}/atom/orchestrator/config/opencode/mcp_cheatsheet.md"
   ],
   "plugin": [
-    "file:///workspace/.config/opencode/plugins/orc-tools.js"
+    "file:///workspace/.config/orc/opencode/plugins/orc-tools.js"
   ],
   "model_variants": {
     "low": {

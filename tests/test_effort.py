@@ -28,5 +28,26 @@ class Effort(unittest.TestCase):
         self.assertEqual(o._with_effort("p/m#low", "orc-dev", "xhigh"), "p/m#low")  # вариант уже в модели
 
 
+class OwnConfigDir(unittest.TestCase):
+    """26.11: свой каталог конфига opencode оркестратора — ~/.config/opencode на хосте для ручной работы."""
+
+    def test_xdg_only_when_own_config_exists(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        from orchestrator.services import opencode as O
+        from orchestrator.services import opencode_server as S
+
+        d = tempfile.mkdtemp()
+        with mock.patch.object(S, "ORC_XDG", d):
+            self.assertEqual(S.xdg_env(), {})  # нет своего opencode.json — как раньше
+            self.assertNotIn("XDG_CONFIG_HOME", O._env("/tmp"))
+            os.makedirs(os.path.join(d, "opencode"))
+            open(os.path.join(d, "opencode", "opencode.json"), "w").write("{}")
+            self.assertEqual(S.config_dir(), os.path.join(d, "opencode"))
+            self.assertEqual(O._env("/tmp")["XDG_CONFIG_HOME"], d)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 """OpencodeService — единый адаптер к opencode на `ctx.services.opencode`.
 
-opencode = движок исполнения на локальном qwen (конфиг ~/.config/opencode/opencode.json).
+opencode = движок исполнения на локальном qwen (конфиг оркестратора ~/.config/orc/opencode/opencode.json — XDG_CONFIG_HOME, см. opencode_server.config_dir; ~/.config/opencode — ручной opencode на хосте).
 Формы вызова:
   • run(prompt, cwd=…)  — агентный прогон в рабочем дереве (read/grep/edit/bash + MCP-тулзы),
                           возвращает (final_text, session_id). Правки НЕ коммитит (как claude.work);
@@ -62,6 +62,9 @@ def _env(cwd: str | None = None) -> dict:
     env["PATH"] = os.path.dirname(_bin()) + os.pathsep + os.environ.get("PATH", "")
     if cwd:
         env["PWD"] = os.path.abspath(cwd)
+    from .opencode_server import xdg_env
+
+    env.update(xdg_env())  # свой каталог конфига оркестратора; ~/.config/opencode на хосте — для ручной работы
     return env
 
 

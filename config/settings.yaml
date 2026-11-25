@@ -20,7 +20,7 @@ review:
   max_rounds: 1             # моих ответов в треде, дальше — к владельцу аккаунта
 
 # задача = сессия opencode; сжатие истории при подходе к окну (262k) — сам opencode
-# (~/.config/opencode/opencode.json: compaction.auto, limit.context/output у модели)
+# (~/.config/orc/opencode/opencode.json: compaction.auto, limit.context/output у модели)
 loop:
   # джобы идут параллельно, каждая в своём потоке; сколько ФОНОВЫХ джоб одновременно (чат-джобы
   # из priority_jobs в лимит не входят — не ждут сборки fix-*). Джоба ещё идёт — повторно не стартует

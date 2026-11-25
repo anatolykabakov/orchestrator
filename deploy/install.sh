@@ -4,20 +4,35 @@
 #
 #   deploy/install.sh                 # агенты opencode, settings.local.yaml, проверка здоровья
 #   deploy/install.sh --watchdog      # + сторож (systemd user timer, раз в 10 мин)
+#   deploy/install.sh --host-clean    # + ~/.config/opencode на хосте — только провайдер и MCP (бэкап рядом)
+#
+# Конфиг opencode оркестратора — свой каталог ~/.config/orc/opencode (демон ходит с XDG_CONFIG_HOME=~/.config/orc),
+# ~/.config/opencode остаётся для ручной работы на хосте. Первый запуск копирует туда текущий ~/.config/opencode.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OC="${OPENCODE_CONFIG:-$HOME/.config/opencode/opencode.json}"
+ORC_XDG="${ORC_OPENCODE_XDG:-$HOME/.config/orc}"
+OC="$ORC_XDG/opencode/opencode.json"
+HOST_OC="$HOME/.config/opencode/opencode.json"
 WATCHDOG=0
+HOST_CLEAN=0
 for a in "$@"; do
   case "$a" in
     --watchdog) WATCHDOG=1 ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    --host-clean) HOST_CLEAN=1 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "неизвестный аргумент: $a" >&2; exit 2 ;;
   esac
 done
 
 say() { printf '[install] %s\n' "$*"; }
+
+# 0. свой каталог конфига оркестратора: нет — с текущего хостового (провайдер, MCP, агенты — как были)
+if [ ! -f "$OC" ] && [ -f "$HOST_OC" ]; then
+  mkdir -p "$(dirname "$OC")"
+  cp "$HOST_OC" "$OC"
+  say "конфиг opencode оркестратора: $OC (скопирован из $HOST_OC)"
+fi
 
 # 1. агенты opencode (orc-reader / orc-dev / orc-chat) — раздел agent из deploy/opencode-agents.json
 if [ -f "$OC" ]; then
@@ -47,7 +62,7 @@ def with_variants(cfg):
 
 if all(cfg.get("agent", {}).get(k) == v for k, v in want.items()) and all(
     i in (cfg.get("instructions") or []) for i in instr
-) and all(p in (cfg.get("plugin") or []) for p in plugins) and with_variants(cfg) == cfg:
+) and (cfg.get("plugin") or []) == plugins and with_variants(cfg) == cfg:
     print("[install] агенты opencode уже актуальны")
 else:
     shutil.copy(dst, f"{dst}.bak-{int(time.time())}")
@@ -56,7 +71,9 @@ else:
     # общие правила всем агентам (config/opencode/instructions.md)
     cfg["instructions"] = (cfg.get("instructions") or []) + [i for i in instr if i not in (cfg.get("instructions") or [])]
     # плагины (config/opencode/plugin → ~/.config/opencode/plugins): обрезка ответов shell/grep/glob, ожидание MCP перед execute
-    cfg["plugin"] = (cfg.get("plugin") or []) + [p for p in plugins if p not in (cfg.get("plugin") or [])]
+    # каталог конфига оркестратора — его собственный: список плагинов целиком из opencode-agents.json (старые пути
+    # вроде ~/.config/opencode/plugins после переезда 26.11 не тянем)
+    cfg["plugin"] = list(plugins)
     with open(dst, "w") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
         f.write("\n")
@@ -66,10 +83,42 @@ else
   say "нет $OC — сначала настрой opencode (provider с моделью), потом повтори"
 fi
 
-# 1б. плагины opencode — ссылка на config/opencode/plugin (opencode 2.x ищет каталог plugins)
+# 1б. плагины и скиллы opencode — ссылки на config/opencode/plugin и config/skills (opencode 2.x ищет plugins/skills
+# в каталоге конфига). Цель — относительная: home на хосте /home/<user>, в контейнере /workspace (тот же маунт).
 if [ -d "$(dirname "$OC")" ]; then
-  ln -sfn ../../atom/orchestrator/config/opencode/plugin "$(dirname "$OC")/plugins"
-  say "плагины opencode: $(dirname "$OC")/plugins → config/opencode/plugin"
+  REL="$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$ROOT/config" "$(dirname "$OC")")"
+  ln -sfn "$REL/opencode/plugin" "$(dirname "$OC")/plugins"
+  ln -sfn "$REL/skills" "$(dirname "$OC")/skills"
+  say "плагины и скиллы opencode: $(dirname "$OC")/{plugins,skills} → config/opencode/plugin, config/skills"
+fi
+
+# 1в. хостовый ~/.config/opencode — для ручной работы: провайдер, модель и MCP; агенты, плагин, инструкции и права
+# демона — только в $OC (иначе ручной opencode на хосте ходит с урезанными агентами и плагином оркестратора)
+if [ "$HOST_CLEAN" = 1 ] && [ -f "$HOST_OC" ] && [ -f "$OC" ]; then
+  python3 - "$HOST_OC" <<'PY'
+import json, shutil, sys, time
+p = sys.argv[1]
+cfg = json.load(open(p))
+keep = {k: cfg[k] for k in ("$schema", "provider", "model", "autoupdate", "share", "mcp") if k in cfg}
+for prov in (keep.get("provider") or {}).values():
+    for model in (prov.get("models") or {}).values():
+        model.pop("variants", None)  # варианты effort — для демона
+if keep != cfg:
+    shutil.copy(p, f"{p}.bak-{int(time.time())}")
+    with open(p, "w") as f:
+        json.dump(keep, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    print(f"[install] хостовый {p}: оставлены {', '.join(keep)} (бэкап рядом)")
+else:
+    print(f"[install] хостовый {p} уже чистый")
+PY
+  for l in plugins skills; do
+    t="$(dirname "$HOST_OC")/$l"
+    if [ -L "$t" ] && readlink "$t" | grep -q "orchestrator/config"; then
+      rm "$t"
+      say "хостовый $t (ссылка на оркестратор) убран"
+    fi
+  done
 fi
 
 # 2. личные значения поверх settings.yaml (git-ignored)

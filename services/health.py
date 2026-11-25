@@ -10,12 +10,11 @@ import os
 import time
 import urllib.request
 
-OPENCODE_CONFIG = os.path.expanduser("~/.config/opencode/opencode.json")
+def _model_url(path: str = "") -> str:
+    """baseURL провайдера модели по умолчанию из конфига opencode оркестратора."""
+    from .opencode_server import config_dir
 
-
-def _model_url(path: str = OPENCODE_CONFIG) -> str:
-    """baseURL провайдера модели по умолчанию из конфига opencode."""
-    with open(path, encoding="utf-8") as f:
+    with open(path or os.path.join(config_dir(), "opencode.json"), encoding="utf-8") as f:
         cfg = json.load(f)
     provider = (cfg.get("model") or "").split("/", 1)[0]
     opts = ((cfg.get("provider") or {}).get(provider) or {}).get("options") or {}

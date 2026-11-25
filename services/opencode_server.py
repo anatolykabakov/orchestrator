@@ -30,13 +30,27 @@ _LOCK = threading.Lock()
 _ACTIVE = 0
 _STATE = os.path.expanduser("~/.local/state/orc-opencode-server.json")
 _LOG = os.path.expanduser("~/.local/state/orc-opencode-server.log")
-_CONFIG = os.path.expanduser("~/.config/opencode")
+# 26.11: конфиг opencode оркестратора — свой каталог (XDG_CONFIG_HOME=~/.config/orc → ~/.config/orc/opencode):
+# агенты orc-*, плагин, MCP, инструкции демона мешали ручной работе с opencode на хосте (общий home-маунт).
+# Нет своего каталога (не запускали deploy/install.sh) — как раньше, ~/.config/opencode.
+ORC_XDG = os.path.expanduser(os.environ.get("ORC_OPENCODE_XDG", "~/.config/orc"))
+
+
+def config_dir() -> str:
+    """Каталог конфига opencode, с которым ходит оркестратор."""
+    own = os.path.join(ORC_XDG, "opencode")
+    return own if os.path.isfile(os.path.join(own, "opencode.json")) else os.path.expanduser("~/.config/opencode")
+
+
+def xdg_env() -> dict:
+    """Переменные окружения для opencode оркестратора: свой XDG_CONFIG_HOME, если каталог есть."""
+    return {"XDG_CONFIG_HOME": ORC_XDG} if config_dir().startswith(ORC_XDG) else {}
 
 
 def _fingerprint() -> str:
     """Отпечаток конфига opencode: opencode.json и плагины (ссылки — по цели)."""
     h = hashlib.sha1()
-    for root, _dirs, files in os.walk(_CONFIG, followlinks=True):
+    for root, _dirs, files in os.walk(config_dir(), followlinks=True):
         if "node_modules" in root:
             continue
         for f in sorted(files):
