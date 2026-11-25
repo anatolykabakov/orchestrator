@@ -87,9 +87,12 @@ class OpencodeService:
         self.server = server  # постоянный `opencode serve` (services/opencode_server) вместо сервера на каждый ход
         self.server_port = server_port
 
-    def _model(self, model, agent: str | None = None, effort: str | None = None, stream_path: str = "") -> str:
+    def _model(self, model) -> str:
         m = str(model or self.model)
-        m = m if "/" in m else f"local-server/{m}"
+        return m if "/" in m else f"local-server/{m}"
+
+    def _with_effort(self, m: str, agent: str | None = None, effort: str | None = None, stream_path: str = "") -> str:
+        """model → model#<effort>: явный effort, иначе по типу хода (имя трассы), агенту, default."""
         table = getattr(self, "effort", {})
         eff = effort
         kind = turn_kind(stream_path).split("-")
@@ -127,7 +130,7 @@ class OpencodeService:
         cmd = [_bin(), "run"] + (["--server", srv["url"]] if srv else ["--standalone"])
         if srv:
             env["OPENCODE_PASSWORD"] = srv["password"]
-        cmd += ["--format", "json", "--auto", "-m", self._model(model, agent, effort, stream_path)]
+        cmd += ["--format", "json", "--auto", "-m", self._with_effort(self._model(model), agent, effort, stream_path)]
         if agent:
             cmd += ["--agent", agent]
         if resume.startswith("ses_"):  # резюмим только по настоящему id opencode
