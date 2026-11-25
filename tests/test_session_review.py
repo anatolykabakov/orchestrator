@@ -85,6 +85,34 @@ class TestSessionReview(unittest.TestCase):
         self.assertIn("СЖАТИЕ КОНТЕКСТА", d)
         self.assertIn("ЧТО ПОТОМ СДЕЛАЛ ОРКЕСТРАТОР", d)
 
+    def test_digest_read_offset_is_continuation_not_repeat(self):
+        """26.11: read без offset в дайджесте — дочитывание после обрезки выглядело «повтор ×2»."""
+        ex = {"messages": [
+            {"type": "user", "text": "задание"},
+            {"type": "assistant", "content": [
+                _tool("read", {"path": "/w/a.cpp"}, "1: x\n… [обрезано: показано 12000 из 25428 знаков]"),
+                _tool("read", {"path": "/w/a.cpp", "offset": 346}, "346: y"),
+            ]},
+        ]}
+        d = R.digest(ex)
+        self.assertIn("read /w/a.cpp offset=346", d)
+        self.assertIn("обрезан", d)
+        self.assertNotIn("повтор ×", d)
+
+    def test_events_include_rows_of_the_sessions_mr(self):
+        """26.11 ADAS-55526: git.push записан целью-MR без ключа задачи — ревьюер решил, что пуша не было."""
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.db"))
+        ctx = SimpleNamespace(ledger=led)
+        led.audit("act.work", "ADAS-55526", detail="#1 done (MR !430)")
+        led.audit("gitlab_comments.session", "adas/software/navigation/navigation!430", detail="ses_abc")
+        led.audit("git.push", "adas/software/navigation/navigation!430", detail="aw/typed-publishers-dev")
+        led.audit("gitlab_chat.reply", "adas/software/navigation/navigation!430#c67", detail="Сделал")
+        led.audit("git.push", "adas/software/navigation/navigation!43", detail="чужой MR")
+        ev = "\n".join(R.events(ctx, "ADAS-55526", 0, sid="ses_abc"))
+        self.assertIn("git.push adas/software/navigation/navigation!430", ev)
+        self.assertIn("gitlab_chat.reply", ev)
+        self.assertNotIn("чужой MR", ev)
+
     def test_review_runs_engine_saves_and_reports(self):
         tmp = tempfile.mkdtemp()
         led = Ledger(os.path.join(tmp, "l.db"))

@@ -567,6 +567,9 @@ def _aw_status(a):
 
 
 _STR = {"type": "string"}
+# 26.11 (проверка ревью сессий 25.11): gitlab_file({start: 262}) отклонялся валидатором opencode «start: Expected
+# string» — модель тратила шаг на повтор со строкой (!130, 55322). Номер строки — числом или строкой.
+_NUM = {"anyOf": [{"type": "integer"}, {"type": "string"}]}
 TOOLS = {
     "ci_health": (
         {"mr": _STR},
@@ -589,7 +592,7 @@ TOOLS = {
         _mr_diff,
     ),
     "gitlab_file": (
-        {"project": _STR, "path": _STR, "ref": _STR, "start": _STR, "end": _STR, "max_chars": _STR},
+        {"project": _STR, "path": _STR, "ref": _STR, "start": _NUM, "end": _NUM, "max_chars": _NUM},
         ["project", "path"],
         "Прочитать файл любой репы в ТОЧНОЙ версии (ref), с номерами строк. Окно ~11 тыс. знаков: в первой строке "
         "ответа — какие строки показаны и start для продолжения; нужен участок — start/end (найди строку gitlab_grep). "

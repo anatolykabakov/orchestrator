@@ -22,6 +22,17 @@ class McpCache(unittest.TestCase):
         self.assertTrue(texts[1].startswith("(повтор"))
         self.assertEqual(texts[3], "нажал")
 
+    def test_gitlab_file_line_numbers_accept_int(self):
+        """26.11: gitlab_file({start: 262}) отклонялся валидатором opencode «start: Expected string»."""
+        props = next(t for t in M._tool_list() if t["name"] == "gitlab_file")["inputSchema"]["properties"]
+        for k in ("start", "end", "max_chars"):
+            self.assertEqual({s["type"] for s in props[k]["anyOf"]}, {"integer", "string"})
+        got = []
+        fake = mock.Mock(file=lambda *a, **kw: got.append((a, kw)) or "ok")
+        with mock.patch.object(M, "_gl", return_value=fake):
+            M._gitlab_file({"project": "g/p", "path": "a.cpp", "start": 262, "end": 292, "max_chars": 4000})
+        self.assertEqual(got, [(("g/p", "a.cpp", "HEAD", 262, 292), {"max_chars": 4000})])
+
 
 if __name__ == "__main__":
     unittest.main()

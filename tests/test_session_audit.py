@@ -59,6 +59,39 @@ class TestSessionAudit(unittest.TestCase):
         self.assertEqual(m["by"]["рассуждения модели"], 1000)
         self.assertEqual(m["think_all"], 6000)
 
+    def test_reread_counts_repeated_lines_not_paths(self):
+        """26.11: дочитывание после обрезки и разные участки — не «впустую»; те же строки — впустую; правка сбрасывает."""
+
+        def lines(a, b):
+            return "Read file /w/x.cpp\n" + "".join(f"{i}: {'c' * 20}\n" for i in range(a, b + 1))
+
+        def ex(*calls):
+            return {"messages": [{"type": "user", "text": "a"}, {"type": "assistant", "content": list(calls)}]}
+
+        cont = A.measure(ex(_tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
+                            _tool("read", {"path": "/w/x.cpp", "offset": 11}, lines(11, 20))))
+        self.assertEqual(cont["reread"], {})
+        again = lines(6, 15)  # 5 из 10 строк уже показаны
+        part = A.measure(ex(_tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
+                            _tool("read", {"path": "/w/x.cpp", "offset": 6}, again)))
+        self.assertEqual(part["reread"], {"/w/x.cpp": len(again) // 2})
+        edited = A.measure(ex(_tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
+                              _tool("edit", {"path": "/w/x.cpp"}, "ok"),
+                              _tool("read", {"path": "/w/x.cpp"}, lines(1, 10))))
+        self.assertEqual(edited["reread"], {})
+
+    def test_reasoning_share_is_of_everything_incl_all_reasoning(self):
+        """26.11: рассуждения прошлых ходов были в числителе, но не в знаменателе — «123% всего»."""
+        ex = {"messages": [
+            {"type": "user", "text": "a" * 1000},
+            {"type": "assistant", "content": [{"type": "reasoning", "text": "x" * 5000}]},
+            {"type": "user", "text": "b" * 1000},
+            {"type": "assistant", "content": [{"type": "reasoning", "text": "y" * 3000}]},
+        ]}
+        m = A.measure(ex)
+        self.assertEqual((m["think_all"], m["all"]), (8000, 10000))
+        self.assertIn("80% всего", " | ".join(A.findings(m, A.DEFAULTS)))
+
     def test_clean_session_has_no_findings(self):
         m = A.measure({"messages": [{"type": "user", "text": "коротко"}]})
         self.assertEqual(A.findings(m, A.DEFAULTS), [])

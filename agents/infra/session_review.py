@@ -66,6 +66,9 @@ def _args(inp: dict) -> str:
     for k in ("filePath", "path", "pattern", "id", "query"):
         if inp.get(k):
             extra = f" {inp['pattern']}" if k == "path" and inp.get("pattern") else ""
+            # 26.11: без offset дочитывание после обрезки выглядело в дайджесте «повтор ×2» того же read
+            if inp.get("offset") or inp.get("limit"):
+                extra += f" offset={inp.get('offset') or 1}" + (f" limit={inp['limit']}" if inp.get("limit") else "")
             return str(inp[k]).replace("/workspace/atom/", "") + extra
     code = str(inp.get("code") or inp.get("command") or "")
     calls = re.findall(r"tools\.(\w+\.\w+)\(\s*(\{[^}]{0,120})", code)
@@ -134,19 +137,23 @@ def digest(export: dict, events: list[str] | None = None, lim: dict | None = Non
                     flags.append(f"ОШИБКА {err.get('type', '')}: {str(err.get('message', ''))[:100]}")
                 if "Unknown tool" in out[:200]:
                     flags.append("Unknown tool")
-                key = f"{name} {args}"
+                # 26.11: повтор — тот же вызов целиком; по сводке args «повтором» выходила каждая правка того же файла
+                # и каждый другой JS вокруг того же gitlab_file (у !130 — 47 пометок)
+                key = f"{name} {json.dumps(st.get('input') or {}, sort_keys=True, ensure_ascii=False)}"
                 seen[key] += 1
                 if seen[key] > 1:
                     flags.append(f"повтор ×{seen[key]}")
                 if len(out) > 20000:
                     flags.append("ОГРОМНЫЙ ответ")
+                if "[обрезано" in out:
+                    flags.append("обрезан — следующий read с offset дальше это продолжение, не повтор")
                 if st.get("status") != "error" and not out.strip():
                     flags.append("пусто")
                 lines.append(f"    {name} {args[:140]} → {len(out)} зн." + (f" [{'; '.join(flags)}]" if flags else ""))
     if last_text:
         lines.append(f"  итог хода: {' '.join(last_text.split())[:600]}")
     if events:
-        lines += ["", "ЧТО ПОТОМ СДЕЛАЛ ОРКЕСТРАТОР (audit/лог):", *[f"  {e}" for e in events[:40]]]
+        lines += ["", "ЧТО ПОТОМ СДЕЛАЛ ОРКЕСТРАТОР (audit/лог):", *[f"  {e}" for e in events[:60]]]
     text = "\n".join(lines)
     cap = lim["digest_chars"]
     if len(text) > cap:  # середину сокращаем: начало ходов и итог важнее
@@ -155,18 +162,34 @@ def digest(export: dict, events: list[str] | None = None, lim: dict | None = Non
     return text
 
 
-def events(ctx, name: str, since: float) -> list[str]:
-    """Что делал оркестратор по этой работе: audit с целью, где встречается ключ задачи/MR сессии."""
+_MR_ID = re.compile(r"[\w.-]+(?:/[\w.-]+)+![0-9]+")
+
+
+def events(ctx, name: str, since: float, sid: str = "", until: float | None = None) -> list[str]:
+    """Что делал оркестратор по этой работе: audit по ключу задачи/MR сессии, по sid и по MR, найденным в них.
+
+    26.11 (проверка ревью сессий 25.11): пуш, описание MR и ответы в треды пишутся в audit целью-MR
+    (git.push adas/…/navigation!430), без ключа задачи — у сессий задач ревьюер их не видел и трижды из трёх
+    написал «после правок ни пуша, ни гейта» (55526 — блокером), хотя пуш был."""
     key = name.split("#")[0]
     probe = key.replace("mr-", "").split("-")[-1] if key.startswith("mr-") else key
+    until = until or time.time()
+    sel = "SELECT at, action, target, status, detail FROM audit WHERE at > ? AND at < ? AND action NOT LIKE 'llm%' AND "
     try:
-        rows = ctx.ledger._q(
-            "SELECT at, action, target, status, detail FROM audit WHERE at > ? AND (target LIKE ? OR detail LIKE ?) "
-            "AND action NOT LIKE 'llm%' ORDER BY at LIMIT 60",
-            (since, f"%{probe}%", f"%{probe}%"),
-        )
+        rows = [
+            tuple(r)
+            for r in ctx.ledger._q(
+                sel + "(target LIKE ? OR detail LIKE ? OR (? != '' AND detail LIKE ?)) ORDER BY at LIMIT 60",
+                (since, until, f"%{probe}%", f"%{probe}%", sid, f"%{sid}%"),
+            )
+        ]
+        mrs = sorted({m for r in rows for m in _MR_ID.findall(f"{r[2]} {r[4]}")})
+        for mr in mrs[:4]:  # цель — сам MR или его тред (mr#…); !43 не цепляет !430
+            q = sel + "(target = ? OR target LIKE ?) ORDER BY at LIMIT 40"
+            rows += [tuple(r) for r in ctx.ledger._q(q, (since, until, mr, f"{mr}#%"))]
     except Exception:  # noqa: BLE001
         return []
+    rows = sorted(set(rows), key=lambda r: r[0])[:80]
     out = []
     for at, action, target, status, detail in rows:
         out.append(
@@ -220,7 +243,9 @@ def review(ctx, sid: str, name: str, export: dict | None = None, dry: bool = Fal
     if not msgs:
         return {}
     t0 = ((msgs[0].get("time") or {}).get("created") or 0) / 1000 or time.time() - 3 * 86400
-    dig = digest(exp, events(ctx, name, t0), _lim(ctx))
+    t1 = ((msgs[-1].get("time") or {}).get("created") or 0) / 1000
+    until = t1 + 2 * 3600 if t1 else None  # пуш/гейт/ответы — в минуты после хода; дальше — уже другая работа
+    dig = digest(exp, events(ctx, name, t0, sid=sid, until=until), _lim(ctx))
     m = audit.measure(exp)
     facts = audit_facts(m, audit.findings(m, audit._limits(ctx)))
     dig = f"## Замер кода (на что ушёл контекст)\n{facts}\n\n{dig}"

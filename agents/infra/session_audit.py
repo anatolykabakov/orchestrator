@@ -57,6 +57,44 @@ def _key_of(inp: dict) -> str:
     return f"{m.group(1)}.{m.group(2)}" if m else code[:60]
 
 
+_LINE_NO = re.compile(r"^\s*(\d+): ", re.M)
+
+
+def _shown_lines(out: str) -> set[int]:
+    """Номера строк, которые read реально показал (формат «N: текст»); обрезанный ответ — только показанные."""
+    return {int(n) for n in _LINE_NO.findall(out)}
+
+
+class _Rereads:
+    """Сколько знаков read отдал повторно: по пересечению показанных строк, а не по пути.
+
+    26.11 (проверка ревью сессий 25.11): счёт по пути записывал «впустую» дочитывание после обрезки (read с
+    offset дальше) и чтения разных участков большого файла — в 55526 «~69 тыс. впустую» при нуле одинаковых
+    ответов. Правка файла (edit/write) сбрасывает показанное — перечитать после своей правки законно."""
+
+    def __init__(self):
+        self.lines: dict[str, set[int]] = collections.defaultdict(set)
+        self.sigs: dict[str, set[str]] = collections.defaultdict(set)
+        self.wasted = collections.Counter()
+
+    def read(self, key: str, inp: dict, out: str) -> None:
+        shown = _shown_lines(out)
+        if shown:
+            again = shown & self.lines[key]
+            if again:
+                self.wasted[key] += len(out) * len(again) // len(shown)
+            self.lines[key] |= shown
+            return
+        sig = f"{inp.get('offset')}:{inp.get('limit')}"  # без номеров строк — повтор только тот же вызов
+        if sig in self.sigs[key]:
+            self.wasted[key] += len(out)
+        self.sigs[key].add(sig)
+
+    def changed(self, key: str) -> None:
+        self.lines.pop(key, None)
+        self.sigs.pop(key, None)
+
+
 def measure(export: dict) -> dict:
     """Экспорт сессии opencode → метрики: знаки по источникам, крупнейшие вызовы, повторы, сжатия."""
     msgs = export.get("messages") or []
@@ -64,7 +102,7 @@ def measure(export: dict) -> dict:
     calls = []
     skills = []
     synthetic = collections.Counter()
-    reads = collections.defaultdict(list)
+    rereads = _Rereads()
     catalogs = 0
     turns = compactions = 0
     cum = collections.Counter()  # всё за сессию (by — то, что сейчас в окне модели)
@@ -98,7 +136,8 @@ def measure(export: dict) -> dict:
                 if c.get("type") == "tool":
                     st = c.get("state") or {}
                     out = _tool_out(st)
-                    name, key = c.get("name", "?"), _key_of(st.get("input") or {})
+                    inp = st.get("input") or {}
+                    name, key = c.get("name", "?"), _key_of(inp)
                     if name == "skill":
                         skills.append((key, len(out)))
                         by["скиллы"] += len(out)
@@ -106,7 +145,9 @@ def measure(export: dict) -> dict:
                         by[f"инструмент {name}"] += len(out)
                     calls.append((len(out), name, key))
                     if name == "read":
-                        reads[key].append(len(out))
+                        rereads.read(key, inp, out)
+                    elif name in ("edit", "write", "multiedit", "patch"):
+                        rereads.changed(key)
                 elif c.get("type") == "reasoning":
                     n = len(c.get("text") or "")
                     by["рассуждения модели"] += n
@@ -120,12 +161,14 @@ def measure(export: dict) -> dict:
         by = peak
     total = sum(by.values())
     written = cum["рассуждения модели (всего)"]
-    reread = {k: sum(v[1:]) for k, v in reads.items() if len(v) > 1}
+    reread = {k: n for k, n in rereads.wasted.items() if n}
     return {
         "total": total,
         "by": dict(by.most_common()),
         "think_all": written,
-        "all": sum(v for k, v in cum.items() if k != "рассуждения модели (всего)"),
+        # 26.11: всё, что прошло через сессию, с ВСЕМИ рассуждениями — раньше рассуждения прошлых ходов (их нет в окне)
+        # были в числителе доли, но не в знаменателе: «123% всего» у !130 при честных 62%
+        "all": sum(v for k, v in cum.items() if not k.startswith("рассуждения модели")) + written,
         "turns": turns,
         "tool_calls": len(calls),
         "compactions": compactions,
