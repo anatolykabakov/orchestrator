@@ -145,6 +145,23 @@ class TestParse(unittest.TestCase):
         self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "Ничего — закрывает"})["deferred"], "")
         self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "склейка у DA"})["deferred"], "склейка у DA")
 
+    def test_desc_resent_as_diff_when_bot_edits_it(self):
+        """26.11 (52774): бот правит описание после фикса — в следующий ход уходит только изменение."""
+        from orchestrator.agents.inbox.gitlab import _desc_for_triage
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.db"))
+        ctx = SimpleNamespace(ledger=led, dry_run=False)
+        base = "\n".join(f"- пункт {i}: " + "текст " * 10 for i in range(40))
+        first = _desc_for_triage(ctx, {"description": base}, "ses_1")
+        self.assertIn("пункт 39", first)
+        self.assertIn("не менялось", _desc_for_triage(ctx, {"description": base}, "ses_1"))
+        changed = _desc_for_triage(ctx, {"description": base + "\n- новый пункт: срез по дуге"}, "ses_1")
+        self.assertIn("изменения", changed)
+        self.assertIn("+- новый пункт: срез по дуге", changed)
+        self.assertNotIn("пункт 5:", changed)
+        other = _desc_for_triage(ctx, {"description": "совсем другое"}, "ses_1")  # переписано целиком — текстом
+        self.assertEqual(other, "совсем другое")
+
     def test_norm_submodule_pointer_move_goes_to_human(self):
         """26.11 ADAS-55323 ход 6: перевод gitlink ушёл модели — правкой кода он не делается."""
         t = ("Перевести сабмодуль depend/atom_addon с head ветки b63b2e129 на коммит master аддона 899b0252 "

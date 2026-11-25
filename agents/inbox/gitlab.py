@@ -308,13 +308,27 @@ def _desc_for_triage(ctx, mr, sid: str) -> str:
 
     from ...services.disclosure import plain
 
+    import difflib
+
     text = plain(_clean(mr.get("description", ""))) or "(пусто)"
     h = hashlib.sha1(text.encode()).hexdigest()[:12]
     key = f"fc.desc_sent.{sid}"
     if sid and ctx.ledger.get_state(key, "") == h:
         return "(описание MR не менялось с прошлого хода этой сессии — оно выше)"
+    prev = ctx.ledger.get_state(f"fc.desc_text.{sid}", "") if sid else ""
     if sid and not ctx.dry_run:
         ctx.ledger.set_state(key, h)
+        ctx.ledger.set_state(f"fc.desc_text.{sid}", text)
+    if prev:
+        # 26.11 (ревью сессий 25.11, 52774): описание правит сам бот после фиксов — хеш другой, и в ходы 4, 8, 10
+        # уходил весь текст (~4,8 тыс. с шапкой) ради пары строк. Прошлая версия уже в сессии — только изменения
+        diff = [
+            ln for ln in difflib.unified_diff(prev.splitlines(), text.splitlines(), lineterm="", n=0)
+            if not ln.startswith(("---", "+++", "@@"))
+        ]
+        body = "\n".join(diff)
+        if body and len(body) < len(text) // 2:
+            return f"(описание MR изменилось с прошлого хода этой сессии — изменения, «-» убрано, «+» добавлено):\n{body}"
     return text if len(text) <= DESC_CAP else text[:DESC_CAP] + f"\n… (описание обрезано: {len(text)} знаков; целиком — mr_info)"
 
 
