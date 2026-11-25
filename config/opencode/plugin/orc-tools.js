@@ -12,6 +12,12 @@
 //    повтора в instructions.md остаётся.
 // 4. (22.11) Ответ edit — с diff правки (result.output.files[].patch, ±3 строки контекста): «Edited … (1
 //    replacement)» без контекста — модель перечитывала файл целиком после каждой правки (stand_test.cpp ×5).
+// 5. (25.11, ревью сессий ADAS-55514/55323) read режется по целой строке с точной строкой продолжения
+//    (раньше — посреди строки и без номера: модель перечитывала файл с начала, ~12 тыс. знаков за раз), а тот же
+//    фрагмент того же файла в той же сессии, пока файл не менялся, второй раз не выдаётся — ссылка и offset дальше.
+// 6. (25.11, ревью сессий ADAS-55514/55322: по 10–11 отказов shell за сессию, git tag — 6 попыток разной записью)
+//    «Permission denied: shell» дополняется заменой для отклонённой команды и коротким белым списком:
+//    «не пробуй» в instructions.md не работало — модель не связывала отказ с правилом.
 // Отладка: ORC_PLUGIN_DEBUG=<файл> — пишет, что пришло в хуки.
 import fs from "node:fs"
 
@@ -27,6 +33,90 @@ function cut(s) {
     s.slice(0, LIMIT) +
     `\n… [обрезано: показано ${LIMIT} из ${s.length} знаков, всего строк ${lines}. ` +
     "Сузь запрос: путь или --include, grep -l / -c, | head -n 50, read с offset/limit, параметры инструмента]"
+  )
+}
+
+// read: «Read file <path>, lines A-B» + строки «N: текст». Режем по целой строке и говорим, откуда продолжать.
+function cutRead(s, input) {
+  if (typeof s !== "string" || s.length <= LIMIT) return s
+  const lines = s.split("\n")
+  let size = 0
+  let last = 0
+  let i = 0
+  for (; i < lines.length; i++) {
+    if (size + lines[i].length + 1 > LIMIT) break
+    size += lines[i].length + 1
+    const m = /^(\d+): /.exec(lines[i])
+    if (m) last = Number(m[1])
+  }
+  const total = (/lines \d+-(\d+)/.exec(lines[0] || "") || [])[1]
+  const path = (input && (input.path || input.filePath)) || "<файл>"
+  const next = last ? last + 1 : 0
+  return (
+    lines.slice(0, i).join("\n") +
+    `\n… [обрезано по ${LIMIT} знаков: показаны строки до ${last || "?"}${total ? ` из ${total}` : ""}. ` +
+    (next ? `Продолжение — read {path: "${path}", offset: ${next}, limit: 200}. ` : "") +
+    "Показанное уже у тебя — с начала не перечитывай; нужен кусок — grep -n и read с offset/limit]"
+  )
+}
+
+// Повтор того же read (сессия, путь, offset, limit) при неизменном файле — ссылка вместо тела.
+const seenReads = new Map() // sessionID -> Map(key -> {n, mtime})
+function readKey(r) {
+  const inp = r.input || {}
+  const path = inp.path || inp.filePath
+  if (!r.sessionID || !path) return null
+  let mtime = 0
+  try {
+    mtime = fs.statSync(path).mtimeMs
+  } catch (e) {
+    return null
+  }
+  return { sid: r.sessionID, key: `${path}|${inp.offset || 0}|${inp.limit || 0}`, mtime, path, inp }
+}
+function repeatRead(r) {
+  const k = readKey(r)
+  if (!k) return ""
+  let m = seenReads.get(k.sid)
+  if (!m) {
+    if (seenReads.size > 200) seenReads.delete(seenReads.keys().next().value)
+    m = new Map()
+    seenReads.set(k.sid, m)
+  }
+  const prev = m.get(k.key)
+  m.set(k.key, { n: (prev ? prev.n : 0) + 1, mtime: k.mtime })
+  if (!prev || prev.mtime !== k.mtime) return ""
+  const from = k.inp.offset ? `с строки ${k.inp.offset}` : "с начала"
+  return (
+    `[этот фрагмент ${k.path} (${from}${k.inp.limit ? `, limit ${k.inp.limit}` : ""}) уже выдан в этой сессии ` +
+    "и файл с тех пор не менялся — смотри выше. Нужно дальше — read с большим offset; нужна строка — grep -n]"
+  )
+}
+
+// Отказ shell по белому списку → чем заменить именно эту команду.
+const SHELL_SUBST = [
+  [/(^|[;&|]\s*)git\s+tag\b/, "git tag → tools.orcgitlab.git_read({repo, args: \"tag -l 'v2.*' --sort=-v:refname\"}) или git describe --tags"],
+  [/(^|[;&|]\s*)git\s+-C\b/, "git -C <клон> → cd <клон> && git …, или tools.orcgitlab.git_read({repo, args})"],
+  [/(^|[;&|]\s*)git\s+(fetch|checkout|switch|reset|commit|push|pull|stash|clean|tag\s+\w)/, "запись в git — не твоя: правки делай edit/write, коммит и push делает оркестратор"],
+  [/(^|[;&|]\s*)(sed|awk)\b/, "sed/awk → диапазон файла: read {path, offset, limit}; фильтр строк: rg/grep + cut/sort"],
+  [/(^|[;&|]\s*)(python3?|node|perl|bash|sh)\b/, "интерпретаторы запрещены: JSON → jq; счёт/фильтр → rg -c, wc, sort|uniq -c; данные бэга → tools.orcbags.*"],
+  [/(^|[;&|]\s*)grep\s+-[a-zA-Z]*r/, "рекурсивный grep → инструмент grep (pattern, path, include) или cd <клон> && git grep -n"],
+  [/(^|[;&|]\s*)(od|xxd|hexdump|strings)\b/, "бинарные дампы недоступны: формат сообщения — по proto/pod в коде, данные бэга — tools.orcbags.*"],
+  [/(^|[;&|]\s*)(make|cmake|ctest|conan|ninja|\.\/|build\/)/, "сборка/тесты/запуск → tools.orcgitlab.build_check({path: <репа>})"],
+  [/\$HOME|\benv\b|printenv|\/root\/|\.conan2|secrets|tokens\.json/, "окружение, домашние каталоги, conan-кэш и секреты закрыты: зависимость — tools.orcgitlab.gitlab_file/gitlab_grep по её репе"],
+  [/(^|\s)(>|>>|tee)\s/, "запись в файл из shell запрещена — edit/write"],
+  [/\b(for|while)\b.*\bdo\b/, "циклы в shell запрещены — одна команда на вызов, перечень — rg -l / git ls-files"],
+]
+const SHELL_OK =
+  "Разрешено (только чтение): cd <каталог> && git log|show|diff|status|blame|grep|ls-files|ls-tree|cat-file|merge-base|rev-parse|describe|rev-list|branch; " +
+  "rg, grep (без -r), ls, cat, head, tail, wc, sort, uniq, cut, tr, nl, stat, file, tree, du, diff, cmp, comm, jq, column, echo, which, realpath; пайп в head/tail/grep/wc."
+function shellRefusal(cmd) {
+  const subst = SHELL_SUBST.filter(([re]) => re.test(cmd)).map(([, t]) => "• " + t)
+  return (
+    "\n[отклонено белым списком shell. " +
+    (subst.length ? "Замена:\n" + subst.join("\n") + "\n" : "") +
+    SHELL_OK +
+    " Ту же команду в другой записи не повторяй — бери замену или MCP-инструмент]"
   )
 }
 
@@ -73,6 +163,18 @@ export default {
     })
     await ctx.tool.hook("execute.after", (r) => {
       debug({ tool: r && r.tool, status: r && r.status, result: r && r.result })
+      if (r && r.status === "error" && (r.tool === "shell" || r.tool === "bash")) {
+        const msg = String((r.error && (r.error.message || r.error)) || "")
+        if (/permission denied|rejected|not allowed/i.test(msg) && !msg.includes("[отклонено белым списком")) {
+          const text = msg + shellRefusal(String((r.input && r.input.command) || ""))
+          try {
+            r.error.message = text
+          } catch (e) {
+            r.error = new Error(text)
+          }
+        }
+        return
+      }
       if (!r || r.status === "error" || !r.result) return
       const res = r.result
       if (r.tool === "edit") {
@@ -86,6 +188,15 @@ export default {
       }
       if (!(TOOLS.has(r.tool) || /^orc[a-z]+_/.test(r.tool))) return
       const out = { ...res }
+      if (r.tool === "read") {
+        const again = repeatRead(r)
+        const fix = (t) => (again ? again : cutRead(t, r.input))
+        if (typeof res.output === "string") out.output = fix(res.output)
+        if (Array.isArray(res.content))
+          out.content = res.content.map((c) => (c && c.type === "text" ? { ...c, text: fix(c.text) } : c))
+        r.result = out
+        return
+      }
       if (typeof res.output === "string") out.output = cut(res.output)
       if (Array.isArray(res.content))
         out.content = res.content.map((c) => (c && c.type === "text" ? { ...c, text: cut(c.text) } : c))

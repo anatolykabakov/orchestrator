@@ -95,3 +95,103 @@ class LockByCiTest(unittest.TestCase):
 
     def test_other_repo_lock_committed(self):
         self.assertEqual(self._run("g/lmb"), "v2\n")
+
+
+class BuildInfraTest(unittest.TestCase):
+    """25.11 (ревью сессий ADAS-52774): сбой conan-remote/SSL до компиляции — не «сборка красная» для модели."""
+
+    CONAN = "ERROR: Package 'x' not resolved: Remote 'atom' is not available\nSSL: UNEXPECTED_EOF_WHILE_READING\n"
+
+    def test_infra_failure_recognised(self):
+        from orchestrator.services.repo import infra_failure
+
+        self.assertIn("not available", infra_failure("ok\nERROR: remote 'atom' not available in this context\n"))
+        self.assertIn("database lock", infra_failure("ERROR: Conan failed to acquire database lock in 20s"))
+        self.assertTrue(infra_failure("ERROR: No matching distribution found for pytest"))
+
+    def test_code_failure_is_not_infra(self):
+        from orchestrator.services.repo import infra_failure
+
+        self.assertEqual(infra_failure("a.cpp:3:5: error: 'x' was not declared\nConnection refused\n"), "")
+        self.assertEqual(infra_failure("      1 - zmq_test (Failed)\nConnection refused\n"), "")
+        self.assertEqual(infra_failure("plain failure"), "")
+
+    def _run(self, outputs):
+        from unittest import mock
+
+        from orchestrator.services import repo as R
+
+        calls = []
+
+        def fake(cmd, timeout=None, shell=None, cwd=None, **_kw):
+            out, code = outputs[min(len(calls), len(outputs) - 1)]
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
+
+        settings = {"builds": {"g/x": "true"}, "build_infra_pause_s": 0.001, "build_infra_retries": 2}
+        with mock.patch.object(R, "_bounded", side_effect=fake), mock.patch.object(R, "_save_build_log", return_value=""):
+            ok = R.build_ok(settings, "g/x", tempfile.mkdtemp(), None, require=True)
+        return ok, calls
+
+    def test_infra_retried_then_green(self):
+        ok, calls = self._run([(self.CONAN, 1), ("built", 0)])
+        self.assertTrue(ok)
+        self.assertEqual(len(calls), 2)
+
+    def test_code_red_not_retried(self):
+        ok, calls = self._run([("a.cpp:1:1: error: boom\n", 1), ("built", 0)])
+        self.assertFalse(ok)
+        self.assertEqual(len(calls), 1)
+
+    def test_infra_persisting_reported_as_infra_not_red(self):
+        from unittest import mock
+
+        from orchestrator.services import repo as R
+
+        wt = tempfile.mkdtemp(prefix="land_")
+        _git(wt, "init", "-q")
+        with open(os.path.join(wt, "a.cpp"), "w") as f:
+            f.write("v1\n")
+        _git(wt, "add", "-A")
+        _git(wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+        with open(os.path.join(wt, "a.cpp"), "w") as f:
+            f.write("v2\n")
+
+        def fake(cmd, timeout=None, shell=None, cwd=None, **_kw):
+            return subprocess.CompletedProcess(cmd, 1, stdout=self.CONAN, stderr="")
+
+        settings = {"builds": {"g/x": "true"}, "build_infra_pause_s": 0.001, "build_infra_retries": 1}
+        with (
+            mock.patch.object(R, "_bounded", side_effect=fake),
+            mock.patch.object(R, "_save_build_log", return_value=""),
+            mock.patch.object(R, "precommit_fix", return_value=None),
+            mock.patch("orchestrator.services.clang_format.format_changed", return_value=None),
+        ):
+            why = R.land_check(settings, "g/x", wt)
+        self.assertTrue(why.startswith(R.INFRA_PREFIX), why)
+        self.assertNotIn("сборка красная", why)
+
+
+class GitReadTagTest(unittest.TestCase):
+    """25.11 (ревью сессий ADAS-55322): git tag — 6 отказов shell; в git_read — только список тегов."""
+
+    def test_tag_list_only(self):
+        from unittest import mock
+
+        from orchestrator.services import mcp_gitlab as M
+
+        ws = tempfile.mkdtemp()
+        repo = os.path.join(ws, "r")
+        os.makedirs(repo)
+        _git(repo, "init", "-q")
+        with open(os.path.join(repo, "a"), "w") as f:
+            f.write("x")
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+        _git(repo, "tag", "v2.14.1")
+        with mock.patch.dict(os.environ, {"ORC_WORKSPACE": ws}), mock.patch.object(M, "_refresh_remote"):
+            self.assertIn("v2.14.1", M._git_read({"repo": "r", "args": "tag -l 'v2.*'"}))
+            self.assertTrue(M._git_read({"repo": "r", "args": "tag v9"}).startswith("ERROR"))
+            self.assertTrue(M._git_read({"repo": "r", "args": "tag -d v2.14.1"}).startswith("ERROR"))
+            self.assertTrue(M._git_read({"repo": "r", "args": "tag -l -d v2.14.1"}).startswith("ERROR"))
+        self.assertIn("v2.14.1", subprocess.run(["git", "-C", repo, "tag"], capture_output=True, text=True).stdout)

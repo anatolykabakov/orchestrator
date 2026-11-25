@@ -107,21 +107,65 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
     if log:
         log.info(f"build-gate {project}: сборка…")
     limit = int((settings.get("build_timeout_s") if settings else None) or 7200)
+    retries = int((settings.get("build_infra_retries") if settings else None) or 2)
+    pause = float((settings.get("build_infra_pause_s") if settings else None) or 60)
     from .heavy import slot
 
-    with slot(f"verify {project}", log):  # одна тяжёлая работа на машину (services/heavy.py)
-        r = _bounded(cmd, timeout=limit, shell=True, cwd=wt)
-    if r is None:
-        if log:
-            log.info(f"build-gate {project}: таймаут {limit} с — сборка прервана, считаю красной")
-        return False
-    if r.returncode != 0 and log:
+    _LAST_INFRA.pop(project, None)
+    for attempt in range(retries + 1):
+        with slot(f"verify {project}", log):  # одна тяжёлая работа на машину (services/heavy.py)
+            r = _bounded(cmd, timeout=limit, shell=True, cwd=wt)
+        if r is None:
+            if log:
+                log.info(f"build-gate {project}: таймаут {limit} с — сборка прервана, считаю красной")
+            return False
+        if r.returncode == 0:
+            return True
         dest = _save_build_log(project, r)
-        log.info(
-            f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}"
-            + (f" (полный лог: {dest})" if dest else "")
-        )
-    return r.returncode == 0
+        if log:
+            log.info(
+                f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}"
+                + (f" (полный лог: {dest})" if dest else "")
+            )
+        # 25.11 (ревью сессий ADAS-52774): conan-remote/SSL упал до компиляции — это не правка модели; повтор
+        # сборки самим оркестратором, к модели «сборка красная» не идёт, правку не откатываем ради починки
+        hit = infra_failure((r.stdout or "") + "\n" + (r.stderr or ""))
+        if not hit:
+            return False
+        _LAST_INFRA[project] = hit
+        if attempt < retries:
+            if log:
+                log.info(f"build-gate {project}: сбой инфраструктуры ({hit}) — повтор через {pause:g} с")
+            import time
+
+            time.sleep(pause)
+    return False
+
+
+# Сбой окружения сборки, а не кода: сеть, conan-remote, SSL, блокировка базы conan, pypi. Засчитывается только
+# без ошибок компиляции и упавших тестов в том же логе (в логах тестов бывает свой «Connection refused»).
+BUILD_INFRA = re.compile(
+    r"remote '[^']+' (?:is )?not available|Unable to connect to (?:remote|\S+:\d+)|UNEXPECTED_EOF_WHILE_READING|"
+    r"SSL(?:Error|: |\]).{0,60}(?:EOF|handshake|timed out)|Connection (?:refused|reset by peer|timed out)|"
+    r"Could not resolve host|Temporary failure in name resolution|Read timed out|ReadTimeoutError|"
+    r"failed to acquire database lock|HTTPSConnectionPool|(?:502 Bad Gateway|503 Service Unavailable)|"
+    r"No matching distribution found",
+    re.I,
+)
+INFRA_PREFIX = "сборка не прошла (инфраструктура)"
+_LAST_INFRA: dict[str, str] = {}
+
+
+def infra_failure(text: str) -> str:
+    """Строка лога со сбоем окружения ('' — сбой в коде: ошибка компиляции / тесты / не распознан)."""
+    if not text or red_reason(text).startswith(("упали тесты", "ошибка компиляции")):
+        return ""
+    m = BUILD_INFRA.search(text)
+    if not m:
+        return ""
+    start = text.rfind("\n", 0, m.start()) + 1
+    end = text.find("\n", m.end())
+    return text[start : end if end >= 0 else len(text)].strip()[:200]
 
 
 _LAST_LOG: dict[str, str] = {}
@@ -604,6 +648,9 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
         # Репы без такой джобы (replay, LMB) — lock коммитится как раньше, иначе их CI «not in lockfile»
         for f in touched_locks(wt):
             _run(["git", "-C", wt, "checkout", "HEAD", "--", f])
+    if not ok and _LAST_INFRA.get(project):
+        path = _LAST_LOG.get(project, "")
+        return f"{INFRA_PREFIX} — {_LAST_INFRA[project]}" + (f" (лог: {path})" if path else "")
     if not ok:
         why = red_reason(last_build_log(project))
         path = _LAST_LOG.get(project, "")

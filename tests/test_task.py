@@ -236,6 +236,7 @@ class TestTask(unittest.TestCase):
             mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
             mock.patch.object(T, "land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True) as push,
+            mock.patch.object(W, "called_tool", return_value=True),  # кодер собирал сам — без хода «собери»
             mock.patch.object(W, "git_authurl"),
             mock.patch.object(W, "_git", side_effect=_new_head()),
             mock.patch.object(T, "repo_dir", side_effect=lambda c, wt: wt.strip("/")),
@@ -804,3 +805,59 @@ class CheckoutNewMrAndHold(unittest.TestCase):
         self.assertEqual((wt, ref), ("/wt", ""))
         self.assertTrue(branch.startswith("orc/ADAS-1-contentequals"))
         self.assertEqual(fw.call_args[0][3], "master")
+
+
+class TestBuildFirst(unittest.TestCase):
+    """25.11 (ревью сессий ADAS-55515): dev отчитался о правке без build_check — тот же ход «собери и почини»."""
+
+    def test_called_tool_direct_and_via_execute(self):
+        import json
+
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "s.jsonl")
+
+        def write(*parts):
+            with open(p, "w") as f:
+                for part in parts:
+                    f.write(json.dumps({"type": "tool_use", "part": part}) + "\n")
+
+        write({"tool": "execute", "state": {"input": {"code": "print(Object.keys(tools.orcgitlab))  // build_check"}}})
+        self.assertFalse(W.called_tool(p, "build_check"))  # упоминание в списке — не вызов
+        write({"tool": "execute", "state": {"input": {"code": "await tools.orcgitlab.build_check({path: '/x'})"}}})
+        self.assertTrue(W.called_tool(p, "build_check"))
+        write({"tool": "orcgitlab_build_check", "state": {"input": {}}})
+        self.assertTrue(W.called_tool(p, "build_check"))
+        self.assertFalse(W.called_tool(os.path.join(d, "none.jsonl"), "build_check"))
+
+    def _run(self, built):
+        plan = {"analysis": "a", "jira_comment": "ответ", "steps": [{"repo": "g/lmb", "title": "t", "action": "a"}]}
+        oc = Oc(plan)
+        tmp = tempfile.mkdtemp(prefix="task_")
+        os.makedirs(os.path.join(tmp, "var", "traces"))
+        ctx = Context(
+            Settings({"workspace": tmp, "checkouts": {"g/lmb": os.path.join(tmp, "lmb")}}),
+            SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=FakeJira([TICKET])),
+            Ledger(os.path.join(tmp, "var", "ledger.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+        )
+        with (
+            mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
+            mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
+            mock.patch.object(T, "land_check", return_value=""),
+            mock.patch.object(W, "push_branch", return_value=True),
+            mock.patch.object(W, "called_tool", return_value=built),
+            mock.patch.object(W, "git_authurl"),
+            mock.patch.object(W, "_git", side_effect=_new_head()),
+            mock.patch.object(T, "repo_dir", return_value="lmb"),
+        ):
+            T.task_one(ctx, {"id": "ADAS-1"})
+        return [r for r in oc.runs if r["agent"] == "orc-dev"]
+
+    def test_no_build_check_gets_one_build_turn(self):
+        dev = self._run(built=False)
+        self.assertEqual(len(dev), 2)
+        self.assertIn("ни разу не вызвал build_check", dev[1]["prompt"])
+
+    def test_built_in_turn_no_extra_turn(self):
+        self.assertEqual(len(self._run(built=True)), 1)

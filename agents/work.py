@@ -19,14 +19,16 @@ work отвечает только за механику —
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from contextlib import ExitStack
 
 import subprocess
 
 from ..core.errors import SkipItem
 from ..services import git_authurl, push_branch, repo_lock, stage_all
-from ..services.repo import discard, dry_patch, land_check
+from ..services.repo import INFRA_PREFIX, discard, dry_patch, land_check, save_patch
 from . import prompts
 from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace
 
@@ -45,6 +47,31 @@ def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str, timeout: int | N
         **kw,
     )
     return (data if isinstance(data, dict) else None), (new or sid)
+
+
+def called_tool(stream_path: str, name: str) -> bool:
+    """Вызывала ли модель в ходе инструмент name: напрямую (orcgitlab_<name>) или из execute (tools.….<name>(…)).
+    Поток хода — JSON-строки opencode run (type tool_use, part.tool, part.state.input)."""
+    try:
+        with open(stream_path, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except OSError:
+        return False
+    call = re.compile(rf"\.{re.escape(name)}\s*\(")
+    for line in lines:
+        if '"tool_use"' not in line or name not in line:
+            continue
+        try:
+            part = (json.loads(line) or {}).get("part") or {}
+        except ValueError:
+            continue
+        tool = str(part.get("tool") or "")
+        if tool.endswith(name):
+            return True
+        code = str(((part.get("state") or {}).get("input") or {}).get("code") or "")
+        if call.search(code):
+            return True
+    return False
 
 
 def parse_report(data: dict) -> tuple[dict, dict]:
@@ -95,6 +122,20 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
         ctx.log.info(f"[dry] правка → {dest}; сборка {'КРАСНАЯ' if why else 'зелёная'}; откатил")
         return False, ("" if why else "<sha>")
     if why:
+        if why.startswith(INFRA_PREFIX):
+            # 25.11 (ревью сессий ADAS-52774): окружение сборки упало и после повторов — правка модели цела, её
+            # не чинят и не теряют: патч в трассы, мне — что повторить
+            dest = os.path.join(tracedir(ctx), f"oc-infra-{str(mr['id']).rsplit('!', 1)[-1]}-{ctx.run_id}.patch")
+            try:
+                save_patch(wt.path, dest)
+            except Exception:  # noqa: BLE001 — патч вспомогательный, откат важнее
+                dest = ""
+            ctx.report(
+                mr["id"],
+                f"❗ к тебе: {mr['id']} — {why[:240]}; правка не запушена"
+                + (f", патч: {dest}" if dest else ""),
+                once=f"infra:{mr['id']}:{why[:60]}",
+            )
         ctx.log.info(f"{mr['id']}: {why} — НЕ пушу, откатываю, к человеку")
         discard(wt.path, "HEAD")
         return False, ""

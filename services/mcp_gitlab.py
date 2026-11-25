@@ -264,6 +264,7 @@ def _when(ts: float) -> str:
 
 
 _GIT_READ = {
+    "tag",  # 25.11 (ревью сессий ADAS-55322): только список — см. _git_read
     "log",
     "show",
     "diff",
@@ -313,6 +314,12 @@ def _git_read(a):
         return f"ERROR: подкоманда {args[:1]} не из {sorted(_GIT_READ)}"
     if any(x == b or x.startswith(b + "=") for x in args[1:] for b in _GIT_BAD):
         return "ERROR: флаг записи/запуска программ запрещён"
+    if args[0] == "tag" and (
+        any(x in ("-d", "--delete", "-a", "-s", "-u", "-f", "--force", "-m", "-F") for x in args[1:])
+        or not any(x in ("-l", "--list", "--contains", "--points-at", "--merged") or
+                                    x.startswith(("--contains=", "--points-at=", "--merged=")) for x in args[1:])
+    ):
+        return "ERROR: tag — только список: tag -l '<шаблон>' [--sort=-v:refname] | --contains <rev> | --points-at <rev>"
     _refresh_remote(path)
     r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
     if r.returncode and _MISSING_REV.search(r.stderr or "") and _fetch_missing(path, args):

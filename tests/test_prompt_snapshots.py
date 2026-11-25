@@ -91,6 +91,7 @@ class TestTaskPrompts(Snap):
             mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
             mock.patch.object(T, "land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True),
+            mock.patch.object(W, "called_tool", return_value=True),
             mock.patch.object(W, "git_authurl"),
             mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"),
             mock.patch.object(T, "repo_dir", return_value="lmb"),

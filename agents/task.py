@@ -579,6 +579,22 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             tag="implement",
             eng=eng,
         )
+        # 25.11 (ревью сессий ADAS-55515): dev сказал «Готово» без единой сборки — следующий ход целиком ушёл на две
+        # ошибки компиляции. Правка есть, build_check не звали — сборка в этом же ходе, пока контекст правки горячий
+        changed = [r for r in repos if co[r][0] and _git(co[r][0], "status", "--porcelain").strip()]
+        streams = [os.path.join(tracedir(ctx), f"oc-implement{t}-{ctx.run_id}.jsonl") for t in ("", "-finish")]
+        if changed and not ctx.dry_run and not any(work.called_tool(p, "build_check") for p in streams):
+            ctx.log.info(f"task {key}: правка в {', '.join(changed)} без build_check — ход «собери и почини»")
+            again, sid = _turn(
+                ctx,
+                prompts.render("task.build_first", repos=", ".join(repo_dir(ctx, co[r][0]) for r in changed)),
+                sid=sid,
+                agent=DEV,
+                tag="buildfirst",
+                eng=eng,
+            )
+            if again.get("addressed") or again.get("skipped"):
+                data = again
         addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
         if str(data.get("jira_comment", "") or "").strip():
             plan["jira_comment"] = str(data["jira_comment"]).strip()
@@ -662,7 +678,8 @@ def red_excerpt(log: str, limit: int = 120) -> str:
 # Сбой инфраструктуры, не модели: lock/экспорт пакетов, песочница хода (ADAS-54976: две из трёх попыток ступени 2
 # ушли на lock — гейт формулы чуть не написал «не выходит» про кодера, который был ни при чём)
 INFRA = re.compile(
-    r"lock не перегенерировался|Lockfile check failed|not in lockfile|песочниц|conan export",
+    r"lock не перегенерировался|Lockfile check failed|not in lockfile|песочниц|conan export|"
+    r"сборка не прошла \(инфраструктура\)",
     re.I,
 )
 
