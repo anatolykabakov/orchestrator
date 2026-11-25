@@ -829,6 +829,22 @@ class TestQwenInReviewerThread(_Base):
         self.assertTrue(GC._qwen_command(self.ctx(), t, "me"))
         self.assertFalse(GC._qwen_command(self.ctx(), {"notes": [{"author": "me", "body": "ответ"}]}, "me"))
 
+    def test_review_flow_skips_my_command_in_mr_model_thread(self):
+        """25.11 lmb!150: треды gitlab_comments из mr_model — author/text + replies, без notes; команда @qwen
+        в ответе должна уходить gitlab_chat, иначе на неё отвечали обе джобы."""
+        from orchestrator.agents.inbox import gitlab as GC
+
+        t = {
+            "author": "daniil",
+            "text": "дубли конвертеров",
+            "replies": [{"author": "me", "text": "🤖: ответ"}, {"author": "me", "text": "@qwen проверь, возьми в работу"}],
+        }
+        self.assertTrue(GC._qwen_command(self.ctx(), t, "me"))
+        t["replies"].append({"author": "daniil", "text": "@qwen глянь"})
+        self.assertFalse(GC._qwen_command(self.ctx(), t, "me"))
+        self.assertTrue(GC._qwen_command(self.ctx(), {"author": "me", "text": "@qwen сделай", "replies": []}, "me"))
+        self.assertFalse(GC._qwen_command(self.ctx(), {"author": "me", "text": "замечание", "replies": []}, "me"))
+
 
 class TestAnsweredByAnyAssistant(unittest.TestCase):
     def test_chat_reply_counts_as_answered(self):

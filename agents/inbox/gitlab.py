@@ -106,9 +106,18 @@ def _acknowledgement(t, me) -> bool:
 def _qwen_command(ctx, t, me) -> bool:
     """Последняя реплика — моя команда агенту (@qwen) — её ведёт gitlab_chat, а не правки по ревью."""
     trig = str(ctx.settings.get("chat.trigger", "@qwen")).lower()
-    notes = t.get("notes") or []
-    last = notes[-1] if notes else {}
-    return last.get("author") == me and trig in str(last.get("body") or "").lower()
+    # тред gitlab_comments (mr_model): первая реплика — author/text, дальше replies[{author, text}]; поля notes
+    # там нет — 25.11 lmb!150: проверка читала notes, всегда видела пустой тред, и @qwen отвечали обе джобы
+    replies = t.get("replies") or []
+    if replies:
+        author, body = replies[-1].get("author"), replies[-1].get("text")
+    elif "text" in t:
+        author, body = t.get("author"), t.get("text")
+    else:
+        notes = t.get("notes") or []
+        last = notes[-1] if notes else {}
+        author, body = last.get("author"), last.get("body")
+    return author == me and trig in str(body or "").lower()
 
 
 def _answered(t, me) -> bool:
