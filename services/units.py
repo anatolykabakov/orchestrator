@@ -189,6 +189,7 @@ def load(led, u: str, threads: bool = False) -> dict:
         "mrs": mrs,
         "open_mrs": [m for m in mrs if m.get("state") == "opened"],
         "merged_mrs": [m for m in mrs if m.get("state") == "merged"],
+        "closed_mrs": [m for m in mrs if m.get("state") == "closed"],
         "is_analysis": is_analysis,
         "expected_repos": expected,
         "merged_repos": sorted(r for r in expected if r in merged),

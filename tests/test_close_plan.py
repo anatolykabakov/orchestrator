@@ -190,6 +190,20 @@ class TestReviewFixes(unittest.TestCase):
             run_id="r1",
         )
 
+    def test_closed_unmerged_mr_is_my_decision_not_daemon_redo(self):
+        """26.11 ADAS-55324: я закрыл !2949 — демон взял «план есть, MR нет» и собрался заводить новый MR."""
+        ctx = self.ctx(None, None)
+        units.put(self.led, "ADAS-55324", "plan", {"type": "feature", "steps": [{"repo": "adas/mw/adcu/adcu_soc_sw"}]})
+        units.put(self.led, "ADAS-55324", "mrs", {"mrs": [{"id": "adas/mw/adcu/adcu_soc_sw!2949", "state": "closed"}]})
+        steps = CP.state_steps(ctx, {"key": "ADAS-55324", "status": "В работе"}, 0)
+        self.assertFalse([s for s in steps if s.get("auto")], steps)
+        mine = [s for s in steps if "закрыт без влития" in s["what"]]
+        self.assertEqual(mine[0]["who"], CP.ME)
+        self.assertIn("!2949", mine[0]["what"])
+        units.put(self.led, "ADAS-55325", "plan", {"type": "feature", "steps": [{"repo": "x"}]})
+        fresh = CP.state_steps(ctx, {"key": "ADAS-55325", "status": "В работе"}, 0)
+        self.assertTrue([s for s in fresh if s.get("auto")])  # без MR вообще — как раньше, шаг демона
+
     def test_closed_task_steps_pruned(self):
         units.put(
             self.led, "ADAS-OLD", "close", {"key": "ADAS-OLD", "kind": "task", "steps": [{"who": "я", "what": "влить"}]}

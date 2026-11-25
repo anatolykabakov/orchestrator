@@ -182,7 +182,18 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
             }
         )
     plan = u["plan"]
-    if not n_mrs and not u["merged_mrs"] and plan and not u["is_analysis"] and plan.get("steps"):
+    closed = u.get("closed_mrs") or []
+    if not n_mrs and not u["merged_mrs"] and closed:
+        # 26.11 ADAS-55324: я закрыл !2949 — «MR нет» считалось поводом сделать задачу заново, демон через 9 минут
+        # взял шаг и собрался заводить новый MR вместо закрытого. Закрытый без влития MR — решение человека
+        steps.append(
+            {
+                "who": ME,
+                "what": f"MR закрыт без влития ({', '.join(str(m.get('id') or m.get('iid') or '?') for m in closed[:3])})"
+                " — делать задачу заново или закрыть тикет",
+            }
+        )
+    elif not n_mrs and not u["merged_mrs"] and plan and not u["is_analysis"] and plan.get("steps"):
         steps.append(
             {
                 "who": DAEMON,
