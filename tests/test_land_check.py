@@ -195,3 +195,48 @@ class GitReadTagTest(unittest.TestCase):
             self.assertTrue(M._git_read({"repo": "r", "args": "tag -d v2.14.1"}).startswith("ERROR"))
             self.assertTrue(M._git_read({"repo": "r", "args": "tag -l -d v2.14.1"}).startswith("ERROR"))
         self.assertIn("v2.14.1", subprocess.run(["git", "-C", repo, "tag"], capture_output=True, text=True).stdout)
+
+
+class GitlabFileWindowTest(unittest.TestCase):
+    """25.11 (ревью сессий !130, ADAS-55322): gitlab_file — окно с продолжением, явные 404/пусто."""
+
+    def _gl(self, text=None, exc=None):
+        from types import SimpleNamespace
+
+        from orchestrator.services.gitlab_api.files import RepoFilesMixin
+
+        class G(RepoFilesMixin):
+            def _enc(self, p):
+                return p
+
+        def raw(method, path):
+            if exc:
+                raise exc
+            return text
+
+        g = G()
+        g.cli = SimpleNamespace(raw=raw)
+        return g
+
+    def test_window_with_continuation(self):
+        g = self._gl("\n".join("x" * 50 for _ in range(1000)))
+        out = g.file("g/x", "a.cpp", "v1")
+        head = out.splitlines()[0]
+        self.assertTrue(head.startswith("g/x:a.cpp@v1: строки 1–"), head)
+        self.assertIn("из 1000", head)
+        self.assertIn("start=", head)
+        self.assertLessEqual(len(out), 11_500)
+        nxt = int(head.split("start=")[1].split(";")[0])
+        self.assertTrue(g.file("g/x", "a.cpp", "v1", nxt).startswith(f"g/x:a.cpp@v1: строки {nxt}–"))
+
+    def test_small_file_no_continuation(self):
+        out = self._gl("a\nb\n").file("g/x", "a.cpp")
+        self.assertNotIn("start=", out.splitlines()[0])
+        self.assertIn("2: b", out)
+
+    def test_empty_and_404_are_explicit(self):
+        self.assertIn("файл пуст", self._gl("").file("g/x", "a.cpp"))
+        import urllib.error
+
+        e = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+        self.assertIn("файла нет", self._gl(exc=e).file("g/x", "a.cpp"))

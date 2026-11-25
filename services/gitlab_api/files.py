@@ -22,29 +22,45 @@ class RepoFilesMixin:
         ref: str = "HEAD",
         start: int = 1,
         end: int = 0,
-        max_chars: int = 150_000,
+        max_chars: int = 11_000,
     ) -> str:
-        """Прочитать файл репозитория по GitLab API (без чекаута), с нумерацией строк. Без end —
-        до конца файла; длиннее max_chars — обрезано по целой строке с подсказкой, откуда продолжить."""
+        """Прочитать файл репозитория по GitLab API (без чекаута), с нумерацией строк. Без end — до конца файла,
+        но не больше max_chars: обрезано по целой строке, в заголовке — какие строки показаны и откуда продолжить.
+        25.11 (ревью сессий bag-player-cpp!130, ADAS-55322): по 150 тыс. знаков без окна плагин резал на 12 тыс.
+        посреди строки без номера, пустой ответ без причины — модель запрашивала тот же файл до 7 раз."""
         from urllib.parse import quote
 
         enc = quote(path, safe="")
-        txt = self.cli.raw(
-            "GET",
-            f"/api/v4/projects/{self._enc(project)}" f"/repository/files/{enc}/raw?ref={quote(ref, safe='')}",
-        )
+        try:
+            txt = self.cli.raw(
+                "GET",
+                f"/api/v4/projects/{self._enc(project)}" f"/repository/files/{enc}/raw?ref={quote(ref, safe='')}",
+            )
+        except Exception as e:  # noqa: BLE001 — модели — причина, а не пустая строка
+            code = getattr(e, "code", "") or ""
+            if str(code) == "404" or "404" in str(e):
+                return f"{project}:{path}@{ref}: файла нет на этом ref (404) — проверь путь gitlab_tree / ref gitlab_grep"
+            return f"{project}:{path}@{ref}: ошибка чтения ({type(e).__name__}: {str(e)[:160]}) — повтори тот же вызов"
         lines = txt.splitlines()
-        end = end or len(lines)
+        total = len(lines)
+        if not total:
+            return f"{project}:{path}@{ref}: файл пуст"
+        end = min(end or total, total)
         start = max(1, start)
-        out, size = [], 0
+        if start > total:
+            return f"{project}:{path}@{ref}: в файле {total} строк — start={start} за концом"
+        out, size, last = [], 0, start - 1
         for i, ln in enumerate(lines[start - 1 : end]):
             row = f"{start + i}: {ln}"
-            if size + len(row) + 1 > max_chars:
-                out.append(f"... (обрезано: всего {len(lines)} строк — продолжи с start={start + i})")
+            if size + len(row) + 1 > max_chars and out:
                 break
             out.append(row)
             size += len(row) + 1
-        return "\n".join(out)
+            last = start + i
+        head = f"{project}:{path}@{ref}: строки {start}–{last} из {total}"
+        if last < end:
+            head += f" (окно {max_chars} знаков; дальше — start={last + 1}; уже показанное не запрашивай снова)"
+        return head + "\n" + "\n".join(out)
 
     def tree(self, project: str, path: str = "", ref: str = "HEAD", limit: int = 2000) -> list[str]:
         """Файлы репо на ref (рекурсивно, опц. под каталогом path) — навигация по чужой репе."""

@@ -156,7 +156,10 @@ def _mr_diff(a):
 
 
 def _gitlab_file(a):
-    return _gl().file(a["project"], a["path"], a.get("ref", "HEAD"), int(a.get("start", 1)), int(a.get("end", 0)))
+    kw = {"max_chars": int(a["max_chars"])} if str(a.get("max_chars") or "").isdigit() else {}
+    return _gl().file(
+        a["project"], a["path"], a.get("ref") or "HEAD", int(a.get("start") or 1), int(a.get("end") or 0), **kw
+    )
 
 
 GROUP_GREP_S = 120  # поиск по группе — не дольше, дальше частичный ответ с подсказкой сузить
@@ -586,9 +589,11 @@ TOOLS = {
         _mr_diff,
     ),
     "gitlab_file": (
-        {"project": _STR, "path": _STR, "ref": _STR, "start": _STR, "end": _STR},
+        {"project": _STR, "path": _STR, "ref": _STR, "start": _STR, "end": _STR, "max_chars": _STR},
         ["project", "path"],
-        "Прочитать файл любой репы в ТОЧНОЙ версии (ref). Без start/end — файл целиком.",
+        "Прочитать файл любой репы в ТОЧНОЙ версии (ref), с номерами строк. Окно ~11 тыс. знаков: в первой строке "
+        "ответа — какие строки показаны и start для продолжения; нужен участок — start/end (найди строку gitlab_grep). "
+        "Показанное не запрашивай снова.",
         _gitlab_file,
     ),
     "gitlab_grep": (

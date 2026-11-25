@@ -254,7 +254,31 @@ def _bag_passports(ctx, bags: list[str]) -> str:
             out.append(passport(store, b, repo))
         except Exception as e:  # noqa: BLE001
             ctx.log.info(f"паспорт {b}: {type(e).__name__}: {str(e)[:120]}")
-    return "\n\n".join(out)
+    return compact_passports(out)
+
+
+# В промпт — только то, на чём стоит план: сборка, пины пакетов, режим DA; одинаковые сборки — одной записью.
+# 25.11 (ревью сессий ADAS-55322): четыре полных паспорта (снимки versions_adas, топики, все ноды) — 5,6 тыс.
+# знаков, 23% промпта плана; доказательства целиком — инструментом bag_build по бэгу.
+_PASSPORT_KEEP = ("СБОРКА", "пакеты", "режим DA", "ближайший тег")
+
+
+def compact_passports(texts: list[str]) -> str:
+    groups: dict[str, list] = {}
+    for t in texts:
+        lines = t.strip().splitlines()
+        if not lines:
+            continue
+        bag = lines[0].split(":", 1)[0].strip()
+        keep = [ln for ln in lines[1:] if ln.startswith(_PASSPORT_KEEP)]
+        key = "\n".join(keep)
+        groups.setdefault(key, []).append(bag)
+    out = []
+    for keep, bags in groups.items():
+        out.append(f"{', '.join(bags)}:\n" + ("\n".join("  " + ln for ln in keep.splitlines()) or "  (сборка не определена)"))
+    if out:
+        out.append("Доказательства (снимки versions_adas, топики, ноды) — bag_build по бэгу, если сборка под сомнением.")
+    return "\n".join(out)
 
 
 def _ctx_text(context) -> str:
@@ -880,10 +904,21 @@ def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:
     mrs = [m for m in mrs or [] if m.get("mine", True) and key not in f"{m.get('title', '')} {m.get('branch', '')}"]
     # только репы, о которых задача (имя репы в тексте тикета): 21.11 ADAS-55323 (GNSS в adcu) получил 7,7 тыс.
     # знаков MR appware/adas-spec/replay/navigation/LMB. Ни одна репа не названа — все, как раньше
-    low = (text or "").lower()
-    named = [m for m in mrs if str(m["id"]).rsplit("!", 1)[0].rsplit("/", 1)[-1].lower() in low]
+    # имя репы в тексте — без разницы «-»/«_» (motion-planning ↔ motion_planning: 25.11 ADAS-55322 не совпало, и в
+    # промпт ушли все MR с файлами — 7,4 тыс. знаков). Ни одна не названа — только список без файлов
+    norm = lambda x: re.sub(r"[-_\s]", "", x.lower())  # noqa: E731
+    low = norm(text or "")
+    named = [m for m in mrs if norm(str(m["id"]).rsplit("!", 1)[0].rsplit("/", 1)[-1]) in low]
     if text and named:
         mrs = named
+    elif text:
+        brief = [f"- {m['id']} «{str(m.get('title', ''))[:80]}»" for m in mrs[:12]]
+        more = f"\n… ещё {len(mrs) - 12}" if len(mrs) > 12 else ""
+        return (
+            ("\n".join(brief) + more + "\n(репы задачи в тикете не названы — список без файлов; файлы MR — mr_diff)")
+            if brief
+            else "(нет)"
+        )
     lines = []
     for m in mrs:
         try:

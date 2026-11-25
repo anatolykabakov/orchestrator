@@ -64,8 +64,15 @@ function cutRead(s, input) {
 const seenReads = new Map() // sessionID -> Map(key -> {n, mtime})
 function readKey(r) {
   const inp = r.input || {}
+  if (!r.sessionID) return null
+  if (/gitlab_file$/.test(r.tool)) {
+    // файл чужой репы по ref — неизменен на коммите; ветка может сдвинуться, но в пределах сессии это редкость
+    if (!inp.project || !inp.path) return null
+    const key = `gl:${inp.project}|${inp.path}|${inp.ref || "HEAD"}|${inp.start || 1}|${inp.end || 0}`
+    return { sid: r.sessionID, key, mtime: 0, path: `${inp.project}:${inp.path}@${inp.ref || "HEAD"}`, inp: { offset: inp.start, limit: inp.end } }
+  }
   const path = inp.path || inp.filePath
-  if (!r.sessionID || !path) return null
+  if (!path) return null
   let mtime = 0
   try {
     mtime = fs.statSync(path).mtimeMs
@@ -86,7 +93,7 @@ function repeatRead(r) {
   const prev = m.get(k.key)
   m.set(k.key, { n: (prev ? prev.n : 0) + 1, mtime: k.mtime })
   if (!prev || prev.mtime !== k.mtime) return ""
-  const from = k.inp.offset ? `с строки ${k.inp.offset}` : "с начала"
+  const from = k.inp.offset && k.inp.offset > 1 ? `с строки ${k.inp.offset}` : "с начала"
   return (
     `[этот фрагмент ${k.path} (${from}${k.inp.limit ? `, limit ${k.inp.limit}` : ""}) уже выдан в этой сессии ` +
     "и файл с тех пор не менялся — смотри выше. Нужно дальше — read с большим offset; нужна строка — grep -n]"
@@ -188,6 +195,17 @@ export default {
       }
       if (!(TOOLS.has(r.tool) || /^orc[a-z]+_/.test(r.tool))) return
       const out = { ...res }
+      if (/gitlab_file$/.test(r.tool)) {
+        const again = repeatRead(r)
+        if (again) {
+          const out2 = { ...res }
+          if (typeof res.output === "string") out2.output = again
+          if (Array.isArray(res.content))
+            out2.content = res.content.map((c) => (c && c.type === "text" ? { ...c, text: again } : c))
+          r.result = out2
+          return
+        }
+      }
       if (r.tool === "read") {
         const again = repeatRead(r)
         const fix = (t) => (again ? again : cutRead(t, r.input))

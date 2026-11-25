@@ -42,3 +42,41 @@ class TestNudge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPromptTrim2(unittest.TestCase):
+    """25.11 (ревью сессий ADAS-55322): MR и паспорта бэгов — 53% промпта плана."""
+
+    def _ctx(self, mrs, files=("a.cpp", "b.cpp")):
+        return SimpleNamespace(
+            services=SimpleNamespace(gitlab=SimpleNamespace(open_mrs=lambda: mrs, changed_files=lambda mid: list(files))),
+            log=SimpleNamespace(info=lambda *a: None),
+        )
+
+    def test_repo_name_matches_dash_or_underscore(self):
+        mrs = [
+            {"id": "adas/motion-planning!307", "title": "x", "branch": "b", "mine": True},
+            {"id": "adas/software/appware!376", "title": "y", "branch": "c", "mine": True},
+        ]
+        out = T.open_mrs_block(self._ctx(mrs), "ADAS-55322", "фикс в motion_planning 2.14.1")
+        self.assertIn("motion-planning!307", out)
+        self.assertNotIn("appware!376", out)
+
+    def test_no_repo_named_brief_without_files(self):
+        mrs = [{"id": f"g/r{i}!{i}", "title": "t", "branch": "b", "mine": True} for i in range(15)]
+        out = T.open_mrs_block(self._ctx(mrs), "ADAS-1", "ни одной репы")
+        self.assertNotIn("a.cpp", out)
+        self.assertIn("ещё 3", out)
+
+    def test_passports_compact_and_grouped(self):
+        p = lambda bag: (  # noqa: E731
+            f"{bag}: запись 09:42–09:43 UTC\nсеанс ПО: bev 08:27\n  versions_adas 09:34: 7df6 «x»\n"
+            "СБОРКА: adcu_soc_sw 7df6 (git_info)\nтопики: a есть\nноды включены (node_run_config): " + "n, " * 30
+            + "\nрежим DA (node_run_config): da=true\nпакеты (conan.lock коммита): navigation 0.16.0, appware 2.7.0\n"
+        )
+        out = T.compact_passports([p("BAG_A"), p("BAG_B")])
+        self.assertIn("BAG_A, BAG_B:", out)
+        self.assertEqual(out.count("СБОРКА"), 1)
+        self.assertNotIn("versions_adas 09:34", out)
+        self.assertNotIn("ноды включены", out)
+        self.assertIn("appware 2.7.0", out)
