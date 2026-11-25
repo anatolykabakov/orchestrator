@@ -250,4 +250,9 @@ task_watch:
 opencode:
   server: true
   server_port: 49480
+  # reasoning_effort модели по агенту хода (варианты low|medium|xhigh — в opencode.json, deploy/install.sh);
+  # default — для агентов без строки. xhigh велит модели «думать тщательно, проверять альтернативы», medium —
+  # без указаний, low — «кратко, сразу к выводу». Выбор — A/B 26.11 (docs/eval/effort_ab.md)
+  effort:
+    default: xhigh
 

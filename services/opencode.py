@@ -35,6 +35,23 @@ _SERVER_DOWN = re.compile(
 _SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY", re.I)
 
 
+_ID_TOKEN = re.compile(r"^(?:[0-9a-f]{6,}|\d+|ses_\w+|[A-Z][A-Z0-9_]*)$")  # id прогона, номер, sid, ключ тикета
+
+
+def turn_kind(stream_path: str) -> str:
+    """Тип хода из имени трассы: oc-review-full-20728edf-1.jsonl → review-full, oc-implement-finish-<run> →
+    implement-finish; без трассы — пусто. Ключ opencode.effort по типу хода."""
+    name = os.path.basename(stream_path or "").split(".", 1)[0]
+    if not name.startswith("oc-"):
+        return ""
+    kind = []
+    for tok in name[3:].split("-"):
+        if _ID_TOKEN.match(tok):
+            break
+        kind.append(tok)
+    return "-".join(kind)
+
+
 def _env(cwd: str | None = None) -> dict:
     """Окружение opencode. PWD = cwd хода: opencode берёт каталог проекта как `root ?? PWD ?? cwd()`, и PWD демона
     (/workspace/atom) перебивал cwd — ревью во временном клоне читало ручные ~/atom/<репа> на чужих ветках
@@ -58,16 +75,29 @@ class OpencodeService:
         log=None,
         server: bool = False,
         server_port: int = 49480,
+        effort: dict | None = None,
     ):
         self.model = model
         self.timeout = timeout
         self.log = log
+        # 26.11 (ревью сессий 25.11): рассуждения — 30–62% всего, что прошло через сессию; шаблон модели по умолчанию
+        # xhigh («думай тщательно, проверяй альтернативы»). Вариант модели (`#low|medium|xhigh`, объявлены в
+        # opencode.json — deploy/install.sh) — по агенту хода; нет варианта в конфиге — opencode берёт модель как есть
+        self.effort = {str(k): str(v) for k, v in (effort or {}).items() if v}
         self.server = server  # постоянный `opencode serve` (services/opencode_server) вместо сервера на каждый ход
         self.server_port = server_port
 
-    def _model(self, model) -> str:
+    def _model(self, model, agent: str | None = None, effort: str | None = None, stream_path: str = "") -> str:
         m = str(model or self.model)
-        return m if "/" in m else f"local-server/{m}"
+        m = m if "/" in m else f"local-server/{m}"
+        table = getattr(self, "effort", {})
+        eff = effort
+        kind = turn_kind(stream_path).split("-")
+        while not eff and kind and kind[0]:  # implement-finish → implement, triage-retry → triage
+            eff = table.get("-".join(kind))
+            kind = kind[:-1]
+        eff = eff or table.get(agent or "") or table.get("default")
+        return f"{m}#{eff}" if eff and "#" not in m else m
 
     def run(
         self,
@@ -80,6 +110,7 @@ class OpencodeService:
         timeout: int | None = None,
         stream_path: str = "",
         fork: bool = False,
+        effort: str | None = None,
     ) -> tuple[str, str]:
         """Агентный прогон в cwd. Возвращает (final_text, session_id). Правки не коммитит.
         fork=True (с resume): ход в форке — видит историю, основная сессия не меняется; id форка."""
@@ -96,7 +127,7 @@ class OpencodeService:
         cmd = [_bin(), "run"] + (["--server", srv["url"]] if srv else ["--standalone"])
         if srv:
             env["OPENCODE_PASSWORD"] = srv["password"]
-        cmd += ["--format", "json", "--auto", "-m", self._model(model)]
+        cmd += ["--format", "json", "--auto", "-m", self._model(model, agent, effort, stream_path)]
         if agent:
             cmd += ["--agent", agent]
         if resume.startswith("ses_"):  # резюмим только по настоящему id opencode
@@ -193,6 +224,7 @@ class OpencodeService:
         timeout: int | None = None,
         stream_path: str = "",
         fork: bool = False,
+        effort: str | None = None,
     ):
         """Агентный прогон (ReAct с инструментами/MCP) → (JSON из финального текста, session_id).
         Для заземлённого триажа: модель САМА ходит инструментами, потом отдаёт JSON последним сообщением.
@@ -208,6 +240,7 @@ class OpencodeService:
                 timeout=timeout,
                 stream_path=stream_path,
                 fork=fork,
+                effort=effort,
             )
         finally:
             _LAST.in_json = False
@@ -292,6 +325,7 @@ class FakeOpencode:
         timeout=None,
         stream_path="",
         fork=False,
+        effort=None,
     ):
         return "", ""
 
@@ -304,7 +338,9 @@ class FakeOpencode:
     def ask_json(self, prompt, *, model=None, timeout=None):
         return {}
 
-    def run_json(self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path="", fork=False):
+    def run_json(
+        self, prompt, *, cwd, agent=None, resume="", model=None, timeout=None, stream_path="", fork=False, effort=None
+    ):
         return {}, ""
 
     def export_session(self, session_id, cwd):

@@ -73,6 +73,7 @@ def build_environment(
             log=log,
             server=bool(settings.get("opencode.server", False)),
             server_port=int(settings.get("opencode.server_port", 49480)),
+            effort=settings.get("opencode.effort") or {},
         )
         git = GitService(settings, gitlab, log=log)
         from .agents import editor

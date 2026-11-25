@@ -429,9 +429,15 @@
     }
   },
   "instructions": [
-    "{env:HOME}/atom/orchestrator/config/opencode/instructions.md"
+    "{env:HOME}/atom/orchestrator/config/opencode/instructions.md",
+    "{env:HOME}/atom/orchestrator/config/opencode/mcp_cheatsheet.md"
   ],
   "plugin": [
     "file:///workspace/.config/opencode/plugins/orc-tools.js"
-  ]
+  ],
+  "model_variants": {
+    "low": {"chat_template_kwargs": {"reasoning_effort": "low"}},
+    "medium": {"chat_template_kwargs": {"reasoning_effort": "medium"}},
+    "xhigh": {"chat_template_kwargs": {"reasoning_effort": "xhigh"}}
+  }
 }

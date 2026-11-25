@@ -1,0 +1,65 @@
+# Инструменты MCP — сигнатуры
+
+Вызов из execute: `await tools.<сервер>.<имя>({параметр: значение})`. `*` — обязательный, остальные — по
+необходимости. Значения — строки ("20"); start/end/max_chars у gitlab_file — можно и числом. Сигнатуры
+здесь — search() ради них не нужен.
+
+
+## orcgitlab
+
+- aw_node_passport(node*, ref)
+- aw_publishers(filter, all)
+- aw_status(ref)
+- build_check(path*)
+- build_contents(ref*)
+- ci_health(mr*)
+- ci_job_play(mr*, job*)
+- ci_jobs(mr*)
+- ci_trace(mr*, job)
+- config_at(ref*)
+- config_diff(a*, b*)
+- create_mr(project*, source*, target*, title, description)
+- git_read(repo*, args*, max_chars)
+- gitlab_file(project*, path*, ref, start, end, max_chars)
+- gitlab_grep(project, group, query*, ref, limit)
+- gitlab_mrs(which)
+- gitlab_projects(group*, filter)
+- gitlab_tree(project*, path, ref)
+- increment(from_ref*, to_ref*, packages)
+- jira_issue(key*, full)
+- jira_search(jql*, limit)
+- mr_diff(mr*, path, stat, all)
+- mr_discussions(mr*, open_only)
+- mr_info(mr*)
+- mrs_for_ticket(ticket*)
+- my_mrs()
+- orc_queue()
+- orc_status(ticket)
+- ride_branch(branch*)
+- where_fix(ref*)
+
+## orcbags
+
+- bag_ab(bag_a*, bag_b*, target, v_min, v_max)
+- bag_agg(bag*, topic*, expr*, by, bucket_s, where, t0, t1, limit)
+- bag_build(bag*)
+- bag_da_windows(bag*, v_min, v_max, kappa_max, min_s)
+- bag_fetch(bag*, topics*, t0, t1, pad_s)
+- bag_find(name, since, until, vehicle, limit)
+- bag_grep(bag*, topic*, where*, t0, t1, fields, limit)
+- bag_nodehealth(bag*, node, t0, t1)
+- bag_read(bag*, topic*, t0, t1, fields, every, limit, offset)
+- bag_replay(stand, bag, t0, t1, params, env)
+- bag_smoke(bag*)
+- bag_stats(bag*, topic*, fields, t0, t1, band, period, nominal_ms)
+- bag_steer_metrics(bag*, t0*, t1*)
+- bag_topics(bag*, filter)
+- replay_ab(bag*, t0*, t1*, a*, b*, live*, columns, lead_s, rrd, calib, wait)
+- replay_ab_status(job*)
+- replay_diff(run_a*, run_b*, columns*, t0, t1)
+- replay_fix_check(mr*, bag*, t0*, t1*, with, live, columns, rrd)
+- replay_prune(days, dry)
+- replay_read(run*, columns*, t0, t1, every, limit)
+- replay_run(stand*, bag*, t0*, t1*, live, lead_s, rrd, calib, set_speed)
+- replay_stand(pins, bag, build)
+- replay_stats(run*, columns*, t0, t1)

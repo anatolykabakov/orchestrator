@@ -29,12 +29,29 @@ want = src_cfg["agent"]
 instr = src_cfg.get("instructions") or []
 plugins = src_cfg.get("plugin") or []
 cfg = json.load(open(dst))
+
+
+def with_variants(cfg):
+    """Варианты reasoning_effort (settings opencode.effort → -m model#low) у каждой модели провайдеров: поверх
+    chat_template_kwargs модели (preserve_thinking и пр. сохраняются)."""
+    out = json.loads(json.dumps(cfg))
+    for prov in (out.get("provider") or {}).values():
+        for model in (prov.get("models") or {}).values():
+            base = ((model.get("options") or {}).get("chat_template_kwargs")) or {}
+            model["variants"] = {
+                name: {**v, "chat_template_kwargs": {**base, **(v.get("chat_template_kwargs") or {})}}
+                for name, v in (src_cfg.get("model_variants") or {}).items()
+            }
+    return out
+
+
 if all(cfg.get("agent", {}).get(k) == v for k, v in want.items()) and all(
     i in (cfg.get("instructions") or []) for i in instr
-) and all(p in (cfg.get("plugin") or []) for p in plugins):
+) and all(p in (cfg.get("plugin") or []) for p in plugins) and with_variants(cfg) == cfg:
     print("[install] агенты opencode уже актуальны")
 else:
     shutil.copy(dst, f"{dst}.bak-{int(time.time())}")
+    cfg = with_variants(cfg)
     cfg.setdefault("agent", {}).update(want)
     # общие правила всем агентам (config/opencode/instructions.md)
     cfg["instructions"] = (cfg.get("instructions") or []) + [i for i in instr if i not in (cfg.get("instructions") or [])]

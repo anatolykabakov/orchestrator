@@ -118,6 +118,18 @@ _NOISE = __import__("re").compile(
     r"(^|/)(tests?|testing|docs?|doc)/|\.lock$|(^|/)conan\.lock$|package-lock\.json$|\.md$|_test\.|/test_"
 )
 MR_DIFF_CAP = 12000  # 22.11: 30 тыс. — крупнейший вброс в контекст (ревью сессий lmb!151); как git_read
+MR_DIFF_SOFT = 6000  # больше без path — список файлов + влезающие целиком
+GREP_CHARS = 6000  # ответ gitlab_grep — по знакам, не по числу совпадений (26.11: 8 и 16 тыс. на вызов)
+
+
+def _cap_lines(lines: list[str], budget: int = GREP_CHARS) -> str:
+    out, used = [], 0
+    for i, ln in enumerate(lines):
+        if out and used + len(ln) > budget:
+            return "\n".join(out) + f"\n… ещё {len(lines) - i} совпадений не показано — сузь query, path или ref"
+        out.append(ln)
+        used += len(ln) + 1
+    return "\n".join(out)
 
 
 def _mr_diff(a):
@@ -148,6 +160,21 @@ def _mr_diff(a):
             continue
         shown.append(f"--- {c['old_path']}\n+++ {c['new_path']}\n{c.get('diff', '')}")
     out = "\n".join(shown) or "(нет файлов под фильтр)"
+    if not want and len(out) > MR_DIFF_SOFT:
+        # 26.11 (ревью сессий 25.11, 55323): дифф двух MR без path — 14,7 тыс., потом те же файлы по одному ещё
+        # 15 тыс. Большой дифф: список всех файлов + целиком те, что влезают; остальное — path=<файл>
+        rows, fit, used = [], [], 0
+        for s in shown:
+            head = s.split("\n", 2)[1][4:]
+            rows.append(f"{head}  ({len(s)} зн.)")
+            if used + len(s) <= MR_DIFF_SOFT:
+                fit.append(s)
+                used += len(s)
+        out = (
+            f"дифф {len(out)} знаков — файлы ({len(shown)}):\n" + "\n".join(rows)
+            + ("\n\nцеликом (влезли):\n" + "\n".join(fit) if fit else "")
+            + "\n\nостальные — mr_diff path=<файл> (подстрока пути)"
+        )
     if len(out) > MR_DIFF_CAP:
         out = out[:MR_DIFF_CAP] + f"\n… обрезано ({len(out)} знаков): сузь path=<файл> или stat=1"
     if skipped:
@@ -169,7 +196,7 @@ def _gitlab_grep(a):
     if a.get("group") and not a.get("project"):
         st: dict = {}
         hits = _gl().group_grep(a["group"], a["query"], int(a.get("limit") or 300), budget_s=GROUP_GREP_S, stats=st)
-        text = "\n".join(f"{pr} {p}:{ln}: {t[:300]}" for pr, p, ln, t in hits) or "нет совпадений"
+        text = _cap_lines([f"{pr} {p}:{ln}: {t[:300]}" for pr, p, ln, t in hits]) or "нет совпадений"
         if st.get("scanned", 0) < st.get("total", 0):
             text += (
                 f"\n(просмотрено {st['scanned']} из {st['total']} реп за {st['seconds']} с — дальше не ищу: сузь группу "
@@ -177,7 +204,7 @@ def _gitlab_grep(a):
             )
         return text
     hits = _gl().grep(a["project"], a["query"], a.get("ref"), int(a.get("limit") or 100))
-    return "\n".join(f"{p}:{ln}: {t[:400]}" for p, ln, t in hits) or "нет совпадений"
+    return _cap_lines([f"{p}:{ln}: {t[:400]}" for p, ln, t in hits]) or "нет совпадений"
 
 
 def _aw_publishers(a):
@@ -528,9 +555,16 @@ def _build_check(a):
     if build_ok(identity.settings(), project, path, quiet, require=True):
         return f"{project}: сборка и тесты зелёные"
     text = last_build_log(project)
+    # 26.11 (ревью сессий 25.11, 55515): выдержка 12 тыс. знаков, потом тот же лог grep/read ещё раз. Сначала —
+    # список упавших тестов, выдержка — до 5 тыс. (ошибки компиляции идут первыми), остальное — в полном логе
+    failed = list(dict.fromkeys(re.findall(r"\[  FAILED  \] (\S+)", text)))
+    excerpt = red_excerpt(text)
+    if len(excerpt) > 5000:
+        excerpt = excerpt[:5000] + "\n… выдержка обрезана — дальше в полном логе"
     return (
         f"{project}: КРАСНАЯ — {red_reason(text) or 'см. лог'}\n"
-        f"полный лог: {last_build_log_path(project)} (читай read/grep диапазонами)\n\n{red_excerpt(text)}"
+        + (f"упали тесты: {', '.join(failed[:20])}\n" if failed else "")
+        + f"полный лог: {last_build_log_path(project)} (читай read/grep диапазонами)\n\n{excerpt}"
     )
 
 
@@ -588,7 +622,8 @@ TOOLS = {
         {"mr": _STR, "path": _STR, "stat": _STR, "all": _STR},
         ["mr"],
         "Дифф MR — что ИМЕННО изменил этот MR (вкл. бампы пинов). stat=1 — сначала список файлов (+/− строк); "
-        "path=<подстрока пути> — только эти файлы; по умолчанию без tests/docs/lock (перечислены внизу), all=1 — всё.",
+        "path=<подстрока пути> — только эти файлы; по умолчанию без tests/docs/lock (перечислены внизу), all=1 — всё. "
+        "Без path и больше ~6 тыс. знаков — список файлов и целиком те, что влезли; остальные — path=.",
         _mr_diff,
     ),
     "gitlab_file": (
@@ -605,7 +640,8 @@ TOOLS = {
         "Поиск по коду (по ключевым словам, не regex), до limit совпадений: project — одна репа на ref; "
         "group вместо project — все репы группы с подгруппами (дефолтные ветки), напр. "
         "adas/software/feature_implementation — функции. По группе — не дольше 2 мин (сотни реп): узкая подгруппа "
-        "или сначала найди репу (gitlab_projects, aw_publishers) и ищи по project.",
+        "или сначала найди репу (gitlab_projects, aw_publishers) и ищи по project. Ответ — до ~6 тыс. знаков "
+        "(файл:строка: текст), дальше «ещё N» — сузь query.",
         _gitlab_grep,
     ),
     "aw_publishers": (
@@ -807,6 +843,24 @@ CACHEABLE = {
 }
 
 
+def _bad_args(name: str, spec, args: dict) -> str:
+    """Неизвестное имя аргумента или нет обязательного → ошибка со списком полей; иначе пусто.
+
+    26.11 (проверка ревью сессий 25.11): jira_issue({ticket}) вместо {key}, build_contents({commit}) вместо {ref} —
+    обработчик падал KeyError или молча игнорировал поле, модель искала сигнатуру search()-ем по 2–3 шага."""
+    props, required = spec[0], spec[1]
+    unknown = [k for k in args if k not in props]
+    missing = [k for k in required if args.get(k) in (None, "")]
+    if not (unknown or missing):
+        return ""
+    fields = ", ".join(f"{k}{'*' if k in required else ''}" for k in props)
+    why = "; ".join(
+        ([f"нет такого параметра: {', '.join(unknown)}"] if unknown else [])
+        + ([f"не задан обязательный: {', '.join(missing)}"] if missing else [])
+    )
+    return f"ERROR: {name}: {why}. Параметры: {fields} (* — обязательный)"
+
+
 def serve(tools: dict, server_name: str):
     """stdio JSON-RPC цикл MCP над словарём {имя: (props, required, описание, обработчик)}."""
     cache: dict = {}
@@ -839,7 +893,10 @@ def serve(tools: dict, server_name: str):
             name = params.get("name")
             args = params.get("arguments") or {}
             key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False)) if name in CACHEABLE else None
-            if key and key in cache:
+            bad = _bad_args(name, tools[name], args) if name in tools else f"ERROR: нет инструмента {name}"
+            if bad:
+                text = bad
+            elif key and key in cache:
                 text = "(повтор: этот вызов с теми же аргументами уже был в этом ходе — ответ тот же)\n" + cache[key]
             else:
                 try:
