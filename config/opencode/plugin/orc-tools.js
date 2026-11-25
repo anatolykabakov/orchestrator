@@ -160,6 +160,39 @@ function editNudge(r) {
   )
 }
 
+// 26.11 (ревью сессий 25.11, 55526): read заголовка appware в задаче по navigation подставил AGENTS.md appware
+// (13,8 тыс. знаков) — правила чужой репы, задача их не касается. Репы задачи — те .orc/<репа>, что названы в
+// промптах оркестратора (сообщения user, кроме самих подстановок); AGENTS.md другой репы из .orc в запрос к модели
+// не идёт — строка-ссылка вместо текста. В сессии сообщение остаётся (экспорт его покажет), режем только запрос.
+const INSTR = /^Instructions from: (\S+)/
+const ORC_REPO = /\/?\.orc\/([\w.-]+)(?=\/|\s|$|[`'")])/g
+function textOf(m) {
+  if (typeof m.content === "string") return m.content
+  return Array.isArray(m.content) ? m.content.map((c) => (c && c.type === "text" ? c.text || "" : "")).join("") : ""
+}
+function dropForeignInstructions(messages) {
+  if (!Array.isArray(messages)) return messages
+  const repos = new Set()
+  for (const m of messages) {
+    if (m.role !== "user") continue
+    const t = textOf(m)
+    if (INSTR.test(t)) continue
+    for (const x of t.matchAll(ORC_REPO)) repos.add(x[1])
+  }
+  if (!repos.size) return messages // не знаем репы задачи — ничего не трогаем
+  return messages.map((m) => {
+    if (m.role !== "user") return m
+    const t = textOf(m)
+    const hit = t.match(INSTR)
+    if (!hit) return m
+    const repo = ([...hit[1].matchAll(/\/\.orc\/([\w.-]+)\//g)].pop() || [])[1] // последняя .orc/<репа> в пути
+    if (!repo || repos.has(repo)) return m
+    const note = `[AGENTS.md репы ${repo} не подставлен: правила соседней репы, задача — ${[...repos].join(", ")}. ` +
+      `Нужны — read ${hit[1]}]`
+    return { ...m, content: typeof m.content === "string" ? note : [{ type: "text", text: note }] }
+  })
+}
+
 function debug(rec) {
   if (!process.env.ORC_PLUGIN_DEBUG) return
   try {
@@ -184,6 +217,16 @@ async function waitMcp(ctx, names) {
 export default {
   id: "orc-tools",
   setup: async (ctx) => {
+    if (ctx.session && ctx.session.hook) {
+      await ctx.session.hook("context", async (a) => {
+        try {
+          debug({ context: (a && a.messages || []).map((m) => m.role + ":" + textOf(m).slice(0, 120)) })
+          if (a && Array.isArray(a.messages)) a.messages = dropForeignInstructions(a.messages)
+        } catch (e) {
+          debug({ contextError: String(e) }) // фильтр вспомогательный — ход не роняем
+        }
+      })
+    }
     await ctx.tool.hook("execute.before", async (r) => {
       debug({ before: r && r.tool, input: r && r.input })
       if (!r || r.tool !== "execute") return
