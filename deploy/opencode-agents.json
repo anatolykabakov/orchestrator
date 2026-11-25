@@ -134,6 +134,9 @@
           "**/.services_data_cache*": "deny",
           "**/tokens.json": "deny",
           "/proc/**": "deny"
+        },
+        "external_directory": {
+          "/workspace/.conan2/p/*/p/include/**": "allow"
         }
       }
     },
@@ -146,7 +149,10 @@
         "orcgitlab_create_mr": false
       },
       "permission": {
-        "edit": "allow",
+        "edit": {
+          "*": "allow",
+          "/workspace/.conan2/**": "deny"
+        },
         "webfetch": "deny",
         "bash": {
           "*": "deny",
@@ -263,7 +269,8 @@
           "/workspace/atom/orchestrator/config/skills/**": "allow",
           "/home/gmktec/atom/orchestrator/config/skills/**": "allow",
           "/workspace/atom/orchestrator/var/traces/**": "allow",
-          "/home/gmktec/atom/orchestrator/var/traces/**": "allow"
+          "/home/gmktec/atom/orchestrator/var/traces/**": "allow",
+          "/workspace/.conan2/p/*/p/include/**": "allow"
         },
         "read": {
           "*": "allow",
@@ -424,6 +431,9 @@
           "**/.services_data_cache*": "deny",
           "**/tokens.json": "deny",
           "/proc/**": "deny"
+        },
+        "external_directory": {
+          "/workspace/.conan2/p/*/p/include/**": "allow"
         }
       }
     }
@@ -436,8 +446,20 @@
     "file:///workspace/.config/opencode/plugins/orc-tools.js"
   ],
   "model_variants": {
-    "low": {"chat_template_kwargs": {"reasoning_effort": "low"}},
-    "medium": {"chat_template_kwargs": {"reasoning_effort": "medium"}},
-    "xhigh": {"chat_template_kwargs": {"reasoning_effort": "xhigh"}}
+    "low": {
+      "chat_template_kwargs": {
+        "reasoning_effort": "low"
+      }
+    },
+    "medium": {
+      "chat_template_kwargs": {
+        "reasoning_effort": "medium"
+      }
+    },
+    "xhigh": {
+      "chat_template_kwargs": {
+        "reasoning_effort": "xhigh"
+      }
+    }
   }
 }

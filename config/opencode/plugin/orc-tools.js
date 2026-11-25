@@ -137,6 +137,29 @@ function editPatch(res) {
   return "\nDiff правки (файл не перечитывай для проверки):\n" + body
 }
 
+// 26.11 (ревью сессий 25.11, 55526): 43 одиночных edit — 12 подряд в одном файле, 15 в тесте; правило «соседние
+// правки одним edit» из промпта не держится. Третья правка того же файла подряд (без других инструментов между) —
+// напоминание в ответе edit, один раз на серию.
+const editStreak = new Map() // sessionID -> {file, n}
+const EDIT_NUDGE_AT = 3
+function editNudge(r) {
+  if (!r || !r.sessionID) return ""
+  if (r.tool !== "edit") {
+    editStreak.delete(r.sessionID)
+    return ""
+  }
+  const inp = r.input || {}
+  const file = String(inp.filePath || inp.path || "")
+  const cur = editStreak.get(r.sessionID)
+  const n = cur && cur.file === file ? cur.n + 1 : 1
+  editStreak.set(r.sessionID, { file, n })
+  if (n !== EDIT_NUDGE_AT) return ""
+  return (
+    `\n[${n}-я правка ${file.split("/").pop()} подряд: соседние изменения одного файла — одним edit с большим ` +
+    "oldString (весь блок от первой до последней правки), или write, если меняешь большую часть файла. Не дроби построчно]"
+  )
+}
+
 function debug(rec) {
   if (!process.env.ORC_PLUGIN_DEBUG) return
   try {
@@ -182,11 +205,12 @@ export default {
         }
         return
       }
+      const nudge = r && r.status !== "error" ? editNudge(r) : ""
       if (!r || r.status === "error" || !r.result) return
       const res = r.result
       if (r.tool === "edit") {
-        const extra = Array.isArray(res.content) ? editPatch(res) : ""
-        if (!extra) return
+        const extra = (Array.isArray(res.content) ? editPatch(res) : "") + nudge
+        if (!extra || !Array.isArray(res.content)) return
         const c = res.content.slice()
         const i = c.findIndex((x) => x && x.type === "text")
         if (i >= 0) c[i] = { ...c[i], text: c[i].text + extra }
