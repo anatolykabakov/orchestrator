@@ -145,6 +145,18 @@ class TestParse(unittest.TestCase):
         self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "Ничего — закрывает"})["deferred"], "")
         self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "склейка у DA"})["deferred"], "склейка у DA")
 
+    def test_norm_submodule_pointer_move_goes_to_human(self):
+        """26.11 ADAS-55323 ход 6: перевод gitlink ушёл модели — правкой кода он не делается."""
+        t = ("Перевести сабмодуль depend/atom_addon с head ветки b63b2e129 на коммит master аддона 899b0252 "
+             "(merge-коммит !341, проверен: правило GNSSInfo есть на master/config.atom_app.cfg:57). Больше ничего не меняется.")
+        v = _norm({"verdict": "fix", "task": t})
+        self.assertEqual(v["verdict"], "human")
+        self.assertIn("depend/atom_addon → 899b0252", v["why"])
+        # правка кода рядом со сдвигом сабмодуля — обычная правка
+        mixed = "Поднять сабмодуль depend/atom_addon до 899b0252 и поправить src/node.cpp под новое правило"
+        self.assertEqual(_norm({"verdict": "fix", "task": mixed})["verdict"], "fix")
+        self.assertEqual(_norm({"verdict": "fix", "task": "Обновить комментарий про сабмодуль в README"})["verdict"], "fix")
+
     def test_norm(self):
         self.assertEqual(_norm({"verdict": "fix", "task": "x"})["verdict"], "fix")
         self.assertEqual(_norm({"verdict": "fix", "task": ""})["verdict"], "human")

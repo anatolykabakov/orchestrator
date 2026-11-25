@@ -188,6 +188,26 @@ def _drop_desc_mentions(reply: str) -> str:
     return " ".join(x for x in parts if not re.search(r"описани[еяю]", x, re.I)).strip()
 
 
+_SUB = re.compile(r"(?:сабмодул|подмодул|submodule|gitlink)\w*\s+`?([\w./-]+)", re.I)
+_SUB_MOVE = re.compile(r"перевест|поднят|подним|сдвин|вернут|обнов|переключ|bump|move", re.I)
+_CODE_FILE = re.compile(r"\.(?:cpp|cc|hpp|hh|h|c|py|cmake|txt|json|ya?ml|cfg|proto|md|sh)\b")
+
+
+def _git_op(task: str) -> str:
+    """Fix-задача — только перевод указателя сабмодуля → текст «к тебе» с командой; иначе пусто.
+
+    26.11 (ревью сессий 25.11, ADAS-55323 ход 6): «Перевести сабмодуль depend/atom_addon на 899b0252» ушло в ход
+    правки — модель ответила «gitlink правится только git'ом», ход впустую. Ссылки на подмодули демон в коммит
+    не кладёт намеренно (repo.stage_all, adcu!2841) — такую правку делает человек."""
+    sub, shas = _SUB.search(task), re.findall(r"\b[0-9a-f]{7,40}\b", task)
+    if not (sub and shas and _SUB_MOVE.search(task)):
+        return ""
+    if _CODE_FILE.search(re.sub(r"\([^)]*\)", "", task)):  # есть правка файлов кода — не чистая git-операция
+        return ""
+    path, sha = sub.group(1).rstrip(".,:;`"), shas[-1]
+    return f"git: сабмодуль {path} → {sha[:9]} (fetch+checkout в нём, add, commit — правкой кода не сделать)"
+
+
 def _norm(item: dict) -> dict:
     """Пункт триажа → {verdict, task, deferred, reply, desc[, paths, title]}. Мусор/без текста → human."""
     v = str(item.get("verdict", "")).lower()
@@ -215,6 +235,8 @@ def _norm(item: dict) -> dict:
         out["deferred"] = ""  # «Ничего — правка закрывает…» — не остаток
     if (verdict == FIX and not out["task"]) or (verdict == ANSWER and not out["reply"]):
         verdict = HUMAN
+    if verdict == FIX and _git_op(out["task"]):
+        verdict, out["why"] = HUMAN, _git_op(out["task"])
     return {"verdict": verdict, **out}
 
 
