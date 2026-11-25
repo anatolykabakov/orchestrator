@@ -14,6 +14,9 @@
   и Jira — только через MCP.
 - Код MR — в клоне демона `/workspace/atom/.orc/<репа>` (или где указано в задании); ручные `/workspace/atom/<репа>` —
   чужие ветки, не этот MR.
+- Заголовки зависимостей (pod/pb adas-spec, appware и др.) — в conan-кэше, только чтение read/grep:
+  `/workspace/.conan2/p/<пакет>/p/include/…` (не `/root/.conan2`, не `~/.conan2`). Какая версия пакета у репы —
+  её conan.lock; в кэше бывает несколько версий одного пакета.
 - Проекты GitLab в инструментах — полным путём (`adas/software/navigation/navigation`, не `navigation`), теги —
   с `v` (`v0.16.0`); не знаешь путь — `gitlab_projects({group: "adas", filter: "<имя>"})`.
 - conan.lock руками не правь и conan не запускай. Пересобрать lock в своём MR — ручная джоба CI:
