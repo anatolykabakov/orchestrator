@@ -278,16 +278,31 @@ _ALLOWED = (
 _FUNCS = {"f", "d", "abs", "min", "max", "len"}
 
 
-def compile_where(expr: str):
-    tree = ast.parse(expr, mode="eval")
+def safe_compile(tree, allowed: tuple, funcs: set, on_name, bad_node, bad_call, label: str = "<expr>"):
+    """Белый список узлов AST → код для eval с пустыми builtins. Общее у условий бэгов (compile_where) и формул
+    replay (replay/tool._compile): узлы — allowed, вызовы — только funcs, прочие имена — on_name(id) (может
+    бросить). Целые константы — во float: 9**9**9 целыми считалось бы часами (однопоточный MCP), float —
+    сразу OverflowError (ревью 26.11)."""
     for node in ast.walk(tree):
-        if not isinstance(node, _ALLOWED):
-            raise BagError(f"в условии нельзя: {type(node).__name__}")
-        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in _FUNCS):
-            raise BagError("в условии можно звать только f, d, abs, min, max, len")
-        if isinstance(node, ast.Name) and node.id not in _FUNCS and node.id not in ("True", "False", "None"):
-            raise BagError(f"неизвестное имя {node.id}: поля — через f('путь.к.полю')")
-    return compile(tree, "<where>", "eval")
+        if not isinstance(node, allowed):
+            raise BagError(bad_node(type(node).__name__))
+        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in funcs):
+            raise BagError(bad_call)
+        if isinstance(node, ast.Constant) and type(node.value) is int:
+            node.value = float(node.value)
+        if isinstance(node, ast.Name) and node.id not in funcs:
+            on_name(node.id)
+    return compile(tree, label, "eval")
+
+
+def compile_where(expr: str):
+    def name(i):
+        if i not in ("True", "False", "None"):
+            raise BagError(f"неизвестное имя {i}: поля — через f('путь.к.полю')")
+
+    return safe_compile(ast.parse(expr, mode="eval"), _ALLOWED, _FUNCS, name,
+                        lambda t: f"в условии нельзя: {t}", "в условии можно звать только f, d, abs, min, max, len",
+                        "<where>")
 
 
 # --- чтение окна ------------------------------------------------------------------------------

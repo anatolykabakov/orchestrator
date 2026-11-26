@@ -958,23 +958,19 @@ def _compile(expr: str, header: list[str]):
         tree = ast.parse(expr.strip(), mode="eval")
     except SyntaxError as e:
         raise BagError(f"формула «{expr.strip()}»: синтаксис — {e.msg}") from None
-    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load, ast.Call)
-    ok_ops = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd)
+    from orchestrator.services.bags.read import safe_compile
+
+    e = expr.strip()
+    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load, ast.Call,
+          ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd)
     refs = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ok_ops):
-            continue
-        if not isinstance(node, ok):
-            raise BagError(f"формула «{expr.strip()}»: {type(node).__name__} нельзя (числа, колонки, + - * / **, abs/min/max)")
-        if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
-            raise BagError(f"формула «{expr.strip()}»: только числа")
-        if isinstance(node, ast.Constant) and isinstance(node.value, int):
-            node.value = float(node.value)  # 9**9**9 целыми — часы в однопоточном MCP; float — OverflowError
-        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in _FUNCS):
-            raise BagError(f"формула «{expr.strip()}»: из функций только abs/min/max")
-        if isinstance(node, ast.Name) and node.id not in _FUNCS:
-            refs[node.id] = _resolve_col(node.id, header)
-    return compile(tree, "<formula>", "eval"), refs
+    code = safe_compile(tree, ok, set(_FUNCS), lambda i: refs.__setitem__(i, _resolve_col(i, header)),
+                        lambda t: f"формула «{e}»: {t} нельзя (числа, колонки, + - * / **, abs/min/max)",
+                        f"формула «{e}»: из функций только abs/min/max", "<formula>")
+    if any(isinstance(n, ast.Constant) and (isinstance(n.value, bool) or not isinstance(n.value, (int, float)))
+           for n in ast.walk(tree)):
+        raise BagError(f"формула «{e}»: только числа")
+    return code, refs
 
 
 def _formulas(header: list[str], rows: list[list[str]], specs: list[tuple[str, float, str]]) -> list[str]:
