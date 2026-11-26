@@ -178,12 +178,35 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
     if not text or _NOTHING.match(text):
         return []
     analysis = (units.get(ctx.ledger, unit, "plan") or {}).get("type") == "analysis"
+    # 26.11 (ревью): needs пишутся в конце КАЖДОГО прогона задачи (remember) — закрытый пункт (дождались сборки,
+    # MR влит) заводился заново, тут же закрывался → task.resume → полный план → те же needs → по кругу. Дождались
+    # то же самое — не ждём снова.
+    waited = {(p["kind"], p["ref"], p.get("what", "")) for p in items(ctx.ledger, unit) if p.get("closed_at")}
+
+    recognized: list[str] = []  # распознано (в т.ч. уже дождались) — не manual
+
+    def put(ctx, unit, kind, ref, what, **kw):
+        seen = (kind, ref, " ".join(what.split())[:240])  # как add хранит what
+        recognized.append(kind)
+        return None if seen in waited else add(ctx, unit, kind, ref, what, **kw)
+
     out = []
     release = bool(_RELEASE.search(text))
+    built = []
+    if not analysis:  # пакет из моего открытого MR задачи: ждём не мержа и тега, а его сборки (care/dep_pin)
+        from .dep_pin import task_packages
+
+        try:
+            built = task_packages(ctx, unit, text)
+        except Exception as e:  # noqa: BLE001 — GitLab недоступен: обычные пункты (мерж/тег), без build
+            ctx.log.warn(f"open_items {unit}: пакеты задачи не проверены ({type(e).__name__})")
+    covered = {mr for _n, _p, mr in built}
     for proj, iid in dict.fromkeys(_MR.findall(text)):
         ref = f"{proj}!{iid}"
+        if ref in covered:  # 26.11 (ревью): release по тому же MR держал задачу до тега при готовой сборке
+            continue
         out.append(
-            add(
+            put(
                 ctx,
                 unit,
                 "release" if release else "merge",
@@ -195,14 +218,11 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
         )
     for name in packages() if not analysis and _PIN.search(text) else ():
         if re.search(rf"\b{re.escape(name)}\b", text, re.I) and not release:
-            out.append(add(ctx, unit, "package", name, f"пин {name} в MR задачи", src=source, blocks=True))
-    if not analysis:  # пакет из моего открытого MR задачи: ждём не мержа и тега, а его сборки (care/dep_pin)
-        from .dep_pin import task_packages
-
-        for name, project, mr in task_packages(ctx, unit, text):
-            out.append(add(ctx, unit, "build", f"{name}@{project}", f"сборка {name} в {mr}", src=source, blocks=True))
+            out.append(put(ctx, unit, "package", name, f"пин {name} в MR задачи", src=source, blocks=True))
+    for name, project, mr in built:
+        out.append(put(ctx, unit, "build", f"{name}@{project}", f"сборка {name} в {mr}", src=source, blocks=True))
     if _RIDE.search(text) and not analysis:
-        out.append(add(ctx, unit, "ride", unit, f"заезд со сборкой, где есть фикс {unit}", src=source, blocks=True))
+        out.append(put(ctx, unit, "ride", unit, f"заезд со сборкой, где есть фикс {unit}", src=source, blocks=True))
     m = _ANSWER.search(text)
     if m:
         who = (
@@ -210,11 +230,11 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
             or [None, ""]
         )[1]
         out.append(
-            add(ctx, unit, "answer", unit, f"ответ {who or 'в тикете'}: {text[:120]}", who=who, src=source, blocks=True)
+            put(ctx, unit, "answer", unit, f"ответ {who or 'в тикете'}: {text[:120]}", who=who, src=source, blocks=True)
         )
-    if not any(out):
+    if not any(out) and not recognized:
         out.append(
-            add(ctx, unit, "manual", hashlib.sha1(text.encode()).hexdigest()[:8], text[:200], src=source, blocks=True)
+            put(ctx, unit, "manual", hashlib.sha1(text.encode()).hexdigest()[:8], text[:200], src=source, blocks=True)
         )
     return [r for r in out if r]
 
@@ -426,7 +446,7 @@ def _queue_stage(ctx, unit: str, tag: str, request: str) -> None:
     """Следующая ступень формулы — в сессию задачи (task.resume, итог — в тикет и мне)."""
     from ..inbox import queue
 
-    queue.enqueue(ctx, RESUME_KIND, f"{unit}@{tag}", {"ticket": unit, "request": request})
+    queue.enqueue(ctx, RESUME_KIND, f"{unit}@{tag}", {"ticket": unit, "request": request, "source": "auto"})
 
 
 def _mr(ref: str) -> tuple[str, int]:
@@ -469,7 +489,11 @@ def check_one(ctx, unit: str, p: dict) -> str:
             name, _, project = ref.partition("@")
             mr = dep_pin.source_mr(ctx, unit, project)
             built = dep_pin.mr_build(ctx, mr, name) if mr else ""
-            return f"сборка {built}" if built else ""
+            if built:
+                return f"сборка {built}"
+            if not mr:  # MR пакета уже не открыт (влит/закрыт): ждать нечего — дальше пин на stable решает задача
+                return "MR пакета больше не открыт (влит или закрыт)"
+            return ""
         if t in ("review", "approval"):
             sig = gl.mr_signals(gl.get_mr(ref)) if hasattr(gl, "mr_signals") else {}
             if t == "review":
@@ -628,7 +652,9 @@ def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
             ctx.report(unit, "дождались: " + "; ".join(done)[:300])
         return False
     why = "дождались: " + "; ".join(done)[:400] + " — продолжай отложенные шаги"
-    wid = queue.enqueue(ctx, RESUME_KIND, f"{unit}@open:{int(time.time())}", {"ticket": unit, "request": why})
+    wid = queue.enqueue(
+        ctx, RESUME_KIND, f"{unit}@open:{int(time.time())}", {"ticket": unit, "request": why, "source": "auto"}
+    )
     units.put(ctx.ledger, unit, "wait", None, dry=ctx.dry_run)
     ctx.report(unit, why[:300] + (" — продолжение задачи в очереди" if wid else ""))
     return bool(wid)
@@ -656,8 +682,24 @@ def _run_daemon(ctx, unit: str) -> int:
         and time.time() - float(w.get("updated") or 0) < 6 * 3600
         for w in ctx.ledger.work_items("done", limit=200)
     )
+    # 26.11 (ревью сессий ADAS-55322): пункт шага пересоздаётся, когда close_plan переписывает текст (ref — хеш
+    # текста) — tries обнулялся, авто-шаг брался каждый день, и после «остановлено владельцем» тоже. Счёт — на задачу.
+    since = time.time() - 7 * 86400
+    past = ctx.ledger._q(
+        "SELECT status, detail, updated FROM work WHERE kind=? AND key LIKE ? AND updated > ?",
+        (RESUME_KIND, f"{unit}@step:%", min(since, time.time() - 14 * 86400)),
+    )
+    stopped = any(
+        r["status"] == "cancelled" or str(r["detail"] or "").startswith("остановлено владельцем") for r in past
+    )
+    tried = sum(1 for r in past if float(r["updated"] or 0) > since)
     for p in rows:
         if p.get("closed_at") or p["owner"] != DAEMON or not p.get("task") or busy:
+            continue
+        if stopped or tried >= 2:
+            why = "владелец остановил авто-шаг по задаче" if stopped else "демон уже дважды брал шаги за неделю"
+            p.update(owner=ME, what=f"{p['what']} ({why})")
+            changed = True
             continue
         if time.time() - p.get("tried_at", 0) < 86400:
             continue
@@ -669,11 +711,11 @@ def _run_daemon(ctx, unit: str) -> int:
             ctx,
             RESUME_KIND,
             f"{unit}@step:{p['id']}:{p.get('tries', 0)}",
-            {"ticket": unit, "request": f"сделай шаг до закрытия: {p['task']}"},
+            {"ticket": unit, "request": f"сделай шаг до закрытия: {p['task']}", "source": "auto"},
         )
         if wid:
             p.update(tries=p.get("tries", 0) + 1, tried_at=time.time())
-            changed, busy, n = True, True, n + 1
+            changed, busy, n, tried = True, True, n + 1, tried + 1
             if autonomy.mode(ctx, "self_steps", owner=False) == "notify":
                 ctx.report(unit, f"взял шаг до закрытия: {p['what'][:160]}")
     if changed:

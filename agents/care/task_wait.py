@@ -41,4 +41,6 @@ def remember(ctx, key: str, needs: str) -> list[str]:
 def resume(ctx, payload) -> dict:
     from ..task import task_one
 
-    return task_one(ctx, {"id": payload["ticket"], "request": payload.get("request", "")}) or {}
+    return task_one(
+        ctx, {"id": payload["ticket"], "request": payload.get("request", ""), "source": payload.get("source", "")}
+    ) or {}

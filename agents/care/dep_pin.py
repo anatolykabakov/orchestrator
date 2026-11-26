@@ -56,7 +56,9 @@ def unreleased(ctx, wt: str) -> list[Unreleased]:
         if not os.path.isfile(path):
             continue
         gl = ctx.services.gitlab
-        text, head = open(path, encoding="utf-8").read(), _head_text(wt, rel)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        head = _head_text(wt, rel)
         for name, project in packages().items():
             before = set(pins(head, name))
             for ver, chan in pins(text, name):
@@ -72,7 +74,8 @@ def source_mr(ctx, key: str, project: str) -> str:
     """Мой открытый MR пакета по задаче (ключ тикета в заголовке или ветке) → id или ''."""
     gl = ctx.services.gitlab
     for m in (gl.open_mrs([project]) if hasattr(gl, "open_mrs") else None) or []:
-        if m.get("project") == project and key in f"{m.get('title', '')} {m.get('branch', '')}":
+        if m.get("project") == project and re.search(rf"(?<![\w-]){re.escape(key)}(?!\d)",
+                                                      f"{m.get('title', '')} {m.get('branch', '')}"):
             return m["id"]
     return ""
 
@@ -103,6 +106,13 @@ def task_packages(ctx, unit: str, text: str) -> list[tuple[str, str, str]]:
 
 
 def built_dependency(ctx, unit: str, text: str) -> str:
+    # 26.11 (ревью): «ждём ответа Ивана по формату rc, потом мерж» закрывалось сборкой — только stable-пин пакета
+    if not re.search(r"[\w.-]+/[\w.+-]+@[\w]+/stable", text or ""):
+        return ""
+    return _built_dependency(ctx, unit, text)
+
+
+def _built_dependency(ctx, unit: str, text: str) -> str:
     """Ожидание про пакет MR задачи, а сборка этого MR уже опубликована → «сборка …» (можно продолжать с пином на неё);
     иначе ''. 26.11 ADAS-55566: «ждём мержа и тега» — пункт manual, его закрывала только команда, хотя пин на
     сборку rc!1 уже был возможен."""
@@ -113,19 +123,21 @@ def built_dependency(ctx, unit: str, text: str) -> str:
     return ""
 
 
-def repin(ctx, key: str, wt: str) -> tuple[list[str], list[tuple[Unreleased, str]]]:
-    """Невыпущенные stable-пины → на сборку MR пакета задачи. → (заметки о перепиновке, [(ждём, MR или '')])."""
+def repin(ctx, key: str, wt: str, fresh=()) -> tuple[list[str], list[tuple[Unreleased, str]]]:
+    """Невыпущенные stable-пины → на сборку MR пакета задачи. → (заметки о перепиновке, [(ждём, MR или '')]).
+    fresh — проекты, запушенные в этом же прогоне: их найденная сборка — со старого head, ждём новую."""
     notes, waiting = [], []
     for u in unreleased(ctx, wt):
         mr = source_mr(ctx, key, u.project)
         if not mr:
             continue  # пакета нет среди MR задачи — не наш: решает обычная сборка (land_check)
-        ref = mr_build(ctx, mr, u.name)
+        ref = "" if u.project in fresh else mr_build(ctx, mr, u.name)
         if not ref:
             waiting.append((u, mr))
             continue
         _, ver, chan = split_ref(ref)
-        text = open(u.path, encoding="utf-8").read()
+        with open(u.path, encoding="utf-8") as f:
+            text = f.read()
         with open(u.path, "w", encoding="utf-8") as f:
             f.write(replace_pin(text, u.name, u.ver, u.chan, ver, chan))
         notes.append(

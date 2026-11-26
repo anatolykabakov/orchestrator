@@ -117,6 +117,53 @@ class DepPinTest(unittest.TestCase):
         work = self.ctx.ledger.work_items("queued")
         self.assertEqual([w["kind"] for w in work], ["task.resume"])
 
+    # --- ревью 26.11 ---------------------------------------------------------------------------------------------
+    def test_no_rewait_after_build_came(self):
+        """п.6: needs пишутся в конце каждого прогона — закрытый build заводился заново → закрывался → resume → план."""
+        open_items.from_needs(self.ctx, "ADAS-55566", self.NEEDS)
+        p = next(p for p in open_items.open_list(self.ctx.ledger, "ADAS-55566") if p["kind"] == "build")
+        open_items.close(self.ctx, "ADAS-55566", p["id"], "сборка есть")
+        open_items.from_needs(self.ctx, "ADAS-55566", self.NEEDS)  # следующий прогон с теми же needs
+        self.assertEqual([q["kind"] for q in open_items.open_list(self.ctx.ledger, "ADAS-55566")], [])
+
+    def test_release_not_waited_for_task_package_mr(self):
+        """п.15: «мержа adas/software/rc!1 и тега» — не release (до тега), а build (сборка MR)."""
+        open_items.from_needs(self.ctx, "ADAS-55566", "ждём мержа adas/software/rc!1 и тега v1.0.0 → rc/1.0.0@atom/stable")
+        self.assertEqual([q["kind"] for q in open_items.open_list(self.ctx.ledger, "ADAS-55566")], ["build"])
+
+    def test_build_closes_when_package_mr_gone(self):
+        """п.14: MR пакета влили раньше, чем дождались сборки, — пункт не висит вечно."""
+        self.gl.mrs.clear()
+        self.assertIn("больше не открыт", open_items.check_one(self.ctx, "ADAS-55566", {"kind": "build", "ref": "rc@adas/software/rc"}))
+
+    def test_manual_needs_stable_pin(self):
+        """п.16: упоминание пакета + «мерж» — не повод закрыть ожидание человека."""
+        self.assertEqual(dep_pin.built_dependency(self.ctx, "ADAS-55566", "ждём ответа Ивана по формату rc, потом мерж"), "")
+
+    def test_ticket_key_whole_word(self):
+        """п.10: ADAS-5556 не находит MR задачи ADAS-55566."""
+        self.assertEqual(dep_pin.source_mr(self.ctx, "ADAS-5556", "adas/software/rc"), "")
+        self.assertEqual(dep_pin.source_mr(self.ctx, "ADAS-55566", "adas/software/rc"), "adas/software/rc!1")
+
+    def test_fresh_package_waits_for_new_build(self):
+        """п.5: пакет запушен в этом же прогоне — найденная сборка старая, ждём новую."""
+        _, waiting = dep_pin.repin(self.ctx, "ADAS-55566", self.wt, fresh={"adas/software/rc"})
+        self.assertEqual([u.name for u, _ in waiting], ["rc"])
+
+    def test_auto_step_attempts_per_ticket(self):
+        """п.54: шаг пересоздаётся с новым текстом — попытки считаются на задачу; «остановлено владельцем» — стоп."""
+        from orchestrator.core import autonomy
+
+        led = self.ctx.ledger
+        wid = led.work_enqueue("task.resume", "ADAS-55566@step:aaaa:0", "{}")
+        led.work_finish(wid, "failed", "остановлено владельцем: делаю руками")
+        open_items.add(self.ctx, "ADAS-55566", "step", "new-text", "сделай фикс", owner=open_items.DAEMON, task="сделай фикс")
+        with mock.patch.object(autonomy, "does", return_value=True):
+            self.assertEqual(open_items._run_daemon(self.ctx, "ADAS-55566"), 0)
+        self.assertEqual([w["key"] for w in led.work_items("queued")], [])
+        p = next(p for p in open_items.items(led, "ADAS-55566") if p["kind"] == "step")
+        self.assertEqual(p["owner"], open_items.ME)
+
 
 if __name__ == "__main__":
     unittest.main()

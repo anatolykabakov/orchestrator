@@ -245,8 +245,9 @@ def model_step(ctx, t: dict) -> list[dict]:
     for s in (data or {}).get("steps") or [] if isinstance(data, dict) else []:
         who = s.get("who") if s.get("who") in (ME, DAEMON, OTHERS) else ME
         if str(s.get("what") or "").strip():
-            what = " ".join(str(s["what"]).split())[:200]
-            steps.append({"who": who, "what": what, **({"auto": True, "task": what} if who == DAEMON else {})})
+            full = " ".join(str(s["what"]).split())
+            what = full[:200]  # для карточки; задание демону — целиком (26.11: «…фиксировать фактическую » — обрезок)
+            steps.append({"who": who, "what": what, **({"auto": True, "task": full[:2000]} if who == DAEMON else {})})
     steps = steps[:3]
     units.put(ctx.ledger, t["key"], "close_model", {"sig": sig, "steps": steps}, dry=ctx.dry_run)
     return steps

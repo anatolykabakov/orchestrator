@@ -471,6 +471,27 @@ def abort_unfinished(wt: str, log=None) -> list[str]:
     return done
 
 
+_OWN_MARK = "orc-daemon-clone"
+
+
+def _mark_own(dest: str) -> None:
+    try:
+        open(os.path.join(dest, ".git", _OWN_MARK), "w").close()
+    except OSError:
+        pass
+
+
+def _is_own(dest: str) -> bool:
+    """Клон демона: метка (с 26.11) или локальный git-автор, который демон ставит каждому своему клону
+    (_set_identity) — у клонов, сделанных руками, его нет."""
+    if os.path.exists(os.path.join(dest, ".git", _OWN_MARK)):
+        return True
+    own = bool(_run(["git", "-C", dest, "config", "--local", "user.email"]).stdout.strip())
+    if own:
+        _mark_own(dest)
+    return own
+
+
 def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | None:
     """Рабочее дерево репы на ветке MR в состоянии origin — в своём клоне демона (daemon_path).
     Клона нет — локальный клон ручного чекаута (объекты жёсткими ссылками) или, если ручного нет,
@@ -508,6 +529,14 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
             return None
         if log:
             log.info(f"{project}: свой чекаут демона {dest}")
+        _mark_own(dest)
+    elif not _is_own(dest):
+        # 26.11 (ревью сессий ADAS-55322): в .orc лежал ручной partial-клон с незапушенными коммитами человека —
+        # демон делал `checkout -- .` и `checkout -f -B` поверх. Не свой клон — не чистим и не переключаем.
+        if log:
+            log.warn(f"{project}: {dest} — не клон демона (нет метки и git-автора демона) — не трогаю; "
+                     "перенеси свою работу оттуда или удали каталог, демон склонирует свой")
+        return None
     # чистое дерево (ДО кодера): сносим правки рабочего дерева и build, фетчим и переключаемся на ветку
     # MR в состоянии origin (локальное затирается, клон — только демона).
     abort_unfinished(dest, log)
@@ -522,7 +551,10 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
                 f"({(r.stderr or '').replace(gitlab.token(), '***').strip()[-160:]})"
             )
         return None
-    if _run(["git", "-C", dest, "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"]).returncode != 0:
+    r = _run(["git", "-C", dest, "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"])
+    if r.returncode != 0:
+        if log:  # раньше молча: в задаче — «нет чекаута» без причины (ревью 26.11)
+            log.warn(f"{project}: checkout {branch} не прошёл — чекаута нет ({(r.stderr or '').strip()[-200:]})")
         return None
     # остальные ветки origin/* — тоже свежие: по origin/<target> ревью считает дифф MR и merge-base,
     # модель смотрит git log/diff других веток (без этого target отставал на дни — чужие коммиты в «диффе MR»)

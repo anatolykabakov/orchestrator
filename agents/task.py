@@ -760,7 +760,12 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                 eng=eng,
             )
 
-        for repo in repos:
+        # пакеты задачи — первыми (локи выше — в общем порядке): 26.11 ревью — adcu (по алфавиту раньше rc) садился
+        # до rc и пинился на старую сборку rc или уходил в «инфраструктуру»
+        from ..services.facts import packages
+
+        pkgs = set(packages().values())
+        for repo in sorted(repos, key=lambda r: r not in pkgs):
             wt, branch, mr_ref = co[repo]
             if wt:
                 _land(
@@ -886,7 +891,13 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         # пакет из соседнего шага задачи: stable ещё не выпущен — пин на сборку его MR, нет сборки — ждём её
         from .care import dep_pin, open_items
 
-        repinned, waiting = dep_pin.repin(ctx, key, wt)
+        # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
+        fresh = {r["repo"] for r in results if r.get("repo") != repo and str(r.get("status", "")).startswith("запушено")}
+        try:
+            repinned, waiting = dep_pin.repin(ctx, key, wt, fresh=fresh)
+        except Exception as e:  # noqa: BLE001 — 502/таймаут GitLab: правка цела, сборка решит как раньше (ревью 26.11)
+            ctx.log.warn(f"task {key} / {repo}: перепин пакетов не проверен ({type(e).__name__}: {e}) — как есть")
+            repinned, waiting = [], []
         if waiting:
             for u, src in waiting:
                 open_items.add(
@@ -1164,10 +1175,20 @@ def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
     return text or draft
 
 
+_OWN_INFRA = re.compile(r"нет чекаута|нет verify|config/verify|lock|инфраструктур|на паузе|ждём сборку", re.I)
+
+
+def _public_status(item: str) -> str:
+    """«3 — нет чекаута» → «3 — техническая причина на стороне оркестратора (разбирается)» для публичного тикета."""
+    label, _, st = item.partition(" — ")
+    return f"{label} — техническая причина на стороне оркестратора (разбирается)" if _OWN_INFRA.search(st) else item
+
+
 def jira_comment(plan: dict, results: list[dict]) -> str:
     """Ответ в тикет: текст модели + ссылки на MR, реально открытые/обновлённые в этом прогоне."""
-    body = plan["jira_comment"]
-    if not plan.get("steps") and plan.get("needs"):
+    body = plan.get("jira_comment") or ""
+    # продолжение без хода модели (все шаги отсеяны still_blocked) — не «нужно уточнить»: задача уже начата
+    if not plan.get("steps") and plan.get("needs") and not plan.get("continued"):
         # начать нельзя: явно «нужно уточнить» + вывод + что нужно — владелец доуточнит комментарием в тикете,
         # jira-comments подхватит и продолжит (ADAS-52487)
         head = "*В нынешнем виде задачу не начать — нужно уточнить.*"
@@ -1191,9 +1212,11 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
         st = str(r.get("status", "") or "")
         if r.get("repo") and not r.get("mr") and st not in ("запушено", "сделано") and not st.startswith("dry:"):
             missed.setdefault(r["repo"], []).append(f"{labels.get(r.get('n', n), n)} — {st or 'не сделан'}")
-    if missed and body.strip():  # пустой ответ модели — в тикет ничего (как и раньше)
+    said = body.strip()  # текст модели (или «нужно уточнить»)
+    if missed and said:
+        # причины окружения оркестратора (чекаут, verify, lock) — владельцу в канал, в тикет — без деталей
         body += "\n\n*Не сделано (в MR не попало):*\n" + "\n".join(
-            f"- {repo.rsplit('/', 1)[-1]}: " + "; ".join(items) for repo, items in missed.items()
+            f"- {repo.rsplit('/', 1)[-1]}: " + "; ".join(_public_status(x) for x in items) for repo, items in missed.items()
         )
     mrs, seen = [], set()
     for r in results:
@@ -1202,6 +1225,10 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
             mrs.append(f"- {r['mr']} — {r['title'] or r['action'][:60]}")
     if mrs:
         body += "\n\nMR:\n" + "\n".join(mrs)
+    if not said and not mrs:
+        # 26.11 (ревью сессий ADAS-55322/52774): модель ничего не сказала и в MR ничего не попало (все шаги «нет
+        # чекаута») — в тикет уходило одно «Ждём: …», будто работа идёт. Тикет не трогаем; владельцу — ❗ в канал
+        return ""
     if results and plan.get("needs"):  # шаг отложен до зависимости (MR/тег) — чего ждём
         body += f"\n\nЖдём: {plan['needs']}"
     return body.strip()
@@ -1226,13 +1253,18 @@ def _task_one(ctx, ticket):
         key, tk = str(ticket), _ticket(ctx, str(ticket))
     request = (ticket.get("request") or "").strip() if isinstance(ticket, dict) else ""
     change = bool(ticket.get("change")) if isinstance(ticket, dict) else False
+    # 26.11 (ревью сессий ADAS-55515): авто-шаг и «дождались» подавались как слова владельца — модель сузила объём
+    # тикета «по указанию владельца», которого не было
+    auto = isinstance(ticket, dict) and ticket.get("source") == "auto"
+    author = "оркестратор (авто-шаг, НЕ слова владельца; объём тикета не меняет)" if auto else (
+        "владелец задачи (Mattermost, сейчас)")
     sig = _task_sig(tk)  # до просьбы из чата: она — повод продолжить, а не изменение задачи
     if request:  # просьба из чата («тег выпустил — продолжай») — свежее всех комментариев тикета
         tk = {
             **tk,
             "comments": [
                 *(tk.get("comments") or []),
-                {"author": "владелец задачи (Mattermost, сейчас)", "body": request},
+                {"author": author, "body": request},
             ],
         }
     skey = session_key(ticket=key)
@@ -1246,12 +1278,14 @@ def _task_one(ctx, ticket):
         for st in plan["steps"]:
             why = still_blocked(ctx, st)
             if why:
-                blocked.append({**st, "status": why})
+                # путь к патчу — в статус: иначе следующий прогон (verify добавили) делал правку заново (ревью 26.11)
+                blocked.append({**st, "status": why + (f"; патч правки: {st['patch']}" if st.get("patch") else "")})
             else:
                 todo.append(st)
         plan["steps"] = todo
         if request:
-            plan["context"] = f"{plan.get('context') or ''}\nПросьба владельца сейчас: {request}".strip()
+            who = "Авто-шаг оркестратора (не просьба владельца)" if auto else "Просьба владельца сейчас"
+            plan["context"] = f"{plan.get('context') or ''}\n{who}: {request}".strip()
         ctx.log.info(
             f"task {key}: продолжение без нового плана — шагов {len(plan['steps'])}"
             + (f", заблокировано {len(blocked)}: {blocked[0]['status']}" if blocked else "")
@@ -1301,7 +1335,10 @@ def _task_one(ctx, ticket):
         jira = ctx.services.jira
 
         def post():
-            if prev and hasattr(jira, "update_comment"):
+            # продолжение без хода модели — новым комментарием: update затирал развёрнутый итог прошлого прогона
+            # голым списком MR (ревью 26.11)
+            bare = plan.get("continued") and not str(plan.get("jira_comment") or "").strip()
+            if prev and hasattr(jira, "update_comment") and not bare:
                 jira.update_comment(key, prev, comment)  # итог — на месте прошлого своего, а не новым
             else:
                 jira.add_comment(key, comment)
