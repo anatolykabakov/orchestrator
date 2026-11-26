@@ -611,11 +611,21 @@ def review_one(ctx, mr):
 
     # чекаут демона общий с gitlab-comments/fix-pipeline (джобы параллельны): ensure_repo переключает
     # ветку и чистит дерево — не посреди чужой правки/сборки; ждём, пока репу отпустят
-    with repo_lock(lockdir(ctx), mr["project"]):
-        return _review_at(ctx, gl, mr, me=me, st=st, sha=sha, first=first, open_mine=open_mine, talked=bool(talked))
+    try:
+        with repo_lock(lockdir(ctx), mr["project"]):
+            return _review_at(ctx, gl, mr, me=me, st=st, sha=sha, first=first, open_mine=open_mine, talked=bool(talked))
+    except _NoTurn:
+        # до хода модели не дошло (дифф автора тот же, MR занят, нет дерева) — место в бюджете не тратим (ревью
+        # 26.11: три перебазированных MR съедали лимит, MR с изменениями ждали следующего прогона)
+        used[0] -= 1
+        raise
 
 
 _PIN = re.compile(r"""["'][\w.+-]+/[^"'@\s]+@[\w./-]+(?:#[0-9a-f]+)?["']""")
+
+
+class _NoTurn(SkipItem):
+    """Пропуск ревью ДО хода модели — место в бюджете прогона возвращается."""
 
 
 def fingerprint(wt: str, target: str) -> str:
@@ -641,16 +651,16 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     busy = work_pending(ctx, mr) if not ctx.dry_run else ""
     if busy:
         _again(ctx, mr)
-        raise SkipItem(f"{mr['id']}: по MR идёт работа ({busy}) — ревью после неё")
+        raise _NoTurn(f"{mr['id']}: по MR идёт работа ({busy}) — ревью после неё")
     wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
     if not wt:
         _again(ctx, mr)
-        raise SkipItem(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
+        raise _NoTurn(f"{mr['id']}: не удалось получить рабочее дерево для ревью")
     target = mr.get("target") or "master"
     fp = fingerprint(wt, target)
     if not first and not talked and st.get("fp") == fp:
         _remember(ctx, mr, head=sha, fp=fp)
-        raise SkipItem(f"{mr['id']}: @{sha[:8]} — дифф автора тот же (ребейз/бамп), ревью не нужно")
+        raise _NoTurn(f"{mr['id']}: @{sha[:8]} — дифф автора тот же (ребейз/бамп), ревью не нужно")
     eng = engine(ctx, "review")
     # рунбук юзкейса mr_review («только подтверждённое») — правила ФИЛЬТРА; проходу ревью («лучше лишнее») он
     # противоречил (аудит сессий 21.11) — сюда только рунбук репы

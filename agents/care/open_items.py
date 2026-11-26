@@ -655,6 +655,11 @@ def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
         if done:
             ctx.report(unit, "дождались: " + "; ".join(done)[:300])
         return False
+    if any(w["kind"] in (RESUME_KIND, "task.run") and str(w["key"]).startswith(unit + "@")
+           for st in ("queued", "running") for w in ctx.ledger.work_items(st, limit=200)):
+        # продолжение уже стоит/идёт (событие пайплайна и джоба open-items закрыли пункты одновременно) — второй
+        # task.resume шёл бы полным планом (ревью 26.11)
+        return False
     why = "дождались: " + "; ".join(done)[:400] + " — продолжай отложенные шаги"
     wid = queue.enqueue(
         ctx, RESUME_KIND, f"{unit}@open:{int(time.time())}", {"ticket": unit, "request": why, "source": "auto"}

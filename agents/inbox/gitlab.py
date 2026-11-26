@@ -317,6 +317,16 @@ def _store_verdicts(ctx, mr, threads, verdicts) -> None:
 DESC_CAP = 4000
 
 
+_DESC_PENDING: dict[str, tuple[str, str]] = {}
+
+
+def _desc_sent(ctx, sid_before: str, sid_after: str) -> None:
+    got = _DESC_PENDING.pop(sid_before, None)
+    if got and sid_after and not ctx.dry_run:
+        ctx.ledger.set_state(f"fc.desc_sent.{sid_after}", got[0])
+        ctx.ledger.set_state(f"fc.desc_text.{sid_after}", got[1])
+
+
 def _desc_for_triage(ctx, mr, sid: str) -> str:
     """Описание MR в триаж: уже отправленное в эту сессию и не изменившееся — строкой «не менялось»; длинное —
     с обрезкой (аудит сессий 21.11: 23 тыс. знаков описания на тред в 338 знаков, 59% промпта — повтор)."""
@@ -332,9 +342,9 @@ def _desc_for_triage(ctx, mr, sid: str) -> str:
     if sid and ctx.ledger.get_state(key, "") == h:
         return "(описание MR не менялось с прошлого хода этой сессии — оно выше)"
     prev = ctx.ledger.get_state(f"fc.desc_text.{sid}", "") if sid else ""
-    if sid and not ctx.dry_run:
-        ctx.ledger.set_state(key, h)
-        ctx.ledger.set_state(f"fc.desc_text.{sid}", text)
+    # «описание уже в сессии» — отмечаем ПОСЛЕ хода (_desc_sent): ход не дошёл до сервера — описания в сессии нет
+    # (ревью 26.11: следующий триаж получал «оно выше», а выше ничего не было)
+    _DESC_PENDING[sid] = (h, text)
     if prev:
         # 26.11 (ревью сессий 25.11, 52774): описание правит сам бот после фиксов — хеш другой, и в ходы 4, 8, 10
         # уходил весь текст (~4,8 тыс. с шапкой) ради пары строк. Прошлая версия уже в сессии — только изменения
@@ -377,7 +387,12 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     # каталог инструментов (12–16% истории) и первый MCP-вызов падает «Unknown tool» (аудит сессий 21.11).
     # Триаж только читает: промпт «ничего не правь», грязный клон откатывается, ручные чекауты сторожит guard
     agent = DEV if ctx.settings.get("gitlab_comments.one_role", True) else READER
+    sid0 = sid
     data, sid = _turn(ctx, prompt, sid=sid, agent=agent, tag="triage", eng=eng)
+    if data:
+        _desc_sent(ctx, sid0, sid)
+    else:
+        _DESC_PENDING.pop(sid0, None)
     if data and not isinstance(data.get("items"), list) and sid and not ctx.dry_run:  # пустой — уже просили в _turn
         # ответ есть, но без items (битый JSON → взят вложенный пункт): без этого все треды молча уходили человеку
         ctx.log.info(f"триаж {mr['id']}: в ответе нет items")

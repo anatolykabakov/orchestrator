@@ -140,7 +140,7 @@ def continuation(ctx, key: str, sig: str, change: bool = False) -> dict | None:
             pending.append({**st, "i": i, "last": last, "patch": patch, "summary": r.get("summary", "")})
     if not pending:
         return None
-    return {**prev, "steps": pending, "continued": True}
+    return {**prev, "steps": pending, "continued": True, "all_steps": steps}
 
 
 def _remember_plan(ctx, key: str, plan: dict, results: list[dict], sig: str) -> None:
@@ -976,18 +976,23 @@ def own_last_comment(ctx, key: str) -> str:
     return str(last.get("id") or "") if role_of(str(last.get("body") or "")) == "task" else ""
 
 
+def _step_no(r: dict, n: int) -> int:
+    """Номер шага в ПОЛНОМ плане: у шагов продолжения — i (место в плане), иначе n / позиция."""
+    return r["i"] + 1 if isinstance(r.get("i"), int) else r.get("n", n)
+
+
 def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
     """Черновик ответа модель пишет до сборки и push. Если часть шагов в MR не попала — короткий ход в той же
     сессии: переписать ответ по фактам приземления (ADAS-52713: «DA читает host_lane.valid», а navigation
     красная и не запушена). Нечего переписывать или ход не удался — черновик как есть (раздел «Не сделано»
     код всё равно добавит)."""
     draft = str(plan.get("jira_comment") or "").strip()
-    labels = step_labels(plan.get("steps") or results)
+    labels = step_labels(plan.get("all_steps") or plan.get("steps") or results)
     landed, missed = [], []
     for n, r in enumerate(results, 1):
         if not r.get("repo"):
             continue
-        lab = labels.get(r.get("n", n), n)
+        lab = labels.get(_step_no(r, n), n)
         if r.get("mr"):
             landed.append(f"- {r['repo']} — {r['mr']} — {lab}: {str(r.get('summary') or r.get('action') or '')[:200]}")
         elif not str(r.get("status", "")).startswith("dry:"):

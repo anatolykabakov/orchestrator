@@ -45,7 +45,10 @@ def gate(ctx, job: str) -> tuple[bool, set[str]] | None:
     if not full and not keys:
         return None
     if not ctx.dry_run:
-        ctx.ledger.set_state(_key(job), "")
+        # забираем только прочитанные ключи: poke из соседнего потока между чтением и записью не теряется
+        # (ревью 26.11: событие пропадало до полного обхода — 2–4 ч)
+        left = set(json.loads(ctx.ledger.get_state(_key(job), "") or "[]")) - keys
+        ctx.ledger.set_state(_key(job), json.dumps(sorted(left)) if left else "")
         if full:
             ctx.ledger.set_state(f"wake.full.{job}", str(time.time()))
     if full or keys:

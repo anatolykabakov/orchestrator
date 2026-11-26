@@ -418,8 +418,7 @@ def resume_on_build(ctx, ev) -> str:
     for p in OI.open_list(ctx.ledger, unit):
         if p["kind"] in ("build", "manual") and p.get("blocks"):
             note = OI.check_one(ctx, unit, p)
-            if note:
-                OI.close(ctx, unit, p["id"], note)
+            if note and OI.close(ctx, unit, p["id"], note):  # закрыл другой — не наше «дождались»
                 done.append(note)
     return "продолжение задачи в очереди" if done and OI.maybe_resume(ctx, unit, done) else ""
 

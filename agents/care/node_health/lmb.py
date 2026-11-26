@@ -53,13 +53,28 @@ def _clone(ctx) -> str:
     return checkout_path(ctx.settings, LMB_PROJECT)
 
 
+_MTIME: dict[str, float] = {}
+
+
+def _fresh(name: str):
+    """Модуль из инструментов LMB; файл в клоне обновился (новый master) — перезагрузить: иначе декодер и PARITY_SPEC
+    жили до рестарта демона, хотя требования читались свежими (ревью 26.11)."""
+    import importlib
+
+    mod = importlib.import_module(name)
+    path = getattr(mod, "__file__", "") or ""
+    mt = os.path.getmtime(path) if path and os.path.exists(path) else 0.0
+    if name in _MTIME and mt and mt != _MTIME[name]:
+        mod = importlib.reload(mod)
+    _MTIME[name] = mt
+    return mod
+
+
 def _tools(clone: str):
     d = os.path.join(clone, "docs", "neuroslope", "tools")
     if d not in sys.path:
         sys.path.insert(0, d)
-    import compare_raw_vs_lmb as crl  # noqa: PLC0415 — модуль LMB, путь — клон демона
-
-    return crl
+    return _fresh("compare_raw_vs_lmb")  # модуль LMB, путь — клон демона
 
 
 def _git_show(clone: str, path: str) -> str:
@@ -475,7 +490,7 @@ class Lmb(Node):
     def thresholds(self, ctx) -> dict:
         _tools(_clone(ctx))
         try:
-            return dict(getattr(__import__("req_check"), "PARITY_SPEC", PARITY))
+            return dict(getattr(_fresh("req_check"), "PARITY_SPEC", PARITY))
         except Exception:  # noqa: BLE001
             return PARITY
 

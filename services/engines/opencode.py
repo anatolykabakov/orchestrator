@@ -33,7 +33,7 @@ def _bin() -> str:
 _SERVER_DOWN = re.compile(
     r"ECONNREFUSED|Unable to connect|requires a password|Location not found|fetch failed|socket hang up", re.I
 )
-_SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY", re.I)
+_SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY|_PAT\b|CREDENTIAL", re.I)
 
 
 _ID_TOKEN = re.compile(r"^(?:[0-9a-f]{6,}|\d+|ses_\w+|[A-Z][A-Z0-9_]*)$")  # id прогона, номер, sid, ключ тикета

@@ -21,9 +21,11 @@ def _cfg(settings) -> dict:
     return {**DEFAULTS, **((settings.get("bag_fit") or {}) if settings is not None else {})}
 
 
-def catalog_check(row: dict, settings=None, need_commit: bool = True) -> str:
-    """Строка каталога бег-навигатора → '' (годен) или причина отказа."""
+def catalog_check(row: dict, settings=None, need_commit: bool = True, min_s: int | None = None) -> str:
+    """Строка каталога бег-навигатора → '' (годен) или причина отказа. min_s — свой порог длины (иначе bag_fit.min_s)."""
     c = _cfg(settings)
+    if min_s is not None:
+        c = {**c, "min_s": min_s}
     if row.get("to_unpack_status") not in (None, "Done"):
         return f"не распакован ({row.get('to_unpack_status')})"
     dur = int(row.get("duration") or 0)

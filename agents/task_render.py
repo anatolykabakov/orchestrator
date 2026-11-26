@@ -107,12 +107,12 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
         )
     # Факты — из статусов шагов, не из текста модели: текст пишется до сборки и пуша и может описывать
     # то, что в итоге не попало ни в один MR (ADAS-52713: «DA читает host_lane.valid», а navigation красная).
-    labels = step_labels(plan.get("steps") or results)
+    labels = step_labels(plan.get("all_steps") or plan.get("steps") or results)
     missed: dict[str, list[str]] = {}
     for n, r in enumerate(results, 1):
         st = str(r.get("status", "") or "")
         if r.get("repo") and not r.get("mr") and st not in ("запушено", "сделано") and not st.startswith("dry:"):
-            missed.setdefault(r["repo"], []).append(f"{labels.get(r.get('n', n), n)} — {st or 'не сделан'}")
+            missed.setdefault(r["repo"], []).append(f"{labels.get(r['i'] + 1 if isinstance(r.get('i'), int) else r.get('n', n), n)} — {st or 'не сделан'}")
     said = body.strip()  # текст модели (или «нужно уточнить»)
     if missed and said:
         # причины окружения оркестратора (чекаут, verify, lock) — владельцу в канал, в тикет — без деталей

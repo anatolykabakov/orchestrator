@@ -157,18 +157,21 @@ class TestParse(unittest.TestCase):
 
     def test_desc_resent_as_diff_when_bot_edits_it(self):
         """26.11 (52774): бот правит описание после фикса — в следующий ход уходит только изменение."""
-        from orchestrator.agents.inbox.gitlab import _desc_for_triage
+        from orchestrator.agents.inbox.gitlab import _desc_for_triage, _desc_sent
 
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.db"))
         ctx = SimpleNamespace(ledger=led, dry_run=False)
         base = "\n".join(f"- пункт {i}: " + "текст " * 10 for i in range(40))
         first = _desc_for_triage(ctx, {"description": base}, "ses_1")
         self.assertIn("пункт 39", first)
+        self.assertIn("пункт 39", _desc_for_triage(ctx, {"description": base}, "ses_1"))  # ход не прошёл — снова целиком
+        _desc_sent(ctx, "ses_1", "ses_1")  # ход прошёл — описание в сессии
         self.assertIn("не менялось", _desc_for_triage(ctx, {"description": base}, "ses_1"))
         changed = _desc_for_triage(ctx, {"description": base + "\n- новый пункт: срез по дуге"}, "ses_1")
         self.assertIn("изменения", changed)
         self.assertIn("+- новый пункт: срез по дуге", changed)
         self.assertNotIn("пункт 5:", changed)
+        _desc_sent(ctx, "ses_1", "ses_1")
         other = _desc_for_triage(ctx, {"description": "совсем другое"}, "ses_1")  # переписано целиком — текстом
         self.assertEqual(other, "совсем другое")
 

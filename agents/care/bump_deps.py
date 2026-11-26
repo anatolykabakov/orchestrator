@@ -435,8 +435,18 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
     # указатели на базе MR (точка ответвления от target): что MR не менял — унаследовано от target, не его.
     # 26.11 adcu!2991: atom_addon стоял на коммите влитого atom_addon!341 (так было в master) — «MR влит, на его
     # merge-коммит» поднял указатель в чужом MR, мимо master (там уже c73cf438)
-    base = gl.mr_base_sha(mr["id"]) if getattr(gl, "mr_base_sha", None) else ""
-    before = {s["path"]: s["sha"] for s in gl.submodules(mr["project"], base)} if base else {}
+    _before: dict = {}
+
+    def before(path: str) -> str:
+        """Указатель на базе MR — лениво (запрос только если до сравнения дошло) и без падения прохода."""
+        if "_" not in _before:
+            try:
+                base = gl.mr_base_sha(mr["id"]) if getattr(gl, "mr_base_sha", None) else ""
+                _before.update({s["path"]: s["sha"] for s in gl.submodules(mr["project"], base)} if base else {})
+            except Exception as e:  # noqa: BLE001 — нет базы: решаем как раньше (без проверки наследования)
+                ctx.log.info(f"bump_deps {mr['id']}: сабмодули базы не прочитаны ({type(e).__name__})")
+            _before["_"] = ""
+        return _before.get(path, "")
     for sm in gl.submodules(mr["project"], mr.get("branch", "")):
         if sm["project"] not in allowed or sm["path"] in taken:
             continue
@@ -479,7 +489,7 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
                     )
                     taken.add(sm["path"])
             continue
-        if before.get(sm["path"]) == cur:
+        if before(sm["path"]) == cur:
             continue  # своей ветки нет и указатель этот MR не менял — подбирать ему MR сабмодуля не за что
         # своей ветки нет (удалили после мержа): MR, в который входил коммит указателя, влит → указатель на
         # его merge-коммит в target сабмодуля (atom_addon!328 влит → master). Раньше поиска по потомкам:

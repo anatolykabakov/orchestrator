@@ -63,13 +63,19 @@ def login(wait_link_s: float = 10) -> dict:
     if is_connected(out):
         return {"connected": True, "link": "", "at": time.time()}
     started = False
-    if not _waiting():
-        os.makedirs(CACHE, exist_ok=True)
-        with open(NB_LOG, "w") as f:  # процесс ждёт входа сам — не прерывать до Connected
-            subprocess.Popen(
-                ["netbird", "up", "--no-browser"], stdout=f, stderr=subprocess.STDOUT, start_new_session=True
-            )
-        started = True
+    import fcntl
+
+    os.makedirs(CACHE, exist_ok=True)
+    # сторож (таймер) и заявка из чата одновременно видели «не ждёт» — две `netbird up` перетирали лог со ссылкой,
+    # одна из двух ссылок в канале была недействительна (ревью 26.11): запуск — под flock
+    with open(os.path.join(CACHE, "orc-netbird.lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        if not _waiting():
+            with open(NB_LOG, "w") as f:  # процесс ждёт входа сам — не прерывать до Connected
+                subprocess.Popen(
+                    ["netbird", "up", "--no-browser"], stdout=f, stderr=subprocess.STDOUT, start_new_session=True
+                )
+            started = True
     t0 = time.time()
     link = _link()
     while not link and time.time() - t0 < wait_link_s:

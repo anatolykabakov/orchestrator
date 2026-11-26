@@ -70,7 +70,7 @@ def pick(rows: list[dict], cls: str, n: int = 3, min_s: int = 120, settings=None
         if r.get("to_unpack_status") == "Done"
         and int(r.get("duration") or 0) >= min_s
         and r.get("bag_name")
-        and not catalog_check({**r, "duration": max(int(r.get("duration") or 0), 10**6)}, settings, need_commit=False)
+        and not catalog_check(r, settings, need_commit=False, min_s=min_s)
     ]
     if cls == "parking":
         tagged = [r for r in ok if ((r.get("ai_tags") or {}).get("overall") or {}).get("parking", 0) >= 50]
