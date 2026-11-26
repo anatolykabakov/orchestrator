@@ -23,6 +23,9 @@ services:
       - ../config/secrets.env   # ATOM_ATLASSIAN_PASSWORD / ATOM_MM_PASSWORD (git-ignored, headless-релогин)
     network_mode: "host"
     restart: always
+    # init (tini) PID 1: прибирает зомби — opencode serve и сборки, брошенные родителем (ревью 26.11: [zsh] <defunct>,
+    # _stop ждал «живого» зомби 5 с). Вступает в силу при пересоздании контейнера (docker compose up -d)
+    init: true
     tty: true
     ipc: host
     working_dir: /workspace/atom   # родитель пакета orchestrator → python3 -m orchestrator.cli
