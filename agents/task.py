@@ -874,6 +874,25 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         save_patch(wt, red)
     except Exception:  # noqa: BLE001 — патч вспомогательный
         red = ""
+    if not ctx.dry_run:
+        # пакет из соседнего шага задачи: stable ещё не выпущен — пин на сборку его MR, нет сборки — ждём её
+        from .care import dep_pin, open_items
+
+        repinned, waiting = dep_pin.repin(ctx, key, wt)
+        if waiting:
+            for u, src in waiting:
+                open_items.add(
+                    ctx, key, "build", f"{u.name}@{u.project}", f"сборка {u.name} в MR задачи ({src or u.project})",
+                    src="task", blocks=True,
+                )
+            _discard(wt)
+            what = "; ".join(f"{u.name}/{u.ver}@{u.chan} не выпущен, сборки MR {src or u.project} ещё нет" for u, src in waiting)
+            mark(f"ждём сборку пакета: {what} — не собираю" + (f"; патч правки: {red}" if red else ""), done)
+            return
+        if repinned:
+            ctx.log.info(f"task {key} / {repo}: " + "; ".join(repinned))
+            for n in done:
+                results[n - 1]["summary"] = f"{results[n - 1].get('summary', '')} ({'; '.join(repinned)})".strip()
     why = land_check(ctx.settings, repo, wt, ctx.log)  # lock-файлы → стиль → сборка
     if why.startswith("кодер правил lock"):
         mark(why, done)
@@ -1298,7 +1317,8 @@ def _task_one(ctx, ticket):
         if r.get("repo") and any(
             w in st
             for w in (
-                "красн", "не удался", "не запушено", "нет чекаута", "не отчитался", "пропущен", "на паузе", "всё ещё"
+                "красн", "не удался", "не запушено", "нет чекаута", "не отчитался", "пропущен", "на паузе", "всё ещё",
+                "ждём сборку",
             )
         ):
             failed.setdefault(r["repo"].rsplit("/", 1)[-1], st)

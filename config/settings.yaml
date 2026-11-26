@@ -180,6 +180,7 @@ fix_pipeline:
     tlr: adas/mw/adcu/sw/tlr
     parking_node: adas/mw/adcu/sw/parking_node
     dms: adas/mw/adcu/sw/dms
+    rc: adas/software/rc  # RC-нода, вынесена из adcu (ADAS-55566)
     dms_aw_perception: adas/software/dms/dms_aw_perception
 
 # Уведомление «что сделал» — одно сообщение на прогон (строка на действие; ❗ — к человеку).

@@ -9,6 +9,7 @@
 (needs плана, комментарии, команды @qwen wait — from_needs). Как закрывается (джоба open-items, раз в 30 мин; мерж и
 бамп пина — сразу событиями care/watch) — по kind:
 - merge / release / review / approval / ride / answer / package / manual — пререквизиты (ждём других);
+- build — сборка пакета MR задачи опубликована (или вышел stable): шаг с пином на него ждал (care/dep_pin);
 - thread — тред GitLab решён или в нём ответил я / ассистент; mr_ci — CI MR не красный или MR закрыт;
 - mr_head — в MR новый коммит; review_gap / analysis — ревью задачи / выводы анализа стали полными;
 - ticket_done — тикет закрыт; job_green — джоба больше не падает у других; jira_reply — ответ в тикете после
@@ -30,7 +31,7 @@ from ...services import units
 
 ME, DAEMON, OTHERS = "я", "демон", "другие"
 INBOX = "inbox"  # пункты без работы (упоминания, лички)
-PREREQ = ("merge", "release", "package", "review", "approval", "ride", "answer", "manual")
+PREREQ = ("merge", "release", "package", "build", "review", "approval", "ride", "answer", "manual")
 RESUME_KIND = "task.resume"
 _MR = re.compile(r"\b([\w.-]+(?:/[\w.-]+)+)!(\d+)\b")
 _RELEASE = re.compile(r"релиз|выпуск|выпустить|тег|зарелиж|опубликов", re.I)
@@ -453,6 +454,13 @@ def check_one(ctx, unit: str, p: dict) -> str:
                 return "влит"
             tags = gl.tags_containing(_mr(ref)[0], st.get("merge_sha", "")) if st.get("merge_sha") else []
             return f"выпущен: {sorted(tags)[0]}" if tags else ""
+        if t == "build":  # ref — «пакет@проект»: сборка MR пакета по этой задаче или выпущенный stable
+            from . import dep_pin
+
+            name, _, project = ref.partition("@")
+            mr = dep_pin.source_mr(ctx, unit, project)
+            built = dep_pin.mr_build(ctx, mr, name) if mr else ""
+            return f"сборка {built}" if built else ""
         if t in ("review", "approval"):
             sig = gl.mr_signals(gl.get_mr(ref)) if hasattr(gl, "mr_signals") else {}
             if t == "review":
@@ -700,7 +708,7 @@ def steps(led, unit: str, nudge_days: float = 2) -> list[dict]:
             continue
         age = int((time.time() - p["since"]) // 86400)
         out.append({"who": OTHERS, "what": f"ждём: {p['what']} ({age} дн.)", "prereq": True})
-        if age >= nudge_days and p["kind"] not in ("package", "ride"):
+        if age >= nudge_days and p["kind"] not in ("package", "ride", "build"):
             out.append(
                 {
                     "who": ME,
