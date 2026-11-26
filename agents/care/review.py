@@ -564,9 +564,17 @@ _BUDGET: dict[str, list[int]] = {}  # run_id → [ревью ходом моде
 
 
 def _again(ctx, mr) -> None:
-    """Ревью MR не состоялось/отложено — следующим прогоном (не ждать полного обхода очереди)."""
+    """Ревью MR не состоялось/отложено — следующим прогоном (не ждать полного обхода очереди). Не больше 3 раз на
+    head: 25.11 adcu!2970 после мержа (ветки нет) — 16 прогонов подряд с «couldn't find remote ref» (ревью 26.11)."""
     from . import wake
 
+    key = f"review.again.{mr.get('id', '')}@{str(mr.get('sha', ''))[:12]}"
+    n = int(ctx.ledger.get_state(key, "0") or 0)
+    if n >= 3:
+        ctx.log.info(f"mr-review {mr.get('id', '')}: отложено уже {n} раз на этом head — жду новый head или обход")
+        return
+    if not ctx.dry_run:
+        ctx.ledger.set_state(key, str(n + 1))
     wake.poke(ctx, "mr-review", mr.get("id", ""))
 
 

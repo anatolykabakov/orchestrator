@@ -110,7 +110,21 @@ def _rebase_needed(ctx, gl, mr) -> str:
         return "конфликт с target"
     if mr.get("merge_status") == "need_rebase":
         return "GitLab требует ребейз для мержа"
-    if gl.ci(mr["id"])["status"] == "failed":
+    ci = gl.ci(mr["id"])
+    if ci["status"] == "failed":
+        # 26.11 (ревью сессий navigation!430): три ребейза за ночь при «падает у всех — static_analysis» — каждый
+        # ребейз ~25 мин CI без шанса на зелёный. Все красные джобы красные и у других MR — ребейз не поможет
+        failed = ci.get("failed") or []
+        if failed and not ci.get("net"):
+            from .scenarios import failing_elsewhere
+
+            need = int(ctx.settings.get("scenarios.common_min", 2))
+            try:
+                shared = {n for n, refs in failing_elsewhere(ctx, gl, mr, failed).items() if len(refs) >= need}
+            except Exception:  # noqa: BLE001 — нет данных о других MR: решаем как раньше
+                shared = set()
+            if shared and set(failed) <= shared:
+                return ""
         return "CI красный"
     return ""
 
@@ -277,6 +291,13 @@ def _do_ci(ctx, gl, mr, ci):
         age = ctx.ledger.age("fp_push", tag)
         if age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600):
             raise SkipItem(f"{mr['id']}: этот head уже пробовали фиксить {int(age // 60)} мин назад — жду новый push")
+        # 26.11 (ревью сессий !2918, navigation!430): тот же пайплайн и те же джобы — кодер каждые 4 ч приходил
+        # к тому же «кода нет» (5 кругов за день). На (head, пайплайн) — не больше 2 попыток, дальше ждём push/CI
+        nkey = f"fp_push_n.{tag}@{ci.get('pipeline_id', '')}"
+        n = int(ctx.ledger.get_state(nkey, "0") or 0)
+        if n >= int(ctx.settings.get("fix_pipeline.max_fix_per_pipeline", 2)):
+            raise SkipItem(f"{mr['id']}: на этом пайплайне уже {n} попытки — жду новый push или пайплайн")
+        ctx.ledger.set_state(nkey, str(n + 1))
         ctx.ledger.mark("fp_push", tag)
     if ci.get("kind") == "lint":
         changed = _lint_fix(ctx, mr)

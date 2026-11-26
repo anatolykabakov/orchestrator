@@ -579,6 +579,15 @@ def _gitlab_comments_one(ctx, mr):
             return _hold(ctx, mr, threads[hold_n - 1], verdicts[hold_n - 1])
         for t, v in zip(threads, verdicts):
             ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
+        if wt and any(v["verdict"] == FIX for v in verdicts):
+            from orchestrator.services.vcs.repo import build_configured
+
+            if not build_configured(ctx.settings, mr["project"], wt.path):
+                # 26.11 (ревью сессий bag-player-cpp!130): без verify правка всё равно откатывается при посадке —
+                # 4 хода кодера (~1 ч, 18 правок) в мусор, и «правка не легла» без причины. Сразу человеку, с причиной
+                why = f"нет verify для {mr['project']} (config/verify) — правку не делал: без проверки сборки не пушу"
+                ctx.log.info(f"{mr['id']}: {why}")
+                verdicts = [dict(v, verdict=HUMAN, why=why) if v["verdict"] == FIX else v for v in verdicts]
         # не больше max_fixes_per_mr правок за ход кодера (как autofix orchestra): длинный список задач
         # qwen делает хуже, а лишние треды не теряются — следующий прогон возьмёт их (без ответа и дедупа)
         fix_ns = [n for n, v in enumerate(verdicts, 1) if v["verdict"] == FIX]

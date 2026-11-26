@@ -203,7 +203,7 @@ class TestFlow(unittest.TestCase):
         os.makedirs(os.path.join(self.tmp, "var", "traces"))
         self.ledger = Ledger(os.path.join(self.tmp, "var", "ledger.sqlite3"))
         self.ledger.set_state("opencode.session.ADAS-1", "ses_t")
-        self.settings = Settings({"workspace": self.tmp})
+        self.settings = Settings({"workspace": self.tmp, "builds": {"g/lmb": "true"}})
 
     def _run(self, oc, git=None, dry=False):
         gl = FakeGitlab([_mr()])
@@ -241,6 +241,13 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(len(repair), 1)
         self.assertIn("no member SteadyNow", repair[0]["prompt"])
         self.assertTrue(git.pushed)
+
+    def test_no_verify_no_coder_turn(self):
+        """Ревью 26.11 п.61: без verify правка откатывается при посадке — кодер не ходит, тред человеку с причиной."""
+        self.settings = Settings({"workspace": self.tmp})
+        oc = DevOpencode()
+        self._run(oc, git=FakeGit(os.path.join(self.tmp, "lmb")))
+        self.assertFalse([r for r in oc.runs if "Внеси правки" in r["prompt"]])
 
     def test_manual_hold_without_thread_stays(self):
         from orchestrator.agents.inbox import hold
@@ -339,7 +346,7 @@ class TestFlow(unittest.TestCase):
 
     def test_fix_cap_postpones_extra_threads(self):
         """Не больше max_fixes_per_mr правок за ход: лишние — без ответа, не человеку, не в дедуп."""
-        self.settings = Settings({"workspace": self.tmp, "gitlab_comments": {"max_fixes_per_mr": 1}})
+        self.settings = Settings({"workspace": self.tmp, "builds": {"g/lmb": "true"}, "gitlab_comments": {"max_fixes_per_mr": 1}})
         tri = {
             "items": [
                 {"n": 1, "verdict": "fix", "task": "сегмент только на кадрах с замером"},

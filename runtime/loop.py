@@ -13,6 +13,7 @@ Loop НЕ агент: агент — чистый (ctx,value)->value,
 
 from __future__ import annotations
 
+import json
 import signal
 import os
 import threading
@@ -127,7 +128,9 @@ class Scheduler:
                 # ревью + gitlab-comments + fix-pipeline со сборкой — и упирается в час docker stop)
                 self.log.info(f"loop: останов — {j.name} не начинаю")
                 break
-            outcomes.append(self._dispatch(j, now))
+            out = self._dispatch(j, now)
+            if out is not None:  # None — тик пропущен (лок занят, корп-сеть лежит)
+                outcomes.append(out)
             # перепланировать СТРОГО после текущего момента (не зациклиться на слоте)
             j._next = j.trigger.next_after(now + 1e-6)
         # after-цепочки: job'ы, слушающие финиш отработавших
@@ -136,7 +139,9 @@ class Scheduler:
             if self._stop:
                 break
             if isinstance(j.trigger, AfterTrigger) and j.trigger.job in finished:
-                outcomes.append(self._dispatch(j, now))
+                out = self._dispatch(j, now)
+                if out is not None:
+                    outcomes.append(out)
         return outcomes
 
     # --- параллельный режим (демон) --------------------------------------------------------
@@ -215,7 +220,30 @@ class Scheduler:
             self.log.info("loop: жду завершения " + ", ".join(t.name for t in alive))
             alive[0].join(poll)
 
+    # без корп-сети работают: проверка сети, самопроверка, чат (MM — свой сбой), ежедневные отчёты (их тик не повторится)
+    NET_FREE = {"netcheck", "selfcheck", "chat", "events"}
+
+    def _net_down(self, job: Job) -> bool:
+        """Корп-сеть лежит (netcheck.state) — интервальной джобе с GitLab/Jira тик пропускаем: 19–26.11 NetBird падал
+        каждый день ~09–13, и ~290 прогонов за неделю ушли в `urlopen timed out` (ревью сессий, п.60)."""
+        ledger = getattr(self.runner, "ledger", None)
+        if ledger is None or job.pipeline in self.NET_FREE or job.name in self.NET_FREE:
+            return False
+        if type(job.trigger).__name__ != "IntervalTrigger":
+            return False
+        try:
+            st = json.loads(ledger.get_state("netcheck.state", "") or "{}")
+        except (ValueError, TypeError):
+            return False
+        return st.get("ok") is False
+
     def _dispatch(self, job: Job, now: float):
+        if self._net_down(job):
+            if not getattr(self, "_net_noted", {}).get(job.name):
+                self.log.info(f"loop: {job.name} — корп-сеть недоступна (netcheck), пропускаю тики до восстановления")
+                self.__dict__.setdefault("_net_noted", {})[job.name] = True
+            return None
+        getattr(self, "_net_noted", {}).pop(job.name, None)
         agent = registry.resolve(job.pipeline)
         self.log.info(f"tick: job={job.name} pipeline={job.pipeline} dry={job.dry_run}")
         run = lambda: self.runner.run(agent, value=job.params, dry_run=job.dry_run, job=job.name)

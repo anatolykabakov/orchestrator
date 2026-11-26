@@ -102,7 +102,10 @@ def select(ctx, _p):
             continue
         sig = signature(mrs)
         prev = state(ctx, key)
-        if sig and prev.get("sig") != sig:
+        # 26.11 (ревью): «по коду всё, но не закрываю — открыт пункт» сохраняло sig, и после закрытия пункта задача
+        # больше не перепроверялась (sig — только MR/head): тикет висел. Блокеры ушли — ревью заново
+        unblocked = bool(prev.get("blocked")) and not _open_left(ctx, key)
+        if sig and (prev.get("sig") != sig or unblocked):
             item = {"key": key, "title": t.get("title", ""), "mrs": mrs, "sig": sig}
             if _only_autopush(ctx, key, prev, mrs):
                 item["mode"] = "followup"
@@ -338,6 +341,12 @@ def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
     return out
 
 
+def _open_left(ctx, key: str) -> bool:
+    from .open_items import open_list
+
+    return bool(open_list(ctx.ledger, key))
+
+
 def _blockers(ctx, key: str, mine: list[dict]) -> list[str]:
     """Что мешает считать задачу сделанной, кроме пробелов по тикету: красный CI открытого MR, открытые пункты
     задачи. 22.11 (ревью сессий ADAS-55324): «done, 0 пробелов» при красном CI и невозвращённом указателе
@@ -413,6 +422,7 @@ def review_one(ctx, item: dict):
         "gaps": gaps,
         "mrs": [m["id"] for m in mrs],
         "heads": {m["id"]: m.get("sha") or "" for m in mrs},
+        "blocked": blockers,
     }
     if not ctx.dry_run:
         units.put(ctx.ledger, key, "review", rec)

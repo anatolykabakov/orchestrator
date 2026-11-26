@@ -58,6 +58,26 @@ def take(ctx, _p):
     return rows
 
 
+def _network(e: BaseException) -> bool:
+    import socket
+    import urllib.error
+
+    if isinstance(e, (urllib.error.URLError, ConnectionError, socket.timeout, TimeoutError)):
+        return not isinstance(e, urllib.error.HTTPError) or e.code in (502, 503, 504)
+    return "urlopen" in str(e) or "No route to host" in str(e)
+
+
+def _detail(out: dict, limit: int = 2000) -> str:
+    """Итог работы в ledger — разборный JSON (раньше срез [:500] посреди JSON: 22 записи не читались)."""
+    text = json.dumps(out, ensure_ascii=False)
+    cut = 400
+    while len(text) > limit and cut > 20:
+        text = json.dumps({k: (v[:cut] + "…" if isinstance(v, str) and len(v) > cut else v) for k, v in out.items()},
+                          ensure_ascii=False)
+        cut //= 2
+    return text if len(text) <= limit else json.dumps({k: out[k] for k in list(out)[:5]}, ensure_ascii=False)[:limit]
+
+
 @registry.agent("work.run_one")
 def run_one(ctx, row):
     fn = HANDLERS.get(row["kind"])
@@ -71,7 +91,16 @@ def run_one(ctx, row):
         why = f"{type(e).__name__}: {e}"[:200]
         if ctx.dry_run:
             raise
-        if int(row.get("attempts") or 0) < core.limit(ctx, "inbox", "work_attempts", 2):
+        nk = f"work.net.{row['id']}"
+        nets = int(ctx.ledger.get_state(nk, "0") or 0) if not ctx.dry_run else 0
+        if _network(e) and nets < 12:  # 12 сетевых сбоев подряд — уже не окно сети, считаем как обычный
+            ctx.ledger.set_state(nk, str(nets + 1))
+            # 26.11 (ревью сессий work#77): обе попытки task.resume ушли в одно окно падения NetBird — failed.
+            # Сеть — не попытка задачи: назад в очередь без счёта (work.take не берёт, пока netcheck видит сбой)
+            ctx.ledger._w("UPDATE work SET attempts=MAX(attempts-1, 0) WHERE id=?", (row["id"],))
+            ctx.ledger.work_finish(row["id"], "queued", why)
+            ctx.log.warn(f"work#{row['id']} {row['kind']}: сеть — {why}; в очередь без счёта попытки")
+        elif int(row.get("attempts") or 0) < core.limit(ctx, "inbox", "work_attempts", 2):
             ctx.ledger.work_finish(row["id"], "queued", why)
             ctx.log.warn(f"work#{row['id']} {row['kind']}: {why} — повторю")
         else:
@@ -84,7 +113,7 @@ def run_one(ctx, row):
         ctx.ledger.audit("work.error", f"{row['kind']} {row['key']}", "error", why, run_id=ctx.run_id)
         raise
     if not ctx.dry_run:
-        ctx.ledger.work_finish(row["id"], "done", json.dumps(out, ensure_ascii=False)[:500])
+        ctx.ledger.work_finish(row["id"], "done", _detail(out))
     ctx.ledger.audit("work.done", f"{row['kind']} {row['key']}", "dry" if ctx.dry_run else "ok", run_id=ctx.run_id)
     return {"id": row["id"], "kind": row["kind"], **out}
 

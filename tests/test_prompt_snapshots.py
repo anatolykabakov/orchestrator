@@ -52,7 +52,7 @@ class TestGitlabCommentsPrompts(Snap):
         gl.me = lambda: "me"
         oc = TG.DevOpencode()
         ctx = Context(
-            Settings({"workspace": tmp}),
+            Settings({"workspace": tmp, "builds": {"g/lmb": "true"}}),
             SimpleNamespace(opencode=oc, gitlab=gl, jira=None, git=TG.FakeGit(os.path.join(tmp, "lmb"))),
             ledger,
             Logger(quiet=True),

@@ -84,6 +84,15 @@ class TestScheduler(unittest.TestCase):
         again = sched.tick(now=1)
         self.assertNotIn("digest", {o.name for o in again})
 
+    def test_corp_down_skips_interval_jobs(self):
+        """Ревью 26.11 п.60: корп лежит (netcheck) — интервальная джоба с GitLab/Jira не бьётся в таймаут."""
+        self.env.ledger.set_state("netcheck.state", '{"ok": false, "since": "x"}')
+        sched = Scheduler(self.jobs, self.runner, self.env.log)
+        fired = [o for o in sched.tick(now=0) if o is not None]
+        self.assertNotIn("digest", {getattr(o, "name", "") for o in fired})
+        self.env.ledger.set_state("netcheck.state", '{"ok": true}')
+        self.assertTrue(sched._net_down(self.jobs[0]) is False)
+
 
 if __name__ == "__main__":
     unittest.main()

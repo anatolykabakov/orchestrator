@@ -42,8 +42,16 @@ def _tried(ctx, key: str) -> bool:
     зафетчился) — остальные (suggest, dms_aw_perception в adcu!2830) больше не пробовались никогда."""
     if ctx.ledger.done("bump", key):
         return True
+    if ctx.ledger.get_state(f"bump.dead.{key}", "") and not _lock_script(key.split("!", 1)[0]):
+        return True  # «нет скрипта перегенерации lock» — до появления скрипта повтор бессмыслен (ревью 26.11)
     age = ctx.ledger.age("bump_fail", key) if hasattr(ctx.ledger, "age") else None
     return age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600)
+
+
+def _lock_script(project: str) -> bool:
+    from orchestrator import paths
+
+    return os.path.isfile(os.path.join(paths.ROOT, "config", "lock", project.replace("/", "__") + ".sh"))
 
 
 def fresh_packages(ctx) -> list[dict]:
@@ -638,10 +646,13 @@ def apply(ctx, mr, bumps: list[dict]) -> str:
     )
     try:
         res = _apply(ctx, mr, bumps, what)
-    except SkipItem:
+    except SkipItem as e:
         if not ctx.dry_run:
+            dead = "скрипт" in str(e) and not _lock_script(mr["project"])  # отказ по существу, не сбой
             for b in bumps:
                 ctx.ledger.mark("bump_fail", f"{mr['id']}:{b['ref']}")
+                if dead:
+                    ctx.ledger.set_state(f"bump.dead.{mr['id']}:{b['ref']}", "no-lock-script")
         raise
     if not ctx.dry_run:
         for b in bumps:

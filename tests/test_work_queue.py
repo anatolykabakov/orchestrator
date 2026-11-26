@@ -125,6 +125,22 @@ class TestMmQueue(unittest.TestCase):
         self.assertEqual(self.ledger.work_items("failed")[0]["key"], "p1")
         self.assertTrue(any("❗ к тебе" in r for r in c2.reports))
 
+    def test_network_failure_does_not_burn_attempts(self):
+        """Ревью 26.11 п.60: обе попытки task.resume ушли в одно окно падения сети — failed."""
+        import urllib.error
+
+        led = self.ledger
+        wid = led.work_enqueue("task.resume", "ADAS-1@open:1", "{}")
+        boom = mock.Mock(side_effect=urllib.error.URLError("urlopen error timed out"))
+        ctx = self.ctx(Oc([]))
+        with mock.patch.dict(Q.HANDLERS, {"task.resume": boom}):
+            for _ in range(3):
+                row = led.work_claim(1)[0]
+                with self.assertRaises(urllib.error.URLError):
+                    Q.run_one(ctx, row)
+        self.assertEqual([w["id"] for w in led.work_items("queued")], [wid])
+        self.assertEqual(led.work_items("failed"), [])
+
     def test_dry_does_not_queue(self):
         oc = Oc(['```json\n{"actions": [{"background": "разобрать беги"}]}\n```'])
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
