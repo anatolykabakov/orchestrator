@@ -9,6 +9,7 @@ from unittest import mock
 
 from orchestrator.services.mcp import cheatsheet as mcp_cheatsheet
 from orchestrator.services.mcp import gitlab as M
+from orchestrator.services.mcp import server as S
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -16,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _call(tools, name, args):
     req = json.dumps({"id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})
     out = []
-    with mock.patch.object(sys, "stdin", io.StringIO(req + "\n")), mock.patch.object(M, "_send", out.append):
+    with mock.patch.object(sys, "stdin", io.StringIO(req + "\n")), mock.patch.object(S, "_send", out.append):
         M.serve(tools, "t")
     return out[0]["result"]["content"][0]["text"]
 

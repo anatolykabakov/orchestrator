@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from orchestrator.services.mcp import gitlab as M
+from orchestrator.services.mcp import server as S
 
 
 class McpCache(unittest.TestCase):
@@ -15,7 +16,7 @@ class McpCache(unittest.TestCase):
         req = lambda i, n: json.dumps({"id": i, "method": "tools/call", "params": {"name": n, "arguments": {"mr": "g/p!1"}}})
         stdin = io.StringIO("\n".join([req(1, "mr_info"), req(2, "mr_info"), req(3, "ci_job_play"), req(4, "ci_job_play")]) + "\n")
         out = []
-        with mock.patch.object(sys, "stdin", stdin), mock.patch.object(M, "_send", out.append):
+        with mock.patch.object(sys, "stdin", stdin), mock.patch.object(S, "_send", out.append):
             M.serve(tools, "t")
         texts = [o["result"]["content"][0]["text"] for o in sorted(out, key=lambda o: o["id"])]  # ответы — по id
         self.assertEqual(len(calls), 3)  # mr_info — один раз, ci_job_play (действие) — оба

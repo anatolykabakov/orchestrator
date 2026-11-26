@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортир�
 
 from orchestrator.services.bags import read as bagread  # noqa: E402
 from orchestrator.services.bags import BagStore, fmt_ms, passport  # noqa: E402
-from orchestrator.services.mcp.gitlab import serve  # noqa: E402
+from orchestrator.services.mcp.server import serve  # noqa: E402
 
 ROOT = bagread.env_root()
 MAX_FETCH_MB = int(os.environ.get("ORC_BAGS_MAX_FETCH_MB", "4096"))
