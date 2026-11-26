@@ -33,6 +33,7 @@
 - mr_info(mr*)
 - mrs_for_ticket(ticket*)
 - my_mrs()
+- netbird(wait)
 - orc_queue()
 - orc_status(ticket)
 - ride_branch(branch*)

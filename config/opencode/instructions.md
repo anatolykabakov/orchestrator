@@ -17,6 +17,9 @@
 - Заголовки зависимостей (pod/pb adas-spec, appware и др.) — в conan-кэше, только чтение read/grep:
   `/workspace/.conan2/p/<пакет>/p/include/…` (не `/root/.conan2`, не `~/.conan2`). Какая версия пакета у репы —
   её conan.lock; в кэше бывает несколько версий одного пакета.
+- GitLab/Jira не отвечают (таймауты, URLError, 403 от gitlab.int), или человек просит «подключи сеть / VPN» —
+  `tools.orcgitlab.netbird({})`: статус корп-VPN; не подключён — вернёт SSO-ссылку, отдай её человеку дословно.
+  Человек вошёл — `netbird({wait: "120"})` дождётся подключения.
 - Проекты GitLab в инструментах — полным путём (`adas/software/navigation/navigation`, не `navigation`), теги —
   с `v` (`v0.16.0`); не знаешь путь — `gitlab_projects({group: "adas", filter: "<имя>"})`.
 - conan.lock руками не правь и conan не запускай. Пересобрать lock в своём MR — ручная джоба CI:

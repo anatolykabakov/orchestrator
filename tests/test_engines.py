@@ -99,7 +99,8 @@ class TestClaudeAdapter(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "default")
 
     def test_session_file_location(self):
-        self.assertTrue(str(_project_dir("/workspace/atom")).endswith(".claude/projects/-workspace-atom"))
+        # несуществующий путь: realpath его не разворачивает (на хосте /workspace — ссылка на home, 26.11)
+        self.assertTrue(str(_project_dir("/nonexistent-orc/atom")).endswith(".claude/projects/-nonexistent-orc-atom"))
 
 
 class TestGitRead(unittest.TestCase):

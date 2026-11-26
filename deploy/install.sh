@@ -3,7 +3,7 @@
 # (его не пересоздаём — в нём локальные зависимости; перезапуск — deploy/restart.sh).
 #
 #   deploy/install.sh                 # агенты opencode, settings.local.yaml, проверка здоровья
-#   deploy/install.sh --watchdog      # + сторож (systemd user timer, раз в 10 мин)
+#   deploy/install.sh --watchdog      # + сторож (systemd user timer, раз в 10 мин) и заявки NetBird из чата
 #   deploy/install.sh --host-clean    # + ~/.config/opencode на хосте — только провайдер и MCP (бэкап рядом)
 #
 # Конфиг opencode оркестратора — свой каталог ~/.config/orc/opencode (демон ходит с XDG_CONFIG_HOME=~/.config/orc),
@@ -147,9 +147,12 @@ if [ "$WATCHDOG" = 1 ]; then
   mkdir -p "$HOME/.config/systemd/user"
   ln -sf "$ROOT/deploy/orc-watchdog.service" "$HOME/.config/systemd/user/"
   ln -sf "$ROOT/deploy/orc-watchdog.timer" "$HOME/.config/systemd/user/"
+  # заявки на вход в NetBird из контейнера (MCP orcgitlab.netbird) — хост их исполняет (services/netbird)
+  ln -sf "$ROOT/deploy/orc-netbird.path" "$HOME/.config/systemd/user/"
+  ln -sf "$ROOT/deploy/orc-netbird.service" "$HOME/.config/systemd/user/"
   systemctl --user daemon-reload
-  systemctl --user enable --now orc-watchdog.timer
-  say "сторож включён: systemctl --user list-timers orc-watchdog.timer"
+  systemctl --user enable --now orc-watchdog.timer orc-netbird.path
+  say "сторож включён: systemctl --user list-timers orc-watchdog.timer; заявки NetBird: orc-netbird.path"
 fi
 
 # 4. проверка

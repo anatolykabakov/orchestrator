@@ -533,6 +533,15 @@ def _ride_branch(a):
     return ride_pin.facts(_orc_ctx(), branch) or f"ветки {branch} в adcu нет (или fetch упал)"
 
 
+def _netbird(a):
+    """26.11: VPN слетел — ссылку на вход давал только сторож на хосте (а он не был установлен), человек шёл в
+    терминал с sudo. Теперь ссылку отдаёт чат (qwen в MM, opencode): services/netbird."""
+    from orchestrator.services import netbird
+
+    wait = min(300.0, float(a.get("wait") or 0)) if str(a.get("wait") or "0").replace(".", "", 1).isdigit() else 0.0
+    return netbird.render(netbird.check(wait))
+
+
 def _build_check(a):
     """Сборка и тесты системой репы (тот же verify, что гейт перед push) в клоне демона — в ходе починки модель
     видит свежий результат сама, без отдельного хода (21.11 ADAS-55324: единственный ход ушёл на ошибку
@@ -671,6 +680,14 @@ TOOLS = {
         ["ticket"],
         "MR задачи ADAS-NNNNN по всем репам.",
         _mrs_for_ticket,
+    ),
+    "netbird": (
+        {"wait": _NUM},
+        [],
+        "Корп-VPN NetBird (доступ к GitLab/Jira): статус; не подключён — сам запускает вход и возвращает "
+        "SSO-ссылку — отдай её человеку дословно (он открывает, входит atom.team + 2ФА, сеть поднимается сама). "
+        "wait=N — подождать подключения до N секунд (≤300) после того, как человек вошёл.",
+        _netbird,
     ),
     "build_check": (
         {"path": _STR},

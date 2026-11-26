@@ -8,4 +8,6 @@ Description=orchestrator daemon watchdog
 
 [Service]
 Type=oneshot
+# netbird up --no-browser (вход по SSO) ждёт после выхода сторожа — не убивать вместе с cgroup
+KillMode=process
 ExecStart=/usr/bin/python3 %h/atom/orchestrator/deploy/watchdog.py
