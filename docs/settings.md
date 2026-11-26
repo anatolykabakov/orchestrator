@@ -23,7 +23,7 @@
 | `user.login` | `""` | Логин в GitLab/Jira/Mattermost; пусто — предупреждение при старте | `services/identity.py login` → `services/integrations/jira.py` |
 | `git.author_name` | `orchestrator` | Автор коммитов демона в продуктовых репах | `services/identity.py git_author` → `services/vcs/repo.py _set_identity`, `services/vcs/git.py`, `services/vcs/ci_verify.py` |
 | `git.author_email` | `orc@atom.team` | То же, почта | то же |
-| `jira.url` | `https://jira.e-kama.com` | База Jira (ссылки на тикеты, netcheck) | `services/identity.py jira_url` → `agents/infra/netcheck.py`, `services/mcp_gitlab.py` |
+| `jira.url` | `https://jira.e-kama.com` | База Jira (ссылки на тикеты, netcheck) | `services/identity.py jira_url` → `agents/infra/netcheck.py`, `services/mcp/gitlab.py` |
 | `gitlab.host` | `gitlab.int.e-kama.com` | Хост GitLab | `services/identity.py gitlab_url` → `services/gitlab_api/live.py`, `agents/infra/netcheck.py` |
 
 Логин GitLab для «мои MR» берётся из токена (`GitlabLive.me()`), а не из `user.login`.
@@ -183,8 +183,8 @@
 | `ORC_AI_NOTE` | Шаблон прежнего футера ИИ (`{role}`) — только чтобы узнавать старые реплики; новые подписываются `🤖: ` в начале — `services/disclosure.py` |
 | `ORC_SESSION_FRESH=1` | Холодный старт сессий задач |
 | `ORC_NO_PROXYCHAINS=1` | Демон ходит в корп напрямую (NetBird), без SOCKS — `deploy/entrypoint.sh` |
-| `ORC_WORKSPACE` | Workspace для MCP `git_read` (деф. `~/atom`) — `services/mcp_gitlab.py` |
-| `ORC_BAGS_ROOT`, `ORC_BAGS_MAX_FETCH_MB` | Кэш бэгов (деф. `~/atom/bags`) и лимит скачивания — `services/bags/read.py`, `services/mcp_bags.py` |
+| `ORC_WORKSPACE` | Workspace для MCP `git_read` (деф. `~/atom`) — `services/mcp/gitlab.py` |
+| `ORC_BAGS_ROOT`, `ORC_BAGS_MAX_FETCH_MB` | Кэш бэгов (деф. `~/atom/bags`) и лимит скачивания — `services/bags/read.py`, `services/mcp/bags.py` |
 | `ORC_ADCU_REPO` | Чекаут adcu_soc_sw для `bag_build` |
 | `ORC_ADCU_VERIFY=ci` | verify adcu через CI вместо локальной сборки — `config/verify/adas__mw__adcu__adcu_soc_sw.sh` |
 | `ORC_CONTAINER`, `ORC_WATCHDOG_SILENT_MIN`, `ORC_NOTIFY_CHANNEL` | Сторож на хосте — `deploy/watchdog.py` |

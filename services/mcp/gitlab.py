@@ -5,7 +5,7 @@ opencode нативно читает/грепает только локальн�
 достать: статус/трейс CI, дифф/мета MR и — главное — чтение кода ЗАВИСИМОСТИ в ПРАВИЛЬНОЙ
 версии (gitlab_file/gitlab_grep по точному ref), а не dev-чекаута соседней репы.
 
-Запуск (регистрируется в opencode): python3 orchestrator/services/mcp_gitlab.py
+Запуск (регистрируется в opencode): python3 orchestrator/services/mcp/gitlab.py
 Протокол: JSON-RPC 2.0, newline-delimited (initialize / tools/list / tools/call).
 """
 

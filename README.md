@@ -88,7 +88,7 @@ PAT — `~/.services_data_cache/tokens.json`); бэги — приватные `
 `orc-chat` (чат: чтение и безопасный bash). Адаптер — `services/engines/opencode.py` (`ctx.services.opencode`: `run` — агентный ход в рабочем
 дереве, `ask` — чистый трансформ, `dump_session` — транскрипт).
 
-Свои примитивы отданы модели MCP-серверами: `orcgitlab` (`services/mcp_gitlab.py`: `ci_health`, `ci_trace`,
+Свои примитивы отданы модели MCP-серверами: `orcgitlab` (`services/mcp/gitlab.py`: `ci_health`, `ci_trace`,
 `mr_diff`, `mr_info`, `mr_discussions`, `gitlab_file`/`gitlab_grep`/`gitlab_tree` по ref, `gitlab_mrs`,
 `mrs_for_ticket`, `git_read`, `jira_issue`, `jira_search`, `create_mr`) и `orcbags` (ниже).
 

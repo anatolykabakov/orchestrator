@@ -121,6 +121,22 @@ PY
   done
 fi
 
+# 1г. MCP-серверы — по путям services/mcp/*.py (заглушки services/mcp_*.py удалены 26.11): старые пути в конфигах
+for cfgp in "$OC" "$HOST_OC"; do
+  [ -f "$cfgp" ] || continue
+  python3 - "$cfgp" <<'PY'
+import json, shutil, sys, time
+p = sys.argv[1]
+s = open(p).read()
+n = s.replace("services/mcp_gitlab.py", "services/mcp/gitlab.py").replace("services/mcp_bags.py", "services/mcp/bags.py")
+if n != s:
+    json.loads(n)  # не портим конфиг
+    shutil.copy(p, f"{p}.bak-{int(time.time())}")
+    open(p, "w").write(n)
+    print(f"[install] MCP в {p}: пути services/mcp/*.py")
+PY
+done
+
 # 2. личные значения поверх settings.yaml (git-ignored)
 LOCAL="$ROOT/config/settings.local.yaml"
 if [ -f "$LOCAL" ]; then

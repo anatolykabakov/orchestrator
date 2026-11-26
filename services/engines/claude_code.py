@@ -21,7 +21,7 @@ from pathlib import Path
 from orchestrator.core.slots import model_turn
 from orchestrator.services.engines.opencode import _extract_json
 
-_HERE = Path(paths.ROOT) / "services"  # запускалки MCP — по старым путям (services/mcp_*.py)
+_HERE = Path(paths.ROOT) / "services" / "mcp"  # MCP-серверы (запуск файлом)
 
 # bash только на чтение — тот же смысл, что permission.bash у orc-reader/orc-dev в opencode
 _READ_BASH = [
@@ -85,8 +85,8 @@ class ClaudeCodeService:
     # --- запуск ----------------------------------------------------------------------------
     def _mcp_config(self) -> str:
         servers = {
-            "orcgitlab": {"command": "python3", "args": [str(_HERE / "mcp_gitlab.py")]},
-            "orcbags": {"command": "python3", "args": [str(_HERE / "mcp_bags.py")]},
+            "orcgitlab": {"command": "python3", "args": [str(_HERE / "gitlab.py")]},
+            "orcbags": {"command": "python3", "args": [str(_HERE / "bags.py")]},
         }
         return json.dumps({"mcpServers": servers})
 

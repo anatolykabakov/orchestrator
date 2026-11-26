@@ -5,7 +5,7 @@
 Читаются скачанные — read / grep / stats по полям proto (services/bags/read.py). Время: «10:30:37.9»
 (UTC, день бэга), «+195» (секунды от первого сообщения) или epoch.
 
-Запуск (регистрируется в opencode): python3 orchestrator/services/mcp_bags.py
+Запуск (регистрируется в opencode): python3 orchestrator/services/mcp/bags.py
 """
 
 from __future__ import annotations
