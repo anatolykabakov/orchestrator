@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from orchestrator.services.replay import tool as R
+from orchestrator.tests._replay_patch import patch_replay
 
 
 class TestPure(unittest.TestCase):
@@ -101,7 +102,7 @@ class TestRead(unittest.TestCase):
                 w.writerow(["timestamp", "sim/lmb/probe/host_left_range_m/value", "sim/x/cipv_id"])
                 for i in range(6):
                     w.writerow([i * 0.5, 31.5 + i * 0.01, "" if i % 2 else 39568])
-            with mock.patch.object(R, "RUNS", runs):
+            with patch_replay("RUNS", runs):
                 st = R.column_stats("r1", "host_left_range_m,cipv_id")
                 text = R.read("r1", "cipv_id")
         self.assertEqual(st["lmb/probe/host_left_range_m"]["n"], 4)  # 1.0, 1.5, 2.0, 2.5 — внутри t0..t1
@@ -129,7 +130,7 @@ class TestDiff(unittest.TestCase):
             base = [[i * 0.1, 0.1 * (i % 7), 12] for i in range(50)]
             self._run(runs, "a", base)
             self._run(runs, "b", [[t, v + (0.5 if t >= 3.0 else 0.0), 12 if t < 4.0 else 6] for t, v, _ in base])
-            with mock.patch.object(R, "RUNS", runs):
+            with patch_replay("RUNS", runs):
                 same = R.diff("a", "a", "acceleration,da_status")
                 d2 = R.diff("a", "b", "acceleration,da_status")
         self.assertAlmostEqual(same["n/ChassisCommand/acceleration"]["max"], 0.0)
@@ -153,9 +154,9 @@ class TestAbTriggers(unittest.TestCase):
             }
 
         with (
-            mock.patch.object(R, "run", side_effect=run),
-            mock.patch.object(R, "column_stats", side_effect=stats),
-            mock.patch.object(R, "diff", return_value={}),
+            patch_replay("run", side_effect=run),
+            patch_replay("column_stats", side_effect=stats),
+            patch_replay("diff", return_value={}),
         ):
             return R.ab("/r", "BAG_X", "10:00:00", "10:00:10", "sa", "sb", "lmb", columns="x")
 
@@ -210,7 +211,7 @@ class TestFormulas(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             runs = Path(d)
             self._run(runs, self._rows())
-            with mock.patch.object(R, "RUNS", runs):
+            with patch_replay("RUNS", runs):
                 st = R.column_stats("r", f"{self.BEND},left=host_left_y_at_20-host_left_y_at_10", over=0.3)
                 text = R.read("r", self.BEND)
                 # маски и формулы вместе; запятая внутри min(...) — не разделитель колонок
@@ -233,7 +234,7 @@ class TestFormulas(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             runs = Path(d)
             self._run(runs, rows, extra=[speed])
-            with mock.patch.object(R, "RUNS", runs):
+            with patch_replay("RUNS", runs):
                 strict = R.column_stats("r", "x=host_left_y_at_10*speed")
                 held = R.column_stats("r", "x~0.1=host_left_y_at_10*speed")
         self.assertEqual(strict["x"]["n"], 0)  # разные топики в один кадр не попадают
@@ -268,7 +269,7 @@ class TestFormulas(unittest.TestCase):
             st = Path(d) / "s-1" / "config"
             st.mkdir(parents=True)
             (st / "node_run_config.json").write_text(json.dumps({"lmb": True, "ldw": False, "bag_player": True}))
-            with mock.patch.object(R, "STANDS", Path(d)):
+            with patch_replay("STANDS", Path(d)):
                 self.assertEqual(R._live_for("ldw", "s-1"), "ldw")
                 self.assertEqual(R._live_for("local_map_builder", "s-1"), "lmb")
                 self.assertEqual(R._live_for("blis", "s-1"), "")
@@ -277,7 +278,7 @@ class TestFormulas(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             runs = Path(d)
             self._run(runs, self._rows())
-            with mock.patch.object(R, "RUNS", runs):
+            with patch_replay("RUNS", runs):
                 for cols, why in (
                     ("x=__import__('os')", "только abs/min/max"),
                     ("x=host_left_y_at_10.real", "Attribute"),
@@ -323,9 +324,9 @@ class TestFormulas(unittest.TestCase):
             }
 
         with (
-            mock.patch.object(R, "run", side_effect=run),
-            mock.patch.object(R, "column_stats", side_effect=stats),
-            mock.patch.object(R, "diff", return_value={}),
+            patch_replay("run", side_effect=run),
+            patch_replay("column_stats", side_effect=stats),
+            patch_replay("diff", return_value={}),
         ):
             out = R.ab("/r", "BAG_X", "10:00:00", "10:00:10", "sa", "sb", "lmb", columns="host_shift_10_20", over=0.3)
             worse = R.ab("/r", "BAG_X", "10:00:00", "10:00:10", "sb", "sa", "lmb", columns="host_shift_10_20", over=0.3)
@@ -355,13 +356,13 @@ class TestTap(unittest.TestCase):
         self.assertIn("начни с топика", R._tap_fields(["LocalMap", "odom"], "host_lane.width"))
 
     def test_rejects_unknown_topic_and_missing_stand(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(R, "STANDS", Path(d)):
+        with tempfile.TemporaryDirectory() as d, patch_replay("STANDS", Path(d)):
             (Path(d) / "s-x" / "build/Release").mkdir(parents=True)
             (Path(d) / "s-x" / "build/Release/replay").write_text("")
             self.assertIn("tap умеет только", R.tap("/r", "s-x", "BAG", "1", "2", "Bogus"))
-            with mock.patch.object(R, "stands", return_value="—"):
+            with patch_replay("stands", return_value="—"):
                 self.assertIn("не собран", R.tap("/r", "s-none", "BAG", "1", "2", "LocalMap"))
-            with mock.patch.object(R, "_python_build", return_value="собираю") as build:
+            with patch_replay("_python_build", return_value="собираю") as build:
                 self.assertEqual(R.tap("/r", "s-x", "BAG", "1", "2", "LocalMap"), "собираю")
                 build.assert_called_once_with("s-x")
 
