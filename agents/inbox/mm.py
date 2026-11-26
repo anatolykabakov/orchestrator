@@ -94,7 +94,7 @@ def _short(text: str, n: int = 120) -> str:
     return one[:n] + ("…" if len(one) > n else "")
 
 
-TASK_KIND = "task.run"
+from orchestrator.agents.inbox.act import TASK_KIND  # noqa: E402 — одно имя вида задания на inbox
 
 
 def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
@@ -304,6 +304,17 @@ def _do(ctx, c) -> dict:
     return {"refused": c.arg}
 
 
+def _posts_text(ctx, posts: list[dict]) -> str:
+    """Посты → «автор: текст» (ассистент — «ассистент»), с потолком chat.thread_chars с конца."""
+    from orchestrator.services.disclosure import is_ai
+
+    text = "\n".join(
+        f"{'ассистент' if is_ai(p['text']) else p.get('author', '?')}: {' '.join(p['text'].split())[:800]}" for p in posts
+    )
+    cap = int(ctx.settings.get("chat.thread_chars", 8000))
+    return "…" + text[-cap:] if len(text) > cap else text
+
+
 def _channel_block(ctx, msg, mm) -> str:
     """Вызов — отдельное сообщение в канале («проанализируй проблему в чате»): контекст — лента канала до него
     (сообщения верхнего уровня за chat.channel_hours). 20.11: без неё бот выбрал сессию по каталогу (свой MR)
@@ -320,17 +331,8 @@ def _channel_block(ctx, msg, mm) -> str:
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"chat: лента канала не прочитана ({type(e).__name__})")
         return ""
-    from orchestrator.services.disclosure import is_ai
-
     posts = [p for p in posts if p["at"] < at and p.get("root_id", p["post_id"]) == p["post_id"]]
-    lines = [
-        f"{'ассистент' if is_ai(p['text']) else p.get('author', '?')}: {' '.join(p['text'].split())[:800]}"
-        for p in posts[-int(ctx.settings.get("chat.channel_posts", 15)) :]
-    ]
-    text = "\n".join(lines)
-    cap = int(ctx.settings.get("chat.thread_chars", 8000))
-    if len(text) > cap:
-        text = "…" + text[-cap:]
+    text = _posts_text(ctx, posts[-int(ctx.settings.get("chat.channel_posts", 15)) :])
     return prompts.block(prompts.render("chat.channel", posts=text)) if text else ""
 
 
@@ -346,16 +348,8 @@ def _thread_block(ctx, msg) -> str:
     except Exception as e:  # noqa: BLE001 — без треда ответ всё равно возможен
         ctx.log.info(f"chat: тред {root} не прочитан ({type(e).__name__})")
         return ""
-    from orchestrator.services.disclosure import is_ai
-
-    cap = int(ctx.settings.get("chat.thread_chars", 8000))
-    lines = []
-    for p in [p for p in posts if p["post_id"] != msg["post_id"]][-int(ctx.settings.get("chat.thread_posts", 30)) :]:
-        who = "ассистент" if is_ai(p["text"]) else p.get("author", "?")
-        lines.append(f"{who}: {' '.join(p['text'].split())[:800]}")
-    text = "\n".join(lines)
-    if len(text) > cap:
-        text = "…" + text[-cap:]
+    posts = [p for p in posts if p["post_id"] != msg["post_id"]]
+    text = _posts_text(ctx, posts[-int(ctx.settings.get("chat.thread_posts", 30)) :])
     return prompts.block(prompts.render("chat.thread", posts=text)) if text else ""
 
 
@@ -481,6 +475,23 @@ def unbacked_claim(text: str) -> bool:
     return bool(_CLAIM.search(text or ""))
 
 
+def _ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
+    """Накатная ветка (test/… | temp/…) из текстов (действие, сообщение), иначе из треда — весь тред или его корень
+    (пост «Сборка на накат»)."""
+    from orchestrator.agents.inbox import ride_pin
+
+    branch = ride_pin.branch_of(*texts)
+    if branch or root_of(msg) == msg["post_id"] and root_only:
+        return branch
+    mm = getattr(ctx.services, "mattermost", None)
+    try:
+        posts = mm.thread(root_of(msg)) if hasattr(mm, "thread") else []
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"chat: тред {root_of(msg)} не прочитан ({type(e).__name__})")
+        posts = []
+    return ride_pin.branch_of(*texts, *[p["text"] for p in (posts[:1] if root_only else posts)])
+
+
 def _ride_facts(ctx, msg, query: str) -> str:
     """Тред про накатную ветку (ветка в сообщении или в корне треда — пост «Сборка на накат») → факты о ней кодом:
     коммиты против master в обе стороны, пины против master и прошлого наката, открытые MR в ветку. 17.11:
@@ -488,14 +499,7 @@ def _ride_facts(ctx, msg, query: str) -> str:
     сказала «парковки нет», не увидев открытый MR парковки в ветку."""
     from orchestrator.agents.inbox import ride_pin
 
-    branch = ride_pin.branch_of(query)
-    if not branch and root_of(msg) != msg["post_id"]:
-        mm = getattr(ctx.services, "mattermost", None)
-        try:
-            posts = mm.thread(root_of(msg)) if hasattr(mm, "thread") else []
-        except Exception:  # noqa: BLE001
-            posts = []
-        branch = ride_pin.branch_of(*[p["text"] for p in posts[:1]])
+    branch = _ride_branch(ctx, msg, query, root_only=True)
     if not branch:
         return ""
     try:
@@ -742,14 +746,7 @@ def _take_pin(ctx, msg, what: str) -> dict:
     Ветка — из действия, сообщения или треда («в ветку из поста»)."""
     from orchestrator.agents.inbox import ride_pin
 
-    texts = [what, msg.get("text", "")]
-    if not ride_pin.branch_of(*texts):
-        mm = getattr(ctx.services, "mattermost", None)
-        try:
-            texts += [p["text"] for p in (mm.thread(root_of(msg)) if hasattr(mm, "thread") else [])]
-        except Exception as e:  # noqa: BLE001
-            ctx.log.info(f"chat: тред {root_of(msg)} не прочитан ({type(e).__name__})")
-    branch = ride_pin.branch_of(*texts)
+    branch = _ride_branch(ctx, msg, what, msg.get("text", ""))
     refs = ride_pin.refs_of(what) or ride_pin.refs_of(msg.get("text", ""))
     if not (branch and refs):
         _send(ctx, msg, "не пиную: нужны накатная ветка (test/… или temp/…) и пакет `имя/версия@atom/канал`")
@@ -772,14 +769,7 @@ def _take_ride_update(ctx, msg, what: str) -> dict:
     """«ride_update»: влить master в накатную ветку (ride_pin.update); ветка — из действия, сообщения или треда."""
     from orchestrator.agents.inbox import ride_pin
 
-    texts = [what, msg.get("text", "")]
-    if not ride_pin.branch_of(*texts):
-        mm = getattr(ctx.services, "mattermost", None)
-        try:
-            texts += [p["text"] for p in (mm.thread(root_of(msg)) if hasattr(mm, "thread") else [])]
-        except Exception as e:  # noqa: BLE001
-            ctx.log.info(f"chat: тред {root_of(msg)} не прочитан ({type(e).__name__})")
-    branch = ride_pin.branch_of(*texts)
+    branch = _ride_branch(ctx, msg, what, msg.get("text", ""))
     if not branch:
         _send(ctx, msg, "не обновляю: не нашёл накатную ветку (test/… или temp/…)")
         return {"refused": what}
@@ -919,12 +909,9 @@ def _take_task(ctx, msg, todo: str, change: bool = False, said: str = "") -> dic
         _send(ctx, msg, text)
         core.mark(ctx, "chat", msg["post_id"])
         return {"post": msg["post_id"], "refused": key or todo}
-    busy = [
-        w
-        for st in ("queued", "running")
-        for w in ctx.ledger.work_items(st)
-        if w["kind"] == TASK_KIND and w["key"].startswith(f"{key}#")
-    ]
+    from orchestrator.agents.inbox import act
+
+    busy = act.task_busy(ctx, key)
     payload = {**msg, "ticket": key, **({"change": True} if change else {})}
     wid = None if busy else queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}", payload)
     text = (

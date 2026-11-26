@@ -11,7 +11,7 @@ conan build "$recipe" --build=missing -o "&:build_testing=True" -s build_type=Re
 for d in build/Release build/release build; do
   if [ -f "$d/CTestTestfile.cmake" ]; then
     source "$(dirname "$0")/_ctest.sh"
-    ctest_retry "$d" -j 4 -LE flaky
+    ctest_retry "$d" -j 4 -LE flaky "$@"  # доп. аргументы ctest от скрипта репы (appware: -E без брокера)
     exit $?
   fi
 done
