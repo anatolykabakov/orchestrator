@@ -64,6 +64,11 @@ class Logger:
 Services = SimpleNamespace
 
 
+# «❗ к тебе» → обработчики (agents/care/tickets/open_items.capture: открытый пункт с правилом закрытия) — ядро не
+# импортирует agents (27.11, ревью: core → agents было обратной зависимостью); регистрирует сам обработчик
+HUMAN_HOOKS: list = []
+
+
 def mr_short(mr_id: str) -> str:
     """`group/sub/ldw!29` → `ldw!29` — ссылка на MR в уведомлениях и коммитах."""
     proj, _, iid = str(mr_id).rpartition("!")
@@ -119,13 +124,12 @@ class Context:
         self.reports.append(f"{ref} — {text}" if ref else text)
         self.report_items.append({"ref": ref, "text": text, "unit": self._unit_of(mr)})
         self._card_event(mr, text)
-        if "❗ к тебе" in text and not self.dry_run:  # «к тебе» — открытый пункт с правилом закрытия (care/open_items)
-            try:
-                from orchestrator.agents.care.tickets import open_items
-
-                open_items.capture(self, mr, text, once)
-            except Exception:  # noqa: BLE001 — отчёт не ломаем
-                pass
+        if "❗ к тебе" in text and not self.dry_run:
+            for hook in HUMAN_HOOKS:
+                try:
+                    hook(self, mr, text, once)
+                except Exception:  # noqa: BLE001 — отчёт не ломаем
+                    pass
 
     @staticmethod
     def _unit_of(mr) -> str:

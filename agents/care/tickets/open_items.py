@@ -825,3 +825,9 @@ def report(ctx, results):
 open_items = registry.pipeline(
     "open_items", [Produce(lambda ctx: None), select, ForEach(check, on_error="collect"), report]
 )
+
+
+from orchestrator.core import context as _context  # noqa: E402
+
+if capture not in _context.HUMAN_HOOKS:  # «❗ к тебе» из Context.report → открытый пункт
+    _context.HUMAN_HOOKS.append(capture)
