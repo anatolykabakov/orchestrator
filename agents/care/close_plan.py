@@ -193,6 +193,11 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
                 " — делать задачу заново или закрыть тикет",
             }
         )
+    elif not n_mrs and not u["merged_mrs"] and plan and not u["is_analysis"] and plan.get("steps") and u.get("wait"):
+        # 26.11 ADAS-55322: прогон задачи кончился «ждём: …» (данные заездов, решения ревью) — MR нет, и шаг «план
+        # есть, MR нет» брался демоном каждое утро заново: тот же вывод «ждём», комментарий в Jira; остановка
+        # владельцем не держалась (у шага новый id). Ждущая задача — мой шаг; дальше — ответ в тикете (jira_comments)
+        steps.append({"who": ME, "what": f"задача ждёт: {u['wait'][:180]}"})
     elif not n_mrs and not u["merged_mrs"] and plan and not u["is_analysis"] and plan.get("steps"):
         steps.append(
             {

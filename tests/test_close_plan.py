@@ -204,6 +204,17 @@ class TestReviewFixes(unittest.TestCase):
         fresh = CP.state_steps(ctx, {"key": "ADAS-55325", "status": "В работе"}, 0)
         self.assertTrue([s for s in fresh if s.get("auto")])  # без MR вообще — как раньше, шаг демона
 
+    def test_waiting_task_is_my_step_not_daily_redo(self):
+        """26.11 ADAS-55322: прогон кончился «ждём: …», MR нет — демон брал шаг каждое утро заново."""
+        ctx = self.ctx(None, None)
+        units.put(self.led, "ADAS-55322", "plan", {"type": "bugfix", "steps": [{"repo": "adas/motion-planning"}]})
+        units.put(self.led, "ADAS-55322", "wait", {"mrs": [], "needs": "1) Полный TimeScale — после данных шага 0а"})
+        steps = CP.state_steps(ctx, {"key": "ADAS-55322", "status": "В работе"}, 0)
+        self.assertFalse([s for s in steps if s.get("auto")], steps)
+        mine = [s for s in steps if s["what"].startswith("задача ждёт")]
+        self.assertEqual(mine[0]["who"], CP.ME)
+        self.assertIn("TimeScale", mine[0]["what"])
+
     def test_closed_task_steps_pruned(self):
         units.put(
             self.led, "ADAS-OLD", "close", {"key": "ADAS-OLD", "kind": "task", "steps": [{"who": "я", "what": "влить"}]}
