@@ -240,8 +240,16 @@ def _r_read(a):
     )
 
 
+def _over(a) -> float | None:
+    """over — порог |x| для счёта превышений (критерий тикета: «изгиб ≤ 0.3 м»); пусто/не число — без счёта."""
+    try:
+        return float(str(a.get("over")).replace(",", ".")) if a.get("over") not in (None, "") else None
+    except ValueError:
+        return None
+
+
 def _r_stats(a):
-    return _rt().stats(a["run"], a["columns"], a.get("t0") or "", a.get("t1") or "")
+    return _rt().stats(a["run"], a["columns"], a.get("t0") or "", a.get("t1") or "", _over(a))
 
 
 def _r_diff(a):
@@ -260,6 +268,7 @@ def _r_ab(a):
         lead_s=float(a.get("lead_s") or 15),
         rrd=_yes(a.get("rrd")),
         calib=a.get("calib") or "",
+        over=_over(a),
     )
     if _yes(a.get("wait")):
         return _rt().ab(ROOT, **kw)
@@ -277,6 +286,7 @@ def _r_fix_check(a):
         a.get("live") or "",
         a.get("columns") or "",
         rrd=_yes(a.get("rrd")),
+        over=_over(a),
     )
 
 
@@ -445,13 +455,19 @@ TOOLS = {
         {"run": _S, "columns": _S, "t0": _S, "t1": _S, "every": _S, "limit": _S},
         ["run", "columns"],
         "Значения колонок прогона во времени (UTC бэга). columns — маски через запятую "
-        "(host_left_range_m, lmb/probe/j3_*_y_at_60, cipv_id).",
+        "(host_left_range_m, lmb/probe/j3_*_y_at_60, cipv_id) и/или формулы «имя=выражение» над колонками "
+        "(имя колонки — последний сегмент пути, неоднозначно — хвост пути через __; числа, + - * / **, abs/min/max): "
+        "bend=host_left_y_at_20-host_left_y_at_10. Значения формулы — из одного кадра (то же время): чего в кадре нет, "
+        "то пусто, а не прошлое; колонки разных топиков — с допуском «имя~0.2=…» (с). Формулы работают во всех "
+        "replay_* с columns.",
         _r_read,
     ),
     "replay_stats": (
-        {"run": _S, "columns": _S, "t0": _S, "t1": _S},
+        {"run": _S, "columns": _S, "t0": _S, "t1": _S, "over": _S},
         ["run", "columns"],
-        "Сводка колонок прогона в окне: медиана [min…max]; для id/статусов — значения и моменты смены.",
+        "Сводка колонок прогона в окне: медиана [min…max]; для id/статусов — значения и моменты смены. "
+        "columns — маски и формулы (как в replay_read). over — порог |x| (критерий тикета): сколько кадров его "
+        "превышают, худший и когда, интервалы превышения.",
         _r_stats,
     ),
     "replay_diff": (
@@ -463,12 +479,14 @@ TOOLS = {
         _r_diff,
     ),
     "replay_fix_check": (
-        {"mr": _S, "bag": _S, "t0": _S, "t1": _S, "with": _S, "live": _S, "columns": _S, "rrd": _S},
+        {"mr": _S, "bag": _S, "t0": _S, "t1": _S, "with": _S, "live": _S, "columns": _S, "rrd": _S, "over": _S},
         ["mr", "bag", "t0", "t1"],
         "Проверить фикс MR модуля по бэгу одним вызовом: A — сборка ADCU с master, B — то же + пакет из "
         "пайплайна этого MR (и with — зависимости фикса через запятую, «adas-spec@mr-129»). Окно t0..t1 — "
         "момент проблемы из тикета. Стенды не готовы — ответ «повтори через несколько минут»; готовы — "
-        "A/B в фоне, итог replay_ab_status. Порядок и разбор ответа — рунбук "
+        "A/B в фоне, итог replay_ab_status. columns + over — критерий тикета (колонка или формула, как в "
+        "replay_read, и порог |x|): итог "
+        "скажет, сколько превышений в записи, A и B и стало ли в B меньше. Порядок и разбор ответа — рунбук "
         "config/runbooks/usecases/fix_check.md.",
         _r_fix_check,
     ),
@@ -498,6 +516,7 @@ TOOLS = {
             "rrd": _S,
             "calib": _S,
             "wait": _S,
+            "over": _S,
         },
         ["bag", "t0", "t1", "a", "b", "live"],
         "Проверка фикса по бэгу одним вызовом: три прогона окна — запись (стенд a, всё из бэга), A (стенд "
@@ -505,7 +524,8 @@ TOOLS = {
         "Гейт: A должен повторять запись (баг воспроизведён); не повторяет — вывод по B не делать. "
         "a — стенд с версией модуля из бэга (replay_stand pins=<pkg>@bag), b — с фиксом (<pkg>@mr-N). "
         "columns — по умолчанию для live=lmb: дальность и пробы полосы LMB, cipv_id, дистанция до цели. "
-        "rrd=1 — для A и B ещё rrd (rerun) и CSV для ручной проверки глазами — пути в ответе. Идёт в фоне "
+        "columns — маски и формулы (как в replay_read). over — порог |x| для columns (критерий тикета): сколько кадров превышают его в записи / A / B и "
+        "стало ли меньше в B. rrd=1 — для A и B ещё rrd (rerun) и CSV для ручной проверки глазами — пути в ответе. Идёт в фоне "
         "(минуты на окно): ответ — id задания, итог — replay_ab_status; wait=1 — ждать итога в этом вызове.",
         _r_ab,
     ),

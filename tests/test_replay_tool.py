@@ -146,7 +146,7 @@ class TestAbTriggers(unittest.TestCase):
         def run(root, sid, bag, t0, t1, live, **kw):
             return f"прогон {sid}-{live or 'rec'}: ок"
 
-        def stats(rid, columns, t0, t1):
+        def stats(rid, columns, t0, t1, over=None):
             return {
                 "navigation/DaDebug/lat_active": {"n": 10, "min": 0, "max": lat_max, "med": 0},
                 "lmb/LocalMap/input_status": {"n": 10, "min": 1, "max": 1, "med": 1},
@@ -165,6 +165,146 @@ class TestAbTriggers(unittest.TestCase):
         self.assertIn("DA в окне ни разу не рулил", out)
         self.assertIn("input_status в окне не менялся", out)
         self.assertNotIn("ни разу не рулил", self._ab(1))
+
+
+class TestFormulas(unittest.TestCase):
+    """Формулы над колонками: значения из одного кадра (короткая полоса — пусто, а не протянутое y@20),
+    допуск для разных топиков, разбор и запреты."""
+
+    P = "sim/lmb/probe/"
+    BEND = "bend=(host_left_y_at_20-host_left_y_at_10+host_right_y_at_20-host_right_y_at_10)/2"
+
+    def _run(self, runs, rows, extra=()):
+        out = runs / "r"
+        out.mkdir()
+        abs0 = 1790673667.0
+        (out / "run.json").write_text(
+            json.dumps({"bag": "BAG_2026_09_29_09_10_34", "abs0": abs0, "t0": abs0, "t1": abs0 + 10})
+        )
+        cols = [f"{self.P}host_{s}_y_at_{x}/value" for s in ("left", "right") for x in (10, 20)] + list(extra)
+        with open(out / "out.csv", "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["timestamp", *cols])
+            for t, vals in rows:  # как пишет нода: каждая проба — своя строка с временем кадра
+                for c, v in vals.items():
+                    w.writerow([t, *[v if cc == c else "" for cc in cols]])
+
+    def _frame(self, l10, l20, r10, r20):
+        c = lambda s, x: f"{self.P}host_{s}_y_at_{x}/value"  # noqa: E731
+        vals = {c("left", 10): l10, c("right", 10): r10}
+        if l20 is not None:
+            vals[c("left", 20)] = l20
+        if r20 is not None:
+            vals[c("right", 20)] = r20
+        return vals
+
+    def _rows(self):
+        return [
+            (1.0, self._frame(1.75, 1.75, -1.75, -1.75)),  # ровная длинная
+            (1.1, self._frame(1.75, 1.0, -1.75, -2.5)),  # увод вправо на 0.75 на 10→20
+            (1.2, self._frame(1.75, None, -1.75, None)),  # полоса короче 20 м: y@20 нет
+            (1.3, self._frame(1.75, 1.5, -1.75, None)),  # дотянулась только левая
+        ]
+
+    def test_formula_only_where_all_inputs_in_frame(self):
+        with tempfile.TemporaryDirectory() as d:
+            runs = Path(d)
+            self._run(runs, self._rows())
+            with mock.patch.object(R, "RUNS", runs):
+                st = R.column_stats("r", f"{self.BEND},left=host_left_y_at_20-host_left_y_at_10", over=0.3)
+                text = R.read("r", self.BEND)
+                # маски и формулы вместе; запятая внутри min(...) — не разделитель колонок
+                both = R.column_stats("r", "host_left_y_at_10,m=min(host_left_y_at_10,host_right_y_at_10)")
+        lane, left = st["bend"], st["left"]
+        self.assertEqual(lane["n"], 2)  # кадры 1.0 и 1.1; в 1.2 и 1.3 нет y@20 справа — пусто, не протянуто
+        self.assertAlmostEqual(lane["min"], -0.75)
+        self.assertEqual(lane["n_over"], 1)
+        self.assertAlmostEqual(lane["worst"], -0.75)
+        self.assertEqual(left["n"], 3)  # 1.0, 1.1, 1.3
+        self.assertEqual(left["n_over"], 1)  # -0.75; -0.25 в 1.3 — под порогом
+        self.assertEqual(text.count("bend="), 2)
+        self.assertEqual(set(both), {"lmb/probe/host_left_y_at_10", "m"})
+        self.assertAlmostEqual(both["m"]["max"], -1.75)
+
+    def test_hold_for_columns_of_different_topics(self):
+        speed = "sim/n/Chassis/speed/value"
+        rows = [(1.0, {f"{self.P}host_left_y_at_10/value": 2.0}), (1.05, {speed: 10.0}),
+                (1.5, {f"{self.P}host_left_y_at_10/value": 3.0})]
+        with tempfile.TemporaryDirectory() as d:
+            runs = Path(d)
+            self._run(runs, rows, extra=[speed])
+            with mock.patch.object(R, "RUNS", runs):
+                strict = R.column_stats("r", "x=host_left_y_at_10*speed")
+                held = R.column_stats("r", "x~0.1=host_left_y_at_10*speed")
+        self.assertEqual(strict["x"]["n"], 0)  # разные топики в один кадр не попадают
+        self.assertEqual(held["x"]["n"], 1)  # 1.05: y@10 0.05 с назад; 1.5: скорость 0.45 с назад — старше допуска
+        self.assertAlmostEqual(held["x"]["max"], 20.0)
+
+    def test_bad_formulas_are_explained(self):
+        with tempfile.TemporaryDirectory() as d:
+            runs = Path(d)
+            self._run(runs, self._rows())
+            with mock.patch.object(R, "RUNS", runs):
+                for cols, why in (
+                    ("x=__import__('os')", "только abs/min/max"),
+                    ("x=host_left_y_at_10.real", "Attribute"),
+                    ("x=nope_col+1", "колонки «nope_col» нет"),
+                    ("x=y_at_10", "колонки «y_at_10» нет"),
+                    ("x=host_left_y_at_10+", "синтаксис"),
+                ):
+                    with self.assertRaises(R.BagError) as e:
+                        R.column_stats("r", cols)
+                    self.assertIn(why, str(e.exception), cols)
+
+    def test_ambiguous_name_asks_for_path_tail(self):
+        header = ["timestamp", "sim/a/Foo/speed/value", "sim/b/Bar/speed/value"]
+        with self.assertRaises(R.BagError) as e:
+            R._resolve("speed", header)
+        self.assertIn("a__Foo__speed", str(e.exception))
+        self.assertEqual(R._resolve("Bar__speed", header), 2)
+
+    def test_over_spans_merge_close_frames(self):
+        pts = [(0.0, 0.1), (1.0, 0.5), (1.2, -0.6), (1.4, 0.4), (3.0, 0.1), (4.0, 0.35)]
+        st = R._over(pts, 0.3)
+        self.assertEqual(st["n_over"], 4)
+        self.assertAlmostEqual(st["worst"], -0.6)
+        self.assertEqual([k for _, _, k in st["spans"]], [3, 1])
+        self.assertIn("|x|>0.3: 4 кадров", R._fmt_over(st, spans=5))
+
+    def test_ab_reports_over_counts_per_run(self):
+        def run(root, sid, bag, t0, t1, live, **kw):
+            return f"прогон {sid}-{live or 'rec'}: ок"
+
+        n = {"sa-rec": 367, "sb-rec": 367, "sa-lmb": 634, "sb-lmb": 157}
+
+        def stats(rid, columns, t0, t1, over=None):
+            k = n[rid]
+            return {
+                "lmb/probe/host_shift_10_20": {
+                    "n": 1000, "min": -1, "max": 1, "med": 0, "thr": over, "n_over": k,
+                    "share_over": k / 1000, "worst": -0.5, "worst_at": 1790673670.0, "spans": [[1790673670.0, 1790673671.0, k]],
+                }
+            }
+
+        with (
+            mock.patch.object(R, "run", side_effect=run),
+            mock.patch.object(R, "column_stats", side_effect=stats),
+            mock.patch.object(R, "diff", return_value={}),
+        ):
+            out = R.ab("/r", "BAG_X", "10:00:00", "10:00:10", "sa", "sb", "lmb", columns="host_shift_10_20", over=0.3)
+            worse = R.ab("/r", "BAG_X", "10:00:00", "10:00:10", "sb", "sa", "lmb", columns="host_shift_10_20", over=0.3)
+        self.assertIn("Превышения |x|>0.3", out)
+        self.assertIn("запись 367", out)
+        self.assertIn("в B меньше (634→157)", out)
+        self.assertIn("❗ в B больше", worse)
+
+    def test_mcp_over_parsing(self):
+        from orchestrator.services import mcp_bags as M
+
+        self.assertEqual(M._over({"over": "0,3"}), 0.3)
+        self.assertIsNone(M._over({"over": ""}))
+        self.assertIsNone(M._over({"over": "порог"}))
+        self.assertIsNone(M._over({}))
 
 
 if __name__ == "__main__":

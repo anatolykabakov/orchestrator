@@ -661,6 +661,121 @@ def _short(c: str) -> str:
     return c.removeprefix("sim/").removesuffix("/value")
 
 
+# --- формулы над колонками ------------------------------------------------------------------------
+# columns: маски через запятую и/или формулы «имя=выражение» («имя~0.2=…» — допуск по времени, с). Критерий тикета
+# часто не колонка, а выражение над ними: изгиб полосы (y@20 − y@10), запас дистанции (cipv_distance − v·1.8), …
+# Значения берутся из одного кадра (то же время в CSV): проба, которой в кадре нет, — пусто, а не протянутое
+# прошлое значение (ADAS-51624: «ровная» короткая полоса была протянутым y@20 из кадра, где полоса была длиннее).
+# Колонки разных топиков в один кадр не попадают — для них допуск: последнее значение не старше «~с».
+_FUNCS = {"abs": abs, "min": min, "max": max}
+_FORMULA = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:~\s*([0-9.]+))?\s*=(.+)$", re.S)
+
+
+def _split_cols(columns: str) -> list[str]:
+    """По запятым верхнего уровня: «a,b=min(x,y)» → ['a', 'b=min(x,y)']."""
+    out, cur, depth = [], "", 0
+    for ch in columns:
+        depth += (ch == "(") - (ch == ")")
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return [c.strip() for c in out if c.strip()]
+
+
+def _resolve(ident: str, header: list[str]) -> int:
+    """Имя в формуле → колонка: последний сегмент пути (host_left_y_at_20) или хвост пути через «__»
+    (DaDebug__cipv_distance_m). Неоднозначно или нет — ошибка с кандидатами, а не угадывание."""
+    tail = ident.replace("__", "/")
+    hits = [
+        i for i, c in enumerate(header) if i and (_short(c) == tail or _short(c).endswith("/" + tail))
+    ]
+    if len(hits) == 1:
+        return hits[0]
+    if not hits:
+        raise BagError(f"формула: колонки «{ident}» нет (имя — последний сегмент пути, например host_left_y_at_20)")
+    names = ", ".join(_short(header[i]).replace("/", "__") for i in hits[:6])
+    raise BagError(f"формула: «{ident}» неоднозначно ({names}) — уточни хвостом пути через __")
+
+
+def _compile(expr: str, header: list[str]):
+    """Выражение → (код, {имя: колонка}); разрешены числа, имена колонок, + − * / **, abs/min/max."""
+    import ast
+
+    try:
+        tree = ast.parse(expr.strip(), mode="eval")
+    except SyntaxError as e:
+        raise BagError(f"формула «{expr.strip()}»: синтаксис — {e.msg}") from None
+    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load, ast.Call)
+    ok_ops = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd)
+    refs = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ok_ops):
+            continue
+        if not isinstance(node, ok):
+            raise BagError(f"формула «{expr.strip()}»: {type(node).__name__} нельзя (числа, колонки, + - * / **, abs/min/max)")
+        if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
+            raise BagError(f"формула «{expr.strip()}»: только числа")
+        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in _FUNCS):
+            raise BagError(f"формула «{expr.strip()}»: из функций только abs/min/max")
+        if isinstance(node, ast.Name) and node.id not in _FUNCS:
+            refs[node.id] = _resolve(node.id, header)
+    return compile(tree, "<formula>", "eval"), refs
+
+
+def _formulas(header: list[str], rows: list[list[str]], specs: list[tuple[str, float, str]]) -> list[str]:
+    """Формулы → новые колонки (в конце header; значение — в строке кадра, где сошлись все входы)."""
+    width = len(header)
+    for n, (name, hold, expr) in enumerate(specs):
+        code, refs = _compile(expr, header)
+        last: dict[str, tuple[float, float]] = {}
+        result: dict[str, tuple[int, float]] = {}  # время кадра → (строка, значение): одно значение на кадр
+        for k, r in enumerate(rows):
+            try:
+                t = float(r[0])
+            except (ValueError, IndexError):
+                continue
+            hit = False
+            for ident, i in refs.items():
+                if i < len(r) and r[i] != "":
+                    try:
+                        last[ident] = (t, float(r[i]))
+                        hit = True
+                    except ValueError:
+                        pass
+            if not hit or any(ident not in last or t - last[ident][0] > hold + 1e-9 for ident in refs):
+                continue
+            env = {ident: v for ident, (_, v) in last.items()}
+            try:
+                result[r[0]] = (k, float(eval(code, {"__builtins__": {}, **_FUNCS}, env)))  # noqa: S307 — ast проверен
+            except (ZeroDivisionError, OverflowError, ValueError, TypeError):
+                pass
+        col = width + n
+        for k, v in result.values():
+            r = rows[k]
+            r += [""] * (col - len(r)) + [f"{v:.6g}"]
+    names = [name for name, _, _ in specs]
+    header += names
+    return names
+
+
+def _cols(rid: str, columns: str):
+    """Прогон + колонки запроса (маски и формулы) → (meta, header, rows, индексы)."""
+    meta, header, rows = _load(rid)
+    masks, specs = [], []
+    for c in _split_cols(columns):
+        m = _FORMULA.match(c)
+        if m:
+            specs.append((m[1], float(m[2] or 0.0), m[3]))
+        else:
+            masks.append(c)
+    names = _formulas(header, rows, specs) if specs else []
+    idx = _pick(header, ",".join(masks)) if masks else []
+    return meta, header, rows, idx + [header.index(n, len(header) - len(names)) for n in names]
+
+
 def _window(meta, rows, t0, t1):
     base = meta["abs0"] or 0.0
     lo = parse_time(t0, meta["bag"], None) / 1000 if t0 else meta["t0"]
@@ -675,8 +790,7 @@ def _window(meta, rows, t0, t1):
 
 
 def read(rid: str, columns: str, t0: str = "", t1: str = "", every: int = 1, limit: int = 40) -> str:
-    meta, header, rows = _load(rid)
-    idx = _pick(header, columns)
+    meta, header, rows, idx = _cols(rid, columns)
     if not idx:
         return f"колонок по «{columns}» нет; примеры: " + ", ".join(_short(c) for c in header[1:40:3])
     out, n = [], 0
@@ -694,17 +808,40 @@ def read(rid: str, columns: str, t0: str = "", t1: str = "", every: int = 1, lim
     return "\n".join(out) or "в окне значений нет"
 
 
-def _col_stats(values: list[tuple[float, str]]) -> dict:
-    nums = []
-    for _, v in values:
+SPAN_GAP_S = 0.5  # превышения ближе этого — один интервал
+
+
+def _over(pts: list[tuple[float, float]], thr: float) -> dict:
+    """Кадры с |x| > thr: сколько, доля, худший и когда, интервалы (соседние превышения ближе SPAN_GAP_S)."""
+    bad = [(t, x) for t, x in pts if abs(x) > thr]
+    st = {"thr": thr, "n_over": len(bad), "share_over": len(bad) / len(pts) if pts else 0.0, "spans": []}
+    if not bad:
+        return st
+    t_w, x_w = max(bad, key=lambda p: abs(p[1]))
+    st.update(worst=x_w, worst_at=t_w)
+    for t, _ in bad:
+        if st["spans"] and t - st["spans"][-1][1] <= SPAN_GAP_S:
+            st["spans"][-1][1] = t
+            st["spans"][-1][2] += 1
+        else:
+            st["spans"].append([t, t, 1])
+    return st
+
+
+def _col_stats(values: list[tuple[float, str]], over: float | None = None) -> dict:
+    pts = []
+    for t, v in values:
         try:
-            nums.append(float(v))
+            pts.append((t, float(v)))
         except ValueError:
             pass
+    nums = [x for _, x in pts]
     if not nums:
         return {"n": 0}
     distinct = sorted(set(nums))
     st = {"n": len(nums), "med": statistics.median(nums), "min": distinct[0], "max": distinct[-1]}
+    if over is not None:
+        st.update(_over(pts, over))
     if len(distinct) <= 12 and all(x == int(x) for x in distinct):
         counts = {x: nums.count(x) for x in distinct}
         mode = max(counts, key=counts.get)
@@ -723,32 +860,49 @@ def _col_stats(values: list[tuple[float, str]]) -> dict:
     return st
 
 
-def _fmt_stats(st: dict) -> str:
+def _fmt_over(st: dict, spans: int = 0) -> str:
+    """«|x|>0.3: 157 кадров (5%), худший -0.57 в 21:20:33.714[; интервалы …]» — пусто без порога."""
+    if "thr" not in st:
+        return ""
+    s = f"|x|>{st['thr']:g}: {st['n_over']} кадров ({st['share_over']:.0%})"
+    if st["n_over"]:
+        s += f", худший {st['worst']:+.2f} в {fmt_ms(int(st['worst_at'] * 1000))}"
+    if spans and st["spans"]:
+        sp = sorted(st["spans"], key=lambda x: -x[2])[:spans]
+        s += "; интервалы " + ", ".join(
+            f"{fmt_ms(int(a * 1000))}–{fmt_ms(int(b * 1000))} ({k})" for a, b, k in sorted(sp)
+        )
+        if len(st["spans"]) > spans:
+            s += f" и ещё {len(st['spans']) - spans}"
+    return s
+
+
+def _fmt_stats(st: dict, spans: int = 0) -> str:
     if not st.get("n"):
         return "—"
     if st.get("cat"):
         return f"{st['mode']:g} ({st['share']:.0%}); {st['values']}"
-    return f"{st['med']:.2f} [{st['min']:.2f}…{st['max']:.2f}] n={st['n']}"
+    over = _fmt_over(st, spans)
+    return f"{st['med']:.2f} [{st['min']:.2f}…{st['max']:.2f}] n={st['n']}" + (f"; {over}" if over else "")
 
 
-def column_stats(rid: str, columns: str, t0: str = "", t1: str = "") -> dict:
-    meta, header, rows = _load(rid)
-    idx = _pick(header, columns)
+def column_stats(rid: str, columns: str, t0: str = "", t1: str = "", over: float | None = None) -> dict:
+    meta, header, rows, idx = _cols(rid, columns)
     vals = {header[i]: [] for i in idx}
     for t, r in _window(meta, rows, t0, t1):
         for i in idx:
             if i < len(r) and r[i] != "":
                 vals[header[i]].append((t, r[i]))
-    return {_short(c): _col_stats(v) for c, v in vals.items()}
+    return {_short(c): _col_stats(v, over) for c, v in vals.items()}
 
 
-def stats(rid: str, columns: str, t0: str = "", t1: str = "") -> str:
-    res = column_stats(rid, columns, t0, t1)
+def stats(rid: str, columns: str, t0: str = "", t1: str = "", over: float | None = None) -> str:
+    res = column_stats(rid, columns, t0, t1, over)
     if not res:
         return f"колонок по «{columns}» нет"
     lines = []
     for c, st in res.items():
-        lines.append(f"{c}: {_fmt_stats(st)}")
+        lines.append(f"{c}: {_fmt_stats(st, spans=5)}")
         if st.get("changes") and len(st["changes"]) > 1:
             lines.append("    смены: " + " ".join(st["changes"][:12]) + (" …" if len(st["changes"]) > 12 else ""))
     return "\n".join(lines)
@@ -756,8 +910,7 @@ def stats(rid: str, columns: str, t0: str = "", t1: str = "") -> str:
 
 def _series(rid: str, columns: str, t0: str = "", t1: str = "") -> dict:
     """Колонки прогона → {имя: [(t_abs, value)]} в окне."""
-    meta, header, rows = _load(rid)
-    idx = _pick(header, columns)
+    meta, header, rows, idx = _cols(rid, columns)
     out = {_short(header[i]): [] for i in idx}
     for t, r in _window(meta, rows, t0, t1):
         for i in idx:
@@ -858,6 +1011,7 @@ def ab(
     lead_s: float = 15.0,
     rrd: bool = False,
     calib: str = "",
+    over: float | None = None,
 ) -> str:
     mods = [m.strip() for m in live.split(",") if m.strip()]
     if not mods:
@@ -875,7 +1029,7 @@ def ab(
         if not rid or "❗" in s:
             return f"{label}: {s}"
         runs[label] = rid.group(1)
-    st = {k: column_stats(v, columns, t0, t1) for k, v in runs.items()}
+    st = {k: column_stats(v, columns, t0, t1, over) for k, v in runs.items()}
     cols = list(st["A"])
     lines = [
         f"A/B {bag} {t0}–{t1}; live: {live}; A={a}, B={b}",
@@ -916,6 +1070,8 @@ def ab(
             "нужно окно, где это происходит"
         )
     lines.append(f"B отличается от A (медианы): {', '.join(moved)}" if moved else "B не отличается от A по медианам")
+    if over is not None:
+        lines += _over_lines(st, cols, over)
     lines.append("")
     lines.append("Покадрово B против A:")
     lines += [f"- {c}: {_fmt_diff(d)}" for c, d in diff(runs["A"], runs["B"], columns, t0, t1).items()]
@@ -924,6 +1080,35 @@ def ab(
         files = [str(_host_path(RUNS / runs[k] / f)) for f in ("out.rrd", "out.csv") if (RUNS / runs[k] / f).exists()]
         lines.append(f"  {k} для глаз: " + ", ".join(files))
     return "\n".join(lines)
+
+
+def _over_lines(st: dict, cols: list[str], thr: float) -> list[str]:
+    """Превышения порога по запись / A / B — критерий тикета («изгиб ≤ 0.3 м»): меньше ли их в B, чем в A."""
+    out = ["", f"Превышения |x|>{thr:g} (кадров; худший):"]
+    for c in cols:
+        cell = {k: st[k].get(c, {}) for k in ("запись", "A", "B")}
+        if not any("thr" in x for x in cell.values()):
+            continue
+        n = {k: x.get("n_over") for k, x in cell.items() if "thr" in x}
+        a, b = n.get("A"), n.get("B")
+        if a is None or b is None:
+            verdict = ""
+        elif b == a:
+            verdict = " — B как A"
+        elif b < a:
+            verdict = f" — в B меньше ({a}→{b})"
+        else:
+            verdict = f" — ❗ в B больше ({a}→{b})"
+        parts = [
+            f"{k} {x['n_over']}" + (f" ({x['worst']:+.2f})" if x.get("n_over") else "")
+            for k, x in cell.items()
+            if "thr" in x
+        ]
+        out.append(f"- {c}: " + ", ".join(parts) + verdict)
+        for k in ("A", "B"):
+            if cell[k].get("spans"):
+                out.append(f"    {k}: " + _fmt_over(cell[k], spans=4))
+    return out
 
 
 # --- A/B в фоне ---------------------------------------------------------------------------------
@@ -1026,7 +1211,16 @@ LIVE_BY_PKG = {"local_map_builder": "lmb"}  # пакет → live-модуль; 
 
 
 def fix_check(
-    root, mr: str, bag: str, t0: str, t1: str, with_pins: str = "", live: str = "", columns: str = "", rrd: bool = False
+    root,
+    mr: str,
+    bag: str,
+    t0: str,
+    t1: str,
+    with_pins: str = "",
+    live: str = "",
+    columns: str = "",
+    rrd: bool = False,
+    over: float | None = None,
 ) -> str:
     """Фикс MR модуля на окне бэга одним вызовом: A — сборка ADCU с головы master (lock@adcu), B — то же +
     пакет, опубликованный пайплайном MR (pkg@mr-N) и with_pins (зависимости фикса: «adas-spec@mr-129»).
@@ -1046,7 +1240,16 @@ def fix_check(
         return f"стенды ещё не готовы — повтори replay_fix_check через несколько минут:\nA: {sa}\nB: {sb}"
     lv = live or LIVE_BY_PKG.get(pkg, "")
     return ab_start(
-        root, bag=bag, t0=t0, t1=t1, a=ids[0].group(1), b=ids[1].group(1), live=lv or "lmb", columns=columns, rrd=rrd
+        root,
+        bag=bag,
+        t0=t0,
+        t1=t1,
+        a=ids[0].group(1),
+        b=ids[1].group(1),
+        live=lv or "lmb",
+        columns=columns,
+        rrd=rrd,
+        over=over,
     )
 
 
