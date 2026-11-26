@@ -261,7 +261,8 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
     for a in acts:
         k, v = next(iter(a.items()))
         call = caps.Call(
-            arg=v, owner=True, msg=msg, tgt=tgt or {}, query=query, new=new, out=out, change=bool(a.get("change"))
+            arg=v, owner=True, msg=msg, tgt=tgt or {}, query=query, new=new, out=out, change=bool(a.get("change")),
+            said=text or "",
         )
         mode, why = caps.can(ctx, k, call, "mm")
         if mode in ("ask", "off"):  # рамки автономии: это действие решаешь ты сам
@@ -293,7 +294,7 @@ def _do(ctx, c) -> dict:
     """«do»: задача Jira в работу; «new» — тикет, заведённый этим же блоком."""
     key = c.new if c.arg.lower() == "new" else c.arg
     if key:
-        return _take_task(ctx, c.msg, key, change=c.change)
+        return _take_task(ctx, c.msg, key, change=c.change, said=c.said)
     if ctx.dry_run and "draft" in c.out:  # dry: тикет — черновик, ключа нет; живьём взяли бы его
         ctx.log.info(f"[dry] would take new ticket «{c.out['draft'][:60]}» в работу")
         return {"dry_take": "new"}
@@ -897,9 +898,11 @@ def _take_work(ctx, msg, task: str) -> dict:
 _KEY = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 
 
-def _take_task(ctx, msg, todo: str, change: bool = False) -> dict:
+def _take_task(ctx, msg, todo: str, change: bool = False, said: str = "") -> dict:
     """Действие do <ключ>: проверка (тикет есть и назначен на меня) → в очередь work задание task.run → «взял».
-    Без модели. Чужой / несуществующий тикет — ответ в тред, без очереди."""
+    Без модели. Чужой / несуществующий тикет — ответ в тред, без очереди. said — текст ответа хода модели: назвал эту
+    задачу («Взял в работу ADAS-N…») — своё «взял» не шлём (27.11 тред ADAS-55590 — два ответа подряд); отказ и «уже в
+    работе» — всегда."""
     m = _KEY.search(todo.upper())
     key = m.group(1) if m else ""
     jira = ctx.services.jira
@@ -926,7 +929,7 @@ def _take_task(ctx, msg, todo: str, change: bool = False) -> dict:
         if busy
         else f"взял: {key} — {rows[0].get('summary', '')}. Делаю: анализ, правки, MR по репам; ссылки пришлю сюда"
     )
-    if busy or wid:
+    if busy or (wid and key not in (said or "")):
         _send(ctx, msg, text)
     core.mark(ctx, "chat", msg["post_id"])
     ctx.ledger.audit("chat.task", msg["post_id"], "ok" if not ctx.dry_run else "dry", key, run_id=ctx.run_id)

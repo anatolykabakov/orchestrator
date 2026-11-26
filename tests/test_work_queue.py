@@ -397,6 +397,15 @@ class TestTaskFromChat(unittest.TestCase):
         self.assertIn("[adas-spec!160](https://g/adas/adas-spec/-/merge_requests/160)", last)
         self.assertIn("[navigation!420](https://g/adas/software/navigation/navigation/-/merge_requests/420)", last)
 
+    def test_model_text_no_double_ack(self):
+        """27.11 тред ADAS-55590: модель ответила «Взял в работу…» + do — в тред одно сообщение, без кодового «взял»."""
+        out = 'Взял в работу ADAS-54775: поля DaDebug.\n```json\n{"actions": [{"do": "ADAS-54775"}]}\n```'
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            res = MM.handle_one(self.ctx(out=out), self.MSG)
+        self.assertTrue(res["queued"])
+        self.assertEqual([t for _, t in self.replies if "ADAS-54775" in t].__len__(), 1)
+        self.assertFalse(any(t.startswith("взял:") for _, t in self.replies))
+
     def test_deferred_step_needs_in_reply(self):
         """Шаг отложен до зависимости (нет тега) — в тред «ждём: …» рядом с MR других шагов."""
         with mock.patch.object(MM, "resolve_ticket", return_value=""):
