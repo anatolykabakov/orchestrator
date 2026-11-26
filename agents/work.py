@@ -24,17 +24,25 @@ import os
 import re
 from contextlib import ExitStack
 
-import subprocess
 
 from ..core.errors import SkipItem
 from ..services import git_authurl, push_branch, repo_lock, stage_all
 from orchestrator.services.vcs.repo import INFRA_PREFIX, discard, dry_patch, land_check, save_patch
 from . import prompts
 from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace
+from orchestrator.services.vcs.repo import git_out as _git
 
 
-def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str, timeout: int | None = None):
-    """Ход модели в сессии → (dict | None, sid). None — ответ не JSON-объект (ход сорвался)."""
+def finish(ctx, eng, sid: str, agent: str, tag: str, timeout: int = 900):
+    """Ход оборвался без итога — короткий ход «итог сейчас» в той же сессии по собранному, без новых поисков
+    (21.11 триаж !2948: 50 мин и таймаут — паттерн уже найден, но всё пропало; ADAS-52487 — 115 вызовов и 400)."""
+    ctx.log.info(f"{tag}: ход без итога — прошу итог по собранному в той же сессии")
+    return turn(ctx, eng, prompts.text("task.finish_now"), sid, agent, f"{tag}-finish", timeout=timeout)
+
+
+def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str, timeout: int | None = None, finish_now: bool = False):
+    """Ход модели в сессии → (dict | None, sid). None — ответ не JSON-объект (ход сорвался).
+    finish_now — сорвался, а сессия есть: «итог сейчас» (finish) в ней же."""
     kw = {"fork": True} if ctx.dry_run and sid else {}  # dry — ход в форке: живая сессия не помнит откатанное (H6)
     if timeout:
         kw["timeout"] = timeout
@@ -47,7 +55,10 @@ def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str, timeout: int | N
         **kw,
     )
     # пустой {} — тоже «не разобран» (_extract_json даёт {}): иначе «итог сейчас» у вызывающих не срабатывал (ревью 26.11)
-    return (data if isinstance(data, dict) and data else None), (new or sid)
+    data, sid = (data if isinstance(data, dict) and data else None), (new or sid)
+    if finish_now and data is None and sid and not ctx.dry_run:
+        return finish(ctx, eng, sid, agent, tag)
+    return data, sid
 
 
 def called_tool(stream_path: str, name: str) -> bool:
@@ -261,10 +272,6 @@ def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "
     return True
 
 
-def _git(wt, *a):
-    return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
-
-
 def push_branch_mr(
     ctx,
     repo: str,
@@ -340,12 +347,8 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
             except Exception:
                 discard(wt.path, "HEAD")  # свою правку тоже не несём — сначала человек
                 raise
-        if data is None and sid and not ctx.dry_run:
-            # 22.11 (ревью сессий): ход оборвался без итога — раньше правка откатывалась и тот же промпт шёл заново
-            # с нуля; собранное уже в сессии — короткий ход «итог сейчас» (как task._turn и inbox/gitlab._turn)
-            ctx.log.info(f"{tag}: ход без итога — прошу итог по собранному в той же сессии")
-            data, sid = turn(ctx, eng, prompts.text("task.finish_now"), sid,
-                             DEV if wt is not None else READER, f"{tag}-finish", timeout=900)
+        if data is None and sid and not ctx.dry_run:  # после проверки защищённых путей — «итог сейчас»
+            data, sid = finish(ctx, eng, sid, DEV if wt is not None else READER, tag)
         if data is None:
             if wt is not None and ctx.services.git.dirty(wt.path):
                 discard(wt.path, "HEAD")

@@ -59,6 +59,7 @@ from .taskctx import (
     tracedir,
     workspace,
 )
+from orchestrator.services.vcs.repo import git_out as _git
 
 
 def _ticket(ctx, key: str) -> dict:
@@ -237,13 +238,7 @@ def _comments(tk: dict, limit: int = 15) -> str:
 
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
     """Ход в сессии задачи (agents/work.turn); неразобранный ответ — {}."""
-    data, new = work.turn(ctx, eng, prompt, sid, agent, tag)
-    if not data and new:
-        # ход оборвался без итогового JSON (ADAS-52487: 47 мин, 115 вызовов, затем модель выдала битые
-        # аргументы инструмента → 400 provider.invalid-request, ход прерван) — собранное уже в сессии:
-        # один короткий ход «выдай итог сейчас», без новых поисков, вместо потери всей работы
-        ctx.log.info(f"{tag}: ход без итога — прошу итог по собранному в той же сессии")
-        data, new = work.turn(ctx, eng, prompts.text("task.finish_now"), new, agent, f"{tag}-finish")
+    data, new = work.turn(ctx, eng, prompt, sid, agent, tag, finish_now=True)
     return data or {}, new or sid
 
 
@@ -590,10 +585,6 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "")
         base_branch = ""  # отдельный MR — от дефолтной ветки, не поверх открытого MR задачи
     wt = fresh_worktree(ctx.settings, gl, repo, base_branch or gl.default_branch(repo), branch, ctx.log)
     return wt, branch, ""
-
-
-def _git(wt, *a):
-    return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
 
 
 def _discard(wt):

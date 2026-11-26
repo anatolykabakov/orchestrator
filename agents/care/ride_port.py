@@ -10,16 +10,12 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import tempfile
 
 from ...services import units
+from orchestrator.services.vcs.repo import git as _git
 
 RIDE_BRANCH = re.compile(r"^orc/ride-(?P<version>\d{4}\.\d+\.\d+)-(?P<unit>[A-Z][A-Z0-9]+-\d+)$")
-
-
-def _git(path: str, *a) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", path, *a], capture_output=True, text=True)
 
 
 def source_of(ctx, mr: dict | None) -> dict | None:

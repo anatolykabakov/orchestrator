@@ -641,21 +641,18 @@ class TestFinishNow(unittest.TestCase):
 
         calls = []
 
-        def turn(ctx, eng, prompt, sid, agent, tag):
-            calls.append((prompt, sid, tag))
-            return (None, "ses_1") if len(calls) == 1 else ({"steps": [], "needs": "x"}, "ses_1")
+        def run_json(prompt, **kw):
+            calls.append((prompt, kw.get("resume"), os.path.basename(kw.get("stream_path", ""))))
+            return ({}, "ses_1") if len(calls) == 1 else ({"steps": [], "needs": "x"}, "ses_1")
 
-        with mock.patch.object(T.work, "turn", turn), mock.patch.object(T.prompts, "text", return_value="ИТОГ"):
-            data, sid = T._turn(
-                SimpleNamespace(log=SimpleNamespace(info=lambda *a: None)),
-                "план",
-                sid="",
-                agent="r",
-                tag="plan",
-                eng=None,
-            )
+        ctx = SimpleNamespace(log=SimpleNamespace(info=lambda *a: None), dry_run=False, run_id="r",
+                              ledger=SimpleNamespace(path="/tmp/l.sqlite3"))
+        with mock.patch.object(T.work, "workspace", return_value="/tmp"), \
+                mock.patch.object(T.work.prompts, "text", return_value="ИТОГ"):
+            data, sid = T._turn(ctx, "план", sid="", agent="r", tag="plan", eng=SimpleNamespace(run_json=run_json))
         self.assertEqual(data, {"steps": [], "needs": "x"})
-        self.assertEqual(calls[1], ("ИТОГ", "ses_1", "plan-finish"))
+        self.assertEqual(calls[1][:2], ("ИТОГ", "ses_1"))
+        self.assertIn("plan-finish", calls[1][2])
 
 
 class TestMrBody(unittest.TestCase):

@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import tempfile
+from orchestrator.services.vcs.repo import git as _git
 
 BOTS = re.compile(r"(?i)ci robot|gitlab-ci|ci-bot|\bbot\b")
 
@@ -29,10 +29,6 @@ def need(ctx, gl, mr) -> list[str]:
         return gitlinks_changed(gl.changes(mr["id"]))
     except Exception:  # noqa: BLE001
         return []
-
-
-def _git(repo, *a, env=None):
-    return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, env=env)
 
 
 def bot_touched(repo: str, branch: str, target: str, paths: list[str]) -> list[str]:

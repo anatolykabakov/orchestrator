@@ -18,23 +18,19 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import tempfile
 import time
 
 from ...core import ForEach, Produce, registry
 from .. import prompts, work
 from ..inbox import queue
+from orchestrator.services.vcs.repo import git as _git
 
 APPWARE = "adas/software/appware"
 BUILD_KIND = "aw_ride.build"
 PUBLISH = ("cpp_publish", "publish")
 _LINK = re.compile(r"https?://[^\s)\]>]+?/((?:[\w.-]+/)+[\w.-]+)/-/merge_requests/(\d+)")
 _KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
-
-
-def _git(path: str, *a) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", path, *a], capture_output=True, text=True)
 
 
 def _state(ctx, version: str) -> dict:

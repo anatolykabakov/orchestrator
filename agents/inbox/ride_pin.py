@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import tempfile
+from orchestrator.services.vcs.repo import git as _git
 
 PROJECT = "adas/mw/adcu/adcu_soc_sw"
 CONANFILE = "conan/conanfile.py"
@@ -324,10 +325,6 @@ def check_update(ctx, c) -> str:
     return ""
 
 
-def _git(path: str, *a):
-    return subprocess.run(["git", "-C", path, *a], capture_output=True, text=True)
-
-
 def own_pins(base_cf: str, branch_cf: str) -> list[str]:
     """Пины, которые ветка поменяла относительно точки ответвления (их при слиянии master оставляем)."""
     base = pinned(base_cf)
@@ -449,8 +446,6 @@ def _read(path: str) -> str:
             return f.read()
     except OSError:
         return ""
-
-
 
 
 def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=None, supersede=None) -> dict:

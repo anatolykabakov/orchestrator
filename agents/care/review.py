@@ -23,7 +23,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 
 from ...core import ForEach, Produce, registry
 from ...core.errors import SkipItem
@@ -31,6 +30,7 @@ from ...services import ensure_repo, repo_lock
 from orchestrator.services.engines.opencode import _extract_json
 from .. import prompts
 from ..taskctx import READER, engine, lockdir
+from orchestrator.services.vcs.repo import git as _git
 
 CLOSERS = ("resolved", "clarified", "withdraw")
 CLOSING = {"resolved": "Ок, вижу — поправлено.", "clarified": "Ок, принято.", "withdraw": "Согласен, снимаю."}
@@ -353,10 +353,6 @@ def _post(ctx, gl, mr, findings, st, ids=None) -> int:
             if ids is not None:
                 ids.append(nid)
     return posted
-
-
-def _git(wt, *args) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", wt, *args], capture_output=True, text=True)
 
 
 def _delta(wt, old: str, target: str) -> tuple[str, str]:

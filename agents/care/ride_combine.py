@@ -18,20 +18,16 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import tempfile
 import time
 
 from ...services import units
 from ..inbox import queue
+from orchestrator.services.vcs.repo import git as _git
 
 KIND = "ride.combine"
 _HASH = re.compile(r"-g([0-9a-f]{7,40})(?=@|$)")
 PUBLISH = ("publish", "cpp_publish")
-
-
-def _git(path: str, *a) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", path, *a], capture_output=True, text=True)
 
 
 def plan(ride_cf: str, master_cf: str, work: dict) -> list[dict]:

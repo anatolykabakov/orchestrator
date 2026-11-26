@@ -23,6 +23,15 @@ from contextlib import contextmanager
 _ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # не висеть на запросе кредов (headless)
 
 
+def git(path: str, *args: str, env=None) -> subprocess.CompletedProcess:
+    """`git -C path …` без сети и таймаута — локальные команды по чекауту (одна функция вместо 8 копий _git)."""
+    return subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, env=env)
+
+
+def git_out(path: str, *args: str) -> str:
+    return git(path, *args).stdout
+
+
 def _run(args: list[str], timeout: int = 900) -> subprocess.CompletedProcess:
     r = _bounded(args, timeout=timeout, env=_ENV)
     return r if r is not None else subprocess.CompletedProcess(args, 124, "", f"таймаут {timeout} с")

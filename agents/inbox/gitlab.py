@@ -282,12 +282,7 @@ def _policy(ctx, mr, t, v: dict) -> dict:
 
 
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
-    data, sid = work.turn(ctx, eng, prompt, sid, agent, tag)
-    if data is None and sid and not ctx.dry_run:
-        # ход оборвался без итога (21.11 триаж !2948: 50 мин, таймаут — паттерн уже найден, но всё пропало):
-        # собранное в сессии — короткий ход «итог сейчас», без новых поисков
-        ctx.log.info(f"{tag}: ход без итога — прошу итог по собранному в той же сессии")
-        data, sid = work.turn(ctx, eng, prompts.text("task.finish_now"), sid, agent, f"{tag}-finish", timeout=900)
+    data, sid = work.turn(ctx, eng, prompt, sid, agent, tag, finish_now=True)
     return (data if data is not None else {}), sid
 
 
@@ -385,9 +380,8 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     data, sid = _turn(ctx, prompt, sid=sid, agent=agent, tag="triage", eng=eng)
     if data and not isinstance(data.get("items"), list) and sid and not ctx.dry_run:  # пустой — уже просили в _turn
         # ответ есть, но без items (битый JSON → взят вложенный пункт): без этого все треды молча уходили человеку
-        ctx.log.info(f"триаж {mr['id']}: в ответе нет items — прошу итог по собранному в той же сессии")
-        again, sid = work.turn(ctx, eng or ctx.services.opencode, prompts.text("task.finish_now"), sid, agent,
-                               "triage-finish", timeout=900)
+        ctx.log.info(f"триаж {mr['id']}: в ответе нет items")
+        again, sid = work.finish(ctx, eng or ctx.services.opencode, sid, agent, "triage")
         data = again if isinstance(again, dict) and isinstance(again.get("items"), list) else data
         if not isinstance(data.get("items"), list):
             ctx.log.info(f"триаж {mr['id']}: разборного итога нет — треды человеку")
