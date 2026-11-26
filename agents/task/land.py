@@ -104,6 +104,22 @@ def _discard(wt):
     discard(wt, "HEAD")
 
 
+def merge_report(first: dict, again: dict) -> dict:
+    """Отчёт хода «собери и почини» поверх отчёта правки (27.11 appware!385: он заменял отчёт целиком — в описание MR
+    ушли «после первой красной сборки исправлен баг теста» и «описание подготовлено в прошлом ответе»). summary шага —
+    из хода правки (что изменено в коде); из починки — шаги, которых там не было, и пропуски; mr_notes и
+    jira_comment — из правки, если она их дала."""
+    if not (again.get("addressed") or again.get("skipped")):
+        return first
+    done, gone = _pick(first, "addressed", "summary"), _pick(again, "skipped", "reason")
+    done.update({n: s for n, s in _pick(again, "addressed", "summary").items() if not done.get(n)})
+    gone.update({n: r for n, r in _pick(first, "skipped", "reason").items() if n not in done})
+    out = {**again, **{k: first[k] for k in ("mr_notes", "jira_comment") if str(first.get(k) or "").strip()}}
+    out["addressed"] = [{"n": n, "summary": s} for n, s in sorted(done.items()) if n not in gone]
+    out["skipped"] = [{"n": n, "reason": r} for n, r in sorted(gone.items())]
+    return out
+
+
 def _pick(data: dict, key: str, field: str) -> dict[int, str]:
     out = {}
     for it in data.get(key) or []:
@@ -224,14 +240,15 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                 tag="buildfirst",
                 eng=eng,
             )
-            if again.get("addressed") or again.get("skipped"):
-                data = again
+            data = merge_report(data, again)
         addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
         for n, st in enumerate(steps, 1):
             if st["repo"] in applied:
                 addressed[n] = st.get("summary") or f"правка прошлого хода из {applied[st['repo']]}"
         if str(data.get("jira_comment", "") or "").strip():
             plan["jira_comment"] = str(data["jira_comment"]).strip()
+        if str(data.get("mr_notes", "") or "").strip():
+            plan["mr_notes"] = str(data["mr_notes"]).strip()
 
         def fix_red(repo, wt, why):
             """Красная сборка → один ход «почини» в той же сессии: упавшие тесты и вывод из лога."""
@@ -458,7 +475,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         ref=f"{repo} ({key})",
         mr_ref=mr_ref,
         mr_title=f"{key}: {title}",
-        mr_body=mr_body(key, results, mine, done, base or {}),
+        mr_body=mr_body(key, results, mine, done, base or {}, notes=plan.get("mr_notes", "")),
         seen=session_key(ticket=key),
         target=(base or {}).get("branch", ""),
     )

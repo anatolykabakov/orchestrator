@@ -38,9 +38,13 @@ def plan_text(steps: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def mr_body(key: str, results: list[dict], mine: list[int], done: list[int], base: dict | None = None) -> str:
+def mr_body(
+    key: str, results: list[dict], mine: list[int], done: list[int], base: dict | None = None, notes: str = ""
+) -> str:
     """Описание MR задачи для ревьюера: что сделано (итоги кодера), что пропущено и почему, как проверено.
-    Раньше — тексты шагов плана с «Тест:» и 3000 символов анализа (adas/replay!67, 15.11: «нейрослоп»)."""
+    Раньше — тексты шагов плана с «Тест:» и 3000 символов анализа (adas/replay!67, 15.11: «нейрослоп»).
+    notes — разделы кодера по требованию плана или правил репы («Изменённое поведение», совместимость; 27.11
+    appware!385: требование было в плане, а места в описании не было)."""
 
     def _one(text: str) -> str:
         return " ".join(str(text or "").split())
@@ -53,6 +57,8 @@ def mr_body(key: str, results: list[dict], mine: list[int], done: list[int], bas
             f"{_one(results[n - 1]['status']).removeprefix('пропущен:').strip()}"
             for n in skipped
         ]
+    if notes.strip():
+        lines += ["", notes.strip()]
     if base:
         lines += [
             "",

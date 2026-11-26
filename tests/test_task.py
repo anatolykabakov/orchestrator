@@ -678,6 +678,39 @@ class TestMrBody(unittest.TestCase):
         self.assertTrue(body.rstrip().endswith("/browse/ADAS-1"))
 
 
+    def test_notes_section_before_checked(self):
+        res = [{"title": "t1", "action": "a", "summary": "BufferCast: nullopt при неудачном разборе"}]
+        body = T.mr_body("ADAS-1", res, [1], [1], notes="**Изменённое поведение**\nбитый payload не доставляется")
+        self.assertLess(body.index("**Изменённое поведение**"), body.index("**Как проверено**"))
+        self.assertNotIn("Изменённое", T.mr_body("ADAS-1", res, [1], [1]))
+
+
+class TestMergeReport(unittest.TestCase):
+    """27.11 appware!385: отчёт «собери и почини» заменял отчёт правки — в описание MR ушёл процесс починки."""
+
+    def test_fix_turn_keeps_code_summaries(self):
+        from orchestrator.agents.task.land import merge_report
+
+        first = {
+            "addressed": [{"n": 1, "summary": "base_types.h: проверка ParseFromString"}, {"n": 2, "summary": "тест"}],
+            "mr_notes": "**Изменённое поведение** …",
+            "jira_comment": "исправлено в BufferCast",
+        }
+        again = {
+            "addressed": [{"n": 1, "summary": "после первой красной сборки исправлен баг теста"},
+                          {"n": 3, "summary": "добавил кейс IPC_ZMQ"}],
+            "skipped": [{"n": 2, "reason": "тест не собрать без брокера"}],
+            "jira_comment": "",
+        }
+        out = merge_report(first, again)
+        self.assertEqual({x["n"]: x["summary"] for x in out["addressed"]},
+                         {1: "base_types.h: проверка ParseFromString", 3: "добавил кейс IPC_ZMQ"})
+        self.assertEqual(out["skipped"], [{"n": 2, "reason": "тест не собрать без брокера"}])
+        self.assertEqual(out["mr_notes"], "**Изменённое поведение** …")
+        self.assertEqual(out["jira_comment"], "исправлено в BufferCast")
+        self.assertIs(merge_report(first, {}), first)  # починка без отчёта — отчёт правки как был
+
+
 class TestOpenMrsBlock(unittest.TestCase):
     """План видит мои невлитые MR (кроме MR самой задачи): ADAS-54818 пересоздавал build_with.sh из replay!68."""
 
