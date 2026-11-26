@@ -336,14 +336,9 @@ def _squash(ctx, wt: str, mr: dict, ref: str, key: str) -> str:
 
 
 def _resolve(ctx, wt: str, files: list[str], key: str) -> None:
-    from ..taskctx import coder_turn, engine, repo_dir, task_session
+    from ..taskctx import ride_conflict_turn
 
-    eng = engine(ctx, "task")
-    rd = repo_dir(ctx, wt)
-    prompt = prompts.render(
-        "task.ride_conflict", branch="orc/aw-ride", key=key, files="\n".join(f"- {rd}/{f}" for f in files), repo_dir=rd
-    )
-    coder_turn(ctx, prompt, key=key, sid=task_session(ctx, key, eng), repo_path=wt, tag="aw-ride-conflict", eng=eng)
+    ride_conflict_turn(ctx, key, wt, files, "orc/aw-ride", "aw-ride-conflict")
 
 
 def _read(path: str) -> str:

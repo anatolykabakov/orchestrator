@@ -27,34 +27,18 @@ def _since() -> float:
 
 def my_commits(ctx) -> list[str]:
     """Коммиты в моих открытых MR за неделю, которых демон не пушил: «MR: sha заголовок»."""
+    from ..work import foreign_commits
+
     gl = ctx.services.gitlab
-    cli = getattr(gl, "cli", None)
-    if cli is None:
+    if getattr(gl, "cli", None) is None:
         return []
-    out = []
     try:
         mrs = [m for m in gl.open_mrs() if m.get("mine")]
     except Exception:  # noqa: BLE001
         return []
-    now = dt.datetime.now(dt.timezone.utc)
+    out = []
     for m in mrs:
-        proj, _, iid = m["id"].rpartition("!")
-        try:
-            rows = (
-                cli.json("GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page=50")
-                or []
-            )
-        except Exception:  # noqa: BLE001
-            continue
-        for c in rows:
-            try:
-                at = dt.datetime.fromisoformat(str(c.get("committed_date", "")).replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            if (now - at).total_seconds() > DAYS * 86400 or ctx.ledger.get_state(
-                f"pushed.{str(c.get('id', ''))[:40]}", ""
-            ):
-                continue
+        for c in foreign_commits(ctx, m["id"], DAYS * 86400, per_page=50):
             if "robot" in str(c.get("author_name", "")).lower():
                 continue  # CI-робот — не я (его коммиты видит precheck)
             out.append(f"{m['id'].rsplit('/', 1)[-1]}: {str(c.get('id', ''))[:9]} {str(c.get('title', ''))[:90]}")

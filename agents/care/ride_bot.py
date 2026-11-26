@@ -376,21 +376,9 @@ def run_merge(ctx, p: dict) -> dict:
     if minutes_left(post["ts"], post["deadline"]) >= 2 * BUILD_MIN:  # разрешение + сборка — успеваем
 
         def resolve(path: str, files: list[str]) -> None:
-            """Конфликт с чужими правками дня — ход сессии задачи в чекауте ветки наката (MR не трогается)."""
-            from ..taskctx import coder_turn, engine, repo_dir, task_session
+            from ..taskctx import ride_conflict_turn
 
-            eng = engine(ctx, "task")
-            rd = repo_dir(ctx, path)
-            prompt = prompts.render(
-                "task.ride_conflict",
-                branch=post["branch"],
-                key=key,
-                files="\n".join(f"- {rd}/{f}" for f in files),
-                repo_dir=rd,
-            )
-            coder_turn(
-                ctx, prompt, key=key, sid=task_session(ctx, key, eng), repo_path=path, tag="ride-conflict", eng=eng
-            )
+            ride_conflict_turn(ctx, key, path, files, post["branch"], "ride-conflict")
 
     w = p.get("work") or {"adcu": mr if mr.get("project") == ride_project() else None, "pkgs": [], "title": ""}
     r = ride_work(

@@ -401,6 +401,17 @@ def open_task_session(
     return sid, ""
 
 
+def ride_conflict_turn(ctx, key: str, path: str, files: list[str], branch: str, tag: str) -> None:
+    """Конфликт в ветке наката (чужие правки дня) — ход кодера в сессии задачи в чекауте ветки (MR не трогается).
+    Общее у ride_bot (накат adcu) и aw_ride (накат AW)."""
+    eng = engine(ctx, "task")
+    rd = repo_dir(ctx, path)
+    prompt = prompts.render(
+        "task.ride_conflict", branch=branch, key=key, files="\n".join(f"- {rd}/{f}" for f in files), repo_dir=rd
+    )
+    coder_turn(ctx, prompt, key=key, sid=task_session(ctx, key, eng), repo_path=path, tag=tag, eng=eng)
+
+
 def work_pending(ctx, mr: dict) -> str:
     """По MR идёт или ждёт работа (цепочка сессии задачи занята; в очереди work — элемент её тикета или этого MR)
     → что именно; '' — свободен. Ревью и тяжёлые сборки на head, который вот-вот сменится, — впустую (ревью 26.11:

@@ -214,23 +214,20 @@ def remember_push(ctx, sha: str):
         led.set_state(f"pushed.{sha[:40]}", "1")
 
 
-def foreign_recent(ctx, mr: dict, window_s: int = FOREIGN_WINDOW_S) -> list[str]:
-    """Недавние (window_s) коммиты MR, которых демон не пушил → [sha:автор:заголовок]. Не пусто — в ветке
-    сейчас работает человек или другая сессия: автоправку не делать, отдать «к тебе». 15.11: доработка по
-    ревью задачи вернула в replay!70 то, что параллельно чинили руками (/acc под флагом, #if 0)."""
+def foreign_commits(ctx, mr_id: str, window_s: float, per_page: int = 20) -> list[dict]:
+    """Коммиты MR за последние window_s, которых демон не пушил (ledger pushed.<sha>) → строки API GitLab.
+    Общее у «в ветке сейчас работает человек» (foreign_recent) и отчёта вмешательств (reports/interventions)."""
     import datetime as dt
     import urllib.parse as up
 
-    gl = ctx.services.gitlab
-    cli = getattr(gl, "cli", None)
-    proj, _, iid = str(mr.get("id", "")).rpartition("!")
+    cli = getattr(ctx.services.gitlab, "cli", None)
+    proj, _, iid = str(mr_id or "").rpartition("!")
     if cli is None or not proj or not iid:
         return []
     try:
-        rows = (
-            cli.json("GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page=20")
-            or []
-        )
+        rows = cli.json(
+            "GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page={per_page}"
+        ) or []
     except Exception:  # noqa: BLE001 — не знаем — не мешаем
         return []
     now = dt.datetime.now(dt.timezone.utc)
@@ -240,12 +237,19 @@ def foreign_recent(ctx, mr: dict, window_s: int = FOREIGN_WINDOW_S) -> list[str]
             at = dt.datetime.fromisoformat(str(c.get("committed_date", "")).replace("Z", "+00:00"))
         except ValueError:
             continue
-        if (now - at).total_seconds() > window_s:
-            continue
-        if ctx.ledger.get_state(f"pushed.{str(c.get('id', ''))[:40]}", ""):
-            continue
-        out.append(f"{str(c.get('id', ''))[:8]}:{c.get('author_name', '?')}:{str(c.get('title', ''))[:60]}")
+        if (now - at).total_seconds() <= window_s and not ctx.ledger.get_state(f"pushed.{str(c.get('id', ''))[:40]}", ""):
+            out.append(c)
     return out
+
+
+def foreign_recent(ctx, mr: dict, window_s: int = FOREIGN_WINDOW_S) -> list[str]:
+    """Недавние (window_s) коммиты MR, которых демон не пушил → [sha:автор:заголовок]. Не пусто — в ветке
+    сейчас работает человек или другая сессия: автоправку не делать, отдать «к тебе». 15.11: доработка по
+    ревью задачи вернула в replay!70 то, что параллельно чинили руками (/acc под флагом, #if 0)."""
+    return [
+        f"{str(c.get('id', ''))[:8]}:{c.get('author_name', '?')}:{str(c.get('title', ''))[:60]}"
+        for c in foreign_commits(ctx, str(mr.get("id", "")), window_s)
+    ]
 
 
 def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "") -> bool | None:
