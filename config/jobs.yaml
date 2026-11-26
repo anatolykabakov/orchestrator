@@ -1,7 +1,8 @@
-# Что и когда (план §10). dry_run по умолчанию true — наружу ничего не пишем.
-# Боевой always-on демон: действия включены (autopush), под дедупом/acting-гейтом.
+# Что и когда (план §10). Боевой always-on демон: действия включены (autopush), под дедупом/acting-гейтом и рамками
+# автономии. Джоба-проба без записи наружу — `dry_run: true` у неё явно (ревью 26.11: умолчание true перебивалось
+# у всех 31 джобы строкой dry_run: false).
 defaults:
-  dry_run: true
+  dry_run: false
 
 jobs:
   # статус-дайджест раз в день в 9 утра → Mattermost (digest.notify_channel = self)
@@ -9,14 +10,12 @@ jobs:
     pipeline: digest
     trigger:
       daily: "09:00"
-    dry_run: false
 
   # чат-ассистент: мои @qwen в любом канале → ответ тредом (дедуп по post_id)
   chat:
     pipeline: chat
     trigger:
       interval: 1m
-    dry_run: false
 
   # очередь фоновой работы inbox (ledger, таблица work): mm «похоже на работу» (mm.chat) → ход здесь, итог — в тред;
   # work из комментариев Jira (jira.work) → второй ход сессии задачи, итог — в тикет.
@@ -25,7 +24,6 @@ jobs:
     pipeline: work
     trigger:
       interval: 1m
-    dry_run: false
 
   # '@qwen ...' в тредах моих MR → ответ в тот же тред: адаптер GitLab (agents/inbox/gitlab.py), свободный ход
   # chat.mr, дедуп glc по тредам; имя джобы прежнее — его знают loop.priority_jobs и notify.skip_jobs
@@ -33,14 +31,12 @@ jobs:
     pipeline: gitlab_chat
     trigger:
       interval: 5m
-    dry_run: false
 
   # комментарии людей в моих тикетах Jira → ответ в тикет / «к тебе» (как треды ревью в MR)
   jira-comments:
     pipeline: jira_comments
     trigger:
       interval: 5m
-    dry_run: false
 
   # ревью задачи целиком: код — тикет ↔ все её MR (новый коммит/MR) → пробелы в work / к тебе;
   # анализ — выводы в моих комментариях против «Результата» (новый комментарий)
@@ -49,7 +45,6 @@ jobs:
     pipeline: open_items
     trigger:
       interval: 30m
-    dry_run: false
 
   # накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои MR adcu, помеченные «катать» (ride.want), — в ветку наката
   # после сборки adcu + тестов и проверки «чужое не тронуто»; итог — в тред бота (care/ride_bot, ROADMAP AW S8)
@@ -57,49 +52,42 @@ jobs:
     pipeline: ride_bot
     trigger:
       interval: 5m
-    dry_run: false
 
   # треды MM по моей работе (где отвечал чат, со ссылкой на мой MR/тикет): новое без @ — в карточку / как упоминание
   mm-follow:
     pipeline: mm_follow
     trigger:
       interval: 5m
-    dry_run: false
 
   # журнал моих ручных вмешательств за неделю + кандидаты в сценарии → сообщение мне
   interventions:
     pipeline: interventions
     trigger:
       interval: 7d
-    dry_run: false
 
   # что сделать, чтобы закрыть мои задачи и эпики → close.<KEY> (orc_status, раздел дайджеста «🎯 ЧТОБЫ ЗАКРЫТЬ»)
   close-plan:
     pipeline: close_plan
     trigger:
       daily: "08:40"
-    dry_run: false
 
   # опросчик моей работы: снимок моих MR и тикетов → события (новый head, CI, мерж, статус тикета) — core/events
   watch:
     pipeline: watch
     trigger:
       interval: 10m
-    dry_run: false
 
   # диспетчер событий → обработчики (откат пина по mr.head, продолжение задач по mr.merged, шаги «до закрытия»)
   events:
     pipeline: events
     trigger:
       interval: 1m
-    dry_run: false
 
   # сессии влитых MR и закрытых тикетов → opencode.session.archive.* (карточка остаётся)
   session-archive:
     pipeline: session_archive
     trigger:
       daily: "07:30"
-    dry_run: false
 
   # здоровье нод по требованиям на заездах (agents/care/node_health, docs/node_health.md): ядро + профили нод
   # (node_health.nodes, пока lmb). LMB — реестр lmb_requirements.json + критерии оркестратора
@@ -109,7 +97,6 @@ jobs:
     pipeline: node_health
     trigger:
       interval: 6h
-    dry_run: false
 
   # ревью задачи (условия тикета против MR): тикет, по MR которого было событие (watch: новый head / MR), — в
   # ближайший прогон; полный обход всех тикетов и MR — раз в event_jobs.task-review (120 мин); без событий
@@ -118,28 +105,24 @@ jobs:
     pipeline: task_review
     trigger:
       interval: 15m
-    dry_run: false
 
   # уроки закрытых задач и задач на анализ с полными выводами → предложения в скиллы-рунбуки (раз на тикет)
   lessons:
     pipeline: lessons
     trigger:
       interval: 1h
-    dry_run: false
 
   # предпроверка моих MR по памяти ревьюеров (lock, пин mr-N, удалённые ключи/топики, гайдлайны AW, описание)
   precheck:
     pipeline: precheck
     trigger:
       interval: 10m
-    dry_run: false
 
   # бэги заездов, названные в MM за сутки (не боты): паспорт сборки и смоук — мне в канал, в тред не пишет.
   # Автоматически не гоняем (14.11): смоук нужен в рамках задачи или по просьбе — bag_smoke в чате/задаче.
   rides:
     pipeline: rides
     trigger: manual
-    dry_run: false
 
   # накат AW: пост в ~adas-aw за постом бота наката adcu, сбор MR из треда (гейт: апрувы, зелёный пайплайн, ABI),
   # ветка appware с выпуском пакета и MR в накатную ветку adcu (care/aw_ride)
@@ -147,7 +130,6 @@ jobs:
     pipeline: aw_ride
     trigger:
       interval: 5m
-    dry_run: false
 
   # беги наката (каталог бег-навигатора за ride_review.days, коммит прошивки бега) → разбор по задачам, которые в нём ехали: правки — в MR, чисто — последний
   # гейт перед влитием (care/ride_review). В канал — только итог разбора, смоук не шлёт.
@@ -155,42 +137,36 @@ jobs:
     pipeline: ride_review
     trigger:
       interval: 30m
-    dry_run: false
 
   # мои тикеты: все MR задачи смержены → комментарий и «Готово» (задача демона) / вопрос «закрыть?» (руками)
   jira-close:
     pipeline: jira_close
     trigger:
       interval: 1h
-    dry_run: false
 
   # ревью MR где я ревьюер → подтверждённые findings (дедуп по head-sha)
   mr-review:
     pipeline: mr_review
     trigger:
       interval: 10m
-    dry_run: false
 
   # мои MR: адресовать нерешённые ревью-комменты и запушить
   gitlab-comments:
     pipeline: gitlab_comments
     trigger:
       interval: 5m
-    dry_run: false
 
   # мои MR: rebase/retry/lint-fix/код-фикс до мёржабл
   fix-pipeline:
     pipeline: fix_pipeline
     trigger:
       interval: 5m
-    dry_run: false
 
   # окружение не сломалось молча: тесты, чтение кадра бэга, версии Python-пакетов → ❗ в канал
   selfcheck:
     pipeline: selfcheck
     trigger:
       daily: "08:50"
-    dry_run: false
 
   # корп-сеть через NetBird (wt0): GitLab/Jira достижимы; сообщает только смену состояния
   # ревью сессий как ревью MR (одна джоба; бывший session-audit — её замер): код считает, на что ушёл контекст
@@ -201,7 +177,6 @@ jobs:
     pipeline: session_review
     trigger:
       interval: 6h
-    dry_run: false
 
   # бэклог доработок (agents/infra/backlog): замечания ревью сессий → темы → проверка по коду оркестратора;
   # нарушения здоровья LMB → по требованиям, со снимками кадров (ошибка замера / кандидат в дефект LMB)
@@ -209,30 +184,25 @@ jobs:
     pipeline: backlog
     trigger:
       interval: 6h
-    dry_run: false
 
   backlog-daily:
     pipeline: backlog_daily
     trigger:
       daily: "09:10"
-    dry_run: false
 
   # раз в неделю: какие замечания ревью сессий повторяются — очередь доработок оркестратора
   session-review-week:
     pipeline: session_review_week
     trigger:
       interval: 168h
-    dry_run: false
 
   netcheck:
     pipeline: netcheck
     trigger:
       interval: 5m
-    dry_run: false
 
   # суточная чистка: трейсы старше 14 дн., прогоны ok старше 30 дн., поворот лога > 50 МБ (agents/infra/housekeeping)
   housekeeping:
     pipeline: housekeeping
     trigger:
       daily: "04:30"
-    dry_run: false
