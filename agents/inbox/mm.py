@@ -222,7 +222,10 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
         for a in data.get("actions") or []:
             k = next((k for k in keys if isinstance(a, dict) and str(a.get(k) or "").strip()), "")
             if k:
-                acts.append({k: " ".join(str(a[k]).split())})
+                act = {k: " ".join(str(a[k]).split())}
+                if k == "do" and a.get("change"):  # просьба меняет задачу — новый план, а не продолжение
+                    act["change"] = True
+                acts.append(act)
         return rest, acts[:MAX_ACTIONS], False
     return text, [], False
 
@@ -236,8 +239,10 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
     out = {"post": msg["post_id"], "actions": []}
     new = ""
     for a in acts:
-        ((k, v),) = a.items()
-        call = caps.Call(arg=v, owner=True, msg=msg, tgt=tgt or {}, query=query, new=new, out=out)
+        k, v = next(iter(a.items()))
+        call = caps.Call(
+            arg=v, owner=True, msg=msg, tgt=tgt or {}, query=query, new=new, out=out, change=bool(a.get("change"))
+        )
         mode, why = caps.can(ctx, k, call, "mm")
         if mode in ("ask", "off"):  # рамки автономии: это действие решаешь ты сам
             _send(ctx, msg, f"не делаю «{k}»: {why}")
@@ -268,7 +273,7 @@ def _do(ctx, c) -> dict:
     """«do»: задача Jira в работу; «new» — тикет, заведённый этим же блоком."""
     key = c.new if c.arg.lower() == "new" else c.arg
     if key:
-        return _take_task(ctx, c.msg, key)
+        return _take_task(ctx, c.msg, key, change=c.change)
     if ctx.dry_run and "draft" in c.out:  # dry: тикет — черновик, ключа нет; живьём взяли бы его
         ctx.log.info(f"[dry] would take new ticket «{c.out['draft'][:60]}» в работу")
         return {"dry_take": "new"}
@@ -872,7 +877,7 @@ def _take_work(ctx, msg, task: str) -> dict:
 _KEY = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 
 
-def _take_task(ctx, msg, todo: str) -> dict:
+def _take_task(ctx, msg, todo: str, change: bool = False) -> dict:
     """Действие do <ключ>: проверка (тикет есть и назначен на меня) → в очередь work задание task.run → «взял».
     Без модели. Чужой / несуществующий тикет — ответ в тред, без очереди."""
     m = _KEY.search(todo.upper())
@@ -894,7 +899,8 @@ def _take_task(ctx, msg, todo: str) -> dict:
         for w in ctx.ledger.work_items(st)
         if w["kind"] == TASK_KIND and w["key"].startswith(f"{key}#")
     ]
-    wid = None if busy else queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}", {**msg, "ticket": key})
+    payload = {**msg, "ticket": key, **({"change": True} if change else {})}
+    wid = None if busy else queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}", payload)
     text = (
         f"{key} уже в работе — итог напишу в её тред"
         if busy
@@ -995,7 +1001,8 @@ def run_task(ctx, msg) -> dict:
     from ..task import task_one
 
     key = msg["ticket"]
-    out = task_one(ctx, {"id": key, "request": msg.get("request") or _request_with_thread(ctx, msg)}) or {}
+    req = msg.get("request") or _request_with_thread(ctx, msg)
+    out = task_one(ctx, {"id": key, "request": req, "change": bool(msg.get("change"))}) or {}
     details = out.get("details") or []
     if any(r.get("repo") for r in details):
         text = _task_summary(key, details)

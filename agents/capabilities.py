@@ -31,6 +31,7 @@ class Call:
     item: dict | None = None  # gl: тред MR
     skey: str = ""
     ticket: str = ""
+    change: bool = False  # mm, do: просьба меняет задачу (новые требования) — план заново, а не продолжение
 
 
 @dataclass

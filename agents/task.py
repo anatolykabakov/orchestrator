@@ -80,6 +80,69 @@ def _seen_key(tk: dict) -> str:
     return f"{tk['key']}@{_signature(tk)}"
 
 
+def _task_sig(tk: dict) -> str:
+    """Что задаёт задачу: заголовок, описание и комментарии людей (подписанные ответы ассистента — нет, автор не важен:
+    бот пишет от имени исполнителя). Не изменилось — прошлый план годится для продолжения."""
+    human = [c.get("body") or "" for c in tk.get("comments") or [] if not role_of(c.get("body") or "")]
+    raw = "\x1f".join([tk.get("summary", "") or "", tk.get("description", "") or "", *human])
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+_PATCH = re.compile(r"патч правки: (\S+\.patch)")
+
+
+def _landed(r: dict) -> bool:
+    return bool(r.get("mr")) or str(r.get("status", "")).startswith("запушено")
+
+
+def continuation(ctx, key: str, sig: str, change: bool = False) -> dict | None:
+    """Продолжение без нового плана: прошлый план задачи с незапушенными шагами, задача с тех пор не менялась
+    (_task_sig), просьба не меняет задачу (чат: «change»). → план только из незапушенных шагов: у шага — итог
+    прошлого прогона (last) и сохранённый патч правки, если был; иначе None — планировать заново.
+    26.11 ADAS-55566: «я инициализировал репу, пробуй» и «продолжи» — два новых плана по 3–4 мин на одну и ту же
+    задачу; третий план вывел ровно «примени сохранённый патч»."""
+    prev = units.get(ctx.ledger, key, "plan") or {}
+    results = prev.get("results") or []
+    steps = prev.get("steps") or []
+    if change or prev.get("sig") != sig or prev.get("type") == "analysis" or len(results) != len(steps):
+        return None
+    pending = []
+    for i, (st, r) in enumerate(zip(steps, results)):
+        if st.get("repo") and not _landed(r):
+            last = str(r.get("status") or "")
+            m = _PATCH.search(last)
+            patch = m.group(1) if m and os.path.exists(m.group(1)) else ""
+            pending.append({**st, "i": i, "last": last, "patch": patch, "summary": r.get("summary", "")})
+    if not pending:
+        return None
+    return {**prev, "steps": pending, "continued": True}
+
+
+def _remember_plan(ctx, key: str, plan: dict, results: list[dict], sig: str) -> None:
+    """План задачи и итог каждого шага (статус с патчем правки, MR) — для продолжения (continuation). Продолжение
+    обновляет итог только своих шагов (i — место шага в полном плане)."""
+    slim = [{k: r.get(k) for k in ("repo", "status", "mr", "summary") if r.get(k)} for r in results]
+    if plan.get("continued"):
+        prev = units.get(ctx.ledger, key, "plan") or {}
+        full = list(prev.get("results") or [])
+        for r, row in zip(results, slim):
+            if isinstance(r.get("i"), int) and r["i"] < len(full):
+                full[r["i"]] = row
+        units.put(ctx.ledger, key, "plan", {**prev, "results": full, "sig": sig})
+        return
+    keep = {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict") if k in plan}
+    units.put(ctx.ledger, key, "plan", {**keep, "results": slim if len(slim) == len(plan["steps"]) else [], "sig": sig})
+
+
+def still_blocked(ctx, step: dict) -> str:
+    """Блокер прошлого прогона, который проверяется без модели и всё ещё на месте → причина; снят / не проверяется → ''."""
+    from ..services.repo import build_configured
+
+    if "нет verify" in step.get("last", "") and not build_configured(ctx.settings, step["repo"], _plan_path(ctx, step["repo"])):
+        return f"всё ещё нет verify для {step['repo']} (config/verify) — не правлю"
+    return ""
+
+
 @registry.agent("task.select")
 def select_tickets(ctx, _p):
     """Тикеты к работе: явные (--ticket → task.tickets) или по JQL (task.jql; деф. мои In Progress).
@@ -538,6 +601,24 @@ def _pick(data: dict, key: str, field: str) -> dict[int, str]:
     return out
 
 
+def _apply_saved(steps: list[dict], co: dict) -> dict[str, str]:
+    """Продолжение: сохранённый патч правки прошлого прогона (шаги репы с одним патчем) — на чистый чекаут, без модели.
+    → {репа: патч} для легших; не лёг — чекаут как был, шаг уйдёт модели с подсказкой."""
+    applied = {}
+    for repo in {st["repo"] for st in steps}:
+        patches = {st.get("patch") for st in steps if st["repo"] == repo}
+        wt = co[repo][0]
+        if len(patches) != 1 or not next(iter(patches)) or not wt or _git(wt, "status", "--porcelain").strip():
+            continue
+        patch = next(iter(patches))
+        r = subprocess.run(["git", "-C", wt, "apply", "--index", patch], capture_output=True, text=True)
+        if r.returncode == 0:
+            applied[repo] = patch
+        else:
+            _discard(wt)
+    return applied
+
+
 def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str]:
     """Ход 2 — ОДИН на все шаги (как фикс в gitlab_comments): чекауты всех реп до хода, правка, затем
     по каждой репе отдельно стиль → сборка → push+MR (live) | патч (dry). → (итог по шагам, sid)."""
@@ -556,6 +637,7 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             for repo in repos
         }
         labels = step_labels(steps)
+        applied = _apply_saved(steps, co)  # продолжение: правка прошлого прогона — без модели
         lines = []
         for n, st in enumerate(steps, 1):
             wt, branch, ref = co[st["repo"]]
@@ -566,11 +648,14 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                     else "нет чекаута"
                 )
                 continue
+            if st["repo"] in applied:
+                continue
+            hint = f" (правка прошлого хода — в патче {st['patch']}: он не лёг, перенеси её)" if st.get("patch") else ""
             lines.append(
-                f"#{n} ({labels[n]}) [{repo_dir(ctx, wt)}/, ветка {branch}] {st['action']}"
+                f"#{n} ({labels[n]}) [{repo_dir(ctx, wt)}/, ветка {branch}] {st['action']}{hint}"
                 f" | Тест: {st['test'] or '(подбери сам)'}"
             )
-        if not lines:
+        if not lines and not applied:
             return results, sid
         clash = overlaps(ctx, key, steps, bases)
         if clash:
@@ -586,26 +671,35 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                 "пересечение плана с моими открытыми MR: " + "; ".join(c.lstrip("- ") for c in clash),
                 once=f"task-overlap:{key}:{'|'.join(clash)}",
             )
-        data, sid = _turn(
-            ctx,
-            prompts.render(
-                "task.implement",
-                tools=prompts.tools_note(resumed(eng, sid)),
-                key=key,
-                steps="\n".join(lines),
-                # 22.11 (ревью сессий): ход правки заново исследовал то, что план уже нашёл (история могла уйти
-                # в ротацию/сжатие) — опорные факты плана (файлы, строки) — прямо в задание
-                context=prompts.block("ОПОРНЫЕ ФАКТЫ ПЛАНА (файлы и строки уже найдены — целиком не перечитывай):\n"
-                                      + str(plan.get("context") or "")[:6000]) if plan.get("context") else "",
-            ),
-            sid=sid,
-            agent=DEV,
-            tag="implement",
-            eng=eng,
-        )
+        data: dict = {}
+        if lines:
+            data, sid = _turn(
+                ctx,
+                prompts.render(
+                    "task.implement",
+                    tools=prompts.tools_note(resumed(eng, sid)),
+                    key=key,
+                    steps="\n".join(lines),
+                    # 22.11 (ревью сессий): ход правки заново исследовал то, что план уже нашёл (история могла уйти
+                    # в ротацию/сжатие) — опорные факты плана (файлы, строки) — прямо в задание
+                    context=prompts.block(
+                        "ОПОРНЫЕ ФАКТЫ ПЛАНА (файлы и строки уже найдены — целиком не перечитывай):\n"
+                        + str(plan.get("context") or "")[:6000]
+                    )
+                    if plan.get("context")
+                    else "",
+                ),
+                sid=sid,
+                agent=DEV,
+                tag="implement",
+                eng=eng,
+            )
         # 25.11 (ревью сессий ADAS-55515): dev сказал «Готово» без единой сборки — следующий ход целиком ушёл на две
-        # ошибки компиляции. Правка есть, build_check не звали — сборка в этом же ходе, пока контекст правки горячий
-        changed = [r for r in repos if co[r][0] and _git(co[r][0], "status", "--porcelain").strip()]
+        # ошибки компиляции. Правка есть, build_check не звали — сборка в этом же ходе, пока контекст правки горячий.
+        # Правку из сохранённого патча собирает _land — модель для неё не зовём.
+        changed = [
+            r for r in repos if r not in applied and co[r][0] and _git(co[r][0], "status", "--porcelain").strip()
+        ]
         streams = [os.path.join(tracedir(ctx), f"oc-implement{t}-{ctx.run_id}.jsonl") for t in ("", "-finish")]
         if changed and not ctx.dry_run and not any(work.called_tool(p, "build_check") for p in streams):
             ctx.log.info(f"task {key}: правка в {', '.join(changed)} без build_check — ход «собери и почини»")
@@ -620,6 +714,9 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             if again.get("addressed") or again.get("skipped"):
                 data = again
         addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
+        for n, st in enumerate(steps, 1):
+            if st["repo"] in applied:
+                addressed[n] = st.get("summary") or f"правка прошлого хода из {applied[st['repo']]}"
         if str(data.get("jira_comment", "") or "").strip():
             plan["jira_comment"] = str(data["jira_comment"]).strip()
 
@@ -1101,6 +1198,8 @@ def _task_one(ctx, ticket):
     else:
         key, tk = str(ticket), _ticket(ctx, str(ticket))
     request = (ticket.get("request") or "").strip() if isinstance(ticket, dict) else ""
+    change = bool(ticket.get("change")) if isinstance(ticket, dict) else False
+    sig = _task_sig(tk)  # до просьбы из чата: она — повод продолжить, а не изменение задачи
     if request:  # просьба из чата («тег выпустил — продолжай») — свежее всех комментариев тикета
         tk = {
             **tk,
@@ -1112,7 +1211,26 @@ def _task_one(ctx, ticket):
     skey = session_key(ticket=key)
     eng = engine(ctx, "task")
     tk = {**tk, "bag_passports": _bag_passports(ctx, _prefetch_bags(ctx, tk))}
-    plan, sid = plan_turn(ctx, tk, task_session(ctx, skey, eng), eng)
+    plan = continuation(ctx, key, sig, change)
+    blocked: list[dict] = []
+    if plan:
+        sid = task_session(ctx, skey, eng)
+        todo = []
+        for st in plan["steps"]:
+            why = still_blocked(ctx, st)
+            if why:
+                blocked.append({**st, "status": why})
+            else:
+                todo.append(st)
+        plan["steps"] = todo
+        if request:
+            plan["context"] = f"{plan.get('context') or ''}\nПросьба владельца сейчас: {request}".strip()
+        ctx.log.info(
+            f"task {key}: продолжение без нового плана — шагов {len(plan['steps'])}"
+            + (f", заблокировано {len(blocked)}: {blocked[0]['status']}" if blocked else "")
+        )
+    else:
+        plan, sid = plan_turn(ctx, tk, task_session(ctx, skey, eng), eng)
     plan["summary"] = tk.get("summary", "")
     code = [s for s in plan["steps"] if s["repo"]]
     if plan["type"] != "analysis" and code:
@@ -1128,10 +1246,11 @@ def _task_one(ctx, ticket):
     ctx.log.info(f"task {key}: {plan['type']}, шагов {len(plan['steps'])}\n" + plan_text(plan["steps"]))
     if plan["type"] != "analysis" and code:
         results, sid = implement(ctx, key, plan, sid, eng)
-    elif plan["steps"]:
+    elif plan["steps"] and not plan.get("continued"):
         results, sid = solve_turn(ctx, key, plan, sid, eng)
     else:
         results = []
+    results += blocked
     for r in results:
         ctx.log.info(f"task {key} / {r['repo']}: {r.get('status', '?')}")
     if sid:
@@ -1140,12 +1259,8 @@ def _task_one(ctx, ticket):
             ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
         else:
             save_session(ctx, skey, sid, "task", eng)
-            units.put(
-                ctx.ledger,
-                key,
-                "plan",
-                {k: plan[k] for k in ("type", "deliverable", "context", "steps", "needs", "verdict")},
-            )
+    if not ctx.dry_run and (sid or plan.get("continued")):
+        _remember_plan(ctx, key, plan, results, sig)
     plan["jira_comment"] = recap(ctx, key, plan, results, sid, eng)
     comment = jira_comment(plan, results)
     commented = False
@@ -1181,7 +1296,10 @@ def _task_one(ctx, ticket):
         st = str(r.get("status", ""))
         # 22.11 (ревью сессий ADAS-55324): «кодер не отчитался» / «пропущен» молча закрывались как сделанные
         if r.get("repo") and any(
-            w in st for w in ("красн", "не удался", "не запушено", "нет чекаута", "не отчитался", "пропущен", "на паузе")
+            w in st
+            for w in (
+                "красн", "не удался", "не запушено", "нет чекаута", "не отчитался", "пропущен", "на паузе", "всё ещё"
+            )
         ):
             failed.setdefault(r["repo"].rsplit("/", 1)[-1], st)
     if not ctx.dry_run and (commented or failed):
