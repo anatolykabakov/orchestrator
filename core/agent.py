@@ -159,14 +159,18 @@ class Filter(Agent):
 
 
 class Limit(Agent):
-    """Первые n элементов (n может быть callable(ctx)->int)."""
+    """Первые n элементов (n может быть callable(ctx)->int). rest(ctx, отсечённые) — что сделать с остатком (разбудить
+    на следующий прогон: иначе событие уже снято, и остаток ждал полного обхода — до 2 ч, 27.11 ревью)."""
 
-    def __init__(self, n):
-        self.n = n
+    def __init__(self, n, rest: Callable | None = None):
+        self.n, self.rest = n, rest
 
     def run(self, ctx, items):
         n = self.n(ctx) if callable(self.n) else self.n
-        return list(items or [])[:n]
+        items = list(items or [])
+        if self.rest and items[n:]:
+            self.rest(ctx, items[n:])
+        return items[:n]
 
 
 class Produce(Agent):

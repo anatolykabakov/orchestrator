@@ -567,8 +567,12 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
 def gitlab_comments_one(ctx, mr):
     """Треды MR, ждущие меня → триаж → правка → описание → ответы. Вся цепочка — под локом сессии задачи:
     между её ходами в ту же сессию не вклинится ход другой джобы (архитектура c)."""
-    from orchestrator.core.slots import session_chain
+    from orchestrator.core.slots import session_busy, session_chain
 
+    if session_busy(session_key(mr), lockdir(ctx)):
+        # 27.11 (ревью): сессия задачи занята task.run (часами) — не висеть на локе, держа слот; следующим прогоном
+        _wake_again(ctx, mr)
+        raise SkipItem(f"{mr['id']}: сессия задачи занята — разберу после неё")
     with session_chain(session_key(mr), lockdir(ctx)):
         return _gitlab_comments_one(ctx, mr)
 
@@ -927,7 +931,10 @@ gitlab_comments = registry.pipeline(
         Produce(lambda ctx: None),
         select_my_mrs,
         Filter(lambda m: m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))),
-        Limit(lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3)),
+        Limit(
+            lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3),
+            rest=lambda ctx, mrs: [_wake_again(ctx, m) for m in mrs],
+        ),
         ForEach(gitlab_comments_one, on_error="collect"),
         report,
     ],

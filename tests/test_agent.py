@@ -52,6 +52,9 @@ class TestCombinators(unittest.TestCase):
         self.assertEqual(Filter(lambda x: x % 2 == 0)(_ctx(), [1, 2, 3, 4]), [2, 4])
         self.assertEqual(Limit(2)(_ctx(), [1, 2, 3, 4]), [1, 2])
         self.assertEqual(Limit(lambda c: 3)(_ctx(), [1, 2, 3, 4, 5]), [1, 2, 3])
+        cut = []  # 27.11 (ревью): остаток — в rest (разбудить на следующий прогон), а не молча
+        self.assertEqual(Limit(2, rest=lambda c, xs: cut.extend(xs))(_ctx(), [1, 2, 3, 4]), [1, 2])
+        self.assertEqual(cut, [3, 4])
 
     def test_produce_ignores_input(self):
         self.assertEqual(Produce(lambda c: 42)(_ctx(), "ignored"), 42)

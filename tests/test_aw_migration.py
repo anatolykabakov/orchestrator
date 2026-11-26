@@ -996,3 +996,43 @@ class TestLockUpdate(unittest.TestCase):
         self.assertFalse(R.needs_lock_update(d))  # app/atom без conanfile — не пакет
         open(os.path.join(d, "app/atom/rc/conanfile.py"), "w").write("b\n")
         self.assertTrue(R.needs_lock_update(d))  # рецепт пакета в репе
+
+
+class TestAwTaskRetry(unittest.TestCase):
+    """27.11 (ревью): сбой на второй ноде не повторяет весь ход — первый тикет не заводится дважды."""
+
+    def test_second_node_failure(self):
+        import tempfile
+        from types import SimpleNamespace
+
+        from orchestrator.agents.inbox import aw as AW
+        from orchestrator.core.context import Context, Logger
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.core.settings import Settings
+
+        created = []
+
+        def create(*a, **kw):
+            if len(created) == 1:
+                raise OSError("Jira 502")
+            created.append(a[2])
+            return "ADAS-9"
+
+        jira = SimpleNamespace(create=create, assign=lambda *a: None, search=lambda *a, **k: [])
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        ctx = Context(Settings({}), SimpleNamespace(jira=jira), led, Logger(quiet=True), dry_run=False)
+        sent = []
+        passport = {"var": "rc_node", "class": "atom::RcNode"}
+        with (
+            mock.patch.object(AW.aw_migration, "fetch", return_value=SimpleNamespace(show=lambda path: "")),
+            mock.patch.object(AW, "_names", return_value=["rc", "blackbox"]),
+            mock.patch.object(AW.aw_migration, "passport", side_effect=lambda src, n, main: {**passport, "var": n}),
+            mock.patch.object(AW.aw_migration, "gate", return_value={"ok": False, "verdict": "todo"}),
+            mock.patch.object(AW.aw_migration, "render_passport", return_value=""),
+            mock.patch.object(AW, "default_package", return_value=""),
+        ):
+            out = AW.take_task(ctx, {"post_id": "p1"}, "rc, blackbox", lambda c, m, t: sent.append(t))
+        self.assertEqual(len(created), 1)
+        self.assertTrue(led.done("chat", "p1"))
+        self.assertIn("blackbox: не завёл", sent[0])
+        self.assertEqual(out["ticket"], "ADAS-9")

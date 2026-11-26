@@ -62,7 +62,15 @@ def take_task(ctx, msg, arg: str, send) -> dict:
             out.append(f"{p['var']}: [dry] «{summary}»")
             continue
         extra = ctx.settings.get("inbox.ticket_fields", {}) or {}
-        key = jira.create("ADAS", "Task", summary, desc, extra=extra, epic=epic.get("key", ""))
+        try:
+            key = jira.create("ADAS", "Task", summary, desc, extra=extra, epic=epic.get("key", ""))
+        except Exception as e:  # noqa: BLE001 — 27.11 (ревью): одна нода не роняет остальные и не повторяет весь ход
+            out.append(f"{p['var']}: не завёл — {type(e).__name__}: {str(e)[:120]}")
+            continue
+        # заведено — пост обработан: повтор хода (сбой дальше) не заводит тот же тикет второй раз
+        from orchestrator.agents.inbox import core
+
+        core.mark(ctx, "chat", msg["post_id"])
         try:
             jira.assign(key, identity.login())
         except Exception:  # noqa: BLE001 — назначу руками

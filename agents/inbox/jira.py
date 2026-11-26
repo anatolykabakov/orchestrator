@@ -144,12 +144,26 @@ def _decide(ctx, v: dict, c: dict, by_mr: dict) -> dict:
     return out
 
 
+def _wake_rest(ctx, items) -> None:
+    from orchestrator.agents.care.events import wake
+
+    for it in items:
+        wake.poke(ctx, "jira-comments", it["key"])
+
+
 @registry.agent("jira_comments.handle_one")
 def handle_one(ctx, item):
     """Под локом сессии задачи: триаж комментариев не вклинивается в чужую цепочку ходов (аудит ponytail)."""
-    from orchestrator.core.slots import session_chain
+    from orchestrator.agents.care.events import wake
+    from orchestrator.core.slots import session_busy, session_chain
 
-    with session_chain(session_key(ticket=item["key"]), lockdir(ctx)):
+    skey = session_key(ticket=item["key"])
+    if session_busy(skey, lockdir(ctx)):
+        # 27.11 (ревью): в сессии задачи идёт task.run (часами) — не висеть на её локе, держа слот и job-лок;
+        # разбудить тикет на следующий прогон
+        wake.poke(ctx, "jira-comments", item["key"])
+        raise SkipItem(f"{item['key']}: сессия задачи занята — разберу после неё")
+    with session_chain(skey, lockdir(ctx)):
         return _handle_one(ctx, item)
 
 
@@ -173,6 +187,9 @@ def _handle_one(ctx, item):
     )
     data, sid = work.turn(ctx, eng, prompt, sid, READER, "jiracomments")
     if data is None or "items" not in data:
+        from orchestrator.agents.care.events import wake
+
+        wake.poke(ctx, "jira-comments", key)  # «повторю» — следующим прогоном, а не через полный обход (до 2 ч)
         raise SkipItem(f"{key}: ответ модели не разобран — повторю")  # не помечаем: следующий прогон
     by_mr = {m["id"]: m for m in mrs}
     by_n = {n: _decide(ctx, v, comments[n - 1], by_mr) for n, v in core.by_n(data).items() if 1 <= n <= len(comments)}
@@ -192,6 +209,9 @@ def _handle_one(ctx, item):
     told = [comments[n - 1].get("author") or comments[n - 1].get("login", "") for n, v in works if v.get("notify")]
     if told:  # рамки автономии notify: работу по чужим комментариям беру сам — строкой мне
         ctx.report({"id": key, "web_url": _url(key)}, f"взял в работу по комментариям: {', '.join(told)}")
+    # 27.11 (ревью): ответ на #1 прошёл, на #2 упал (Jira 502) — #2 оказывался до последнего ответа ИИ и выпадал
+    # навсегда. Вся пачка — «отложенные» до разбора; разобранные отсекает jc_seen.
+    core.mark(ctx, "jc_later", *[c["id"] for c in comments])
     links = []
     for n, c in enumerate(comments, 1):
         v = by_n.get(n) or {"verdict": HUMAN, "why": "триаж не ответил"}
@@ -287,7 +307,7 @@ jira_comments = registry.pipeline(
     [
         Produce(lambda ctx: None),
         poll,
-        Limit(lambda ctx: ctx.settings.get("jira_comments.max_tickets_per_run", 3)),
+        Limit(lambda ctx: ctx.settings.get("jira_comments.max_tickets_per_run", 3), rest=_wake_rest),
         ForEach(handle_one, on_error="collect"),
         report,
     ],

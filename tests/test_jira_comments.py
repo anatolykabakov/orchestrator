@@ -96,6 +96,41 @@ class TestJiraComments(unittest.TestCase):
         with mock.patch.object(JC.identity, "login", return_value="me"):
             self.assertEqual([c["id"] for c in JC.pending(ctx, comments, "me")], ["11"])
 
+    def test_failed_reply_mid_batch_keeps_rest(self):
+        """27.11 (ревью): ответ на #1 ушёл, на #2 Jira упала — #2 не выпадает за последний ответ ИИ."""
+        eng = Eng([{"n": 1, "verdict": "answer", "reply": "ответ 1"}, {"n": 2, "verdict": "answer", "reply": "ответ 2"}])
+        ctx = self._ctx(eng)
+        sent = []
+
+        def answer(ctx, key, c, reply):
+            if sent:
+                raise OSError("Jira 502")
+            sent.append(c["id"])
+
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(JC, "_answer", side_effect=answer),
+        ):
+            item = JC.poll(ctx, None)[0]
+            with self.assertRaises(OSError):
+                JC.handle_one(ctx, item)
+        after_ai = item["comments"] + [{"id": "99", "body": mark("ответ 1", "jira", where="jira"), "author": "me"}]
+        with mock.patch.object(JC.identity, "login", return_value="me"):
+            left = [c["id"] for c in JC.pending(ctx, after_ai, "me")]
+        self.assertEqual(left, ["5", "6"])
+
+    def test_busy_task_session_is_skipped_and_woken(self):
+        """27.11 (ревью): идёт task.run — не висеть на локе сессии задачи часами; тикет — на следующий прогон."""
+        from orchestrator.agents.care.events import wake
+        from orchestrator.core.errors import SkipItem
+
+        ctx = self._ctx(Eng([]))
+        with mock.patch("orchestrator.core.slots.session_busy", return_value=True):
+            with self.assertRaises(SkipItem):
+                JC.handle_one(ctx, {"key": "ADAS-1", "comments": []})
+        self.assertIn("ADAS-1", self.ledger.get_state(wake._key("jira-comments"), ""))
+
     def test_answer_human_ignore(self):
         eng = Eng(
             [
