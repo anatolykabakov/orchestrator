@@ -46,7 +46,25 @@ class OwnConfigDir(unittest.TestCase):
             os.makedirs(os.path.join(d, "opencode"))
             open(os.path.join(d, "opencode", "opencode.json"), "w").write("{}")
             self.assertEqual(S.config_dir(), os.path.join(d, "opencode"))
-            self.assertEqual(O._env("/tmp")["XDG_CONFIG_HOME"], d)
+            data, shared = tempfile.mkdtemp(), tempfile.mkdtemp()
+            with mock.patch.object(S, "ORC_DATA", data), mock.patch.object(S, "SHARED_DATA", shared):
+                import sqlite3
+
+                os.makedirs(os.path.join(shared, "opencode", "snapshot"))
+                with sqlite3.connect(os.path.join(shared, "opencode", "opencode.db")) as c:
+                    c.execute("create table session (id text)")
+                    c.execute("insert into session values ('ses_1')")
+                env = O._env("/tmp")
+                self.assertEqual(env["XDG_CONFIG_HOME"], d)
+                self.assertEqual(env["XDG_DATA_HOME"], data)  # сессии демона — не в общих данных opencode web
+                with sqlite3.connect(os.path.join(data, "opencode", "opencode.db")) as c:
+                    self.assertEqual(c.execute("select id from session").fetchall(), [("ses_1",)])  # перенесены
+                self.assertTrue(os.path.isdir(os.path.join(data, "opencode", "snapshot")))
+                with sqlite3.connect(os.path.join(shared, "opencode", "opencode.db")) as c:
+                    c.execute("insert into session values ('ses_web')")
+                S.data_home()
+                with sqlite3.connect(os.path.join(data, "opencode", "opencode.db")) as c:
+                    self.assertEqual(len(c.execute("select id from session").fetchall()), 1)  # копия — один раз
 
 
 if __name__ == "__main__":

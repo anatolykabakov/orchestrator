@@ -43,8 +43,46 @@ def config_dir() -> str:
 
 
 def xdg_env() -> dict:
-    """Переменные окружения для opencode оркестратора: свой XDG_CONFIG_HOME, если каталог есть."""
-    return {"XDG_CONFIG_HOME": ORC_XDG} if config_dir().startswith(ORC_XDG) else {}
+    """Переменные окружения для opencode оркестратора: свой XDG_CONFIG_HOME, если каталог есть, и свои данные
+    (сессии) — XDG_DATA_HOME (data_home)."""
+    if not config_dir().startswith(ORC_XDG):
+        return {}
+    return {"XDG_CONFIG_HOME": ORC_XDG, "XDG_DATA_HOME": data_home()}
+
+
+ORC_DATA = os.path.expanduser(os.environ.get("ORC_OPENCODE_DATA", "~/.local/share/orc"))
+SHARED_DATA = os.path.expanduser("~/.local/share")
+
+
+def data_home() -> str:
+    """Каталог данных opencode оркестратора. В общем ~/.local/share/opencode его сессии видел и принимал ввод
+    opencode web человека (26.11 ADAS-55566: «jd» из веба посреди хода правок — ход ответил на него, итога не
+    было). Первый раз база общих данных копируется сюда (sqlite backup — согласованно при живом сервере), чтобы
+    сессии задач из ledger продолжились; дальше демон пишет только в свой каталог."""
+    import fcntl
+    import shutil
+    import sqlite3
+
+    own = os.path.join(ORC_DATA, "opencode")
+    db = os.path.join(own, "opencode.db")
+    if os.path.exists(db):
+        return ORC_DATA
+    os.makedirs(own, exist_ok=True)
+    with open(os.path.join(ORC_DATA, ".migrate.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # процессы демона стартуют ходы параллельно
+        if os.path.exists(db):
+            return ORC_DATA
+        shared = os.path.join(SHARED_DATA, "opencode")
+        src = os.path.join(shared, "opencode.db")
+        if os.path.exists(src):
+            for sub in ("snapshot", "tool-output"):  # на них ссылается история сессий
+                if os.path.isdir(os.path.join(shared, sub)):
+                    shutil.copytree(os.path.join(shared, sub), os.path.join(own, sub), dirs_exist_ok=True)
+            tmp = db + ".tmp"
+            with sqlite3.connect(f"file:{src}?mode=ro", uri=True) as a, sqlite3.connect(tmp) as b:
+                a.backup(b)
+            os.replace(tmp, db)
+    return ORC_DATA
 
 
 def _fingerprint() -> str:
