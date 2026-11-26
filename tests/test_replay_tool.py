@@ -339,7 +339,9 @@ class TestFormulas(unittest.TestCase):
 
         self.assertEqual(M._over({"over": "0,3"}), 0.3)
         self.assertIsNone(M._over({"over": ""}))
-        self.assertIsNone(M._over({"over": "порог"}))
+        self.assertEqual(M._over({"over": "0.3 м"}), 0.3)  # единица после числа — ок
+        with self.assertRaises(ValueError):  # не число — ошибка, а не молча «без критерия» (ревью 26.11)
+            M._over({"over": "порог"})
         self.assertIsNone(M._over({}))
 
 

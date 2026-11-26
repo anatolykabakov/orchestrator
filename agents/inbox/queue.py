@@ -34,7 +34,8 @@ def enqueue(ctx, kind: str, key: str, payload: dict) -> int | None:
         ctx.log.info(f"[dry] would queue work {kind} {key}")
         return None
     wid = ctx.ledger.work_enqueue(kind, key, json.dumps(payload, ensure_ascii=False))
-    ctx.ledger.audit("work.queued", f"{kind} {key}", "ok" if wid else "dup", str(wid or ""), run_id=ctx.run_id)
+    if wid:  # повторная постановка (уже в очереди) — не событие: 114 из 227 записей work.queued были dup (ревью 26.11)
+        ctx.ledger.audit("work.queued", f"{kind} {key}", "ok", str(wid), run_id=ctx.run_id)
     return wid
 
 

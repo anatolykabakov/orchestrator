@@ -225,6 +225,13 @@ class OpencodeService:
             # пути и детали окружения публиковались в тред (ревью кода, H4). Пусто → вызывающий видит сбой хода
             if self.log:
                 self.log.warn(f"opencode run: нет ответа (rc={r.returncode}): {(r.stderr or '')[:300]}")
+            if re.search(r"compaction\.failed|Compaction summary reached", (r.stdout or "") + (r.stderr or "")):
+                # сессия переполнена и не сжимается — продолжать её бессмысленно (19.11 adcu!2918: 4 «правь сейчас»
+                # в мёртвую сессию за день). USAGE уже помечает сжатие — следующая цепочка ротирует; вызывающему —
+                # без sid, чтобы не слал «итог сейчас» туда же (ревью 26.11)
+                if self.log:
+                    self.log.warn("opencode run: сессия переполнена (compaction не удалась) — не продолжаю её")
+                return "", ""
             return "", _session_id(r.stdout)
         return text, _session_id(r.stdout)
 

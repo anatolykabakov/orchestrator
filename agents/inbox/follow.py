@@ -197,6 +197,7 @@ def check(ctx, item: dict) -> dict:
         and not is_ai(p.get("text", ""))
         and trig not in p.get("text", "").lower()
         and (not me or f"@{me}".lower() not in p.get("text", "").lower())
+        and not core.seen(ctx, "chat", p.get("post_id", ""))  # уже разобрал чат (упоминание) — не второй ход
     ]
     state = {k: item[k] for k in ("unit", "channel", "since") if k in item}
     state.update(last_at=last_at, checked=time.time())  # fails не переносим: новый разбор — с нуля

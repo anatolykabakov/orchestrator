@@ -273,8 +273,14 @@ class Scheduler:
         run = lambda: self.runner.run(agent, value=job.params, dry_run=job.dry_run, job=job.name)
         if self.lock_dir:
             try:
-                # по имени ПАЙПЛАЙНА: `orc run fix_pipeline` и джоба fix-pipeline лочат одно (ревью кода, H7)
-                with job_lock(self.lock_dir, job.pipeline):
+                # по имени ПАЙПЛАЙНА: `orc run fix_pipeline` и джоба fix-pipeline лочат одно (ревью кода, H7); джобы
+                # одного пайплайна с разными params — разные локи (ревью 26.11: task-watch-mine ждал task-watch-aw)
+                key = job.pipeline
+                if job.params:
+                    import hashlib
+
+                    key += "-" + hashlib.sha1(json.dumps(job.params, sort_keys=True).encode()).hexdigest()[:8]
+                with job_lock(self.lock_dir, key):
                     return run()
             except RuntimeError as e:  # лок занят — пропускаем тик джобы
                 self.log.warn(str(e))

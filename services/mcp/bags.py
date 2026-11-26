@@ -241,11 +241,17 @@ def _r_read(a):
 
 
 def _over(a) -> float | None:
-    """over — порог |x| для счёта превышений (критерий тикета: «изгиб ≤ 0.3 м»); пусто/не число — без счёта."""
-    try:
-        return float(str(a.get("over")).replace(",", ".")) if a.get("over") not in (None, "") else None
-    except ValueError:
+    """over — порог |x| для счёта превышений (критерий тикета: «изгиб ≤ 0.3 м»); пусто — без счёта; «0.3 м» — 0.3;
+    не число — ошибка (раньше молча без критерия, ревью 26.11)."""
+    import re
+
+    raw = a.get("over")
+    if raw in (None, ""):
         return None
+    m = re.match(r"^\s*([-+]?\d+(?:[.,]\d+)?)\s*[a-zA-Zа-яА-Я%]*\s*$", str(raw))
+    if not m:
+        raise ValueError(f"over: «{raw}» — нужен порог числом (например 0.3)")
+    return float(m.group(1).replace(",", "."))
 
 
 def _r_stats(a):

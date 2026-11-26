@@ -139,8 +139,9 @@ def _formulas(header: list[str], rows: list[list[str]], specs: list[tuple[str, f
 
 def _window(meta, rows, t0, t1):
     base = meta["abs0"] or 0.0
-    lo = parse_time(t0, meta["bag"], None) / 1000 if t0 else meta["t0"]
-    hi = parse_time(t1, meta["bag"], None) / 1000 if t1 else meta["t1"]
+    start = meta.get("start_ms")  # «+N» — секунды от старта бэга (в run.json с 26.11)
+    lo = parse_time(t0, meta["bag"], start) / 1000 if t0 else meta["t0"]
+    hi = parse_time(t1, meta["bag"], start) / 1000 if t1 else meta["t1"]
     for r in rows:
         try:
             t = base + float(r[0])
@@ -222,9 +223,9 @@ def _fmt_over(st: dict, spans: int = 0) -> str:
 def _fmt_stats(st: dict, spans: int = 0) -> str:
     if not st.get("n"):
         return "—"
-    if st.get("cat"):
-        return f"{st['mode']:g} ({st['share']:.0%}); {st['values']}"
     over = _fmt_over(st, spans)
+    if st.get("cat"):  # целочисленная/категориальная колонка — и превышения порога тоже (ревью 26.11: молча терялись)
+        return f"{st['mode']:g} ({st['share']:.0%}); {st['values']}" + (f"; {over}" if over else "")
     return f"{st['med']:.2f} [{st['min']:.2f}…{st['max']:.2f}] n={st['n']}" + (f"; {over}" if over else "")
 
 

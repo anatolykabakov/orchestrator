@@ -284,51 +284,57 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
     STANDS.mkdir(parents=True, exist_ok=True)
     d, log, pid = STANDS / sid, STANDS / f"{sid}.log", STANDS / f"{sid}.building"
     what = ", ".join(refs + [what_replay])
-    if (d / "build/Release/replay").exists() and not _alive(pid):
-        return f"стенд {sid} готов: {what}"
-    if _alive(pid):
-        tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.exists() else []
-        return f"стенд {sid} собирается ({what}); последняя строка лога: {tail[0][:200] if tail else '—'}"
-    if log.exists() and "REPLAY_BIN=" not in log.read_text(errors="replace") and d.exists():
-        err = [
-            ln
-            for ln in log.read_text(errors="replace").splitlines()
-            if re.search(r"error:|CMake Error|ERROR:|ConanException", ln)
-        ][-5:]
-        # без ошибок в логе — сборку оборвали (перезапуск контейнера убил фоновый процесс): собрать заново
-        if err and not os.environ.get("ORC_REPLAY_REBUILD"):
-            return f"стенд {sid} ({what}) не собрался; лог {log}:\n" + "\n".join(e[:300] for e in err)
-    (STANDS / f"{sid}.json").write_text(
-        json.dumps({"pins": refs, "src": src, "replay": rlabel, "started": time.time()})
-    )
-    if not d.exists():
-        prune()  # новый стенд — повод убрать давно не нужные (место: стенды по ~300 МБ, rrd по сотням МБ)
-    if (
-        not d.exists()
-    ):  # рабочая копия нужной версии replay; build_with.sh из неё же и существующий --out переиспользует
-        subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
-        w = subprocess.run(
-            ["git", "-C", str(SRC), "worktree", "add", "-q", "--detach", str(d), src], capture_output=True, text=True
+    # проверка «готов/собирается» и запуск сборки — под flock стенда: два stand() с одинаковыми пинами (два
+    # fix_check разом) оба запускали build_with.sh в один --out (ревью 26.11)
+    with open(STANDS / f"{sid}.build.lock", "w") as _lk:
+        fcntl.flock(_lk, fcntl.LOCK_EX)
+        if (d / "build/Release/replay").exists() and not _alive(pid):
+            return f"стенд {sid} готов: {what}"
+        if _alive(pid):
+            tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.exists() else []
+            return f"стенд {sid} собирается ({what}); последняя строка лога: {tail[0][:200] if tail else '—'}"
+        if log.exists() and "REPLAY_BIN=" not in log.read_text(errors="replace") and d.exists():
+            err = [
+                ln
+                for ln in log.read_text(errors="replace").splitlines()
+                if re.search(r"error:|CMake Error|ERROR:|ConanException", ln)
+            ][-5:]
+            # без ошибок в логе — сборку оборвали (перезапуск контейнера убил фоновый процесс): собрать заново
+            if err and not os.environ.get("ORC_REPLAY_REBUILD"):
+                return f"стенд {sid} ({what}) не собрался; лог {log}:\n" + "\n".join(e[:300] for e in err)
+        (STANDS / f"{sid}.json").write_text(
+            json.dumps({"pins": refs, "src": src, "replay": rlabel, "started": time.time()})
         )
-        if w.returncode != 0:
-            return f"стенд {sid}: не создал рабочую копию replay {rlabel}: {w.stderr[-300:]}"
-    args = ["bash", str(d / "scripts/build_with.sh"), "--out", str(d)]
-    for _, path in locks[:1]:  # build_with.sh принимает один лок; --set применяются поверх него
-        args += ["--from-lock", str(path)]
-    for r in refs[len(locks) :]:
-        args += ["--set", r]
-    from orchestrator.services.vcs.heavy import wrap
+        if not d.exists():
+            prune()  # новый стенд — повод убрать давно не нужные (место: стенды по ~300 МБ, rrd по сотням МБ)
+        if (
+            not d.exists()
+        ):  # рабочая копия нужной версии replay; build_with.sh из неё же и существующий --out переиспользует
+            subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
+            w = subprocess.run(
+                ["git", "-C", str(SRC), "worktree", "add", "-q", "--detach", str(d), src], capture_output=True, text=True
+            )
+            if w.returncode != 0:
+                return f"стенд {sid}: не создал рабочую копию replay {rlabel}: {w.stderr[-300:]}"
+        args = ["bash", str(d / "scripts/build_with.sh"), "--out", str(d)]
+        for _, path in locks[:1]:  # build_with.sh принимает один лок; --set применяются поверх него
+            args += ["--from-lock", str(path)]
+        for r in refs[len(locks) :]:
+            args += ["--set", r]
+        from orchestrator.services.vcs.heavy import wrap
 
-    args = wrap(args)  # сборка стенда — тоже тяжёлая работа: ждёт слот (services/vcs/heavy.py)
-    with open(log, "w") as f:
-        p = subprocess.Popen(
-            args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(d)
-        )
-    pid.write_text(str(p.pid))
-    return f"стенд {sid} ({what}) — сборка запущена, обычно 5–20 мин; повтори replay_stand с теми же пинами"
+        args = wrap(args)  # сборка стенда — тоже тяжёлая работа: ждёт слот (services/vcs/heavy.py)
+        with open(log, "w") as f:
+            p = subprocess.Popen(
+                args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(d)
+            )
+        pid.write_text(str(p.pid))
+        return f"стенд {sid} ({what}) — сборка запущена, обычно 5–20 мин; повтори replay_stand с теми же пинами"
 
 
-# --- прогон ------------------------------------------------------------------------------------
+    # --- прогон ------------------------------------------------------------------------------------
+
+
 def _topics_to_fetch(stand_dir: Path, store: BagStore, bag: str) -> list[str]:
     """Что replay берёт из бэга (topics.json стенда, кроме play:false и тяжёлого видео) ∩ что есть в бэге."""
     cfg = json.loads((stand_dir / "config/topics.json").read_text()).get("topicsConfig", {})
@@ -587,6 +593,7 @@ def run(
         "live": mods,
         "abs0": abs0,
         "zone": zone,
+        "start_ms": _store(root).start_ms(bag),  # «+N» в read/stats/diff — от старта бэга (ревью 26.11)
         "rc": r.returncode,
         "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"],
     }
@@ -854,7 +861,7 @@ def tap(
         tail = (out / "replay.log").read_text(errors="replace").strip().splitlines()[-5:]
         return f"❗ tap {rid}: код {rc}; лог {out / 'replay.log'}:\n" + "\n".join(x[:300] for x in tail)
     meta = {"stand": stand_id, "bag": bag, "t0": a, "t1": b, "lead": lead_s, "live": mods, "abs0": 0.0,
-            "zone": zone, "rc": rc, "tap": want, "calib": calib or "PT-1011",
+            "zone": zone, "rc": rc, "tap": want, "calib": calib or "PT-1011", "start_ms": _store(root).start_ms(bag),
             "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"]}
     (out / "run.json").write_text(json.dumps(meta))
     _, header, rows = _load(rid)
@@ -877,7 +884,29 @@ def tap(
 
 
 # --- чтение CSV --------------------------------------------------------------------------------
+_LOADED: dict = {}  # rid → (отпечаток файлов, meta, header, rows): A/B читал каждый CSV 5 раз (60 МБ — 1,1 с и 550 МБ)
+
+
 def _load(rid: str):
+    """Прогон → (meta, header, rows). Повторное чтение того же прогона (stats ×3 и diff ×2 в A/B) — из памяти по
+    отпечатку run.json/out.csv; отдаются копии (формулы дописывают колонки в header и строки)."""
+    out = RUNS / rid
+    try:
+        sig = tuple((out / f).stat().st_mtime_ns for f in ("run.json", "out.csv"))
+    except OSError:
+        sig = None
+    hit = _LOADED.get(rid)
+    if sig and hit and hit[0] == sig:
+        return dict(hit[1]), list(hit[2]), [r[:] for r in hit[3]]
+    meta, header, rows = _load_files(rid)
+    if sig:
+        _LOADED.clear() if len(_LOADED) >= 4 else None
+        _LOADED[rid] = (sig, meta, header, rows)
+        return dict(meta), list(header), [r[:] for r in rows]
+    return meta, header, rows
+
+
+def _load_files(rid: str):
     out = RUNS / rid
     if not (out / "run.json").exists():
         have = sorted(p.name for p in RUNS.glob("*") if (p / "run.json").exists())[-10:]
@@ -1279,9 +1308,16 @@ def fix_check(
     from orchestrator.services import facts
 
     proj, _, iid = mr.strip().rpartition("!")
-    pkg = next((k for k, v in facts.packages().items() if v == proj), "")
+    pkgs = facts.packages()
+    pkg = next((k for k, v in pkgs.items() if v == proj), "")
+    if not pkg and proj and "/" not in proj:
+        # короткая форма «navigation!426» / «local_map_builder!195» — имя пакета или репы (ревью 26.11: модель
+        # в 3 из 4 сессий звала с коротким mr и тратила ход на ошибку)
+        pkg = next((k for k, v in pkgs.items() if proj in (k, v.rsplit("/", 1)[-1])), "")
     if not pkg or not iid.isdigit():
-        return f"{mr}: пакет репы {proj or mr} не знаю (fix_pipeline.packages) — нужен MR пакета вида group/proj!N"
+        known = ", ".join(sorted(pkgs)[:12])
+        return (f"{mr}: пакет не определить — нужен MR пакета «group/proj!N» или «пакет!N» (пакеты: {known}); "
+                "номер без репы («426») не подходит")
     extra = [p.strip() for p in with_pins.split(",") if p.strip()]
     sa = stand(["lock@adcu"], root, bag)
     sb = stand(["lock@adcu", f"{pkg}@mr-{iid}", *extra], root, bag)
@@ -1359,7 +1395,7 @@ def prune(days: float = 7.0, dry: bool = False) -> str:
         if not dry:
             subprocess.run(["git", "-C", str(SRC), "worktree", "remove", "--force", str(d)], capture_output=True)
             shutil.rmtree(d, ignore_errors=True)
-            for ext in (".json", ".log", ".building", ".run.lock", ".py.log", ".py.building"):
+            for ext in (".json", ".log", ".building", ".run.lock", ".build.lock", ".py.log", ".py.building"):
                 (STANDS / f"{sid}{ext}").unlink(missing_ok=True)
     if not dry:
         subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
