@@ -65,7 +65,7 @@ def motion_check(ledger, root: str, bag: str, settings=None) -> tuple[str, dict]
         d = json.loads(got)
         return d.get("why", ""), d.get("m", {})
     from orchestrator.services.bags.read import frames
-    from orchestrator.services.bags import BagStore
+    from orchestrator.services.bags import BagError, BagStore
 
     c = _cfg(settings)
     try:
@@ -76,7 +76,14 @@ def motion_check(ledger, root: str, bag: str, settings=None) -> tuple[str, dict]
             if all(isinstance(v, (int, float)) for v in (x, y, z)) and (x or y or z):
                 pts.append((ms, x * 1e-4, y * 1e-4, z * 1e-4))
     except Exception as e:  # noqa: BLE001 — не скачалось/не прочиталось: годность не знаем, кэш не пишем
-        return f"GNSS не прочитан ({type(e).__name__}: {str(e)[:80]})", {}
+        why = f"GNSS не прочитан ({type(e).__name__}: {str(e)[:80]})"
+        if isinstance(e, BagError) and "нет" in str(e):
+            # топика GNSS в беге нет — это свойство бега, не сбой: кэшируем (26.11 ревью: такие беги перебирались
+            # каждые 6 ч по 21 разу на ноду и занимали лимит per_run). m={"no_gnss": True} — «причина посчитана»
+            if ledger is not None:
+                ledger.set_state(key, json.dumps({"why": why, "m": {"no_gnss": True}}, ensure_ascii=False))
+            return why, {"no_gnss": True}
+        return why, {}
     m = motion(pts) if pts else {"track_m": 0, "moving": 0.0, "seconds": 0, "max_v": 0.0}
     why = ""
     if not pts:

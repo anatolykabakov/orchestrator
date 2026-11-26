@@ -372,12 +372,13 @@ def _do_subdrift(ctx, gl, mr, paths):
 def _need_subdrift(ctx, gl, mr):
     from . import subdrift
 
-    paths = subdrift.need(ctx, gl, mr)
-    if not paths:
-        return []
     key = f"{mr['id']}@{mr.get('sha', '')}"
-    if ctx.ledger.done("subdrift", key):  # на этот head уже проверяли — не трогаем каждый прогон
+    # на этот head уже проверяли (сделали или чисто) — без /changes (полный дифф) каждый отбор (ревью 26.11)
+    if ctx.ledger.done("subdrift", key) or ctx.ledger.done("subdrift_clean", key):
         return []
+    paths = subdrift.need(ctx, gl, mr) or []
+    if not paths and not ctx.dry_run:
+        ctx.ledger.mark("subdrift_clean", key)
     return paths
 
 
@@ -391,7 +392,6 @@ STEPS = (
 )
 
 
-@registry.agent("fix_pipeline.select")
 def _held(ctx, mr) -> bool:
     """MR на паузе (inbox/hold: «пока ничего не правьте») — CI не чиним и не ребейзим."""
     from ..inbox import hold
@@ -402,6 +402,7 @@ def _held(ctx, mr) -> bool:
     return bool(h)
 
 
+@registry.agent("fix_pipeline.select")
 def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])

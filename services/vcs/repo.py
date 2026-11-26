@@ -136,12 +136,15 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
     from orchestrator.services.vcs.heavy import slot
 
     _LAST_INFRA.pop(project, None)
+    _LAST_LOG.pop(project, None)  # причина красной — только из ЭТОЙ сборки (26.11: таймаут брал вчерашний лог)
+    _LAST_TIMEOUT.pop(project, None)
     for attempt in range(retries + 1):
         with slot(f"verify {project}", log):  # одна тяжёлая работа на машину (services/vcs/heavy.py)
             r = _bounded(cmd, timeout=limit, shell=True, cwd=wt)
         if r is None:
             if log:
                 log.info(f"build-gate {project}: таймаут {limit} с — сборка прервана, считаю красной")
+            _LAST_TIMEOUT[project] = limit
             return False
         if r.returncode == 0:
             if log:  # 26.11: зелёный не писался — ревью сессий видело «сборка…» без итога и решало «гейта не было»
@@ -180,6 +183,7 @@ BUILD_INFRA = re.compile(
 )
 INFRA_PREFIX = "сборка не прошла (инфраструктура)"
 _LAST_INFRA: dict[str, str] = {}
+_LAST_TIMEOUT: dict[str, int] = {}
 
 
 def infra_failure(text: str) -> str:
@@ -709,6 +713,8 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
     if not ok and _LAST_INFRA.get(project):
         path = _LAST_LOG.get(project, "")
         return f"{INFRA_PREFIX} — {_LAST_INFRA[project]}" + (f" (лог: {path})" if path else "")
+    if not ok and _LAST_TIMEOUT.get(project):
+        return f"сборка не уложилась в {_LAST_TIMEOUT[project]} с — прервана (не ошибка кода; лог не сохранён)"
     if not ok:
         why = red_reason(last_build_log(project))
         path = _LAST_LOG.get(project, "")

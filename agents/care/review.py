@@ -227,7 +227,7 @@ def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
         where = f"{f['file']}:{f['line']}" if f.get("line") else (f.get("file") or "общее")
         lines.append(f"### #{n} ({where})\n{f['comment']}")
     try:
-        final, _ = eng.run(
+        final, fork_id = eng.run(
             prompts.render("review.verify", findings="\n\n".join(lines), style=prompts.text("review.style")),
             cwd=wt,
             agent=READER,
@@ -239,6 +239,8 @@ def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
     except Exception as e:  # noqa: BLE001 — проверка не состоялась: замечания остаются как есть
         ctx.log.info(f"{mr['id']}: проверка замечаний не состоялась ({type(e).__name__})")
         return findings
+    if fork_id and fork_id != sid and hasattr(eng, "delete_session"):
+        eng.delete_session(fork_id, wt)  # одноразовый форк: 26.11 форки — 25% базы opencode, не удалялись
     data = _extract_json(final) if final else None
     if not (isinstance(data, dict) and isinstance(data.get("findings"), list)) and final:
         # 22.11 eval adcu!2949: «"code": null (факт ОС: …)» — невалидный JSON, разбор падал, и все замечания, в т.ч.

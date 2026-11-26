@@ -245,7 +245,9 @@ class OpencodeService:
     def ask(self, prompt: str, *, model=None, timeout: int | None = None) -> str:
         """Чистая трансформация (без рабочего дерева/правок) — triage/decide/judge."""
         with tempfile.TemporaryDirectory(prefix="oc_ask_") as d:  # orc-reader: чистая трансформация, без правок (S2)
-            final, _ = self.run(prompt, cwd=d, agent="orc-reader", model=model, timeout=timeout or 600)
+            final, sid = self.run(prompt, cwd=d, agent="orc-reader", model=model, timeout=timeout or 600)
+            if sid:
+                self.delete_session(sid, d)  # одноразовая (26.11: 111 сессий /tmp/oc_ask_* копились в базе)
         return final
 
     def ask_json(self, prompt: str, *, model=None, timeout: int | None = None):

@@ -305,7 +305,7 @@ def one(ctx, item):
     nd = NODES[item.get("node") or "lmb"]
     done = k_done(nd.name)
     why, mov = bag_fitness.motion_check(ctx.ledger, env_root(), item["bag"], ctx.settings)
-    if why and not nd.needs_motion and mov:  # функции: стоянка — тоже поведение; не годен только без GNSS-ответа
+    if why and not nd.needs_motion and mov:  # функции: стоянка — тоже поведение, и GNSS им не нужен
         why = ""
     if why:  # стоял / нет GNSS — топики (гигабайты) не качаем
         ctx.log.info(f"node_health {nd.name} {item['bag']}: не годен — {why}")
@@ -424,8 +424,14 @@ def node_line(nd: Node, runs: list[dict]) -> str:
             cnt[rid] = cnt.get(rid, 0) + 1
     reqs = ", ".join(f"{_short(k)} ×{v}" for k, v in sorted(cnt.items(), key=lambda x: -x[1])[:5])
     parts = [f"🔴 {len(bad)} ({reqs})"] if bad else []
-    if len(runs) - len(bad):
-        parts.append(f"🟢 {len(runs) - len(bad)}")
+    # 🟢 — только бег, где хоть одно требование проверено и соблюдено; без вердиктов — ⚪ (26.11 ревью: бег без кадров
+    # J3 давал «🟢 1» — зелёное там, где ничего не измерено)
+    good = [r for r in runs if not _bad(r) and any(q["verdict"] == "ok" for q in r.get("reqs") or [])]
+    if good:
+        parts.append(f"🟢 {len(good)}")
+    blank = len(runs) - len(bad) - len(good)
+    if blank:
+        parts.append(f"⚪ {blank} без данных")
     return f"**{nd.title}** — бегов {len(runs)}: " + " · ".join(parts)
 
 

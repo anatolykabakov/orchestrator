@@ -198,10 +198,14 @@ class FunctionNode(Node):
 
         sg = Signals(bag)
         names = self.signal_names()
+        from orchestrator.services.bags import BagError
+
         try:
             rows, missing = sg.load(names)
-        except Exception as e:  # noqa: BLE001 — бег без топиков функции / не скачался
-            return f"сигналы не прочитаны ({type(e).__name__}: {str(e)[:80]})"
+        except BagError as e:  # в беге нет топиков функции — бег измерен (пропуск навсегда)
+            return f"сигналы не прочитаны ({str(e)[:80]})"
+        # сеть/таймаут BagStore — исключение наружу: бег не помечаем и возьмём снова (26.11 ревью: 502 навигатора
+        # бегов помечал бег измеренным навсегда)
         core = self.cfg.get("core_signals") or []
         if core and all(n in missing or not rows.get(n) for n in core):
             return f"нет сигналов функции ({', '.join(core)})"

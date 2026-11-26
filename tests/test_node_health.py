@@ -286,3 +286,34 @@ class ReportGrouping(unittest.TestCase):
         core.report(ctx, [run(fns[1], "B3", True, "ccc")])  # второй прогон за день — тот же тред, корень правится
         self.assertEqual(len([t for r, t in posts if r is None]), 1)
         self.assertTrue(any(r and r.startswith("upd:") for r, _t in posts))
+
+
+class ReviewFixes(unittest.TestCase):
+    """Ревью 26.11: п.25 (бег без вердиктов — не 🟢), п.23 (бег без GNSS — кэш, не перебор каждые 6 ч)."""
+
+    def test_blank_run_is_not_green(self):
+        from orchestrator.agents.care.node_health import core
+
+        nd = SimpleNamespace(title="LMB")
+        runs = [{"reqs": [{"id": "a", "verdict": "нет данных"}]}, {"reqs": [{"id": "b", "verdict": "ok"}]}]
+        line = core.node_line(nd, runs)
+        self.assertIn("🟢 1", line)
+        self.assertIn("⚪ 1 без данных", line)
+
+    def test_missing_gnss_is_cached(self):
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+
+        from orchestrator.core.ledger import Ledger
+        from orchestrator.services.bags import BagError
+        from orchestrator.services.bags import fitness as F
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        store = mock.Mock()
+        store.return_value.fetch.side_effect = BagError("топика /GNSSInfo нет в скачанном")
+        with mock.patch("orchestrator.services.bags.BagStore", store):
+            why, m = F.motion_check(led, "/tmp", "BAG_X")
+        self.assertTrue(why and m.get("no_gnss"))
+        self.assertTrue(json.loads(led.get_state("bag_fit.BAG_X", ""))["m"]["no_gnss"])

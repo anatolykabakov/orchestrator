@@ -21,6 +21,7 @@ from ...core import Produce, events, registry
 from ...services import units
 
 MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+_TRANSIENT_MERGE = {"checking", "unchecked", "preparing", "approvals_syncing"}  # GitLab пересчитывает — не событие
 
 
 def _get(ctx, key: str) -> dict | None:
@@ -140,6 +141,10 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
                         url,
                     )
                 )
+            if now["merge"] in _TRANSIENT_MERGE:
+                # 26.11 (ревью сессий): mergeable ↔ checking ↔ mergeable — ~40 событий за неделю, каждое будило
+                # fix-pipeline и refresh_close в Jira (429). Транзитный статус не запоминаем и не эмитим
+                now["merge"] = old.get("merge", "")
             if now["merge"] and now["merge"] != old.get("merge"):
                 n += bool(
                     events.emit(

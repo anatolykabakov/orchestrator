@@ -82,11 +82,11 @@ def status(ticket: str = "", led=None) -> str:
         pend = pending_commands(ctx)
         out += ["", "Ждут твоей команды:"] + (pend or ["  нет"])
         from orchestrator.core import autonomy
-        from orchestrator.core.settings import load_settings
 
         try:
-            with open(os.path.join(_PKG, "config", "settings.yaml"), encoding="utf-8") as f:
-                st = load_settings(f.read())
+            from orchestrator.services.identity import settings as _settings
+
+            st = _settings()  # с settings.local.yaml (ревью 26.11: рамки автономии без локальных правок)
             out += ["", "Рамки автономии (auto — сам, notify — сам + отчёт, ask — спросить):"] + [
                 "  " + ln for ln in autonomy.table(SimpleNamespace(settings=st))
             ]

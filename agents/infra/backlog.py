@@ -195,6 +195,9 @@ def _verify_orc(ctx, tid: str, t: dict) -> None:
 
     d = _extract_json(final) if final else None
     d = d if isinstance(d, dict) else {}
+    if not d:  # 26.11 (ревью): сорванный ход писался вердиктом «не доказано», и тема больше не проверялась
+        ctx.log.info(f"backlog: проверка темы {tid} не ответила — повторю следующим прогоном")
+        return
     verdict = str(d.get("verdict") or "").lower()
     prem = d.get("premises") if isinstance(d.get("premises"), list) else []
     if verdict == "confirmed" and any(isinstance(p, dict) and not p.get("ref") for p in prem):

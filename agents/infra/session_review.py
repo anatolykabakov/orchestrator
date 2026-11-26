@@ -165,6 +165,13 @@ def digest(export: dict, events: list[str] | None = None, lim: dict | None = Non
 _MR_ID = re.compile(r"[\w.-]+(?:/[\w.-]+)+![0-9]+")
 
 
+def _ours(key: str, text: str) -> bool:
+    """Строка audit про эту сессию: mr-<id MR с дефисами> — тот же MR; тикет — ключ целым словом."""
+    if key.startswith("mr-"):
+        return any(re.sub(r"[^\w.-]+", "-", m) == key[3:] for m in _MR_ID.findall(text))
+    return bool(re.search(rf"(?<![\w-]){re.escape(key)}(?!\d)", text))
+
+
 def events(ctx, name: str, since: float, sid: str = "", until: float | None = None) -> list[str]:
     """Что делал оркестратор по этой работе: audit по ключу задачи/MR сессии, по sid и по MR, найденным в них.
 
@@ -183,6 +190,8 @@ def events(ctx, name: str, since: float, sid: str = "", until: float | None = No
                 (since, until, f"%{probe}%", f"%{probe}%", sid, f"%{sid}%"),
             )
         ]
+        # 26.11 (ревью): «%430%» цеплял lmb!1430, ADAS-54301 и хеши — оставляем строки именно этого MR / тикета
+        rows = [r for r in rows if _ours(key, f"{r[2]} {r[4]}") or (sid and sid in str(r[4]))]
         mrs = sorted({m for r in rows for m in _MR_ID.findall(f"{r[2]} {r[4]}")})
         for mr in mrs[:4]:  # цель — сам MR или его тред (mr#…); !43 не цепляет !430
             q = sel + "(target = ? OR target LIKE ?) ORDER BY at LIMIT 40"
