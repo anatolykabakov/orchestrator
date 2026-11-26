@@ -64,3 +64,4 @@
 - replay_run(stand*, bag*, t0*, t1*, live, lead_s, rrd, calib, set_speed)
 - replay_stand(pins, bag, build)
 - replay_stats(run*, columns*, t0, t1, over)
+- replay_tap(stand*, bag*, t0*, t1*, topics*, fields, live, lead_s, calib)

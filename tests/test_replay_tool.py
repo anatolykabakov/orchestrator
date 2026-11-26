@@ -249,7 +249,7 @@ class TestFormulas(unittest.TestCase):
                     ("x=__import__('os')", "только abs/min/max"),
                     ("x=host_left_y_at_10.real", "Attribute"),
                     ("x=nope_col+1", "колонки «nope_col» нет"),
-                    ("x=y_at_10", "колонки «y_at_10» нет"),
+                    ("x=y_at_10", "неоднозначно (lmb_probe_host_left_y_at_10"),
                     ("x=host_left_y_at_10+", "синтаксис"),
                 ):
                     with self.assertRaises(R.BagError) as e:
@@ -260,8 +260,11 @@ class TestFormulas(unittest.TestCase):
         header = ["timestamp", "sim/a/Foo/speed/value", "sim/b/Bar/speed/value"]
         with self.assertRaises(R.BagError) as e:
             R._resolve("speed", header)
-        self.assertIn("a__Foo__speed", str(e.exception))
+        self.assertIn("a_Foo_speed", str(e.exception))
         self.assertEqual(R._resolve("Bar__speed", header), 2)
+        self.assertEqual(R._resolve("Bar_speed", header), 2)  # хвост через «_» — так пишутся и поля tap
+        tap = ["timestamp", "tap/LocalMap/host_lane.left.line@20", "tap/LocalMap/host_lane.right.line@20"]
+        self.assertEqual(R._resolve("left_line_20", tap), 1)
 
     def test_over_spans_merge_close_frames(self):
         pts = [(0.0, 0.1), (1.0, 0.5), (1.2, -0.6), (1.4, 0.4), (3.0, 0.1), (4.0, 0.35)]
@@ -305,6 +308,51 @@ class TestFormulas(unittest.TestCase):
         self.assertIsNone(M._over({"over": ""}))
         self.assertIsNone(M._over({"over": "порог"}))
         self.assertIsNone(M._over({}))
+
+
+class TestTap(unittest.TestCase):
+    """replay_tap: разбор fields, проверки входа; поля сообщения — на настоящем LocalMap (нужны protobuf и adas_spec)."""
+
+    def test_fields_by_topic(self):
+        got = R._tap_fields(["LocalMap", "FusedObjectList/acc"], "LocalMap.host_lane.valid, FusedObjectList/acc.objects")
+        self.assertEqual(got, {"LocalMap": ["host_lane.valid"], "FusedObjectList/acc": ["objects"]})
+        self.assertEqual(R._tap_fields(["LocalMap"], "host_lane.width"), {"LocalMap": ["host_lane.width"]})
+        self.assertIn("начни с топика", R._tap_fields(["LocalMap", "odom"], "host_lane.width"))
+
+    def test_rejects_unknown_topic_and_missing_stand(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(R, "STANDS", Path(d)):
+            (Path(d) / "s-x" / "build/Release").mkdir(parents=True)
+            (Path(d) / "s-x" / "build/Release/replay").write_text("")
+            self.assertIn("tap умеет только", R.tap("/r", "s-x", "BAG", "1", "2", "Bogus"))
+            with mock.patch.object(R, "stands", return_value="—"):
+                self.assertIn("не собран", R.tap("/r", "s-none", "BAG", "1", "2", "LocalMap"))
+            with mock.patch.object(R, "_python_build", return_value="собираю") as build:
+                self.assertEqual(R.tap("/r", "s-x", "BAG", "1", "2", "LocalMap"), "собираю")
+                build.assert_called_once_with("s-x")
+
+    def test_runner_values(self):
+        try:
+            from adas_spec.vehicle.atom.adcu.local_map_pb2 import LocalMap
+        except ImportError:
+            self.skipTest("нет adas_spec/protobuf (есть в контейнере)")
+        from orchestrator.services import replay_tap_run as T
+
+        m = LocalMap()
+        m.host_lane.valid = True
+        m.host_lane.left.valid = True
+        m.host_lane.left.line.coefficients.extend([0.01, 0.0, 1.5])  # y = 0.01 x² + 1.5
+        m.host_lane.left.line.start_x, m.host_lane.left.line.length = 0.0, 15.0
+        self.assertEqual(T.cell(T.value(m, "host_lane.valid")), "1")
+        self.assertEqual(T.value(m, "host_lane.left.line.coefficients"), 3)  # повторяемое без [i] — число
+        self.assertAlmostEqual(T.value(m, "host_lane.left.line.coefficients[2]"), 1.5)
+        self.assertAlmostEqual(T.value(m, "host_lane.left.line@10"), 2.5)
+        self.assertIsNone(T.value(m, "host_lane.left.line@20"))  # за концом линии — пусто, не экстраполяция
+        self.assertIsNone(T.value(m, "host_lane.right.line@10"))  # правая не заполнена
+        self.assertIsNone(T.value(m, "host_lane.nope"))
+        self.assertIsNone(T.value(m, "host_lane.left"))  # путь кончился на сообщении
+        self.assertAlmostEqual(T.epoch_s(1788729613957), 1788729613.957)  # мс эпохи (LocalMap)
+        self.assertAlmostEqual(T.epoch_s(1788729613957000), 1788729613.957)  # мкс
+        self.assertIn("host_lane.left.line.length", T.schema(LocalMap))
 
 
 if __name__ == "__main__":

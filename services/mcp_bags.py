@@ -290,6 +290,21 @@ def _r_fix_check(a):
     )
 
 
+def _r_tap(a):
+    return _rt().tap(
+        ROOT,
+        a["stand"],
+        a["bag"],
+        a["t0"],
+        a["t1"],
+        a["topics"],
+        a.get("fields") or "",
+        a.get("live") or "",
+        float(a.get("lead_s") or 5),
+        a.get("calib") or "",
+    )
+
+
 def _r_prune(a):
     return _rt().prune(float(a.get("days") or 7), dry=_yes(a.get("dry")))
 
@@ -450,6 +465,20 @@ TOOLS = {
         "проекция линий на кадр может съехать. set_speed — целевая скорость DA: по умолчанию как на машине "
         "(записанный ACCPlannerState), число км/ч или off.",
         _r_run,
+    ),
+    "replay_tap": (
+        {"stand": _S, "bag": _S, "t0": _S, "t1": _S, "topics": _S, "fields": _S, "live": _S, "lead_s": _S, "calib": _S},
+        ["stand", "bag", "t0", "t1", "topics"],
+        "Окно бэга на стенде с перехватом сообщений целиком (pyreplay tap) — когда пробы CSV replay_run мало: "
+        "валидность и статусы сторон полосы, дуга (start_x, length, коэффициенты), объекты, отладка функций. "
+        "topics — через запятую из: LocalMap, VisionLaneMarkList, FusedObjectList/acc, ACCPlannerState, odom, "
+        "fused_odom, localization, ldw, tsr, tlr, sea, ta, blis, rcta, ahb. fields — пути полей «Топик.путь» через "
+        "запятую (LocalMap.host_lane.left.valid, LocalMap.host_lane.left.line.length; [i] — элемент повторяемого, "
+        "без [i] — их число; «линия@20» — y полинома PolyLine на 20 м, пусто за её концом). Без fields или "
+        "«Топик.ветка.*» — список путей. live — как в replay_run (lmb, …). → id прогона: строка CSV = одно "
+        "сообщение, дальше replay_read/replay_stats/replay_diff с масками, формулами и over. Первый вызов на стенде "
+        "собирает биндинги (2–3 мин) — повтори. DA через tap не включается: ACCPlannerState — с выключенным DA.",
+        _r_tap,
     ),
     "replay_read": (
         {"run": _S, "columns": _S, "t0": _S, "t1": _S, "every": _S, "limit": _S},
