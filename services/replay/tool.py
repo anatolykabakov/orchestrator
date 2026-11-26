@@ -895,7 +895,7 @@ def _split_cols(columns: str) -> list[str]:
     return [c.strip() for c in out if c.strip()]
 
 
-def _resolve(ident: str, header: list[str]) -> int:
+def _resolve_col(ident: str, header: list[str]) -> int:
     """Имя в формуле → колонка: последний сегмент пути (host_left_y_at_20) или хвост пути через «__»
     (DaDebug__cipv_distance_m). Неоднозначно или нет — ошибка с кандидатами, а не угадывание."""
     tail = ident.replace("__", "/")
@@ -934,7 +934,7 @@ def _compile(expr: str, header: list[str]):
         if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in _FUNCS):
             raise BagError(f"формула «{expr.strip()}»: из функций только abs/min/max")
         if isinstance(node, ast.Name) and node.id not in _FUNCS:
-            refs[node.id] = _resolve(node.id, header)
+            refs[node.id] = _resolve_col(node.id, header)
     return compile(tree, "<formula>", "eval"), refs
 
 

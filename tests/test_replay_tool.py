@@ -259,12 +259,12 @@ class TestFormulas(unittest.TestCase):
     def test_ambiguous_name_asks_for_path_tail(self):
         header = ["timestamp", "sim/a/Foo/speed/value", "sim/b/Bar/speed/value"]
         with self.assertRaises(R.BagError) as e:
-            R._resolve("speed", header)
+            R._resolve_col("speed", header)
         self.assertIn("a_Foo_speed", str(e.exception))
-        self.assertEqual(R._resolve("Bar__speed", header), 2)
-        self.assertEqual(R._resolve("Bar_speed", header), 2)  # хвост через «_» — так пишутся и поля tap
+        self.assertEqual(R._resolve_col("Bar__speed", header), 2)
+        self.assertEqual(R._resolve_col("Bar_speed", header), 2)  # хвост через «_» — так пишутся и поля tap
         tap = ["timestamp", "tap/LocalMap/host_lane.left.line@20", "tap/LocalMap/host_lane.right.line@20"]
-        self.assertEqual(R._resolve("left_line_20", tap), 1)
+        self.assertEqual(R._resolve_col("left_line_20", tap), 1)
 
     def test_over_spans_merge_close_frames(self):
         pts = [(0.0, 0.1), (1.0, 0.5), (1.2, -0.6), (1.4, 0.4), (3.0, 0.1), (4.0, 0.35)]
