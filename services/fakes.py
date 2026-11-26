@@ -155,6 +155,9 @@ class FakeGitlab:
     def tags_containing(self, project: str, sha: str) -> list[str]:
         return getattr(self, "tags", {}).get((project, sha), [])
 
+    def has_tag(self, project: str, tag: str) -> bool:
+        return tag in getattr(self, "tag_names", {}).get(project, ())
+
     def tag_published(self, project: str, tag: str, names) -> dict:
         return getattr(self, "tag_pubs", {}).get((project, tag), {"status": "none", "refs": [], "job_url": ""})
 

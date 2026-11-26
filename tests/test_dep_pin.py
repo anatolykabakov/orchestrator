@@ -2,6 +2,7 @@
 adcu ставил rc/1.0.0@atom/stable без тега — lock не собрался, хотя rc!1 уже опубликовал rc@atom/mr-1)."""
 
 import os
+import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -13,13 +14,20 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab
 
-PKGS = {"rc": "adas/software/rc", "appware": "adas/software/appware", "navigation": "g/navigation"}
-CONANFILE = """
-        self.requires("rc/1.0.0@atom/stable")
+PKGS = {"rc": "adas/software/rc", "appware": "adas/software/appware", "navigation": "g/navigation",
+        "tsr": "g/tsr", "sea": "g/sea"}
+HEAD = """
+        self.requires("rc/0.0.0@atom/adcu")
         self.requires("appware/[^2.7.0]@atom/stable")
-        self.requires("navigation/0.16.0@atom/stable")
+        self.requires("tsr/2.3.6@atom/stable")
+        self.requires("sea/0.0.27@atom/stable")
         self.requires("ldw/0.2.0@atom/mr-29")
 """
+# правка: rc → stable будущего релиза, navigation добавлен (выпущен тегом), sea поднят до выпущенного (тег без пайплайна);
+# tsr не тронут — его тега «не видно», но пин уже стоял
+CONANFILE = HEAD.replace("rc/0.0.0@atom/adcu", "rc/1.0.0@atom/stable").replace("sea/0.0.27", "sea/0.0.28") + (
+    '        self.requires("navigation/0.16.0@atom/stable")\n'
+)
 RC_MR = {
     "id": "adas/software/rc!1", "project": "adas/software/rc", "title": "ADAS-55566: Перенос rc-ноды",
     "branch": "orc/ADAS-55566", "published": [{"ref": "rc/0.0.0-1-g46fe766@atom/mr-1"}],
@@ -30,10 +38,16 @@ class DepPinTest(unittest.TestCase):
     def setUp(self):
         self.wt = tempfile.mkdtemp(prefix="dep_")
         os.makedirs(os.path.join(self.wt, "conan"))
-        with open(os.path.join(self.wt, "conan", "conanfile.py"), "w") as f:
+        path = os.path.join(self.wt, "conan", "conanfile.py")
+        with open(path, "w") as f:
+            f.write(HEAD)
+        for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
+            subprocess.run(["git", "-C", self.wt, *cmd], check=True, capture_output=True)
+        with open(path, "w") as f:
             f.write(CONANFILE)
         self.gl = FakeGitlab([RC_MR])
         self.gl.tag_pubs = {("g/navigation", "v0.16.0"): {"status": "success", "refs": ["navigation/0.16.0@atom/stable"]}}
+        self.gl.tag_names = {"g/sea": {"v0.0.28"}}  # тег есть, пайплайн тега удалён по сроку
         self.ctx = Context(
             settings=Settings({}), services=SimpleNamespace(gitlab=self.gl, jira=None),
             ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")), log=Logger(quiet=True), dry_run=False,
@@ -62,8 +76,8 @@ class DepPinTest(unittest.TestCase):
         _, waiting = dep_pin.repin(self.ctx, "ADAS-55566", self.wt)
         self.assertEqual([(u.name, mr) for u, mr in waiting], [("rc", "adas/software/rc!1")])
         self.assertIn('"rc/1.0.0@atom/stable"', self._conanfile())  # пин не тронут
-        _, waiting = dep_pin.repin(self.ctx, "ADAS-99999", self.wt)  # MR пакета не по этой задаче
-        self.assertEqual([(u.name, mr) for u, mr in waiting], [("rc", "")])
+        _, waiting = dep_pin.repin(self.ctx, "ADAS-99999", self.wt)  # MR пакета не по этой задаче — не наш, не ждём
+        self.assertEqual(waiting, [])
 
     def test_build_prereq_closes_when_published(self):
         p = {"kind": "build", "ref": "rc@adas/software/rc"}

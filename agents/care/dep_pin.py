@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from dataclasses import dataclass
 
 from ...services.bump import pins, replace_pin, split_ref
@@ -32,21 +33,36 @@ def _names(ctx) -> list[str]:
     return ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
 
 
+def _released(gl, project: str, ver: str, names) -> bool:
+    """Версия выпущена: есть тег (v<ver> или <ver>) или пайплайн тега её опубликовал. Только по пайплайну нельзя:
+    у старых тегов пайплайны удалены по сроку — 26.11 ldw 0.2.1, tsr 2.3.6 и ещё шесть выпущенных сочлись невыпущенными."""
+    if hasattr(gl, "has_tag") and (gl.has_tag(project, f"v{ver}") or gl.has_tag(project, ver)):
+        return True
+    pub = gl.tag_published(project, f"v{ver}", names) if hasattr(gl, "tag_published") else {}
+    return (pub or {}).get("status") == "success"
+
+
+def _head_text(wt: str, rel: str) -> str:
+    r = subprocess.run(["git", "-C", wt, "show", f"HEAD:{rel}"], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
 def unreleased(ctx, wt: str) -> list[Unreleased]:
-    """Stable-пины conanfile рабочего дерева на версии, которых пайплайн тега ещё не опубликовал."""
+    """Stable-пины, которые ЭТА правка поставила или поменяла (относительно HEAD), на ещё не выпущенные версии.
+    Пины, что уже стояли, не наши: 26.11 ADAS-55566 — вся линейка adcu (ldw, LMB, tsr…) ушла «ждать сборку»."""
     out = []
     for rel in CONANFILES:
         path = os.path.join(wt, rel)
         if not os.path.isfile(path):
             continue
         gl = ctx.services.gitlab
-        text = open(path, encoding="utf-8").read()
+        text, head = open(path, encoding="utf-8").read(), _head_text(wt, rel)
         for name, project in packages().items():
+            before = set(pins(head, name))
             for ver, chan in pins(text, name):
-                if not chan.endswith("/stable") or ver.startswith("["):  # диапазон версий — не пин, его решает conan
+                if (ver, chan) in before or not chan.endswith("/stable") or ver.startswith("["):  # [..] — диапазон
                     continue
-                pub = gl.tag_published(project, f"v{ver}", _names(ctx)) if hasattr(gl, "tag_published") else {}
-                if (pub or {}).get("status") != "success":
+                if not _released(gl, project, ver, _names(ctx)):
                     out.append(Unreleased(name, ver, chan, project, path))
         break
     return out
@@ -102,7 +118,9 @@ def repin(ctx, key: str, wt: str) -> tuple[list[str], list[tuple[Unreleased, str
     notes, waiting = [], []
     for u in unreleased(ctx, wt):
         mr = source_mr(ctx, key, u.project)
-        ref = mr_build(ctx, mr, u.name) if mr else ""
+        if not mr:
+            continue  # пакета нет среди MR задачи — не наш: решает обычная сборка (land_check)
+        ref = mr_build(ctx, mr, u.name)
         if not ref:
             waiting.append((u, mr))
             continue

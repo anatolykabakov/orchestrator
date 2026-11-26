@@ -205,6 +205,18 @@ class CiMixin:
             for m in rows
         ]
 
+    def has_tag(self, project: str, tag: str) -> bool:
+        """Тег есть в репе (404 — нет)."""
+        import urllib.error
+        from urllib.parse import quote
+
+        try:
+            return bool(self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/tags/{quote(tag, safe='')}"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return False
+            raise
+
     def tag_published(self, project: str, tag: str, names) -> dict:
         """Публикация пакета пайплайном тега: {status: success|running|failed|none, refs, job_url}."""
         from urllib.parse import quote
