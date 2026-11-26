@@ -72,6 +72,37 @@ class DepPinTest(unittest.TestCase):
         self.gl.mrs[0]["published"] = [{"ref": "rc/0.0.0-2-gc81bff8@atom/mr-1"}]
         self.assertIn("rc/0.0.0-2-gc81bff8@atom/mr-1", open_items.check_one(self.ctx, "ADAS-55566", p))
 
+    NEEDS = ("Шаг adcu_soc_sw начинается только после мержа rc!1, тега v1.0.0 и публикации rc/1.0.0@atom/stable "
+             "(тегов в репе сейчас нет)")
+
+    def test_wait_on_task_package(self):
+        self.assertEqual(dep_pin.task_packages(self.ctx, "ADAS-55566", self.NEEDS),
+                         [("rc", "adas/software/rc", "adas/software/rc!1")])
+        self.assertEqual(dep_pin.task_packages(self.ctx, "ADAS-55566", "ждём ответа Ивана про rc"), [])  # не мерж/тег
+        cut = "Шаг adcu_soc_sw (п.2–4 тикета: удаление app/atom/rc, пин rc/1.0.0@atom/stable, полный откат export_inrep"
+        self.assertEqual(len(dep_pin.task_packages(self.ctx, "ADAS-55566", cut)), 1)  # обрезан до «мержа», но stable-пин
+        self.assertEqual(dep_pin.task_packages(self.ctx, "ADAS-1", self.NEEDS), [])  # MR rc не этой задачи
+        self.assertIn("rc/0.0.0-1-g46fe766@atom/mr-1", dep_pin.built_dependency(self.ctx, "ADAS-55566", self.NEEDS))
+        self.gl.mrs[0]["published"] = []
+        self.assertEqual(dep_pin.built_dependency(self.ctx, "ADAS-55566", self.NEEDS), "")
+
+    def test_needs_become_build_prereq_not_manual(self):
+        open_items.from_needs(self.ctx, "ADAS-55566", self.NEEDS)
+        kinds = [(p["kind"], p["ref"]) for p in open_items.open_list(self.ctx.ledger, "ADAS-55566")]
+        self.assertIn(("build", "rc@adas/software/rc"), kinds)
+        self.assertNotIn("manual", [k for k, _ in kinds])
+
+    def test_pipeline_event_resumes_waiting_task(self):
+        from orchestrator.agents.care import watch
+
+        open_items.add(self.ctx, "ADAS-55566", "manual", "9e143ef9", self.NEEDS[:200], blocks=True)
+        self.ctx.report = lambda *a, **k: None
+        out = watch.resume_on_build(self.ctx, {"unit": "ADAS-55566", "payload": {}})
+        self.assertIn("продолжение задачи в очереди", out)
+        self.assertEqual(open_items.open_list(self.ctx.ledger, "ADAS-55566"), [])
+        work = self.ctx.ledger.work_items("queued")
+        self.assertEqual([w["kind"] for w in work], ["task.resume"])
+
 
 if __name__ == "__main__":
     unittest.main()

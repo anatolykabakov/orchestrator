@@ -399,6 +399,26 @@ def resume_on_bump(ctx, ev) -> str:
     return "продолжение задачи в очереди" if done and OI.maybe_resume(ctx, key, done) else ""
 
 
+@events.on("mr.pipeline")
+def resume_on_build(ctx, ev) -> str:
+    """Пайплайн MR задачи прошёл → её пререквизиты «сборка пакета» (build, и manual «ждём мержа и тега» про этот пакет)
+    проверяются сразу, не через полчаса open-items; всё выполнено — продолжение задачи (пин на сборку — care/dep_pin).
+    26.11 ADAS-55566: rc!1 опубликовал сборку, задача ждала команды."""
+    from . import open_items as OI
+
+    unit = ev.get("unit") or ""
+    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", unit):
+        return ""
+    done = []
+    for p in OI.open_list(ctx.ledger, unit):
+        if p["kind"] in ("build", "manual") and p.get("blocks"):
+            note = OI.check_one(ctx, unit, p)
+            if note:
+                OI.close(ctx, unit, p["id"], note)
+                done.append(note)
+    return "продолжение задачи в очереди" if done and OI.maybe_resume(ctx, unit, done) else ""
+
+
 @events.on("ticket.status")
 @events.on("mr.pipeline")
 @events.on("mr.merge_status")

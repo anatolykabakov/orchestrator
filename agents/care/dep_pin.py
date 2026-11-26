@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 from ...services.bump import pins, replace_pin, split_ref
@@ -53,7 +54,8 @@ def unreleased(ctx, wt: str) -> list[Unreleased]:
 
 def source_mr(ctx, key: str, project: str) -> str:
     """Мой открытый MR пакета по задаче (ключ тикета в заголовке или ветке) → id или ''."""
-    for m in ctx.services.gitlab.open_mrs([project]) or []:
+    gl = ctx.services.gitlab
+    for m in (gl.open_mrs([project]) if hasattr(gl, "open_mrs") else None) or []:
         if m.get("project") == project and key in f"{m.get('title', '')} {m.get('branch', '')}":
             return m["id"]
     return ""
@@ -64,6 +66,35 @@ def mr_build(ctx, mr_id: str, name: str) -> str:
     refs = [p["ref"] for p in ctx.services.gitlab.published(mr_id, _names(ctx)) or [] if p.get("ref")]
     refs = [r for r in refs if split_ref(r)[0] == name]
     return refs[-1] if refs else ""
+
+
+_WAIT = re.compile(r"мерж|тег|выпуск|релиз|опубликов|публикац", re.I)
+
+
+def task_packages(ctx, unit: str, text: str) -> list[tuple[str, str, str]]:
+    """Ожидание из needs/пункта («ждём мержа MR шага 1 и тега v1.0.0 → rc/1.0.0@atom/stable») про пакет, у которого
+    есть мой открытый MR этой задачи → [(пакет, проект, MR)]. Не про мерж/тег/выпуск — пусто."""
+    text = text or ""
+    out = []
+    for name, project in packages().items():
+        stable = re.search(rf"(?<![\w-]){re.escape(name)}/[\w.+-]+@[\w]+/stable", text)  # «пин rc/1.0.0@atom/stable»
+        mention = re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text, re.I)
+        if stable or (mention and _WAIT.search(text)):
+            mr = source_mr(ctx, unit, project)
+            if mr:
+                out.append((name, project, mr))
+    return out
+
+
+def built_dependency(ctx, unit: str, text: str) -> str:
+    """Ожидание про пакет MR задачи, а сборка этого MR уже опубликована → «сборка …» (можно продолжать с пином на неё);
+    иначе ''. 26.11 ADAS-55566: «ждём мержа и тега» — пункт manual, его закрывала только команда, хотя пин на
+    сборку rc!1 уже был возможен."""
+    for name, _project, mr in task_packages(ctx, unit, text):
+        built = mr_build(ctx, mr, name)
+        if built:
+            return f"сборка {built} опубликована — продолжаю с пином на неё"
+    return ""
 
 
 def repin(ctx, key: str, wt: str) -> tuple[list[str], list[tuple[Unreleased, str]]]:

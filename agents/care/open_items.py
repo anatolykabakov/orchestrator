@@ -196,6 +196,11 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
     for name in packages() if not analysis and _PIN.search(text) else ():
         if re.search(rf"\b{re.escape(name)}\b", text, re.I) and not release:
             out.append(add(ctx, unit, "package", name, f"пин {name} в MR задачи", src=source, blocks=True))
+    if not analysis:  # пакет из моего открытого MR задачи: ждём не мержа и тега, а его сборки (care/dep_pin)
+        from .dep_pin import task_packages
+
+        for name, project, mr in task_packages(ctx, unit, text):
+            out.append(add(ctx, unit, "build", f"{name}@{project}", f"сборка {name} в {mr}", src=source, blocks=True))
     if _RIDE.search(text) and not analysis:
         out.append(add(ctx, unit, "ride", unit, f"заезд со сборкой, где есть фикс {unit}", src=source, blocks=True))
     m = _ANSWER.search(text)
@@ -454,6 +459,10 @@ def check_one(ctx, unit: str, p: dict) -> str:
                 return "влит"
             tags = gl.tags_containing(_mr(ref)[0], st.get("merge_sha", "")) if st.get("merge_sha") else []
             return f"выпущен: {sorted(tags)[0]}" if tags else ""
+        if t == "manual":  # «ждём мержа и тега …rc…» из needs, записанный до пункта build (dep_pin)
+            from . import dep_pin
+
+            return dep_pin.built_dependency(ctx, unit, p.get("what", ""))
         if t == "build":  # ref — «пакет@проект»: сборка MR пакета по этой задаче или выпущенный stable
             from . import dep_pin
 
