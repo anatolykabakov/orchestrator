@@ -25,10 +25,13 @@ class GitlabLive(MrModelMixin, MrQueriesMixin, RepoFilesMixin, WriteMixin, CiMix
         self.cli = _Pat(GITLAB, pat or _pat())
         self.targets = targets or []
         self._me = None
-        self.replies: list[dict] = []
-        self.resolved: list[tuple] = []
+        # журнал действий процесса — для тестов и отладки; демон живёт днями: последние 100, а не всё (27.11, ревью)
+        from collections import deque
+
+        self.replies: deque = deque(maxlen=100)
+        self.resolved: deque = deque(maxlen=100)
         self.descriptions: dict[str, str] = {}
-        self.pushes: list[str] = []
-        self.rebased: list[str] = []
-        self.retried: list[str] = []
-        self.played: list = []
+        self.pushes: deque = deque(maxlen=100)
+        self.rebased: deque = deque(maxlen=100)
+        self.retried: deque = deque(maxlen=100)
+        self.played: deque = deque(maxlen=100)

@@ -64,11 +64,11 @@ def ab(
 ) -> str:
     mods = [m.strip() for m in live.split(",") if m.strip()]
     if not mods:
-        return "live: какую ноду проверяем (флаг node_run_config стенда: lmb, localization, tsr, sea, …) — она вживую, остальное из записи"
+        return "❗ live: какую ноду проверяем (флаг node_run_config стенда: lmb, localization, tsr, sea, …) — она вживую, остальное из записи"
     columns = columns or ",".join(FOCUS.get(m, "") for m in mods)
     if not columns.strip(","):
         return (
-            f"columns: какие колонки сравнивать для {live} — колонки выхода ноды в CSV прогона "
+            f"❗ columns: какие колонки сравнивать для {live} — колонки выхода ноды в CSV прогона "
             "(replay_read по прогону покажет заголовок); для lmb / localization есть по умолчанию"
         )
     runs = {}
@@ -76,7 +76,8 @@ def ab(
         s = run(root, sid, bag, t0, t1, lv, lead_s=lead_s, rrd=rrd and label != "запись", calib=calib)
         rid = re.match(r"прогон (\S+):", s)
         if not rid or "❗" in s:
-            return f"{label}: {s}"
+            # 27.11 (ревью): ❗ — признак «не дошло до итога» для bg_state (иначе ранняя ошибка шла модели как готовое)
+            return f"❗ {label}: {s.removeprefix('❗ ')}"
         runs[label] = rid.group(1)
     st = {k: column_stats(v, columns, t0, t1, over) for k, v in runs.items()}
     cols = list(st["A"])

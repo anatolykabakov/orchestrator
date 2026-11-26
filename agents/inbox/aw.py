@@ -154,6 +154,11 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "")
     if not (key and name):
         send(ctx, msg, "не беру: нужна задача AW-миграции (ADAS-N) и нода — заведи `aw_task` или назови обе")
         return {"refused": arg}
+    from orchestrator.agents.inbox import act
+
+    if act.task_busy(ctx, key):  # 27.11 (ревью): по тикету уже идёт task.run — второй не ставим
+        send(ctx, msg, f"{key} уже в работе — итог напишу в её тред")
+        return {"post": msg["post_id"], "aw_migrate": key, "busy": True}
     src = aw_migration.fetch(ctx, "master")
     p = aw_migration.passport(src, name) if src else None
     if not p:
@@ -183,7 +188,9 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "")
         owner=open_items.DAEMON,
         src="aw_migrate",
     )
-    queue_task(ctx, msg, key, request_contract(p))
+    if not queue_task(ctx, msg, key, request_contract(p)):  # dry / уже в очереди — «взял» не говорим
+        send(ctx, msg, f"{key}: задание не поставлено (dry или уже в очереди)")
+        return {"post": msg["post_id"], "aw_migrate": key, "queued": None}
     send(
         ctx,
         msg,

@@ -135,7 +135,6 @@ def select(ctx, _p):
     ]
 
 
-@registry.agent("jira_close.one")
 def aw_blockers(ctx, key: str) -> list[str]:
     """Открытые пункты AW-миграции задачи (гейт ADAS-52330, разбор заезда по чек-листу) — закрывать рано."""
     from orchestrator.agents.care.tickets import open_items
@@ -147,6 +146,7 @@ def aw_blockers(ctx, key: str) -> list[str]:
     ]
 
 
+@registry.agent("jira_close.one")  # 27.11 (ревью): декоратор стоял на aw_blockers — `orc run jira_close.one` не закрывал
 def one(ctx, key: str):
     st = progress(ctx, key)
     if not st["merged"]:

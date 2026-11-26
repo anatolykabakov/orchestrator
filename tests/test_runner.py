@@ -54,6 +54,13 @@ class TestRunner(unittest.TestCase):
         self.assertEqual(out.status, "error")
         self.assertIn("ValueError", out.detail)
 
+    def test_ctrl_c_marks_interrupted(self):
+        """27.11 (ревью): Ctrl-C ручного прогона — interrupted, а не вечный running (повторный запуск при старте)."""
+        a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(KeyboardInterrupt()), name="a")
+        with self.assertRaises(KeyboardInterrupt):
+            self.runner.run(a, job="digest")
+        self.assertEqual(self.led._q("SELECT status FROM runs WHERE job='digest'")[0]["status"], "interrupted")
+
     def test_mark_after_effect_only_live(self):
         a = FunctionAgent(lambda c, v: "ok", name="a")
         # dry: не метим

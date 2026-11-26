@@ -114,6 +114,16 @@ def cmd_daemon(args):
     runner = Runner(env.ctx_factory, env.ledger)
     # старт демона: незакрытые прогоны прошлого процесса — оборваны (убит при остановке), не «идут»
     cut = [r["job"] for r in env.ledger._q("SELECT DISTINCT job FROM runs WHERE status='running'")]
+    # 27.11 (ревью): прошлый прогон джобы тоже оборван — похоже, она сама валит процесс (OOM): без быстрого старта,
+    # иначе restart: always крутит её по кругу
+    def _last(j):
+        rows = env.ledger._q("SELECT status FROM runs WHERE job=? AND status!='running' ORDER BY started DESC LIMIT 1", (j,))
+        return rows[0]["status"] if rows else ""
+
+    twice = {j for j in cut if _last(j) == "interrupted"}
+    if twice:
+        env.log.warn(f"daemon: {', '.join(sorted(twice))} оборваны два раза подряд — без быстрого старта, по расписанию")
+    cut = [j for j in cut if j not in twice]
     stale = env.ledger.close_interrupted()
     if stale:
         env.log.info(f"daemon: {stale} прогон(ов) прошлого процесса помечены interrupted")

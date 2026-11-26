@@ -63,8 +63,9 @@ lock_update`) или ручная CI-джоба lock-update (`fix_pipeline._lock
 
 **Подпись ИИ на всём, что читают люди.** `services/disclosure.py mark` ставится в сервисах на выходе:
 `services/gitlab_api/live.py` (`reply_thread`, `post_comment`, `post_note`, `set_description`, `create_mr`),
-`services/integrations/jira.py add_comment`, `services/integrations/mattermost.py reply`. Видимая строка
-`🤖 Ответ подготовлен: <роль> · AI-generated` + в GitLab невидимый тег `<!-- orc:role:<роль> -->`.
+`services/integrations/jira.py add_comment`, `services/integrations/mattermost.py reply`. Видимая подпись
+`🤖: ` в начале ответа + метка роли: в GitLab невидимый тег `<!-- orc:role:<роль> -->`, в Jira пустой макрос
+`{anchor:orc-role-<роль>}` (прежний футер «Ответ подготовлен: … · AI-generated» по-прежнему распознаётся).
 Отчёты в канал оркестратора (`MattermostLive.post`) и коммиты — без подписи; автор коммитов —
 `git.author_name/author_email` (по умолчанию `orchestrator <orc@atom.team>`).
 
@@ -86,7 +87,8 @@ GitLab вернул состояние апрувов, я ещё не апрув
 - `gitlab_comments` — только `mine` (`agents/inbox/gitlab.py`, фильтр пайплайна).
 - `fix_pipeline` и `bump_deps` — только `mine`; исключение — явный `cli run fix_pipeline --mr <URL>`
   (`agents/care/mr/pipeline.py select_mrs`, `targeted`). Сессия чужого MR — по MR, не по тикету (`taskctx.session_key`).
-- `gitlab_chat` — команды `@qwen` только в тредах моих MR, где первое сообщение моё.
+- `gitlab_chat` — команды `@qwen` в тредах моих MR, где первое сообщение моё, и мои же `@qwen` в чужих MR: там
+  только ответ текстом, правка (fix) — лишь в моих MR (`services/gitlab_api/queries.py`, `check_fix`).
 - Чужие MR (где я ревьюер, `review_queue`) — только ревью: замечания, сопровождение своих тредов, апрув.
   Код чужих веток демон не правит и не пушит.
 

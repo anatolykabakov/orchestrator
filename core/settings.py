@@ -184,81 +184,41 @@ def load_settings(*yaml_texts: str, env_prefix: str = "ORC_") -> Settings:
     return s.with_env(env_prefix)
 
 
-# Верхний уровень settings.yaml, который читает код (опечатка в имени секции — молча не работала бы).
-KNOWN_SECTIONS = frozenset(
-    {
-        "autonomy",
-        "builds",
-        "chat",
-        "close_plan",
-        "checkout_links",
-        "checkouts",
-        "claude",
-        "coder",
-        "opencode",
-        "digest",
-        "editor",
-        "engines",
-        "event_jobs",
-        "node_health",
-        "gitlab_comments",
-        "fix_pipeline",
-        "git",
-        "gitlab",
-        "gitlab_chat",
-        "inbox",
-        "jira",
-        "jira_close",
-        "jira_comments",
-        "lessons",
-        "loop",
-        "notify",
-        "qwen",
-        "review",
-        "rides",
-        "runbooks",
-        "scenarios",
-        "session",
-        "task",
-        "task_review",
-        "usecase_runbooks",
-        "user",
-        "workspace",
-    }
-)
-
-
 _KNOWN_KEYS: tuple | None = None
 
 
-def known_keys() -> tuple[set, set]:
-    """(известные «секция.ключ», секции со свободными ключами) — O5. Известные: ключи поставляемого
+def known_keys() -> tuple[set, set, set]:
+    """(известные «секция.ключ», секции со свободными ключами, известные секции) — O5. Известные: ключи поставляемого
     config/settings.yaml + литералы «секция.ключ» в коде + `limit(ctx, "секция", "ключ")`. Свободные — секции,
-    которые код берёт целиком словарём (`settings.get("checkouts", {})`): ключи там — имена реп/юзкейсов."""
+    которые код берёт целиком словарём (`settings.get("checkouts", {})`): ключи там — имена реп/юзкейсов. Секции —
+    из того же скана (27.11, ревью: ручной список отстал на 11 секций — ложные «опечатка?» на старте)."""
     global _KNOWN_KEYS
     if _KNOWN_KEYS is not None:
         return _KNOWN_KEYS
     import os
 
     root = paths.ROOT
-    keys, free = set(), set()
+    keys, free, sections, texts = set(), set(), set(), []
     try:
         shipped = parse_yaml(open(os.path.join(root, "config", "settings.yaml"), encoding="utf-8").read())
+        sections |= {sec for sec, v in shipped.items() if isinstance(v, dict)}
         keys |= {f"{sec}.{k}" for sec, v in shipped.items() if isinstance(v, dict) for k in v}
     except OSError:
         pass
-    secs = "|".join(sorted(KNOWN_SECTIONS, key=len, reverse=True))
-    lit = re.compile(rf"""["']({secs})\.(\w+)""")
-    lim = re.compile(rf"""limit\(\s*\w+\s*,\s*["']({secs})["']\s*,\s*["'](\w+)["']""")
-    whole = re.compile(rf"""settings\.get\(\s*["']({secs})["']""")
     for d, dirs, files in os.walk(root):
-        dirs[:] = [x for x in dirs if x not in ("tests", "var", ".git", "__pycache__")]
-        for f in files:
-            if f.endswith(".py"):
-                text = open(os.path.join(d, f), encoding="utf-8", errors="ignore").read()
-                keys |= {f"{a}.{b}" for a, b in lit.findall(text)} | {f"{a}.{b}" for a, b in lim.findall(text)}
-                free |= set(whole.findall(text))
-    _KNOWN_KEYS = (keys, free)
+        dirs[:] = [x for x in dirs if x not in ("tests", "var", ".git", "__pycache__", ".claude")]
+        texts += [open(os.path.join(d, f), encoding="utf-8", errors="ignore").read() for f in files if f.endswith(".py")]
+    get = re.compile(r"""settings(?:\(\))?\.get\(\s*f?["'](\w+)[."'{]""")
+    lim = re.compile(r"""limit\(\s*\w+\s*,\s*["'](\w+)["']\s*,\s*["'](\w+)["']""")
+    for text in texts:
+        sections |= set(get.findall(text)) | {a for a, _ in lim.findall(text)}
+    secs = "|".join(sorted(sections, key=len, reverse=True))
+    lit = re.compile(rf"""["']({secs})\.(\w+)""")
+    whole = re.compile(rf"""settings\.get\(\s*["']({secs})["']""")
+    for text in texts:
+        keys |= {f"{a}.{b}" for a, b in lit.findall(text)} | {f"{a}.{b}" for a, b in lim.findall(text)}
+        free |= set(whole.findall(text))
+    _KNOWN_KEYS = (keys, free, sections)
     return _KNOWN_KEYS
 
 
@@ -267,14 +227,14 @@ def validate(settings: "Settings") -> list[str]:
     опечатка во вложенном ключе молча давала умолчание), нет user.login."""
     data = getattr(settings, "_data", {}) or {}
     # секция — словарь; скаляр верхнего уровня — флаг окружения ORC_<ИМЯ> (ORC_NO_PROXYCHAINS…), не опечатка
+    keys, free, sections = known_keys()
     out = [
         f"settings: неизвестная секция `{k}` — опечатка? (известные: config/settings.yaml)"
         for k in sorted(data)
-        if k not in KNOWN_SECTIONS and isinstance(data[k], dict)
+        if k not in sections and isinstance(data[k], dict)
     ]
-    keys, free = known_keys()
     for sec in sorted(data):
-        if sec in KNOWN_SECTIONS and sec not in free and isinstance(data[sec], dict):
+        if sec in sections and sec not in free and isinstance(data[sec], dict):
             out += [
                 f"settings: неизвестный ключ `{sec}.{k}` — опечатка? (известные: config/settings.yaml)"
                 for k in sorted(data[sec])

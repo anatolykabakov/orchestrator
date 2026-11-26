@@ -124,6 +124,11 @@ class Runner:
                 self.ledger.audit(name, job, "error", traceback.format_exc()[-3000:], run_id)
                 self.ledger.finish_run(run_id, "error", str(e))
                 return RunOutcome(run_id, name, "error", detail=f"{type(e).__name__}: {e}")
+            except BaseException:
+                # 27.11 (ревью): Ctrl-C ручного прогона оставлял `running` — следующий старт демона считал джобу
+                # прерванной и запускал сразу (второй дайджест за день)
+                self.ledger.finish_run(run_id, "interrupted", "прерван (KeyboardInterrupt/SystemExit)")
+                raise
 
             # mark-after-effect: метим ТОЛЬКО если реально действовали (не dry)
             if mark and not dry_run:

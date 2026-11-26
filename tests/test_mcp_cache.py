@@ -23,6 +23,16 @@ class McpCache(unittest.TestCase):
         self.assertTrue(texts[1].startswith("(повтор"))
         self.assertEqual(texts[3], "нажал")
 
+    def test_key_lock_removed_after_call(self):
+        """27.11 (ревью): MCP живёт днями — лок на ключ вызова не копится."""
+        import threading
+
+        tools = {"mr_info": ({"mr": M._STR}, [], "", lambda a: "ответ")}
+        keylocks = {}
+        with mock.patch.object(S, "_send"):
+            S._call(tools, {}, threading.Lock(), 1, "mr_info", {"mr": "g/p!1"}, keylocks)
+        self.assertEqual(keylocks, {})
+
     def test_gitlab_file_line_numbers_accept_int(self):
         """26.11: gitlab_file({start: 262}) отклонялся валидатором opencode «start: Expected string»."""
         props = next(t for t in M._tool_list() if t["name"] == "gitlab_file")["inputSchema"]["properties"]

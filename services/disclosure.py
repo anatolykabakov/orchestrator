@@ -13,7 +13,6 @@ Mattermost). Служебные уведомления в канал оркес�
 
 from __future__ import annotations
 
-import os
 import re
 
 ROLES = {
@@ -26,7 +25,6 @@ ROLES = {
     "assistant": "ИИ-ассистент",
 }
 PREFIX = "🤖: "  # видимая подпись — в начале ответа
-DEFAULT = "🤖 _Ответ подготовлен: {role} · AI-generated_"  # прежний футер: только чтобы узнавать старые реплики
 _TAG = "<!-- orc:role:{} -->"
 _TAG_RE = re.compile(r"<!--\s*orc:role:([\w-]+)\s*-->")
 _ANCHOR = "{{anchor:orc-role-{}}}"  # Jira: макрос рендерится пустым <a name>, в сыром тексте роль видна
@@ -44,12 +42,6 @@ _BLOCK_START = re.compile(r"^(#|\||```|[-*>] |\d+[.)] |h\d\. |\{code|\{noformat)
 
 def tag(role: str) -> str:
     return _TAG.format(role)
-
-
-def footer(role: str = "assistant") -> str:
-    """Прежний текст футера (ORC_AI_NOTE) — для старых реплик; новые подписываются PREFIX в начале."""
-    tmpl = os.environ.get("ORC_AI_NOTE", DEFAULT).strip()
-    return tmpl.format(role=ROLES.get(role, ROLES["assistant"])) if tmpl else ""
 
 
 def role_of(body: str) -> str:

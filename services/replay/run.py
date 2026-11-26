@@ -56,10 +56,10 @@ def _recorded_set_speed(root, store: BagStore, bag: str, a: float, b: float) -> 
 
     if RECORDED_PLANNER not in {t["topic"] for t in store.topics(bag)}:
         return None
-    store.fetch(bag, [RECORDED_PLANNER], window=(fmt_ms(int(a * 1000)), fmt_ms(int(b * 1000))), pad_s=1)
+    store.fetch(bag, [RECORDED_PLANNER], window=(str(int((a) * 1000)), str(int((b) * 1000))), pad_s=1)
     v = [
         float(f["target_speed"])
-        for _, f in bagread.frames(root, bag, RECORDED_PLANNER, fmt_ms(int(a * 1000)), fmt_ms(int(b * 1000)))
+        for _, f in bagread.frames(root, bag, RECORDED_PLANNER, str(int((a) * 1000)), str(int((b) * 1000)))
         if f.get("target_speed")
     ]
     return round(statistics.median(v) * 3.6, 1) if v else None
@@ -80,7 +80,7 @@ def input_gaps(root, bag: str, topics: list[str], t_from: float, t_to: float) ->
             continue
         prev = None
         try:
-            for ms, _ in bagread.frames(root, bag, t, fmt_ms(int(t_from * 1000)), fmt_ms(int(t_to * 1000))):
+            for ms, _ in bagread.frames(root, bag, t, str(int((t_from) * 1000)), str(int((t_to) * 1000))):
                 if prev is not None and (ms - prev) / 1000 >= SIGNAL_GAP_S:
                     out.append(f"{t.rsplit('/', 1)[-1]} {fmt_ms(prev)} +{(ms - prev) / 1000:.2f} с")
                 prev = ms
@@ -149,7 +149,7 @@ def _prepare(root, d: Path, bag: str, t0: str, t1: str, lead_s: float, tail_s: f
     cam = [t for t in CAMERA if t in have] if rrd else []
     if rrd and not cam:
         return "rrd: в бэге нет видео J3 (/J3/debug/ZMQ/camera) — только CSV, запусти без rrd"
-    store.fetch(bag, topics + cam, window=(fmt_ms(int((a - lead_s) * 1000)), fmt_ms(int((b + tail_s) * 1000))), pad_s=3)
+    store.fetch(bag, topics + cam, window=(str(int((a - lead_s) * 1000)), str(int((b + tail_s) * 1000))), pad_s=3)
     bag_dir = Path(str(store.root)) / bag
     return store, zone, a, b, topics, bag_dir, _player_start(bag_dir, zone, topics)
 
@@ -233,6 +233,7 @@ def run(
 
     t_wall = time.time()
     artifacts = []
+    log_text = ""
     hs = slot(f"replay {stand_id} {bag} {t0}")  # прогон под слотом: рядом сборка — брак DA (часы DANode)
     hs.__enter__()
     try:
@@ -277,7 +278,8 @@ def run(
         hs.__exit__(None, None, None)
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
-    text = (out / "replay.log").read_text(errors="replace")
+    # лог — прочитанный под локом: после его снятия такой же прогон (тот же rid) уже обнулил replay.log (27.11, ревью)
+    text = log_text
     abs0 = _abs0(text, _bag_days(a - lead_s - 120, b + tail_s + 120, zone), zone, (a - lead_s - 120, b + tail_s + 120))
     meta = {
         "lead": lead_s,

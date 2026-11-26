@@ -121,7 +121,8 @@ def _alive(pid: int) -> bool:
     except (OSError, TypeError):
         return False
     try:  # зомби (вышел, но не прибран) — не живой
-        return open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] != "Z"
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return True
 

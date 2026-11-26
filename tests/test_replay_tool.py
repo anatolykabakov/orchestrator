@@ -64,6 +64,13 @@ class TestPure(unittest.TestCase):
         self.assertNotIn("2026-11-26", days)  # настенное время прогона — мимо
         self.assertEqual(R.fmt_ms(int(R._abs0(log, days, zone) * 1000)), "21:20:04.100")
 
+    def test_window_after_utc_midnight_as_epoch(self):
+        """27.11 (ревью): окна replay — epoch-мс строкой: «HH:MM:SS» относился ко дню бэга (после полуночи UTC −24 ч)."""
+        from orchestrator.services.bags import parse_time
+
+        t = 1788739800000 + 20 * 60 * 1000  # 07.09 00:10 UTC, бэг начат 06.09 23:50
+        self.assertEqual(parse_time(str(t), "BAG_2026_09_06_23_50_00", None), t)
+
     def test_summary_crashed_run_is_flagged(self):
         """27.11 (ревью): segfault посреди окна (rc≠0) при найденном abs0 — ❗ в шапке, A/B останавливается."""
         meta = {"rc": -11, "stand": "s-1", "pins": [], "live": ["lmb"], "abs0": 100.0, "t0": 100.0, "t1": 116.0}

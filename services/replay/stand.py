@@ -335,6 +335,11 @@ def prune(days: float = 7.0, dry: bool = False) -> str:
             shutil.rmtree(d, ignore_errors=True)
             for ext in (".json", ".log", ".building", ".run.lock", ".build.lock", ".py.log", ".py.building"):
                 (STANDS / f"{sid}{ext}").unlink(missing_ok=True)
+    for lk in LOCKS.glob("*.lock") if LOCKS.exists() else []:  # конан-локи стендов: по файлу на sha (27.11, ревью)
+        if lk.stat().st_mtime < cutoff:
+            gone.append(lk.name)
+            if not dry:
+                lk.unlink(missing_ok=True)
     if not dry:
         subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
     return (

@@ -99,6 +99,11 @@ class GitService:
             return None
         remote = git_authurl(self.gitlab, project)
         wbranch = "orc/fix-" + name.replace("/", "-")
+        path = os.path.join(self.root, name.replace("/", "-"))
+        # 27.11 (ревью): worktree, оставшийся после падения демона, держит ветку wbranch вычеканной — fetch в неё
+        # отказывал навсегда («git fetch упал» каждый прогон). Сначала убрать его и мёртвые записи worktree.
+        shutil.rmtree(path, ignore_errors=True)
+        _run(["git", "-C", base, "worktree", "prune"])
         fetch = git_net(
             [
                 "git",
@@ -116,8 +121,6 @@ class GitService:
             if self.log:
                 self.log.info(f"git fetch {project} упал: {(fetch.stderr or '')[:160]}")
             return None
-        path = os.path.join(self.root, name.replace("/", "-"))
-        shutil.rmtree(path, ignore_errors=True)
         os.makedirs(self.root, exist_ok=True)
         add = _run(["git", "-C", base, "worktree", "add", "--quiet", "--force", path, wbranch])
         if add.returncode != 0:

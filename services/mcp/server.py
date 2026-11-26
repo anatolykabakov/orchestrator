@@ -64,9 +64,19 @@ def _call(tools: dict, cache: dict, lock, mid, name: str, args: dict, keylocks: 
     key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False)) if name in CACHEABLE else None
     if key:
         with lock:
-            kl = keylocks.setdefault(key, threading.Lock())
-    with kl if key else contextlib.nullcontext():  # тот же вызов одновременно — второй ждёт и берёт из кэша
-        _call_one(tools, cache, lock, mid, name, args, key)
+            kl, users = keylocks.get(key) or (threading.Lock(), 0)
+            keylocks[key] = (kl, users + 1)
+    try:
+        with kl if key else contextlib.nullcontext():  # тот же вызов одновременно — второй ждёт и берёт из кэша
+            _call_one(tools, cache, lock, mid, name, args, key)
+    finally:
+        if key:  # 27.11 (ревью): MCP живёт днями — лок ключа убирается, когда его больше никто не ждёт
+            with lock:
+                kl, users = keylocks[key]
+                if users <= 1:
+                    del keylocks[key]
+                else:
+                    keylocks[key] = (kl, users - 1)
 
 
 def _call_one(tools: dict, cache: dict, lock, mid, name: str, args: dict, key) -> None:
