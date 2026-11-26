@@ -189,10 +189,21 @@ def _alive(pidfile: Path) -> bool:
     except (OSError, ValueError):
         return False
     try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
     except (OSError, IndexError):
         return True
-    return state != "Z"
+    if fields[0] == "Z":
+        return False
+    # 26.11 (ревью): после рестарта контейнера PID из старого файла достаётся другому процессу — готовый стенд
+    # навсегда «собирался». Процесс, стартовавший позже записи pid-файла, — не наш
+    try:
+        boot = next(float(ln.split()[1]) for ln in Path("/proc/stat").read_text().splitlines() if ln.startswith("btime"))
+        started = boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+        if started > pidfile.stat().st_mtime + 5:
+            return False
+    except (OSError, ValueError, IndexError, StopIteration):
+        pass
+    return True
 
 
 def stands() -> str:
@@ -387,14 +398,18 @@ def _bag_days(t_from: float, t_to: float, zone_s: float) -> tuple[str, ...]:
     return tuple(days + ([end] if end not in days else []))
 
 
-def _abs0(log_text: str, bag_day, zone_s: float) -> float | None:
+def _abs0(log_text: str, bag_day, zone_s: float, window: tuple[float, float] | None = None) -> float | None:
     """Время бэга в момент старта воспроизведения: первая метка лога с датой бэга (местное время).
-    bag_day — дата или кортеж дат окна (_bag_days); метки настенного времени самого прогона (сегодня) отсекаются."""
+    bag_day — дата или кортеж дат окна (_bag_days); window — (от, до) в секундах UTC: метка вне окна бэга — настенное
+    время самого прогона (26.11 ревью: бэг сегодняшний — даты совпали, abs0 = 14:08 прогона, все времена сдвинуты)."""
     days = (bag_day,) if isinstance(bag_day, str) else tuple(bag_day)
     for m in _STAMP.finditer(log_text):
         if m.group(1).startswith(days):
             t = dt.datetime.strptime(m.group(1)[:23], "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=dt.timezone.utc)
-            return t.timestamp() - zone_s
+            ts = t.timestamp() - zone_s
+            if window and not window[0] <= ts <= window[1]:
+                continue
+            return ts
     return None
 
 
@@ -415,6 +430,10 @@ def _prepare(root, d: Path, bag: str, t0: str, t1: str, lead_s: float, tail_s: f
     store.fetch(bag, topics + cam, window=(fmt_ms(int((a - lead_s) * 1000)), fmt_ms(int((b + tail_s) * 1000))), pad_s=3)
     bag_dir = Path(str(store.root)) / bag
     return store, zone, a, b, topics, bag_dir, _player_start(bag_dir, zone, topics)
+
+
+def _params_tag(*parts) -> str:
+    return hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:6]
 
 
 def run(
@@ -477,9 +496,10 @@ def run(
         calib_args, calib_name = ["--calibration-path", str(found[0] / "calibrations")], calib
     rid = f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-{'+'.join(mods) or 'rec'}" + (
         "-rrd" if rrd else ""
-    )
+    ) + "-" + _params_tag(t1, lead_s, tail_s, da_on_s, calib, set_speed)
     out = RUNS / rid
     out.mkdir(parents=True, exist_ok=True)
+    os.utime(out)  # повторный прогон того же окна — «свежий» для prune (mtime каталога перезапись файлов не трогает)
     (out / "node_run_config.json").write_text(json.dumps(cfg, indent=2))
     lock = open(STANDS / f"{stand_id}.run.lock", "w")
     waited = time.time()
@@ -540,7 +560,7 @@ def run(
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
     text = (out / "replay.log").read_text(errors="replace")
-    abs0 = _abs0(text, _bag_days(a - lead_s - 120, b + tail_s + 120, zone), zone)
+    abs0 = _abs0(text, _bag_days(a - lead_s - 120, b + tail_s + 120, zone), zone, (a - lead_s - 120, b + tail_s + 120))
     meta = {
         "lead": lead_s,
         "calib": calib_name,
@@ -580,7 +600,8 @@ def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
     late = meta["abs0"] - (meta["t0"] - meta.get("lead", 0))
     cover = (
         f"старт {fmt_ms(int(meta['abs0'] * 1000))}"
-        + (f" (❗ на {late:.0f} с позже нужного)" if late > 2 else "")
+        + (f" (❗ на {late:.0f} с позже нужного — начало окна не воспроизведено)" if meta["abs0"] > meta["t0"] + 0.5
+           else f" (на {late:.0f} с позже разгона)" if late > 2 else "")
         + f"; окно {fmt_ms(int(meta['t0'] * 1000))}–{fmt_ms(int(meta['t1'] * 1000))}"
     )
     pubs = re.findall(r"издатель (\S+) pub\.failed_total=(\d+) pub\.published_total=(\d+)", log_text)
@@ -600,8 +621,9 @@ def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
         n = len(meta["artifact_retries"])
         still = "[DA] Disabled to INIT" in log_text[max(0, log_text.find("Activated by user")) :]
         lines.append(
-            f"  ❗ DA выключался по устаревшим сигналам (дыр в записи нет — подвисание replay: DANode на настенных часах) — "
-            f"повторов {n}" + ("; и в последнем тоже — сравнение DA в этом прогоне ненадёжно" if still else "")
+            f"  {'❗ ' if still else ''}DA выключался по устаревшим сигналам (дыр в записи нет — подвисание replay: "
+            f"DANode на настенных часах) — повторов {n}"
+            + ("; и в последнем тоже — сравнение DA в этом прогоне ненадёжно" if still else "; последний чистый")
         )
     lines += [f"  {k}: {', '.join(v[:8])}" for k, v in nodes.items()]
     errs = [ln for ln in log_text.splitlines() if "[error]" in ln and not re.search(r"MQTT|Paho|Topic not found", ln)]
@@ -661,6 +683,9 @@ def _pyreplay(d: Path) -> bool:
     return any((d / "build/Release/pyreplay").glob("core*.so"))
 
 
+_PY_ERR = re.compile(r"\berror:|CMake Error|^ERROR:|ninja: build stopped|make(?:\[\d+\])?: \*\*\*")
+
+
 def _python_build(stand_id: str) -> str:
     """Биндинги pyreplay на готовом стенде, в фоне (~2–3 мин). Два шага: conan build с build_python_bindings —
     рецепт переводит зависимости на fPIC (иначе модуль не линкуется: статическая калибровка без -fPIC); затем
@@ -668,9 +693,12 @@ def _python_build(stand_id: str) -> str:
     d, log, pid = STANDS / stand_id, STANDS / f"{stand_id}.py.log", STANDS / f"{stand_id}.py.building"
     if _alive(pid):
         return f"стенд {stand_id}: биндинги pyreplay собираются (лог {log}); повтори replay_tap через пару минут"
-    if log.exists() and not _pyreplay(d) and "error" in log.read_text(errors="replace").lower():
-        err = [ln for ln in log.read_text(errors="replace").splitlines() if "error" in ln.lower()][-3:]
-        return f"стенд {stand_id}: биндинги pyreplay не собрались (лог {log}):\n" + "\n".join(e[:300] for e in err)
+    if log.exists() and not _pyreplay(d):
+        # 26.11 (ревью): подстрока «error» есть в каждом успешном логе (absl::strerror) — прерванная сборка (рестарт
+        # контейнера) навсегда считалась упавшей. Ошибка — строки компилятора/CMake/conan; иначе пересобираем
+        err = [ln for ln in log.read_text(errors="replace").splitlines() if _PY_ERR.search(ln)][-3:]
+        if err:
+            return f"стенд {stand_id}: биндинги pyreplay не собрались (лог {log}):\n" + "\n".join(e[:300] for e in err)
     from orchestrator.services.vcs.heavy import wrap
 
     cmd = (
@@ -777,9 +805,11 @@ def tap(
     cfg.update(RECORDED)
     for m in mods:
         cfg.update(LIVE.get(m) or {m: True})
-    rid = f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-tap-{'+'.join(mods) or 'rec'}"
+    rid = (f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-tap-{'+'.join(mods) or 'rec'}-"
+           + _params_tag(t1, lead_s, calib, topics, fields))
     out = RUNS / rid
     out.mkdir(parents=True, exist_ok=True)
+    os.utime(out)
     (out / "node_run_config.json").write_text(json.dumps(cfg, indent=2))
     start, end = max(0.0, a - lead_s - p0), b + 2.0 - p0
     spec = {
@@ -839,11 +869,21 @@ def _load(rid: str):
         have = sorted(p.name for p in RUNS.glob("*") if (p / "run.json").exists())[-10:]
         raise BagError(f"прогона {rid} нет; последние: {', '.join(have) or '—'}")
     meta = json.loads((out / "run.json").read_text())
-    if meta.get("abs0") is None and meta.get("zone") is not None and (out / "replay.log").exists():
-        # прогон до 26.11 с бэгом около полуночи UTC: старт не нашёлся (_bag_days) — досчитываем из его лога
-        log = (out / "replay.log").read_text(errors="replace")
-        days = _bag_days(meta["t0"] - meta.get("lead", 0) - 120, meta["t1"] + 120, meta["zone"])
-        meta["abs0"] = _abs0(log, days, meta["zone"])
+    if meta.get("abs0") is None and (out / "replay.log").exists():
+        # прогон до 26.11 с бэгом около полуночи UTC: старт не нашёлся (_bag_days) — досчитываем из его лога;
+        # zone в run.json пишется с fb3a98e — у старых берём из бэга
+        zone = meta.get("zone")
+        if zone is None and meta.get("bag"):
+            try:
+                from orchestrator.services.bags.read import env_root
+
+                zone = _zone_s(BagStore(env_root()), meta["bag"])
+            except Exception:  # noqa: BLE001 — бэга нет локально: досчитать не из чего
+                zone = None
+        if zone is not None:
+            log = (out / "replay.log").read_text(errors="replace")
+            lo, hi = meta["t0"] - meta.get("lead", 0) - 120, meta["t1"] + 120
+            meta["abs0"] = _abs0(log, _bag_days(lo, hi, zone), zone, (lo, hi))
     with open(out / "out.csv") as f:
         rows = list(csv.reader(f))
     return meta, rows[0] if rows else [], rows[1:]
@@ -852,7 +892,8 @@ def _load(rid: str):
 def _pick(header: list[str], masks: str) -> list[int]:
     idx = []
     for mask in [m.strip() for m in masks.split(",") if m.strip()]:
-        pat = mask if "*" in mask or "?" in mask else f"*{mask}*"
+        lit = mask.replace("[", "[[]")  # objects[0].distance — буквально, не класс символов fnmatch
+        pat = lit if "*" in mask or "?" in mask else f"*{lit}*"
         for i, c in enumerate(header):
             if (
                 i
@@ -931,6 +972,8 @@ def _compile(expr: str, header: list[str]):
             raise BagError(f"формула «{expr.strip()}»: {type(node).__name__} нельзя (числа, колонки, + - * / **, abs/min/max)")
         if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
             raise BagError(f"формула «{expr.strip()}»: только числа")
+        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+            node.value = float(node.value)  # 9**9**9 целыми — часы в однопоточном MCP; float — OverflowError
         if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in _FUNCS):
             raise BagError(f"формула «{expr.strip()}»: из функций только abs/min/max")
         if isinstance(node, ast.Name) and node.id not in _FUNCS:
@@ -958,7 +1001,7 @@ def _formulas(header: list[str], rows: list[list[str]], specs: list[tuple[str, f
                         hit = True
                     except ValueError:
                         pass
-            if not hit or any(ident not in last or t - last[ident][0] > hold + 1e-9 for ident in refs):
+            if not hit or any(ident not in last or abs(t - last[ident][0]) > hold + 1e-9 for ident in refs):
                 continue
             env = {ident: v for ident, (_, v) in last.items()}
             try:
@@ -1331,12 +1374,21 @@ def ab_start(root, **kw) -> str:
     import sys
 
     RUNS.mkdir(parents=True, exist_ok=True)
+    # то же задание уже идёт (рунбук велит «повтори fix_check») — не второй фон: два задания перезапускали прогон
+    # «запись» с тем же id, пока первое читало его CSV (ревью 26.11)
+    for f in RUNS.glob("ab-*.json"):
+        try:
+            same = json.loads(f.read_text()).get("kw") == json.loads(json.dumps(kw))
+        except (OSError, ValueError):
+            continue
+        if same and _alive(RUNS / f"{f.stem}.pid"):
+            return f"A/B с этими параметрами уже идёт: задание {f.stem}. Итог: replay_ab_status job={f.stem}"
     jid = "ab-" + hashlib.sha1(json.dumps(kw, sort_keys=True).encode() + str(time.time()).encode()).hexdigest()[:8]
     (RUNS / f"{jid}.json").write_text(json.dumps({"root": str(root), "kw": kw, "started": time.time()}))
     env = {**os.environ, "PYTHONPATH": os.path.expanduser("~/atom")}
     with open(RUNS / f"{jid}.log", "w") as log:
         p = subprocess.Popen(
-            [sys.executable, "-c", f"from orchestrator.services import replay_tool as R; R._ab_job({jid!r})"],
+            [sys.executable, "-c", f"from orchestrator.services.replay import tool as R; R._ab_job({jid!r})"],
             stdout=log,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
@@ -1420,7 +1472,20 @@ def bg_state(bid: str) -> tuple[str, str]:
 
 
 # --- проверка фикса MR по бэгу ----------------------------------------------------------------
-LIVE_BY_PKG = {"local_map_builder": "lmb"}  # пакет → live-модуль; navigation (DA) в replay живой всегда
+LIVE_BY_PKG = {"local_map_builder": "lmb", "turning_assistant": "ta"}  # пакет → live-модуль (если имя другое)
+
+
+def _live_for(pkg: str, stand_id: str) -> str:
+    """live-модуль для пакета MR: явное соответствие или флаг ноды с именем пакета в стенде; '' — не знаю.
+    26.11 (ревью): для ldw/blis/tsr… подставлялся lmb — модуль под проверкой брался из записи в A и B,
+    и A/B отвечал «B не отличается от A»."""
+    if pkg in LIVE_BY_PKG:
+        return LIVE_BY_PKG[pkg]
+    try:
+        flags = node_flags(json.loads((STANDS / stand_id / "config/node_run_config.json").read_text()))
+    except (OSError, ValueError):
+        return ""
+    return pkg if pkg in flags else ""
 
 
 def fix_check(
@@ -1451,7 +1516,10 @@ def fix_check(
     ready = [" готов" in x for x in (sa, sb)]
     if not all(ready) or not all(ids):
         return f"стенды ещё не готовы — повтори replay_fix_check через несколько минут:\nA: {sa}\nB: {sb}"
-    lv = live or LIVE_BY_PKG.get(pkg, "")
+    lv = live or _live_for(pkg, ids[1].group(1))
+    if not lv:
+        return (f"{mr}: какой модуль запускать вживую для пакета {pkg}, не знаю — укажи live (ноды стенда: "
+                f"{', '.join(node_flags(json.loads((STANDS / ids[1].group(1) / 'config/node_run_config.json').read_text())))})")
     return ab_start(
         root,
         bag=bag,
@@ -1459,7 +1527,7 @@ def fix_check(
         t1=t1,
         a=ids[0].group(1),
         b=ids[1].group(1),
-        live=lv or "lmb",
+        live=lv,
         columns=columns,
         rrd=rrd,
         over=over,
@@ -1467,6 +1535,20 @@ def fix_check(
 
 
 # --- чистка ----------------------------------------------------------------------------------------
+def _busy(sid: str) -> bool:
+    """На стенде идёт прогон (держит flock .run.lock) — не удалять из-под работающего бинарника."""
+    p = STANDS / f"{sid}.run.lock"
+    if not p.exists():
+        return False
+    with open(p, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(f, fcntl.LOCK_UN)
+    return False
+
+
 def prune(days: float = 7.0, dry: bool = False) -> str:
     """Прогоны старше days и стенды, которыми не пользовались days (нет свежих прогонов и сборка не идёт),
     удаляются: стенд ~300 МБ, rrd прогона — сотни МБ (15.11 за день набралось 12 стендов и 2.5 ГБ rrd)."""
@@ -1478,28 +1560,33 @@ def prune(days: float = 7.0, dry: bool = False) -> str:
     def size(p: Path) -> int:
         return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.exists() else 0
 
+    def fresh(p: Path) -> float:  # свежесть каталога — по самому новому файлу (перезапись mtime каталога не меняет)
+        return max([p.stat().st_mtime] + [f.stat().st_mtime for f in p.iterdir()]) if p.exists() else 0.0
+
     used = set()
     for run_dir in RUNS.glob("*") if RUNS.exists() else []:
         if not run_dir.is_dir():
+            if run_dir.name.startswith("ab-") and run_dir.stat().st_mtime < cutoff and not dry:
+                run_dir.unlink(missing_ok=True)  # итоги/логи/pid заданий A/B
             continue
-        if run_dir.stat().st_mtime < cutoff:
+        if fresh(run_dir) < cutoff:
             freed += size(run_dir)
             gone.append(run_dir.name)
             if not dry:
                 shutil.rmtree(run_dir, ignore_errors=True)
         else:
-            used.add(run_dir.name.split("-20")[0])  # «s-xxxxxxxxxx-2026_…» → id стенда
+            used.add("-".join(run_dir.name.split("-")[:2]))  # «s-xxxxxxxxxx-2026_…» → id стенда
     for meta in STANDS.glob("s-*.json"):
         sid = meta.stem
         d = STANDS / sid
-        if sid in used or _alive(STANDS / f"{sid}.building") or meta.stat().st_mtime >= cutoff:
+        if sid in used or _alive(STANDS / f"{sid}.building") or meta.stat().st_mtime >= cutoff or _busy(sid):
             continue
         freed += size(d)
         gone.append(sid)
         if not dry:
             subprocess.run(["git", "-C", str(SRC), "worktree", "remove", "--force", str(d)], capture_output=True)
             shutil.rmtree(d, ignore_errors=True)
-            for ext in (".json", ".log", ".building", ".run.lock"):
+            for ext in (".json", ".log", ".building", ".run.lock", ".py.log", ".py.building"):
                 (STANDS / f"{sid}{ext}").unlink(missing_ok=True)
     if not dry:
         subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)

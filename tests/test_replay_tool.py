@@ -240,6 +240,39 @@ class TestFormulas(unittest.TestCase):
         self.assertEqual(held["x"]["n"], 1)  # 1.05: y@10 0.05 с назад; 1.5: скорость 0.45 с назад — старше допуска
         self.assertAlmostEqual(held["x"]["max"], 20.0)
 
+    def test_hold_rejects_values_from_future(self):
+        """Ревью 26.11 п.33: строки CSV не упорядочены — значение «из будущего» тоже чужой кадр."""
+        h = ["timestamp", "x", "y"]
+        rows = [["10.0", "100", ""], ["9.0", "", "1"]]
+        R._formulas(h, rows, [("s", 0.0, "x+y")])
+        self.assertEqual(rows[1][-1] if len(rows[1]) > 3 else "", "")
+
+    def test_review_fixes_pure(self):
+        """Ревью 26.11: маски с [i] (п.34), 9**9**9 не вешает (п.36), abs0 вне окна бэга (п.32), id прогона (п.30)."""
+        h = ["timestamp", "tap/FusedObjectList/acc/objects[0].distance", "tap/x/objects[1].distance"]
+        self.assertEqual(R._pick(h, "objects[0].distance"), [1])
+        code, _ = R._compile("9**9**9", ["timestamp"])
+        with self.assertRaises(OverflowError):
+            eval(code, {"__builtins__": {}})  # noqa: S307 — float: сразу OverflowError, не часы
+        log = "[2026-11-26 14:08:36.182] [bag_common_cpp] старт\n[2026-11-26 08:20:13.000] [player] t\n"
+        day = "2026-11-26"
+        import datetime as dt
+
+        bag_t = dt.datetime(2026, 11, 26, 8, 20, 13, tzinfo=dt.timezone.utc).timestamp()
+        self.assertAlmostEqual(R._abs0(log, day, 0.0, (bag_t - 300, bag_t + 300)), bag_t)
+        self.assertNotEqual(R._params_tag("t1", 15.0, 2.0), R._params_tag("t2", 15.0, 2.0))
+
+    def test_live_for_package(self):
+        """Ревью 26.11 п.9: для ldw не подставлять lmb — live по флагу ноды стенда; не знаю — пусто."""
+        with tempfile.TemporaryDirectory() as d:
+            st = Path(d) / "s-1" / "config"
+            st.mkdir(parents=True)
+            (st / "node_run_config.json").write_text(json.dumps({"lmb": True, "ldw": False, "bag_player": True}))
+            with mock.patch.object(R, "STANDS", Path(d)):
+                self.assertEqual(R._live_for("ldw", "s-1"), "ldw")
+                self.assertEqual(R._live_for("local_map_builder", "s-1"), "lmb")
+                self.assertEqual(R._live_for("blis", "s-1"), "")
+
     def test_bad_formulas_are_explained(self):
         with tempfile.TemporaryDirectory() as d:
             runs = Path(d)
