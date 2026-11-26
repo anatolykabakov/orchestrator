@@ -57,6 +57,17 @@ class TestIsOwn(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(daemon, ".git", RP._OWN_MARK)))
 
 
+class TestBuildEnv(unittest.TestCase):
+    def test_build_gets_no_daemon_secrets(self):
+        """27.11 (ревью): сборка гоняет тесты модели — пароли демона в её окружение не попадают."""
+        from orchestrator.services.vcs import repo as RP
+
+        with mock.patch.dict(os.environ, {"ATOM_MM_PASSWORD": "s3cret", "ORC_PLAIN": "ok"}):
+            out = RP._bounded("env", timeout=30, shell=True).stdout
+        self.assertNotIn("s3cret", out)
+        self.assertIn("ORC_PLAIN=ok", out)
+
+
 class _Remote(unittest.TestCase):
     """bare-remote + два клона: «демон» (wt) и «коллега» (other). Ветка MR — feat от main."""
 

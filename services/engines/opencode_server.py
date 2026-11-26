@@ -27,7 +27,6 @@ import threading
 import time
 
 _LOCK = threading.Lock()
-_ACTIVE = 0
 _STATE = os.path.expanduser("~/.local/state/orc-opencode-server.json")
 _LOG = os.path.expanduser("~/.local/state/orc-opencode-server.log")
 # 26.11: конфиг opencode оркестратора — свой каталог (XDG_CONFIG_HOME=~/.config/orc → ~/.config/orc/opencode):
@@ -142,9 +141,21 @@ def _write(d: dict) -> None:
         json.dump(d, f)
 
 
+def _is_serve(pid: int, port) -> bool:
+    """pid — именно наш `opencode serve --port <port>`: состояние лежит в общем доме и переживает рестарт контейнера,
+    pid в нём — чужой процесс нового контейнера (27.11, ревью: killpg по нему бил сборку или git)."""
+    if pid in _PROCS:
+        return True
+    try:
+        cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+    except OSError:
+        return False
+    return b"serve" in cmd and str(port).encode() in cmd
+
+
 def _stop(d: dict) -> None:
     pid = int(d.get("pid") or 0)
-    if pid and _alive(pid):
+    if pid and _alive(pid) and _is_serve(pid, d.get("port") or ""):
         try:
             os.killpg(pid, 15)
         except OSError:
@@ -257,11 +268,9 @@ def ensure(binary: str, env: dict, port: int = 49480, log=None) -> dict | None:
         d = _read()
         ok = d and _alive(int(d.get("pid") or 0)) and _port_open(int(d.get("port") or 0))
         stale = ok and d.get("fp") != _fingerprint()
-        # перезапуск по смене конфига — только процессом-хозяином: _ACTIVE считает ходы СВОЕГО процесса, и cli с
-        # _ACTIVE == 0 перезапускал сервер посреди хода демона
-        mine = d.get("owner") in (None, os.getpid()) or not _alive(int(d.get("owner") or 0))
         try:
-            if stale and _ACTIVE == 0 and mine:
+            # перезапуск по смене конфига — только когда ни один процесс (демон, ручной cli) не ведёт ход на сервере
+            if stale and _idle():
                 if log:
                     log.info("opencode serve: конфиг opencode изменился — перезапуск")
                 _stop(d)
@@ -276,10 +285,17 @@ def ensure(binary: str, env: dict, port: int = 49480, log=None) -> dict | None:
         return {"url": f"http://127.0.0.1:{d['port']}", "password": d["password"]}
 
 
-def mark_bad(log=None) -> None:
-    """Ход через сервер упал на связи — следующий ensure поднимет сервер заново."""
-    with _LOCK:
+def mark_bad(srv: dict | None = None, log=None) -> None:
+    """Ход через сервер упал на связи — следующий ensure поднимет сервер заново. Только тот сервер, на котором шёл
+    ход (27.11, ревью: слот ждал модель часами, за это время сервер уже перезапустили — гасили новый), и под тем же
+    flock, что ensure (демон и cli)."""
+    import fcntl
+
+    with _LOCK, open(_STATE + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
         d = _read()
+        if srv and d.get("password") != srv.get("password"):
+            return  # уже другой сервер — его не трогаем
         _stop(d)
         try:
             os.remove(_STATE)
@@ -289,18 +305,36 @@ def mark_bad(log=None) -> None:
         log.warn("opencode serve: сервер не отвечает — остановлен, следующий ход поднимет заново")
 
 
+_TURNS = _STATE + ".turns"  # LOCK_SH на время хода; LOCK_EX|NB удался — ходов нет ни в одном процессе
+
+
+def _idle() -> bool:
+    import fcntl
+
+    os.makedirs(os.path.dirname(_TURNS), exist_ok=True)
+    with open(_TURNS, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        fcntl.flock(f, fcntl.LOCK_UN)
+        return True
+
+
 class active:
-    """Ход на сервере: пока такие есть, перезапуск по смене конфига откладывается."""
+    """Ход на сервере: пока такие есть (в любом процессе), перезапуск по смене конфига откладывается. 27.11 (ревью):
+    счётчик был на процесс — демон перезапускал сервер посреди хода ручного cli."""
 
     def __enter__(self):
-        global _ACTIVE
-        with _LOCK:
-            _ACTIVE += 1
+        import fcntl
+
+        os.makedirs(os.path.dirname(_TURNS), exist_ok=True)
+        self._f = open(_TURNS, "a")
+        fcntl.flock(self._f, fcntl.LOCK_SH)
+        return self
 
     def __exit__(self, *exc):
-        global _ACTIVE
-        with _LOCK:
-            _ACTIVE -= 1
+        self._f.close()
 
 
 def interrupt(binary: str, env: dict, srv: dict, session_id: str) -> bool:

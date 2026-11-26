@@ -229,6 +229,82 @@ class TestSessionBackend(unittest.TestCase):
         self.assertIn("--standalone", calls[0][0])
 
 
+
+class TestServerResilience(unittest.TestCase):
+    """27.11 (ревью): сервер не гасится по тексту инструментов, повтор не трогает self.server, чужой pid не убивается,
+    перезапуск ждёт ходов во всех процессах."""
+
+    def _svc(self):
+        from orchestrator.services.engines import opencode as O
+
+        svc = O.OpencodeService.__new__(O.OpencodeService)
+        svc.log, svc.server, svc.server_port, svc.timeout = None, True, 49480, 60
+        svc.model, svc.effort = "m", {}
+        return svc
+
+    def test_tool_output_does_not_mark_server_down(self):
+        from orchestrator.services.engines import opencode as O
+        from orchestrator.services.engines import opencode_server as S
+
+        tool = json.dumps({"type": "tool_use", "part": {"state": {"output": "Unable to connect to remote atom"}}})
+        srv = {"url": "http://127.0.0.1:49480", "password": "pw"}
+        with (
+            mock.patch.object(S, "ensure", return_value=srv),
+            mock.patch.object(S, "mark_bad") as bad,
+            mock.patch.object(O.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=tool, stderr="")),
+        ):
+            self._svc().run("p", cwd="/tmp")
+        bad.assert_not_called()
+
+    def test_retry_standalone_keeps_shared_flag(self):
+        from orchestrator.services.engines import opencode as O
+        from orchestrator.services.engines import opencode_server as S
+
+        svc, cmds = self._svc(), []
+
+        def run(cmd, **kw):
+            cmds.append(cmd)
+            if "--server" in cmd:
+                return SimpleNamespace(returncode=1, stdout="", stderr="ECONNREFUSED 127.0.0.1:49480")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        srv = {"url": "http://127.0.0.1:49480", "password": "pw"}
+        with (
+            mock.patch.object(S, "ensure", return_value=srv),
+            mock.patch.object(S, "mark_bad") as bad,
+            mock.patch.object(O.subprocess, "run", side_effect=run),
+        ):
+            svc.run("p", cwd="/tmp")
+        bad.assert_called_once()
+        self.assertEqual(bad.call_args[0][0], srv)
+        self.assertIn("--standalone", cmds[1])
+        self.assertTrue(svc.server)  # общий флаг не тронут
+
+    def test_mark_bad_spares_other_server_and_foreign_pid(self):
+        from orchestrator.services.engines import opencode_server as S
+
+        d = tempfile.mkdtemp()
+        state = os.path.join(d, "state.json")
+        with open(state, "w") as f:
+            json.dump({"pid": os.getpid(), "port": 49480, "password": "new"}, f)
+        with mock.patch.object(S, "_STATE", state), mock.patch.object(S.os, "killpg") as kp:
+            S.mark_bad({"password": "old"})  # уже другой сервер — не трогаем
+            self.assertTrue(os.path.exists(state))
+            S.mark_bad({"password": "new"})  # наш, но pid — не opencode serve (этот тест) — не убиваем
+        kp.assert_not_called()
+        self.assertFalse(os.path.exists(state))
+
+    def test_active_turn_blocks_restart(self):
+        from orchestrator.services.engines import opencode_server as S
+
+        d = tempfile.mkdtemp()
+        with mock.patch.object(S, "_TURNS", os.path.join(d, "turns")):
+            self.assertTrue(S._idle())
+            with S.active():
+                self.assertFalse(S._idle())
+            self.assertTrue(S._idle())
+
+
 if __name__ == "__main__":
     unittest.main()
 

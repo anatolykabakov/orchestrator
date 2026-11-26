@@ -33,7 +33,6 @@ def _bin() -> str:
 _SERVER_DOWN = re.compile(
     r"ECONNREFUSED|Unable to connect|requires a password|Location not found|fetch failed|socket hang up", re.I
 )
-_SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY|_PAT\b|CREDENTIAL", re.I)
 
 
 _ID_TOKEN = re.compile(r"^(?:[0-9a-f]{6,}|\d+|ses_\w+|[A-Z][A-Z0-9_]*)$")  # id прогона, номер, sid, ключ тикета
@@ -59,7 +58,9 @@ def _env(cwd: str | None = None) -> dict:
     (аудит сессий 21.11: каталог /workspace/atom у 709 из 736 сессий, в т.ч. 71 из 72 ходов фильтра ревью)."""
     # 22.11: модель читала окружение и secrets.env в поисках токена (ревью сессий ADAS-55324) — пароли и токены
     # в окружение opencode не передаём (демону они нужны, модели и MCP — нет: MCP берёт PAT из tokens.json)
-    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
+    from orchestrator.services.identity import safe_env
+
+    env = safe_env()
     env["PATH"] = os.path.dirname(_bin()) + os.pathsep + os.environ.get("PATH", "")
     if cwd:
         env["PWD"] = os.path.abspath(cwd)
@@ -112,11 +113,7 @@ class OpencodeService:
         (XDG_DATA_HOME) export видел старую базу: сессии демона «не существовали», каждая задача стартовала холодно."""
         from orchestrator.services.engines import opencode_server
 
-        srv = (
-            opencode_server.ensure(_bin(), _env(None), getattr(self, "server_port", 49480), self.log)
-            if getattr(self, "server", False)
-            else None
-        )
+        srv = None if getattr(_LAST, "standalone", False) else self._srv()
         env = _env(cwd)
         if srv:
             env["OPENCODE_PASSWORD"] = srv["password"]
@@ -195,18 +192,23 @@ class OpencodeService:
         _LAST.texts = _all_texts(r.stdout)
         USAGE.update(usage(r.stdout))
         text = _final_text(r.stdout)
-        down = not text and srv and _SERVER_DOWN.search((r.stdout or "") + (r.stderr or ""))
+        # признаки — в stderr и не-JSON строках: в JSON-потоке лежат выводы инструментов (conan «Unable to connect»,
+        # диффы с «fetch failed») — по ним гасили здоровый сервер (27.11, ревью)
+        plain = "\n".join(x for x in (r.stdout or "").splitlines() if not x.lstrip().startswith("{"))
+        down = not text and srv and _SERVER_DOWN.search(plain + "\n" + (r.stderr or ""))
         unknown = not text and "Unknown tool 'orc" in (r.stdout or "") and not getattr(_LAST, "retried", False)
         self._record(agent, t0, tq, ok=bool(text), rc=r.returncode, retry=bool(down or unknown))
         if down:
             # сервер не отвечает / не знает каталог — его в сторону и тот же ход по-старому, на своём сервере
-            opencode_server.mark_bad(self.log)
-            server, self.server = getattr(self, "server", False), False
+            opencode_server.mark_bad(srv, self.log)
+            # повтор без сервера — флагом потока, не общим self.server (27.11, ревью: гонка двух слотов оставляла
+            # self.server=False навсегда — все ходы standalone, метки/архив сессий молча не работали)
+            _LAST.standalone = True
             try:
                 return self.run(prompt, cwd=cwd, agent=agent, resume=resume, model=model, timeout=timeout,
                                 stream_path=stream_path, fork=fork)
             finally:
-                self.server = server
+                _LAST.standalone = False
         if unknown:
             # 22.11 (ревью сессий lmb!151): первый вызов MCP — «Unknown tool» (серверы ещё подключались), ход умер
             # без ответа, и оркестратор слал тот же промпт заново с нуля; продолжаем ту же сессию

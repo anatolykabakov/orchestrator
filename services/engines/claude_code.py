@@ -70,6 +70,14 @@ _READ = ["Read", "Grep", "Glob", "Skill", "TodoWrite", "mcp__orcgitlab", "mcp__o
 _EDIT = ["Edit", "MultiEdit", "Write", "NotebookEdit"]
 
 
+def _claude_env() -> dict:
+    """Окружение claude: без паролей демона (27.11, ревью: разрешён Bash(echo:*) — пароль читался бы), ANTHROPIC_* —
+    его собственная авторизация."""
+    from orchestrator.services.identity import safe_env
+
+    return safe_env(**{k: v for k, v in os.environ.items() if k.startswith("ANTHROPIC_")})
+
+
 def _project_dir(cwd: str) -> Path:
     """Каталог сессий Claude Code для cwd: путь с не-[A-Za-z0-9] → '-'."""
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(cwd))
@@ -129,7 +137,8 @@ class ClaudeCodeService:
         try:
             with model_turn():  # слот модели на процесс (core/slots): только на время хода
                 r = subprocess.run(
-                    cmd, cwd=cwd, input=prompt, capture_output=True, text=True, timeout=timeout or self.timeout
+                    cmd, cwd=cwd, input=prompt, capture_output=True, text=True, timeout=timeout or self.timeout,
+                    env=_claude_env(),
                 )
         except subprocess.TimeoutExpired:
             if self.log:

@@ -20,7 +20,13 @@ import subprocess
 import threading
 from contextlib import contextmanager
 
-_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # не висеть на запросе кредов (headless)
+def _safe(**extra) -> dict:
+    from orchestrator.services.identity import safe_env
+
+    return safe_env(**extra)
+
+
+_ENV = _safe(GIT_TERMINAL_PROMPT="0")  # не висеть на запросе кредов (headless); без паролей демона
 
 
 def git(path: str, *args: str, env=None) -> subprocess.CompletedProcess:
@@ -46,7 +52,7 @@ def _bounded(cmd, *, timeout: int, shell: bool = False, cwd=None, env=None):
         cmd,
         shell=shell,
         cwd=cwd,
-        env=env,
+        env=env if env is not None else _safe(),  # сборки/lock-скрипты гоняют код модели — без паролей демона
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
