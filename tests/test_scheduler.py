@@ -93,6 +93,45 @@ class TestScheduler(unittest.TestCase):
         self.env.ledger.set_state("netcheck.state", '{"ok": true}')
         self.assertTrue(sched._net_down(self.jobs[0]) is False)
 
+    def test_daily_retry_not_counted_while_corp_down(self):
+        """27.11 (ревью): дайджест упал при лежащей корп-сети — повтор не в счёт 3 попыток (окно NetBird ~4 ч)."""
+        from types import SimpleNamespace
+
+        from orchestrator.runtime.loop import Job
+
+        job = Job(name="digest", pipeline="digest", trigger_spec={"daily": "09:00"})
+        sched = Scheduler([job], self.runner, self.env.log)
+        err = [SimpleNamespace(name="digest", status="error")]
+        self.env.ledger.set_state("netcheck.state", '{"ok": false}')
+        for i in range(5):
+            sched._retry_daily(err, now=1000.0 * i)
+            self.assertEqual(job._next, 1000.0 * i + sched.DAILY_RETRY_S)
+        self.env.ledger.set_state("netcheck.state", '{"ok": true}')
+        for i in range(sched.DAILY_RETRIES):
+            sched._retry_daily(err, now=9000.0 + i)
+        job._next = None
+        sched._retry_daily(err, now=20000.0)  # сеть есть, 3 обычных повтора израсходованы — больше не повторяем
+        self.assertIsNone(job._next)
+
+    def test_hung_job_reported_once(self):
+        """27.11 (ревью): фоновая джоба дольше HUNG_S — одна строка в канал, не каждый тик."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        sched = Scheduler(self.jobs, self.runner, self.env.log)
+        posted = []
+        mm = SimpleNamespace(post=lambda target, text: posted.append(text))
+        fake_ctx = SimpleNamespace(services=SimpleNamespace(mattermost=mm), settings={"notify.channel": "~orc"})
+        sched._t0 = {"work": 0.0}
+        with mock.patch.object(sched, "running", return_value=["work"]), mock.patch.object(
+            self.runner, "ctx_factory", return_value=fake_ctx
+        ):
+            sched._check_hung(now=sched.HUNG_S - 1)
+            sched._check_hung(now=sched.HUNG_S + 1)
+            sched._check_hung(now=sched.HUNG_S + 60)
+        self.assertEqual(len(posted), 1)
+        self.assertIn("work", posted[0])
+
 
 if __name__ == "__main__":
     unittest.main()

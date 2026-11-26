@@ -187,10 +187,11 @@ class Scheduler:
 
             t = threading.Thread(target=body, name=f"job:{job.name}")
             self._running[job.name] = t
+            self.__dict__.setdefault("_t0", {})[job.name] = now
             t.start()  # под замком: wait() не увидит не стартовавший поток
         return True
 
-    DAILY_RETRY_S, DAILY_RETRIES = 1800, 3
+    DAILY_RETRY_S, DAILY_RETRIES, DAILY_NET_RETRIES = 1800, 3, 16
 
     def _retry_daily(self, outcomes: list, now: float) -> None:
         """Ежедневная джоба упала — повтор через 30 мин (до 3 раз за день): 20–23.11 дайджест 4 дня подряд падал
@@ -201,11 +202,41 @@ class Scheduler:
             if j is None or not isinstance(j.trigger, DailyTrigger) or o.status != "error":
                 continue
             day = time.strftime("%Y-%m-%d", time.localtime(now))
+            if self._corp_down():
+                # 27.11 (ревью): NetBird лежит ~09–13 — все 3 повтора попадали в то же окно, день без дайджеста.
+                # Пока сеть лежит — повтор не в счёт (до DAILY_NET_RETRIES за день, 8 ч)
+                k = (j.name, day, "net")
+                if tries.get(k, 0) < self.DAILY_NET_RETRIES:
+                    tries[k] = tries.get(k, 0) + 1
+                    j._next = now + self.DAILY_RETRY_S
+                    self.log.info(f"loop: {j.name} упал при лежащей корп-сети — повтор через {self.DAILY_RETRY_S // 60} мин")
+                    continue
             n = tries.get((j.name, day), 0)
             if n < self.DAILY_RETRIES:
                 tries[(j.name, day)] = n + 1
                 j._next = now + self.DAILY_RETRY_S
                 self.log.info(f"loop: {j.name} упал — повтор через {self.DAILY_RETRY_S // 60} мин ({n + 1}/{self.DAILY_RETRIES})")
+
+    HUNG_S = 4 * 3600  # task.run — до 2–3 ч; дольше — похоже на зависание (flock без таймаута, сеть)
+
+    def _check_hung(self, now: float) -> None:
+        """27.11 (ревью): дедлайна у джобы нет — 4 зависших фоновых останавливали всю фоновую работу молча (chat пишет
+        в лог каждую минуту — сторож «лог молчит» не срабатывал, selfcheck не стартовал). Раз на прогон — строка в канал."""
+        t0s, warned = self.__dict__.get("_t0", {}), self.__dict__.setdefault("_hung_warned", set())
+        for name in self.running():
+            t0 = t0s.get(name)
+            if t0 is None or now - t0 < self.HUNG_S or (name, t0) in warned:
+                continue
+            warned.add((name, t0))
+            text = f"❗ джоба {name} идёт {round((now - t0) / 3600, 1)} ч — похоже, зависла (перезапуск: deploy/restart.sh --now)"
+            self.log.warn(f"loop: {text}")
+            try:
+                ctx = self.runner.ctx_factory("hung", False)
+                mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
+                if mm and target:
+                    mm.post(target, text)
+            except Exception as e:  # noqa: BLE001 — предупреждение вторично
+                self.log.warn(f"loop: предупреждение о зависании не доставлено ({type(e).__name__})")
 
     def launch(self, now: float) -> tuple[list[str], list]:
         """Тик демона: due-джобы — по потокам, не дожидаясь. → (запущенные, итоги завершившихся
@@ -213,6 +244,7 @@ class Scheduler:
         фоновая (gitlab-comments со сборкой — до часа), чат отвечает (20.11: «@qwen» висел 30 мин)."""
         outcomes = self._collect()
         self._retry_daily(outcomes, now)
+        self._check_hung(now)
         started = []
         for j in self.due(now):
             if self._stop and j.name not in self.priority_jobs:
@@ -255,8 +287,13 @@ class Scheduler:
             return False
         if type(job.trigger).__name__ != "IntervalTrigger":
             return False
+        return self._corp_down()
+
+    def _corp_down(self) -> bool:
+        """netcheck сказал: корп-сеть лежит (GitLab/Jira недоступны)."""
+        ledger = getattr(self.runner, "ledger", None)
         try:
-            st = json.loads(ledger.get_state("netcheck.state", "") or "{}")
+            st = json.loads(ledger.get_state("netcheck.state", "") or "{}") if ledger is not None else {}
         except (ValueError, TypeError):
             return False
         return st.get("ok") is False

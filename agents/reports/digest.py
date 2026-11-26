@@ -123,6 +123,7 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
             notes = gl.mr_notes(r["id"])
         except Exception as e:  # noqa: BLE001 — источник недоступен: без его событий
             ctx.log.warn(f"digest events {r['id']}: {type(e).__name__}")
+            u["events_partial"] = True  # курсор не двигаем: события покажет следующий дайджест (27.11, ревью)
             continue
         short = r["id"].split("/")[-1]
         for n in notes:
@@ -143,6 +144,7 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
                     ev.append((c["at"], f"[Jira] {c['author']}: {_clip(c['body'])}"))
         except Exception as e:  # noqa: BLE001
             ctx.log.warn(f"digest events jira {key}: {type(e).__name__}")
+            u["events_partial"] = True
     if key:
         sk, cur = f"task.{key}.jira_status", u.get("status", "")
         prev = ctx.ledger.get_state(sk, "") or ""
@@ -156,11 +158,13 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
             posts += [p for p in (mm.search(f'"{key}"') if key else []) if key in p["text"]]
         except Exception as e:  # noqa: BLE001
             ctx.log.warn(f"digest events mm search {key}: {type(e).__name__}")
+            u["events_partial"] = True
         for pid in sorted(set(_PERMALINK.findall("\n".join(link_texts)))):
             try:
                 posts += [{**p, "linked": True} for p in mm.thread(pid)]
             except Exception as e:  # noqa: BLE001
                 ctx.log.warn(f"digest events mm thread {pid}: {type(e).__name__}")
+                u["events_partial"] = True
         seen = set()
         for p in posts:
             if p["post_id"] in seen or p["at"] <= since:
@@ -357,7 +361,7 @@ def _mark_events(ctx, units: list[dict], started: float) -> None:
     if ctx.dry_run:
         return
     for u in units:
-        if "events_since" in u:
+        if "events_since" in u and not u.get("events_partial"):
             ctx.ledger.set_state(_events_key(u), str(started))
 
 
@@ -436,7 +440,7 @@ def narrate(ctx, units):
             u["events"] = collect_events(ctx, u, u["events_since"])
         except Exception as e:  # noqa: BLE001
             ctx.log.warn(f"digest events {u['key']}: {type(e).__name__}: {e}")
-            u["events"] = []
+            u["events"], u["events_partial"] = [], True
     oc = getattr(ctx.services, "opencode", None)
     if oc is not None and ctx.settings.get("digest.sessions", True):
         budget = {"cold": ctx.settings.get("digest.max_cold_starts")}
@@ -497,6 +501,8 @@ def narrate(ctx, units):
             (r if r is not None else u)["note"] = notes.get(i, "")
     except Exception as e:  # noqa: BLE001
         ctx.log.warn(f"digest narrate: {type(e).__name__}: {e}")
+        for u in units:  # события собраны, но не рассказаны — следующий дайджест покажет их снова
+            u["events_partial"] = True
     _mark_events(ctx, units, started)
     return units
 

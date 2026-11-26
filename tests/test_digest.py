@@ -311,6 +311,23 @@ class TestEvents(unittest.TestCase):
         self.assertIn("[MM тред] zein: делаем в два этапа", text)
         self.assertEqual(self.ledger.get_state("task.ADAS-1.jira_status"), "In Progress")
 
+    def test_source_failure_keeps_cursor(self):
+        """27.11 (ревью): GitLab 5xx при сборе событий — курсор задачи не двигается, событие покажет следующий дайджест."""
+        from orchestrator.agents.reports import digest as D
+
+        gl = EvGitlab()
+        gl.mr_notes = lambda mr: (_ for _ in ()).throw(OSError("502"))
+        services = SimpleNamespace(gitlab=gl, jira=EvJira(), mattermost=EvMM())
+        ctx = Context(Settings({}), services, self.ledger, Logger(quiet=True), dry_run=False)
+        u = {"kind": "ticket", "key": "ADAS-1", "status": "In Progress",
+             "mrs": [{"id": "g/lmb!150", "mr": {"description": ""}}], "events_since": NOW}
+        collect_events(ctx, u, since=NOW)
+        self.assertTrue(u.get("events_partial"))
+        ok = {"kind": "ticket", "key": "ADAS-2", "status": "", "mrs": [], "events_since": NOW}
+        D._mark_events(ctx, [u, ok], NOW + 100)
+        self.assertEqual(self.ledger.get_state(D._events_key(u), ""), "")
+        self.assertEqual(self.ledger.get_state(D._events_key(ok), ""), str(NOW + 100))
+
 
 class TestMcpTools(unittest.TestCase):
     def test_mr_discussions_groups_threads(self):

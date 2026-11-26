@@ -110,6 +110,20 @@ class TestEvents(unittest.TestCase):
         self.assertEqual(notes["ticket.status"], ["watch.refresh_close: шагов до закрытия 2"])
         self.assertEqual(self.led.events_pending(), [])  # обработаны
 
+    def test_network_failure_retried_not_marked(self):
+        """27.11 (ревью): обработчик упал по сети — событие не помечено, повтор следующим тиком; не сеть — помечено."""
+        import urllib.error
+
+        W.poll(self.ctx, None)
+        self.mrs = [_mr(sha="b2")]
+        W.poll(self.ctx, None)
+        with mock.patch("orchestrator.agents.care.mr.scenarios.check", side_effect=urllib.error.URLError("timed out")):
+            events.dispatch(self.ctx)
+        self.assertEqual([e["kind"] for e in self.led.events_pending()], ["mr.head"])
+        with mock.patch("orchestrator.agents.care.mr.scenarios.check", side_effect=ValueError("bug")):
+            events.dispatch(self.ctx)
+        self.assertEqual(self.led.events_pending(), [])
+
     def test_merged_resumes_waiting_task(self):
         from orchestrator.agents.care.tickets import task_wait as TW
 
