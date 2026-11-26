@@ -155,6 +155,34 @@ class TestJiraComments(unittest.TestCase):
         self.assertIn("гейт режет лид 41% кадров", body)
         self.assertEqual((out["work"], out["human"]), (1, 1))
 
+    def test_work_draft_result_goes_to_owner_not_author(self):
+        """26.11 ADAS-51624: итог-черновик («не публиковал, жду OK») ушёл автору ответом — теперь мне в личку."""
+        eng = Eng(
+            [{"n": 1, "verdict": "work", "task": "прогнать окна в реплее"}],
+            work={
+                "addressed": [
+                    {
+                        "n": 1,
+                        "summary": "Прогнал оба окна; в Jira не публиковал (нужен твой OK), текст ответа ниже",
+                        "result": "СЛУЧАЙ 2 не воспроизводится",
+                    }
+                ]
+            },
+        )
+        ctx = self._ctx(eng)
+        posted = []
+        ctx.services.mattermost = SimpleNamespace(post=lambda target, text: posted.append((target, text)))
+        with (
+            mock.patch.object(JC.identity, "login", return_value="me"),
+            mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
+            mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
+        ):
+            JC.handle_one(ctx, JC.poll(ctx, None)[0])
+            _drain(ctx)
+        self.assertEqual(self.jira.commented, [])  # автору — ничего
+        self.assertEqual(posted[0][0], "self")
+        self.assertIn("СЛУЧАЙ 2 не воспроизводится", posted[0][1])
+
     def test_work_in_mr_lands_and_links_commit(self):
         mr = {
             "id": "g/lmb!151",

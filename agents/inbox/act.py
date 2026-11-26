@@ -11,6 +11,8 @@ ignore. Модель решает в сессии работы; что разр�
 
 from __future__ import annotations
 
+import re
+
 from ...core.slots import session_chain
 from ...services import units
 from .. import prompts, work
@@ -224,8 +226,41 @@ def _who(to: dict) -> str:
     return v.get("author") or v.get("login") or "владельца"
 
 
+# Итог работы — черновик для меня, а не ответ автору: модель сама пишет, что ждёт OK перед публикацией.
+_DRAFT = re.compile(
+    r"не (?:опубликовал|публиковал)|жду (?:твоего |вашего )?OK|нужен (?:твой |ваш )?OK|черновик (?:ответа|комментария)"
+    r"|текст (?:ответа )?ниже|текст для комментария[^.\n]{0,40}подготовлен",
+    re.I,
+)
+
+
+def _draft_to_owner(ctx, to: dict, text: str, mr: dict | None) -> None:
+    """Черновик — целиком мне в личку MM, строкой «к тебе» — в канал; автору ничего не публикуем.
+
+    26.11 ADAS-51624: модель написала итог как черновик («в Jira не публиковал (нужен твой OK), текст ответа ниже»),
+    а _reply опубликовал его Даниилу как ответ — комментарий, противоречащий сам себе."""
+    where = (
+        f"Jira {to['jira']['key']}" if "jira" in to
+        else f"тред {to['gl']['mr']}" if "gl" in to
+        else "тред MM"
+    )
+    mm = ctx.services.mattermost
+    ctx.effect(
+        "draft to owner",
+        where,
+        lambda: mm.post("self", f"📝 черновик ответа ({where}) — автору не отправлял, нужен твой OK:\n\n{text}"),
+        audit="act.work.draft",
+        detail=text[:80],
+    )
+    _to_human(ctx, to, "черновик ответа", "модель просит OK перед публикацией — текст в личке MM", mr)
+
+
 def _reply(ctx, to: dict, d: dict, mr: dict | None, sha: str) -> None:
-    """Итог пункта по адресу: «Сделал: …» + коммит в формате ссылок источника."""
+    """Итог пункта по адресу: «Сделал: …» + коммит в формате ссылок источника. Черновик (модель ждёт OK) — мне."""
+    draft = done_text(d, mr, sha, md_link)
+    if _DRAFT.search(draft):
+        _draft_to_owner(ctx, to, draft, mr)
+        return
     if "jira" in to:
         from .jira import _answer
 
