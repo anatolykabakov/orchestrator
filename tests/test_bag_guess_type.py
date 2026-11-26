@@ -5,7 +5,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from google.protobuf import wrappers_pb2
+try:
+    from google.protobuf import wrappers_pb2
+except ImportError:  # на хосте protobuf нет — тесты только в контейнере
+    raise unittest.SkipTest("нет protobuf")
 
 from orchestrator.services.bags import read as R
 

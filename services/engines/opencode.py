@@ -106,6 +106,23 @@ class OpencodeService:
         eff = eff or table.get(agent or "") or table.get("default")
         return f"{m}#{eff}" if eff and "#" not in m else m
 
+    def _backend(self, cwd: str | None) -> tuple[dict | None, list[str], dict]:
+        """Куда идёт команда opencode → (сервер или None, аргументы, окружение). Одинаково для run, export и delete:
+        без --server/--standalone CLI идёт в «background service» хоста со СВОЕЙ базой — 26.11 после переноса данных
+        (XDG_DATA_HOME) export видел старую базу: сессии демона «не существовали», каждая задача стартовала холодно."""
+        from orchestrator.services.engines import opencode_server
+
+        srv = (
+            opencode_server.ensure(_bin(), _env(None), getattr(self, "server_port", 49480), self.log)
+            if getattr(self, "server", False)
+            else None
+        )
+        env = _env(cwd)
+        if srv:
+            env["OPENCODE_PASSWORD"] = srv["password"]
+            return srv, ["--server", srv["url"]], env
+        return None, ["--standalone"], env
+
     def run(
         self,
         prompt: str,
@@ -123,17 +140,10 @@ class OpencodeService:
         fork=True (с resume): ход в форке — видит историю, основная сессия не меняется; id форка."""
         from orchestrator.services.engines import opencode_server
 
-        srv = (
-            opencode_server.ensure(_bin(), _env(None), getattr(self, "server_port", 49480), self.log)
-            if getattr(self, "server", False)
-            else None
-        )
-        env = _env(cwd)
+        srv, where, env = self._backend(cwd)
         if srv:  # MCP подключается на директорию — до хода, иначе первый вызов «Unknown tool» (24.11)
             opencode_server.warm(srv, cwd, log=self.log)
-        cmd = [_bin(), "run"] + (["--server", srv["url"]] if srv else ["--standalone"])
-        if srv:
-            env["OPENCODE_PASSWORD"] = srv["password"]
+        cmd = [_bin(), "run"] + where
         cmd += ["--format", "json", "--auto", "-m", self._with_effort(self._model(model), agent, effort, stream_path)]
         if agent:
             cmd += ["--agent", agent]
@@ -270,11 +280,12 @@ class OpencodeService:
             return {}
         # stdout в файл, не в pipe: в pipe opencode обрывает вывод на 256 КБ (большие сессии с
         # файлами целиком) — посреди UTF-8 символа; декодируем без падения
+        _, where, env = self._backend(cwd)
         with tempfile.TemporaryFile() as out:
             subprocess.run(
-                [_bin(), "session", "export", session_id],
+                [_bin(), "session", "export", *where, session_id],
                 cwd=cwd,
-                env=_env(cwd),
+                env=env,
                 stdout=out,
                 stderr=subprocess.DEVNULL,
             )
@@ -288,10 +299,11 @@ class OpencodeService:
     def delete_session(self, session_id: str, cwd: str) -> None:
         """Удалить сессию (одноразовый форк), основную не трогает."""
         if session_id.startswith("ses_"):
+            _, where, env = self._backend(cwd)
             subprocess.run(
-                [_bin(), "session", "delete", session_id],
+                [_bin(), "session", "delete", *where, session_id],
                 cwd=cwd,
-                env=_env(cwd),
+                env=env,
                 capture_output=True,
                 text=True,
             )

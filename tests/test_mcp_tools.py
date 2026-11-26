@@ -77,5 +77,31 @@ class Cheatsheet(unittest.TestCase):
             self.assertTrue(any(i.endswith("mcp_cheatsheet.md") for i in json.load(f)["instructions"]))
 
 
+class AgentPermissions(unittest.TestCase):
+    def test_no_escape_from_workspace(self):
+        """26.11 (ревью): `git grep -O<команда>`, `git diff --no-index <файл>`, глоб `tokens.jso?` и /proc/1/environ
+        проходили shell-права; у reader/chat не было external_directory deny."""
+        import fnmatch
+
+        with open(os.path.join(ROOT, "deploy", "opencode-agents.json"), encoding="utf-8") as f:
+            agents = json.load(f)["agent"]
+
+        def allowed(rules, cmd):  # opencode: последнее совпадение выигрывает
+            verdict = "deny"
+            for pat, v in rules.items():
+                if fnmatch.fnmatchcase(cmd, pat):
+                    verdict = v
+            return verdict == "allow"
+
+        for name, a in agents.items():
+            perm = a["permission"]
+            self.assertEqual(perm["external_directory"].get("*"), "deny", name)
+            for cmd in ("git grep -O'sh -c id' x", "git grep -nOsh x", "git diff --no-index /dev/null /etc/x",
+                        "git log --output=/tmp/x", "git blame --contents /etc/x f", "cat /proc/1/environ",
+                        "cat ~/.services_data_cache/tokens.json", "cat ../config/secrets.env", "rg --pre sh x ."):
+                self.assertFalse(allowed(perm["bash"], cmd), f"{name}: {cmd}")
+            self.assertTrue(allowed(perm["bash"], "git log --oneline -5"), name)
+
+
 if __name__ == "__main__":
     unittest.main()

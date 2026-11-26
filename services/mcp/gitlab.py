@@ -327,7 +327,43 @@ _GIT_BAD = (
     "--set-upstream",
     "--edit-description",
     "--force",
+    # 26.11 (ревью): чтение файлов вне репы и запуск программ — `diff/grep --no-index <любой файл>`,
+    # `blame --contents <файл>`, `grep -O<команда>` (пейджер = произвольная команда)
+    "--no-index",
+    "--contents",
+    "--open-files-in-pager",
 )
+# branch — только список (без позиционных аргументов: `branch x`, `branch -f x y` пишут ветки)
+_BRANCH_LIST = {"-a", "--all", "-r", "--remotes", "-l", "--list", "-v", "-vv", "--verbose", "--show-current",
+                "--no-color", "--color=never"}
+_BRANCH_VAL = ("--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format")
+
+
+def _git_args_bad(args: list[str]) -> str:
+    """Причина отказа для аргументов git_read или ''."""
+    if any(x == b or x.startswith(b + "=") for x in args[1:] for b in _GIT_BAD):
+        return "флаг записи/запуска программ/чтения вне репы запрещён"
+    if args[0] == "grep" and any(
+        x.startswith("-O") or (x.startswith("-") and not x.startswith("--") and "O" in x) for x in args[1:]
+    ):
+        return "grep -O (пейджер — запуск программы) запрещён"
+    if args[0] == "branch":
+        listing, take = False, False
+        for x in args[1:]:
+            if take:
+                take = False
+                continue
+            if x in _BRANCH_LIST:
+                listing = listing or x in ("-l", "--list")
+            elif x in _BRANCH_VAL[:5]:
+                take = True
+            elif x.startswith(tuple(v + "=" for v in _BRANCH_VAL)):
+                pass
+            elif listing and not x.startswith("-"):
+                pass  # шаблон после --list
+            else:
+                return "branch — только список: branch [-a|-r] [--list <шаблон>] [--contains <rev>] [--show-current]"
+    return ""
 
 
 def _git_read(a):
@@ -343,8 +379,9 @@ def _git_read(a):
     args = shlex.split(a.get("args") or "")
     if not args or args[0] not in _GIT_READ:
         return f"ERROR: подкоманда {args[:1]} не из {sorted(_GIT_READ)}"
-    if any(x == b or x.startswith(b + "=") for x in args[1:] for b in _GIT_BAD):
-        return "ERROR: флаг записи/запуска программ запрещён"
+    bad = _git_args_bad(args)
+    if bad:
+        return f"ERROR: {bad}"
     if args[0] == "tag" and (
         any(x in ("-d", "--delete", "-a", "-s", "-u", "-f", "--force", "-m", "-F") for x in args[1:])
         or not any(x in ("-l", "--list", "--contains", "--points-at", "--merged") or

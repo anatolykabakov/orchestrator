@@ -18,7 +18,7 @@
           "git show*": "allow",
           "git status*": "allow",
           "git blame*": "allow",
-          "git grep*": "allow",
+          "git grep*": "deny",
           "rg *": "allow",
           "grep *": "allow",
           "ls *": "allow",
@@ -92,7 +92,6 @@
           "*secrets.env*": "deny",
           "*services_data_cache*": "deny",
           "echo *$*": "deny",
-          "*environ*": "deny",
           "*tokens.json*": "deny",
           "grep -r*": "deny",
           "grep -R*": "deny",
@@ -107,7 +106,18 @@
           "grep *--recursive*": "deny",
           "grep * -r*": "deny",
           "grep * -R*": "deny",
-          "grep *-d recurse*": "deny"
+          "grep *-d recurse*": "deny",
+          "git *--no-index*": "deny",
+          "git *--output*": "deny",
+          "git *--contents*": "deny",
+          "git *--ext-diff*": "deny",
+          "git *--textconv*": "deny",
+          "*/proc/*": "deny",
+          "*environ*": "deny",
+          "*services_data_cach*": "deny",
+          "*tokens.jso*": "deny",
+          "*secrets.en*": "deny",
+          "rg *--pre*": "deny"
         },
         "skill": {
           "*": "deny",
@@ -142,6 +152,11 @@
           "/proc/**": "deny"
         },
         "external_directory": {
+          "*": "deny",
+          "/workspace/atom/orchestrator/config/skills/**": "allow",
+          "/home/gmktec/atom/orchestrator/config/skills/**": "allow",
+          "/workspace/atom/orchestrator/var/traces/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/traces/**": "allow",
           "/workspace/.conan2/**": "allow"
         }
       }
@@ -167,7 +182,7 @@
           "git show*": "allow",
           "git status*": "allow",
           "git blame*": "allow",
-          "git grep*": "allow",
+          "git grep*": "deny",
           "rg *": "allow",
           "grep *": "allow",
           "ls *": "allow",
@@ -243,7 +258,6 @@
           "*secrets.env*": "deny",
           "*services_data_cache*": "deny",
           "echo *$*": "deny",
-          "*environ*": "deny",
           "*tokens.json*": "deny",
           "grep -r*": "deny",
           "grep -R*": "deny",
@@ -258,7 +272,18 @@
           "grep *--recursive*": "deny",
           "grep * -r*": "deny",
           "grep * -R*": "deny",
-          "grep *-d recurse*": "deny"
+          "grep *-d recurse*": "deny",
+          "git *--no-index*": "deny",
+          "git *--output*": "deny",
+          "git *--contents*": "deny",
+          "git *--ext-diff*": "deny",
+          "git *--textconv*": "deny",
+          "*/proc/*": "deny",
+          "*environ*": "deny",
+          "*services_data_cach*": "deny",
+          "*tokens.jso*": "deny",
+          "*secrets.en*": "deny",
+          "rg *--pre*": "deny"
         },
         "skill": {
           "*": "deny",
@@ -320,7 +345,7 @@
           "git show*": "allow",
           "git status*": "allow",
           "git blame*": "allow",
-          "git grep*": "allow",
+          "git grep*": "deny",
           "rg *": "allow",
           "grep *": "allow",
           "ls *": "allow",
@@ -403,7 +428,6 @@
           "*secrets.env*": "deny",
           "*services_data_cache*": "deny",
           "echo *$*": "deny",
-          "*environ*": "deny",
           "*tokens.json*": "deny",
           "grep -r*": "deny",
           "grep -R*": "deny",
@@ -418,7 +442,18 @@
           "grep *--recursive*": "deny",
           "grep * -r*": "deny",
           "grep * -R*": "deny",
-          "grep *-d recurse*": "deny"
+          "grep *-d recurse*": "deny",
+          "git *--no-index*": "deny",
+          "git *--output*": "deny",
+          "git *--contents*": "deny",
+          "git *--ext-diff*": "deny",
+          "git *--textconv*": "deny",
+          "*/proc/*": "deny",
+          "*environ*": "deny",
+          "*services_data_cach*": "deny",
+          "*tokens.jso*": "deny",
+          "*secrets.en*": "deny",
+          "rg *--pre*": "deny"
         },
         "skill": {
           "*": "deny",
@@ -451,6 +486,11 @@
           "/proc/**": "deny"
         },
         "external_directory": {
+          "*": "deny",
+          "/workspace/atom/orchestrator/config/skills/**": "allow",
+          "/home/gmktec/atom/orchestrator/config/skills/**": "allow",
+          "/workspace/atom/orchestrator/var/traces/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/traces/**": "allow",
           "/workspace/.conan2/**": "allow"
         }
       }

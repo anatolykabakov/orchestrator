@@ -142,9 +142,25 @@ class TestGitRead(unittest.TestCase):
         self.assertTrue(self._call("r", "branch -D master").startswith("ERROR"))
         self.assertTrue(self._call("..", "log").startswith("ERROR"))
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_exec_and_outside_reads_rejected(self):
+        """26.11 (ревью): grep -O запускал команду, diff --no-index и blame --contents читали токены, branch -f
+        двигал ветки."""
+        mark = os.path.join(self.ws, "pwned")
+        for args in (
+            f"grep -O'touch {mark}' first",
+            f"grep -nO'touch {mark}' first",
+            "grep --open-files-in-pager=sh first",
+            "diff --no-index /dev/null /etc/hostname",
+            "grep --no-index x /etc",
+            "blame --contents /etc/hostname x",
+            "branch -f other HEAD",
+            "branch newb",
+            "branch -c master x",
+        ):
+            self.assertTrue(self._call("r", args).startswith("ERROR"), args)
+        self.assertFalse(os.path.exists(mark))
+        self.assertNotIn("ERROR", self._call("r", "branch -a --list 'ma*'"))
+        self.assertNotIn("ERROR", self._call("r", "branch --contains HEAD"))
 
 
 class TestOpencodeFailure(unittest.TestCase):
@@ -180,3 +196,38 @@ class TestJsonNotLast(unittest.TestCase):
         ):
             data, _ = O.OpencodeService.run_json(svc, "p", cwd="/tmp")
         self.assertEqual(data, {"type": "analysis", "steps": []})
+
+
+class TestSessionBackend(unittest.TestCase):
+    def test_export_and_delete_use_daemon_server(self):
+        """26.11: export/delete без --server шли в background service хоста со старой базой — сессии демона
+        «не существовали», каждая задача стартовала холодно."""
+        from orchestrator.services.engines import opencode as O
+        from orchestrator.services.engines import opencode_server as S
+
+        svc = O.OpencodeService.__new__(O.OpencodeService)
+        svc.log, svc.server, svc.server_port = None, True, 49480
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw.get("env", {})))
+            if kw.get("stdout") is not None:
+                kw["stdout"].write(b'{"messages": [1]}')
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        srv = {"url": "http://127.0.0.1:49480", "password": "pw"}
+        with mock.patch.object(S, "ensure", return_value=srv), mock.patch.object(O.subprocess, "run", side_effect=run):
+            self.assertTrue(svc.session_exists("ses_x", "/tmp"))
+            svc.delete_session("ses_x", "/tmp")
+        for cmd, env in calls:
+            self.assertIn("--server", cmd)
+            self.assertEqual(env.get("OPENCODE_PASSWORD"), "pw")
+        svc.server = False
+        calls.clear()
+        with mock.patch.object(O.subprocess, "run", side_effect=run):
+            svc.session_exists("ses_x", "/tmp")
+        self.assertIn("--standalone", calls[0][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

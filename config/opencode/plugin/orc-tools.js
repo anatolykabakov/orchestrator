@@ -107,7 +107,7 @@ const SHELL_SUBST = [
   [/(^|[;&|]\s*)git\s+(fetch|checkout|switch|reset|commit|push|pull|stash|clean|tag\s+\w)/, "запись в git — не твоя: правки делай edit/write, коммит и push делает оркестратор"],
   [/(^|[;&|]\s*)(sed|awk)\b/, "sed/awk → диапазон файла: read {path, offset, limit}; фильтр строк: rg/grep + cut/sort"],
   [/(^|[;&|]\s*)(python3?|node|perl|bash|sh)\b/, "интерпретаторы запрещены: JSON → jq; счёт/фильтр → rg -c, wc, sort|uniq -c; данные бэга → tools.orcbags.*"],
-  [/(^|[;&|]\s*)grep\s+-[a-zA-Z]*r/, "рекурсивный grep → инструмент grep (pattern, path, include) или cd <клон> && git grep -n"],
+  [/(^|[;&|]\s*)grep\s+-[a-zA-Z]*r/, "рекурсивный grep → инструмент grep (pattern, path, include) или rg -n <шаблон> <клон>"],
   [/(^|[;&|]\s*)(od|xxd|hexdump|strings)\b/, "бинарные дампы недоступны: формат сообщения — по proto/pod в коде, данные бэга — tools.orcbags.*"],
   [/(^|[;&|]\s*)(make|cmake|ctest|conan|ninja|\.\/|build\/)/, "сборка/тесты/запуск → tools.orcgitlab.build_check({path: <репа>})"],
   [/\$HOME|\benv\b|printenv|\/root\/|\.conan2|secrets|tokens\.json/, "окружение, домашние каталоги, conan-кэш и секреты закрыты: зависимость — tools.orcgitlab.gitlab_file/gitlab_grep по её репе"],
