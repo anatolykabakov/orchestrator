@@ -74,8 +74,8 @@ def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
 
 def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = ""):
     """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от base_branch (цепочка поверх открытого
-    MR) или от дефолтной. new_mr (заголовок) — просят отдельный MR: новая ветка от дефолтной, открытый MR задачи
-    не трогаем. MR задачи на ручной паузе — не правим: → (None, "", "hold:<id>"). → (wt, branch, mr_ref)."""
+    MR) или от дефолтной. new_mr (заголовок) — просят отдельный MR: новая ветка (от base_branch, если план строит
+    поверх MR, иначе от дефолтной), открытый MR задачи не трогаем. MR задачи на ручной паузе — не правим: → (None, "", "hold:<id>"). → (wt, branch, mr_ref)."""
     from orchestrator.agents.inbox import hold as holds
 
     gl = ctx.services.gitlab
@@ -94,8 +94,8 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "")
         return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, existing[0]["id"]
     tail = ("-" + re.sub(r"[^a-z0-9]+", "-", new_mr.lower()).strip("-")[:24]) if new_mr else ""
     branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-") + tail)[:64].rstrip("-")
-    if new_mr:
-        base_branch = ""  # отдельный MR — от дефолтной ветки, не поверх открытого MR задачи
+    # 27.11 ADAS-55590: шаг rc с base rc!1 и new_mr ушёл веткой от пустого master — base плана (stack_base: мой
+    # открытый MR той же репы) не сбрасываем; в открытый MR задачи new_mr не коммитит и так (existing выше)
     wt = fresh_worktree(ctx.settings, gl, repo, base_branch or gl.default_branch(repo), branch, ctx.log)
     return wt, branch, ""
 

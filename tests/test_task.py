@@ -804,6 +804,13 @@ class CheckoutNewMrAndHold(unittest.TestCase):
         self.assertTrue(branch.startswith("orc/ADAS-1-contentequals"))
         self.assertEqual(fw.call_args[0][3], "master")
 
+    def test_new_mr_keeps_stack_base(self):
+        """27.11 ADAS-55590: base rc!1 + new_mr — ветка поверх orc/ADAS-55566, не от пустого master."""
+        ctx = self._ctx([])
+        with patch_task("fresh_worktree", return_value="/wt") as fw:
+            T._checkout(ctx, "ADAS-2", "g/rc", "orc/ADAS-55566", "IVI POD")
+        self.assertEqual(fw.call_args[0][3], "orc/ADAS-55566")
+
 
 class TestBuildFirst(unittest.TestCase):
     """25.11 (ревью сессий ADAS-55515): dev отчитался о правке без build_check — тот же ход «собери и почини»."""
