@@ -1,7 +1,7 @@
 """inbox.core — общее у адаптеров входа от людей (GitLab, Jira, Mattermost): запрос, сессия, вердикты.
 
 Адаптер (inbox/gitlab, inbox/jira, inbox/mm) опрашивает свой источник, дедупит и знает, куда отвечать;
-ход модели — по промпту ИСТОЧНИКА (тексты не трогаем, docs/inbox_restructure_plan.md). Здесь только то,
+ход модели — по промпту ИСТОЧНИКА (тексты не трогаем, docs/archive/inbox_restructure_plan.md). Здесь только то,
 что у них действительно одинаково:
   Request      — запрос {source, author, mine, text, ticket, mr, reply_to, dedup_key};
   session_for  — тикет (и MR не чужой) → сессия ЗАДАЧИ opencode.session.<тикет>, иначе — сессия треда;

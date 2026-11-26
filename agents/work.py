@@ -1,7 +1,7 @@
 """work — общий исполнитель «сделай» для юзкейсов: ход в сессии задачи и посадка правки.
 
 Им пользуются gitlab_comments (правки по тредам ревью), jira_comments (`work` из комментариев тикета) и
-дальше inbox (docs/inbox_restructure_plan.md). Промпты остаются у юзкейсов: сюда приходит уже готовый текст,
+дальше inbox (docs/archive/inbox_restructure_plan.md). Промпты остаются у юзкейсов: сюда приходит уже готовый текст,
 work отвечает только за механику —
   turn          — ход модели в сессии (run_json), ответ — dict или None, если не разобран;
   parse_report  — {addressed, skipped} хода правки → ({n: {summary, result}}, {n: reason});

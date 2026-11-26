@@ -9,7 +9,7 @@ GitLab / Jira / Mattermost под его аккаунтом, гоняет лок
 
 ## Юзкейсы
 
-Устройство — [`docs/inbox_restructure_plan.md`](docs/inbox_restructure_plan.md) (схема). «Мои MR» — где я
+Устройство — [`docs/archive/inbox_restructure_plan.md`](docs/archive/inbox_restructure_plan.md) (схема). «Мои MR» — где я
 автор **или** в Assignees (`GitlabLive.open_mrs`). Расписание — `config/jobs.yaml`.
 
 **Inbox — всё, что пишут люди** (`agents/inbox/`: ядро `core.py` + адаптеры; промпт у каждого источника свой).
@@ -241,4 +241,4 @@ SOCKS-прокси и credential-хелпера); fetch/push — по HTTPS+PAT,
 | `deploy/` | Dockerfile, compose, entrypoint, `restart.sh`, сторож |
 | `agents/` | юзкейсы по слоям: `inbox/` (входящие: gitlab, jira, mm, очередь `work`), `work.py` (ход, посадка, все коммиты и push), `care/` (review, pipeline, bump_deps), `task.py`, `reports/` (digest, backlog), `infra/` (selfcheck, netcheck); `taskctx.py`, `prompts.py` — общие. `core/`, `runtime/` — реестр, контекст, ledger, планировщик; `services/` — адаптеры |
 | `tests/snapshots/` | снимки промптов: тексты ходов модели по юзкейсам, сверяются побайтно (`ORC_UPDATE_SNAPSHOTS=1` — осознанно обновить) |
-| `docs/` | [`safety.md`](docs/safety.md), [`settings.md`](docs/settings.md), [`inbox_restructure_plan.md`](docs/inbox_restructure_plan.md) (схема юзкейсов), дизайн-заметки |
+| `docs/` | [`safety.md`](docs/safety.md), [`settings.md`](docs/settings.md), [`inbox_restructure_plan.md`](docs/archive/inbox_restructure_plan.md) (схема юзкейсов), дизайн-заметки |

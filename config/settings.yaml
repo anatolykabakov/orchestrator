@@ -57,10 +57,7 @@ runbooks:
 # Рунбук на ЮЗКЕЙС (контекст + граблы) — читается первым,
 # скармливается в т.ч. кодеру (anti-галлюцинация, кросс-репо: adcu_soc_sw).
 usecase_runbooks:
-  mr_review: config/runbooks/usecases/mr_review.md
-  gitlab_comments: config/runbooks/usecases/gitlab_comments.md
   fix_pipeline: config/runbooks/usecases/fix_pipeline.md
-  chat: config/runbooks/usecases/chat.md
 # inbox — вход от людей (agents/inbox): общие лимиты адаптеров и очередь фоновой работы work.
 inbox:
   # @qwen в MM с этими словами — «похоже на работу»: «взял» сразу, тот же ход — в очередь work (джоба work)
@@ -121,7 +118,7 @@ coder:
   opencode_model: local-server/halogen-qwen3.8-flash-next
   timeout: 3000
 # Общий каталог реп — cwd всех сессий задач (задача = одна сессия opencode на тикет, правки
-# прямо в рабочих репах; docs/task_session_plan.md). Репа <group>/<имя> берётся из
+# прямо в рабочих репах; docs/archive/task_session_plan.md). Репа <group>/<имя> берётся из
 # <workspace>/<имя>; нет — оркестратор клонирует её туда же (полная история).
 workspace: ~/atom
 # Репы в фокусе задач (список в промпте task) и нестандартные пути.
@@ -228,22 +225,6 @@ notify:
 # строка мне), как в DEFAULTS: за неделю 31 правка сам без откатов, а ask давал половину «❗ к тебе» (40 из 79).
 # Спрашивать остаётся только необратимое: merge, force_push, close_ticket, pin_rollback, накат по чужой просьбе.
 autonomy: {}
-
-# ревью задач по профилю (agents/care/task_watch.py, джобы task-watch-*): закрытые — выполнены ли условия
-# закрытия, в работе — не висят ли; итог постом в канал профиля
-task_watch:
-  aw:
-    title: "Задачи AW"
-    jql: "project = ADAS AND labels in (appware, aw)"
-    channel: gr69xji8n3dyxj83xq3fk3z71e
-    closed_days: 1
-    stale_days: 5
-  mine:
-    title: "Мои задачи"
-    jql: "project = ADAS AND assignee = currentUser()"
-    channel: oec8yhx4s78ifqnzzaw7dqz3pr
-    closed_days: 1
-    stale_days: 5
 
 # Постоянный `opencode serve` для ходов демона (services/engines/opencode_server, 23.11): MCP не переподключается каждый ход —
 # каталог инструментов 1 раз вместо 5–8 за сессию, без «Unknown tool»; таймаут — session.interrupt на сервере; сервер

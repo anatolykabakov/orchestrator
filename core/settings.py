@@ -220,7 +220,6 @@ KNOWN_SECTIONS = frozenset(
         "session",
         "task",
         "task_review",
-        "task_watch",
         "usecase_runbooks",
         "user",
         "workspace",

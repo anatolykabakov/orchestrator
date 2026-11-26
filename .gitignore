@@ -4,3 +4,5 @@ config/settings.local.yaml
 var/
 __pycache__/
 *.pyc
+# рабочие каталоги Claude Code (worktree'ы со старыми копиями модулей)
+.claude/

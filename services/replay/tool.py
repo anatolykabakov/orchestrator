@@ -177,10 +177,6 @@ def _lock_of(spec: str) -> tuple[str, Path]:
     return f"lock {what}@{sha[:8]}", path
 
 
-def _src_sha() -> str:
-    return subprocess.run(["git", "-C", str(SRC), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-
-
 def _alive(pidfile: Path) -> bool:
     """Сборка ещё идёт. Зомби (завершилась, но PID 1 контейнера её не прибрал) — не идёт."""
     try:

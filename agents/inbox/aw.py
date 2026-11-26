@@ -86,20 +86,6 @@ def request_contract(p: dict) -> str:
     return prompts.render("aw.contract", var=p["var"], cls=p["class"], passport=aw_migration.render_passport(p))
 
 
-def request_impl(p: dict, test: str) -> str:
-    """Ступень 2: AW-нода до зелёного AW-параметра; тест — только список параметров (aw.md, impl)."""
-    pkg = (p.get("package") or "").strip() or "(репы пакета ещё нет)"
-    return prompts.render(
-        "aw.impl",
-        var=p["var"],
-        cls=p["class"],
-        test=test,
-        package=pkg,
-        hint="",
-        passport=aw_migration.render_passport(p),
-    )
-
-
 def default_package(p: dict) -> str:
     """Каталог пакета ноды внутри adcu по умолчанию: app/atom/<ключ конфига или имя без _node>."""
     return "app/atom/" + (p.get("key") or re.sub(r"_?(aw_)?node_?$", "", p["var"]))

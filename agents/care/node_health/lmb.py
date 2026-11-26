@@ -300,10 +300,6 @@ def _present(line) -> bool:
     return (c.get("length") or 0) > 0 or (c.get("a0") or 0) != 0
 
 
-def _side(line) -> str:
-    return "L" if line["curve"]["a0"] > 0 else "R"
-
-
 def frame_metrics(raw: dict, lmb: dict, params: dict) -> tuple[dict, dict]:
     """Темп, лаг, новизна кадра, позиционные слоты, перестроения, статусы и типы сторон, удержание без наблюдений.
     Сторона J3 — по знаку a0 (у J3 слоты не позиционные); у LMB — слот [0] левый, [1] правый (SEM.REQ.003)."""

@@ -1,4 +1,4 @@
-"""Задача = одна сессия opencode (docs/task_session_plan.md): ключи, тёплый/холодный старт, роли."""
+"""Задача = одна сессия opencode (docs/archive/task_session_plan.md): ключи, тёплый/холодный старт, роли."""
 
 import os
 import subprocess

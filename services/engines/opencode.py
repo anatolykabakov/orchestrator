@@ -7,7 +7,7 @@ opencode = движок исполнения на локальном qwen (ко�
                           коммит/пуш — отдельный шаг оркестрации.
   • ask(prompt)         — чистая трансформация (triage/decide): без рабочего дерева и правок.
 Наблюдаемость: session_id возвращается наружу (хранится в ledger), транскрипт читаем через
-`opencode session export` (export_session/render_session_md/dump_session).
+`opencode session export` (export_session/dump_session).
 
 Уроки спайка: не общий фоновый сервис хоста (рвался под частыми вызовами, не знает путей контейнера) — либо
 `--standalone` (свой сервер на ход), либо свой постоянный `opencode serve` (services/engines/opencode_server, 23.11);
@@ -335,9 +335,6 @@ class OpencodeService:
         """opencode знает эту сессию (резюм `-s` продолжит её, а не создаст новую пустую)."""
         return bool(session_id.startswith("ses_") and self.export_session(session_id, cwd))
 
-    def render_session_md(self, data: dict) -> str:
-        return render_session_md(data)
-
     def dump_session(self, session_id: str, cwd: str, dest: str) -> str:
         data = self.export_session(session_id, cwd)
         if not data:
@@ -390,9 +387,6 @@ class FakeOpencode:
 
     def session_exists(self, session_id, cwd):
         return False
-
-    def render_session_md(self, data):
-        return render_session_md(data)
 
     def dump_session(self, session_id, cwd, dest):
         return ""

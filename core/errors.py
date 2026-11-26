@@ -14,5 +14,3 @@ class SkipItem(OrcError):
     """«Нечего делать» для этого элемента — не ошибка, а пропуск."""
 
 
-# В local_coder StepStop и был SkipItem — держим как алиас.
-StepStop = SkipItem

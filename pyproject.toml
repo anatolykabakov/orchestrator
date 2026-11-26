@@ -23,12 +23,27 @@ orc = "orchestrator.cli:main"
 [tool.setuptools]
 # корень репозитория — сам пакет orchestrator
 package-dir = { "orchestrator" = "." }
+# все подпакеты (ревью 26.11: были только 5 верхних — pip install давал пакет без agents.care, services.*)
 packages = [
     "orchestrator",
     "orchestrator.agents",
+    "orchestrator.agents.care",
+    "orchestrator.agents.care.node_health",
+    "orchestrator.agents.inbox",
+    "orchestrator.agents.infra",
+    "orchestrator.agents.reports",
     "orchestrator.core",
     "orchestrator.runtime",
     "orchestrator.services",
+    "orchestrator.services.aw",
+    "orchestrator.services.bags",
+    "orchestrator.services.conan",
+    "orchestrator.services.engines",
+    "orchestrator.services.gitlab_api",
+    "orchestrator.services.integrations",
+    "orchestrator.services.mcp",
+    "orchestrator.services.replay",
+    "orchestrator.services.vcs",
 ]
 
 [tool.setuptools.package-data]

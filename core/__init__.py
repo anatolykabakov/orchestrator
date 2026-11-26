@@ -1,4 +1,4 @@
-from .errors import OrcError, SkipItem, StepStop
+from .errors import OrcError, SkipItem
 from .agent import (
     Agent,
     FunctionAgent,
@@ -17,7 +17,6 @@ from . import registry
 __all__ = [
     "OrcError",
     "SkipItem",
-    "StepStop",
     "Agent",
     "FunctionAgent",
     "Pipeline",
