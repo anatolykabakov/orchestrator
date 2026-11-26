@@ -49,10 +49,17 @@ def level(job: str, text: str, settings=None) -> str:
 
 
 def signature(unit: str, text: str) -> str:
-    """Смысл строки без ссылок, чисел и имён бэгов: «✅ гейт чистый» по разным заездам — одна подпись."""
+    """Смысл строки без ссылок, чисел и имён бэгов: «✅ гейт чистый» по разным заездам — одна подпись. Тред (note_N)
+    — часть смысла: 26.11 «❗ [тред](…#note_A) — триаж: решать тебе» и то же про note_B склеивались, вторая терялась."""
+    notes = ",".join(sorted(set(re.findall(r"(?:note_|discussion_r?)([0-9a-f]+)", text))))
     t = _LINK.sub(r"\1", text)
     t = re.sub(r"BAG_[\d_]+|[0-9a-f]{7,40}|\d+", "N", t)
-    return hashlib.sha1(f"{unit}|{t[:160]}".encode()).hexdigest()[:16]
+    return hashlib.sha1(f"{unit}|{t[:160]}|{notes}".encode()).hexdigest()[:16]
+
+
+def _no_mention(s: str) -> str:
+    """Подсказка команды в корне треда — без @: поиск чата находит отредактированный корень как @qwen-запрос."""
+    return re.sub(r"@(qwen\b)", r"\1", s)
 
 
 def merge_autonomy(items: list[dict]) -> list[dict]:
@@ -127,7 +134,7 @@ def _flag_root(ctx, mm, unit: str, root: str, text: str) -> None:
     if not hasattr(mm, "update_post"):
         return
     title = ctx.ledger.get_state(f"notify.title.{unit}", "") or f"🧵 **{unit}** — журнал работы"
-    short = _LINK.sub(r"\1", text).removeprefix("❗ к тебе:").strip()[:140]
+    short = _no_mention(_LINK.sub(r"\1", text).removeprefix("❗ к тебе:").strip())[:140]
     try:
         mm.update_post(root, f"{title}\n❗ ждёт тебя ({time.strftime('%d.%m %H:%M')}): {short}")
     except Exception:  # noqa: BLE001 — пометка вторична
@@ -171,7 +178,10 @@ def daily_flag(ctx, mm, kind: str, text: str, keep: int = 5) -> None:
     """❗ в дневном треде — строкой в корне (последние keep): видно в канале без открытия треда."""
     k = f"notify.daily_flags.{kind}.{today()}"
     flags = [f for f in (ctx.ledger.get_state(k, "") or "").split("\n") if f]
-    short = re.sub(r"^(?:[\w-]+:\s*)?❗\s*(?:к тебе:)?\s*", "", _LINK.sub(r"\1", text)).strip()[:140]
+    # «job: ref — ❗ к тебе: …» → «job: …» (26.11: префикс и ❗ задваивались, срез обрывал команду)
+    plain = _no_mention(_LINK.sub(r"\1", text))
+    m = re.match(r"^([\w-]+):\s*(?:[^❗]*?—\s*)?❗\s*(?:к тебе:)?\s*(.*)$", plain, re.S)
+    short = (f"{m.group(1)}: {m.group(2)}" if m else plain).strip()[:200]
     flags = (flags + [f"❗ {time.strftime('%H:%M')} {short}"])[-keep:]
     ctx.ledger.set_state(k, "\n".join(flags))
     base = (ctx.ledger.get_state(f"notify.daily_title.{kind}.{today()}", "") or "").split("\n❗")[0]
@@ -181,6 +191,12 @@ def daily_flag(ctx, mm, kind: str, text: str, keep: int = 5) -> None:
             mm.update_post(root, base + "\n" + "\n".join(flags))
         except Exception:  # noqa: BLE001
             pass
+
+
+def _mark_sent(ctx, items: list[dict], now: float) -> None:
+    for it in items:
+        if it.get("_sig"):
+            ctx.ledger.set_state(it["_sig"], str(now))
 
 
 def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
@@ -205,7 +221,7 @@ def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
             if now - float(ctx.ledger.get_state(sk, "0") or 0) < REPEAT_S:
                 ctx.log.info(f"notify[повтор] {_line(it)}")
                 continue
-            ctx.ledger.set_state(sk, str(now))
+            it["_sig"] = sk  # отметка — после доставки: 26.11 MM 503 → «повтор» на следующем тике, ❗ терялась на сутки
             it["_flag"] = "❗" in it["text"]
         by_unit.setdefault(unit, []).append(it)
     for unit, its in by_unit.items():
@@ -215,6 +231,7 @@ def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
             continue
         for msg in chunks(head, [f"• {it['text']}" for it in its]):
             mm.post_thread(target, msg, root)
+        _mark_sent(ctx, its, now)
         flagged = [it for it in its if it.get("_flag")]
         if flagged:
             _flag_root(ctx, mm, unit, root, flagged[-1]["text"])
@@ -222,6 +239,7 @@ def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
         root = daily_root(ctx, mm, target, "misc", f"📣 **Оркестратор · {day_label()}** — сеть, накат, уроки, прочее без тикета")
         for msg in chunks(head, [f"• {_line(it)}" for it in chan]):
             mm.post_thread(target, msg, root) if root else mm.post(target, msg)
+        _mark_sent(ctx, chan, now)
         for it in chan:
             if "❗" in it["text"] and root:
                 daily_flag(ctx, mm, "misc", f"{job}: {_line(it)}")

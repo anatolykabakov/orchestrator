@@ -212,3 +212,53 @@ class TestOnceAfterDelivery(unittest.TestCase):
             self.assertFalse(led.done("notify", "k1"))  # до доставки не помечено
             RN._notify(ctx, "job", "p", False)
             self.assertEqual(led.done("notify", "k1"), marked)
+
+
+class TestReviewNotifyFixes(unittest.TestCase):
+    """Ревью 26.11: п.58 (разные треды — одна подпись), п.7 (подпись до доставки), п.57 (корень демона — команда)."""
+
+    def _ctx(self, led):
+        return Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(), led, Logger(quiet=True), dry_run=False)
+
+    def test_signature_keeps_thread(self):
+        from orchestrator.runtime.notify import signature
+
+        a = "❗ к тебе: [тред](https://g/x!1#note_1200202) — триаж: решать тебе"
+        b = "❗ к тебе: [тред](https://g/x!1#note_1200209) — триаж: решать тебе"
+        self.assertNotEqual(signature("u", a), signature("u", b))
+        self.assertEqual(signature("u", "✅ гейт чистый BAG_2026_11_24_08_48_01"),
+                         signature("u", "✅ гейт чистый BAG_2026_11_25_09_00_00"))
+
+    def test_signature_marked_after_delivery(self):
+        from orchestrator.runtime import notify as N
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        led.set_state("notify.thread.ADAS-1", "root1")
+
+        class Down:
+            def post_thread(self, target, msg, root=None):
+                raise OSError("mm 503")
+
+        class Up:
+            def __init__(self):
+                self.sent = []
+
+            def post_thread(self, target, msg, root=None):
+                self.sent.append(msg)
+                return "p"
+
+        item = {"text": "❗ к тебе: CI красный", "ref": "ADAS-1", "unit": "ADAS-1"}
+        with self.assertRaises(OSError):
+            N.deliver(self._ctx(led), "job", [dict(item)], Down(), "c", lambda h, lines: ["\n".join(lines)])
+        up = Up()
+        N.deliver(self._ctx(led), "job", [dict(item)], up, "c", lambda h, lines: ["\n".join(lines)])
+        self.assertTrue(any("CI красный" in m for m in up.sent))  # после сбоя — не «повтор»
+
+    def test_daemon_roots_are_not_commands(self):
+        from orchestrator.agents.inbox.mm import _from_daemon
+        from orchestrator.runtime.notify import _no_mention
+
+        self.assertTrue(_from_daemon("📣 **Оркестратор · 26.11** — сеть\n❗ 13:30 ride-bot: закинь — «@qwen …»"))
+        self.assertTrue(_from_daemon("🧵 **ADAS-1** — журнал работы"))
+        self.assertFalse(_from_daemon("@qwen продолжи ADAS-1"))
+        self.assertEqual(_no_mention("ответь «@qwen закинь ADAS-1»"), "ответь «qwen закинь ADAS-1»")

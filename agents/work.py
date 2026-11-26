@@ -98,12 +98,13 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
     """Правка модели в чекауте → сборка → коммит+push (live) | патч в traces и откат (dry).
     repair(why) → bool — ход кодера на красную сборку (одна попытка, та же сессия): 20.11 перевод детектора LMB
     на SteadyNow() упал «no member SteadyNow» (appware 2.3.0) и откатился без попытки поднять зависимость.
-    → (pushed, sha). dry: sha='<sha>' при непустой зелёной правке — для показа ответов."""
+    → (pushed, sha); pushed=None — в дереве нет изменений (нечего сажать: пункт без кода или кодер ничего не правил).
+    dry: sha='<sha>' при непустой зелёной правке — для показа ответов."""
     git = ctx.services.git
     if not git.dirty(wt.path):
         if want_fix:
-            ctx.log.info(f"{mr['id']}: кодер отчитался о правке, но файлы не изменены — к человеку")
-        return False, ""
+            ctx.log.info(f"{mr['id']}: кодер отчитался о сделанном, файлы не изменены")
+        return None, ""
     if not want_fix:  # правил, но ничего не addressed — не пушим непрошеное
         ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")
         discard(wt.path, "HEAD")

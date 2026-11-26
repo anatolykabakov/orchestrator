@@ -64,7 +64,9 @@ def poll(ctx, _params):
     return fresh + others
 
 
-_DAEMON_POST = re.compile(r"^\s*(\*\*[\w .-]+\*\*|СТАТУС ·)")
+# 26.11 (ревью сессий): корни тредов notify (📣/📋/🧵/📈/🧐 …) без подписи ИИ — чат принял корень дневного треда
+# с подсказкой «@qwen …» за команду владельца и выдал pin с owner=True
+_DAEMON_POST = re.compile(r"^\s*(\*\*[\w .-]+\*\*|СТАТУС ·|📣|📋|🧵|📈|🧐|🩺|📊|🗓)")
 
 
 def _from_daemon(text: str) -> bool:

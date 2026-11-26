@@ -217,7 +217,7 @@ def thread_link(ctx, msg: dict) -> str:
     """«[автор в треде](permalink)» — ссылка на сообщение MM для отчётов мне."""
     mm = ctx.services.mattermost
     url = mm.permalink(msg["post_id"]) if hasattr(mm, "permalink") and msg.get("post_id") else ""
-    who = msg.get("author", "?")
+    who = msg.get("author") or "?"  # ключ есть, значение None — «[None в треде]» (ревью 26.11)
     return f"[{who} в треде]({url})" if url else f"{who} в треде"
 
 
@@ -388,8 +388,10 @@ def run_work(ctx, p) -> dict:
     answered_jira = []
     for it in items:
         n = it["n"]
-        if n in done and (not mr or pushed):
-            _reply(ctx, it["to"], done[n], mr, sha)
+        clean = mr and pushed is None and n in done  # дерево не менялось: описание MR, ответ — не «правка не легла»
+        if n in done and (not mr or pushed or clean):
+            d = {**done[n], "summary": f"{done[n]['summary'].rstrip('.')} (в коде ничего не менял)"} if clean else done[n]
+            _reply(ctx, it["to"], d, mr, "" if clean else sha)
             if "jira" in it["to"]:
                 answered_jira.append(it["to"]["jira"])
             units.event(
