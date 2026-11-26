@@ -181,7 +181,7 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                 continue
             hint = f" (правка прошлого хода — в патче {st['patch']}: он не лёг, перенеси её)" if st.get("patch") else ""
             lines.append(
-                f"#{n} ({labels[n]}) [{repo_dir(ctx, wt)}/, ветка {branch}] {st['action']}{hint}"
+                f"#{n} ({labels.get(st.get('n', n), n)}) [{repo_dir(ctx, wt)}/, ветка {branch}] {st['action']}{hint}"
                 f" | Тест: {st['test'] or '(подбери сам)'}"
             )
         if not lines and not applied:

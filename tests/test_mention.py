@@ -172,6 +172,25 @@ class TestMention(unittest.TestCase):
                 self.run_one(ctx)
         self.assertTrue(self.ledger.done("chat", "p1"))
 
+    def test_bad_route_gives_up_to_owner(self):
+        """27.11 (ревью): после chat_attempts упоминание не пропадает молча — «❗ к тебе» со ссылкой на тред."""
+        ctx = self.ctx([{"x": 1}] * 3)
+        for _ in range(3):
+            with self.assertRaises(Exception):
+                self.run_one(ctx)
+        self.assertEqual(sum("❗ к тебе" in r and "mm/pl/p1" in r for r in self.reports), 1)
+
+    def test_gitlab_down_is_not_an_attempt(self):
+        """27.11 (ревью): сеть лежит — упоминание ждёт её возврата, не помечается после 3 тиков без ответа."""
+        self.gl = SimpleNamespace(open_mrs=mock.Mock(side_effect=OSError("timed out")))
+        ctx = self.ctx([])
+        for _ in range(5):
+            with self.assertRaises(Exception):
+                self.run_one(ctx)
+        self.assertFalse(self.ledger.done("chat", "p1"))
+        self.assertEqual(self.ledger.get_state("chat.attempts.p1", ""), "")
+        self.assertEqual(self.reports, [])
+
     def test_run_work_replies_with_commit(self):
         ctx = self.ctx([])
         p = {

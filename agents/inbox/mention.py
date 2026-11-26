@@ -114,7 +114,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     eng = engine(ctx, "chat")
     cat, index = sessions.catalog(ctx)
     if sessions.GITLAB_DOWN in index:  # без списка моих MR решать по старым копиям реп нельзя — следующий тик
-        raise RuntimeError("GitLab не ответил — разберу упоминание, когда вернётся")
+        raise sessions.GitlabDown("GitLab не ответил — разберу упоминание, когда вернётся")
     route = sessions.route(ctx, eng, who=msg.get("author", "?"), thread=thread, query=query, cat=cat, owner=False)
     if not route.get("help"):
         ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — молчу: {route.get('why', '')}"[:300])

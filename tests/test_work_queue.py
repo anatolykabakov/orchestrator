@@ -406,6 +406,22 @@ class TestTaskFromChat(unittest.TestCase):
         self.assertEqual([t for _, t in self.replies if "ADAS-54775" in t].__len__(), 1)
         self.assertFalse(any(t.startswith("взял:") for _, t in self.replies))
 
+    def test_label_does_not_hide_ack(self):
+        """27.11 (ревью): тред привязан к тикету (метка «по ADAS-N»), модель ответила без ключа — кодовое «взял» уходит."""
+        out = 'Сейчас посмотрю.\n```json\n{"actions": [{"do": "ADAS-54775"}]}\n```'
+        tgt = {"key": "task:ADAS-54775", "label": "ADAS-54775", "ticket": "ADAS-54775"}
+        with mock.patch.object(MM, "resolve_ticket", return_value=""), mock.patch.object(MM, "_target", return_value=tgt):
+            res = MM.handle_one(self.ctx(out=out), self.MSG)
+        self.assertTrue(res["queued"])
+        self.assertTrue(any(t.startswith("взял: ADAS-54775") for _, t in self.replies), self.replies)
+
+    def test_key_match_by_word(self):
+        """ADAS-547751 в ответе — не ADAS-54775: «взял» уходит."""
+        out = 'Похоже на ADAS-547751.\n```json\n{"actions": [{"do": "ADAS-54775"}]}\n```'
+        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            MM.handle_one(self.ctx(out=out), self.MSG)
+        self.assertTrue(any(t.startswith("взял: ADAS-54775") for _, t in self.replies), self.replies)
+
     def test_deferred_step_needs_in_reply(self):
         """Шаг отложен до зависимости (нет тега) — в тред «ждём: …» рядом с MR других шагов."""
         with mock.patch.object(MM, "resolve_ticket", return_value=""):

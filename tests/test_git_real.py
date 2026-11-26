@@ -40,6 +40,23 @@ class TestCommitAll(unittest.TestCase):
         self.assertEqual(sh(self.d, "rev-parse", "HEAD").strip(), head)
 
 
+class TestIsOwn(unittest.TestCase):
+    """27.11 (ревью): ручной клон с локальным автором человека (.orc/ldw) не считается клоном демона."""
+
+    def test_only_daemon_email_counts(self):
+        from orchestrator.services.vcs import repo as RP
+
+        human, daemon = tempfile.mkdtemp(), tempfile.mkdtemp()
+        for d, email in ((human, "anatoly@mail.ru"), (daemon, "orc@atom.team")):
+            sh(d, "init", "-q")
+            sh(d, "config", "user.email", email)
+        with mock.patch("orchestrator.services.identity.git_author", return_value=("orchestrator", "orc@atom.team")):
+            self.assertFalse(RP._is_own(human))
+            self.assertTrue(RP._is_own(daemon))
+        self.assertFalse(os.path.exists(os.path.join(human, ".git", RP._OWN_MARK)))
+        self.assertTrue(os.path.exists(os.path.join(daemon, ".git", RP._OWN_MARK)))
+
+
 class _Remote(unittest.TestCase):
     """bare-remote + два клона: «демон» (wt) и «коллега» (other). Ветка MR — feat от main."""
 

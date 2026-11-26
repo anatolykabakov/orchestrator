@@ -899,3 +899,27 @@ class TestBuildFirst(unittest.TestCase):
 
     def test_built_in_turn_no_extra_turn(self):
         self.assertEqual(len(self._run(built=True)), 1)
+
+    def test_continuation_step_not_first(self):
+        """27.11 (ревью): продолжение с ждущим шагом n=2 — метки по n шага, а не по позиции (был KeyError)."""
+        tmp = tempfile.mkdtemp(prefix="task_")
+        os.makedirs(os.path.join(tmp, "var", "traces"))
+        ctx = Context(
+            Settings({"workspace": tmp}), SimpleNamespace(gitlab=FakeGitlab([]), jira=FakeJira([TICKET])),
+            Ledger(os.path.join(tmp, "var", "ledger.sqlite3")), Logger(quiet=True), dry_run=False,
+        )
+        plan = {"steps": [{"n": 2, "repo": "g/adcu", "title": "t", "action": "поправить", "test": ""}]}
+        seen = []
+
+        def turn(ctx, prompt, **kw):
+            seen.append(prompt)
+            raise RuntimeError("стоп после промпта")
+
+        with (
+            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "")),
+            patch_task("repo_dir", return_value="adcu"),
+            patch_task("_turn", side_effect=turn),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "стоп после промпта"):
+                T.implement(ctx, "ADAS-1", plan, "ses", None)
+        self.assertIn("#1 (1.1) [adcu/", seen[0])

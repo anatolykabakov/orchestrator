@@ -250,7 +250,9 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
     return text, [], False
 
 
-def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | None = None) -> dict:
+def _run_actions(
+    ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | None = None, said: str | None = None
+) -> dict:
     """Действия по порядку через реестр возможностей (agents/capabilities: проверки — в коде, рамки автономии), потом текст в
     тред. «do: new» — ключ тикета, заведённого этим же блоком. Сбой до первого сделанного — исключение (повтор хода
     через chat_attempts); после — ошибка в тред, сделанное не повторяется."""
@@ -262,7 +264,7 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
         k, v = next(iter(a.items()))
         call = caps.Call(
             arg=v, owner=True, msg=msg, tgt=tgt or {}, query=query, new=new, out=out, change=bool(a.get("change")),
-            said=text or "",
+            said=text if said is None else said,
         )
         mode, why = caps.can(ctx, k, call, "mm")
         if mode in ("ask", "off"):  # рамки автономии: это действие решаешь ты сам
@@ -454,9 +456,10 @@ def answer(ctx, msg, query: str) -> dict:
         ctx.log.warn(f"chat {msg['post_id']}: блок действий не разобран (битый JSON) — только текст")
     from orchestrator.agents.inbox import act
 
+    said = text  # слова модели — до метки «по работе» (27.11: метка с ключом задачи глушила кодовое «взял»)
     text = act.with_label(text, tgt.get("label", "") if tgt.get("key") else "")  # ответ из сессии работы — с меткой
     if acts:  # модель просит действий оркестратора: тикет / задача в работу / правка / фон — по порядку
-        return _run_actions(ctx, msg, query, text, acts, tgt)
+        return _run_actions(ctx, msg, query, text, acts, tgt, said=said)
     if unbacked_claim(text):
         ctx.log.warn(f"chat {msg['post_id']}: ответ заявляет действие без действия — помечаю")
         text = UNBACKED_NOTE + text
@@ -929,7 +932,7 @@ def _take_task(ctx, msg, todo: str, change: bool = False, said: str = "") -> dic
         if busy
         else f"взял: {key} — {rows[0].get('summary', '')}. Делаю: анализ, правки, MR по репам; ссылки пришлю сюда"
     )
-    if busy or (wid and key not in (said or "")):
+    if busy or (wid and not re.search(rf"(?<![\w-]){re.escape(key)}(?!\d)", said or "")):
         _send(ctx, msg, text)
     core.mark(ctx, "chat", msg["post_id"])
     ctx.ledger.audit("chat.task", msg["post_id"], "ok" if not ctx.dry_run else "dry", key, run_id=ctx.run_id)
@@ -1058,7 +1061,7 @@ def run_task(ctx, msg) -> dict:
 @registry.agent("chat.handle_one")
 def handle_one(ctx, msg):
     if msg.get("from_other"):  # меня упомянул другой — отвечаю, только если явно помогу (inbox/mention)
-        from orchestrator.agents.inbox import mention
+        from orchestrator.agents.inbox import act, mention, sessions
 
         try:
             ctxt = (
@@ -1067,12 +1070,23 @@ def handle_one(ctx, msg):
                 else _thread_block(ctx, msg)
             )  # личка: её последние сообщения
             return mention.handle(ctx, msg, msg["text"].strip(), ctxt)
+        except sessions.GitlabDown as e:
+            # 27.11 (ревью): сеть лежит ~09–13 каждый день — не попытка; иначе через 3 мин пост помечался без ответа и ❗
+            raise SkipItem(f"{msg['post_id']}: {e}") from e
         except Exception as e:  # noqa: BLE001 — не крутим ход каждую минуту: chat_attempts, потом пометка
             n = int(ctx.ledger.get_state(f"chat.attempts.{msg['post_id']}", "0") or 0) + 1
             if not ctx.dry_run:
                 ctx.ledger.set_state(f"chat.attempts.{msg['post_id']}", str(n))
                 if n >= int(ctx.settings.get("inbox.chat_attempts", 3)):
                     core.mark(ctx, "chat", msg["post_id"])
+                    # не теряем молча: упоминание коллеги / личка — к тебе (как follow._ask)
+                    core.to_human(
+                        ctx,
+                        "упоминание",
+                        act.thread_link(ctx, msg),
+                        f"{_short(msg.get('text', ''), 120)} (не разобрал: {type(e).__name__})",
+                        once=f"mention:{msg['post_id']}",
+                    )
             raise SkipItem(f"{msg['post_id']}: упоминание не разобрано ({type(e).__name__}: {e})"[:200]) from e
     query = _query(ctx, msg)
     if not query:

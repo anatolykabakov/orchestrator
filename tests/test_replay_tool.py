@@ -64,6 +64,14 @@ class TestPure(unittest.TestCase):
         self.assertNotIn("2026-11-26", days)  # настенное время прогона — мимо
         self.assertEqual(R.fmt_ms(int(R._abs0(log, days, zone) * 1000)), "21:20:04.100")
 
+    def test_summary_crashed_run_is_flagged(self):
+        """27.11 (ревью): segfault посреди окна (rc≠0) при найденном abs0 — ❗ в шапке, A/B останавливается."""
+        meta = {"rc": -11, "stand": "s-1", "pins": [], "live": ["lmb"], "abs0": 100.0, "t0": 100.0, "t1": 116.0}
+        with tempfile.TemporaryDirectory() as runs, patch_replay("RUNS", Path(runs)):
+            (Path(runs) / "r1").mkdir()
+            self.assertTrue(R._summary("r1", meta, "", 3.0).startswith("❗ "))
+            self.assertNotIn("❗", R._summary("r1", {**meta, "rc": 0}, "", 3.0).splitlines()[0])
+
     def test_bag_pins_from_passport(self):
         text = (
             "пакеты (conan.lock коммита): navigation 0.11.5-30-g42561c1@atom/temp, appware 2.6.3@atom/stable, "

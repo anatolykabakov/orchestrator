@@ -30,7 +30,19 @@ _REL_LINK = re.compile(r"\[([^\]\n]+)\]\((?!https?://|mailto:|#)([^)\s]+)\)")
 def mm_links(text: str) -> str:
     """Относительная ссылка модели «[base_types.h](src/…/base_types.h)» → `base_types.h`: Mattermost достраивает её
     своим хостом в битую (27.11, тред ADAS-55590). Абсолютные (http/https, mailto, #якорь) — как есть."""
-    return _REL_LINK.sub(lambda m: m.group(1) if m.group(1).startswith("`") else f"`{m.group(1)}`", text or "")
+    # код не трогаем: `handlers_[id](msg)` в ``` или `inline` — не ссылка (27.11, ревью); ссылка начинается вне кода
+    text = text or ""
+    code = [m.span() for m in _CODE.finditer(text)]
+
+    def one(m):
+        if any(a <= m.start() < b for a, b in code):
+            return m.group(0)
+        return m.group(1) if m.group(1).startswith("`") else f"`{m.group(1)}`"
+
+    return _REL_LINK.sub(one, text)
+
+
+_CODE = re.compile(r"(```.*?```|`[^`\n]*`)", re.S)
 
 
 class MattermostLive:

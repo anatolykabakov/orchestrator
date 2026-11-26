@@ -520,9 +520,14 @@ def _mark_own(dest: str) -> None:
 def _is_own(dest: str) -> bool:
     """Клон демона: метка (с 26.11) или локальный git-автор, который демон ставит каждому своему клону
     (_set_identity) — у клонов, сделанных руками, его нет."""
+    from orchestrator.services.identity import git_author
+
     if os.path.exists(os.path.join(dest, ".git", _OWN_MARK)):
         return True
-    own = bool(_run(["git", "-C", dest, "config", "--local", "user.email"]).stdout.strip())
+    # 27.11 (ревью): именно почта демона — ручной клон с локальным автором человека (.orc/ldw) иначе считался своим
+    # и вычищался (checkout -- ., clean -ffdq)
+    email = _run(["git", "-C", dest, "config", "--local", "user.email"]).stdout.strip()
+    own = bool(email) and email == git_author()[1]
     if own:
         _mark_own(dest)
     return own

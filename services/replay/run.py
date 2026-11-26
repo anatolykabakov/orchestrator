@@ -310,6 +310,9 @@ def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
         f"({', '.join(meta['pins']) or 'пины replay'}); live: {', '.join(meta['live']) or 'нет — всё из записи'}; "
         f"целевая скорость DA: {str(meta.get('set_speed')) + ' км/ч (как на машине)' if meta.get('set_speed') else 'по умолчанию DA'}"
     )
+    if meta.get("rc") not in (0, None):
+        # 27.11 (ревью): прогон упал посреди окна (segfault live-модуля) — CSV обрывок, A/B не должен давать вердикт
+        head = f"❗ {head} — прогон упал (код {meta['rc']}), результат неполный"
     if meta["abs0"] is None:
         return (
             head

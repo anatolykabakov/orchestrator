@@ -98,6 +98,10 @@ def _last_actions(ctx, targets: set[str]) -> dict[str, str]:
 GITLAB_DOWN = "_gitlab_down"  # ключ каталога: GitLab не ответил, список моих MR пуст не по правде
 
 
+class GitlabDown(RuntimeError):
+    """GitLab не ответил (корп-сеть лежит): разбор откладывается до её возврата, это не попытка."""
+
+
 def catalog(ctx) -> tuple[str, dict]:
     """→ (строки для модели, {ключ: {"mr", "ticket", "thread"}}). Ключи: mr:<id>, task:<KEY>, thread:<root>."""
     index: dict[str, dict] = {}
