@@ -168,7 +168,7 @@ def capture(ctx, target, text: str, once: str) -> None:
     add(ctx, unit, kind, ref, what, owner=ME, src=once.split(":", 1)[0], link=link or (mm.group(1) if mm else ""))
 
 
-def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
+def from_needs(ctx, unit: str, needs: str, source: str = "plan", skip_waited: bool = False) -> list[dict]:
     """needs плана задачи / текст команды → пререквизиты (ждём других, blocks): MR (влит / выпущен), пакет,
     заезд, ответ; ничего не распознано — manual (закрывается командой @qwen «дождались»).
     «Ничего блокирующего нет» — пререквизитов нет; у задачи-анализа (план type=analysis) нет пина и заезда с фиксом."""
@@ -180,8 +180,13 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
     analysis = (units.get(ctx.ledger, unit, "plan") or {}).get("type") == "analysis"
     # 26.11 (ревью): needs пишутся в конце КАЖДОГО прогона задачи (remember) — закрытый пункт (дождались сборки,
     # MR влит) заводился заново, тут же закрывался → task.resume → полный план → те же needs → по кругу. Дождались
-    # то же самое — не ждём снова.
-    waited = {(p["kind"], p["ref"], p.get("what", "")) for p in items(ctx.ledger, unit) if p.get("closed_at")}
+    # то же самое — не ждём снова. 27.11 (ревью): только при тех же needs (skip_waited) — новый фикс снова ждёт заезда
+    # и пина с тем же текстом пункта, а просьба «жди» из чата — всегда новый пункт.
+    waited = (
+        {(p["kind"], p["ref"], p.get("what", "")) for p in items(ctx.ledger, unit) if p.get("closed_at")}
+        if skip_waited
+        else set()
+    )
 
     recognized: list[str] = []  # распознано (в т.ч. уже дождались) — не manual
 

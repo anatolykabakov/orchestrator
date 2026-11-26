@@ -86,14 +86,25 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "")
         for m in (gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else [])
         if m.get("mine", True) and m.get("state", "opened") == "opened"
     ]
-    if existing and not new_mr:
-        # 23.11 appware!376: «отдельный MR» ушёл коммитом в открытый MR задачи, стоявший на ручной паузе
-        if holds.get(ctx, existing[0]["id"]):
-            return None, "", f"hold:{existing[0]['id']}"
-        branch = existing[0]["branch"]
-        return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, existing[0]["id"]
+    main_branch = "orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-")
     tail = ("-" + re.sub(r"[^a-z0-9]+", "-", new_mr.lower()).strip("-")[:24]) if new_mr else ""
-    branch = ("orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-") + tail)[:64].rstrip("-")
+    branch = (main_branch + tail)[:64].rstrip("-")
+
+    def iid(m):
+        n = str(m.get("id", "")).rsplit("!", 1)[-1]
+        return int(n) if n.isdigit() else 0
+
+    # 27.11 (ревью): отдельный MR (ветка orc/<KEY>-<хвост>) — не MR задачи: GitLab отдаёт новые первыми, и правки
+    # задачи уходили в отдельный MR; повторный new_mr — в свой же MR, а не новой веткой от базы (push отклонялся)
+    mine = [m for m in existing if m.get("branch") == branch] if new_mr else (
+        sorted([m for m in existing if not str(m.get("branch", "")).startswith(main_branch + "-")] or existing, key=iid)
+    )
+    if mine:
+        # 23.11 appware!376: «отдельный MR» ушёл коммитом в открытый MR задачи, стоявший на ручной паузе
+        if holds.get(ctx, mine[0]["id"]):
+            return None, "", f"hold:{mine[0]['id']}"
+        branch = mine[0]["branch"]
+        return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, mine[0]["id"]
     # 27.11 ADAS-55590: шаг rc с base rc!1 и new_mr ушёл веткой от пустого master — base плана (stack_base: мой
     # открытый MR той же репы) не сбрасываем; в открытый MR задачи new_mr не коммитит и так (existing выше)
     wt = fresh_worktree(ctx.settings, gl, repo, base_branch or gl.default_branch(repo), branch, ctx.log)
@@ -457,8 +468,6 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         why = why if "не пушу" in why else f"{why} — не пушу"
         mark(why + (f"; патч правки: {dest}" if dest else ""), done)
         return
-    if red and os.path.exists(red):
-        os.remove(red)  # зелёная — патч не нужен
     title = (
         results[done[0] - 1]["title"] or results[done[0] - 1]["action"][:60]
         if len(done) == 1
@@ -479,15 +488,20 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         seen=session_key(ticket=key),
         target=(base or {}).get("branch", ""),
     )
+    # 27.11 (ревью): патч живёт до успешного push — push отклонён / acting не дал: следующий прогон кладёт правку из
+    # патча, а не делает её заново (коммит был только в клоне, ensure_repo его сбрасывает)
+    kept = f"; патч правки: {red}" if red and os.path.exists(red) else ""
     if how == "dry":
-        mark("не запушено", done)
+        mark("не запушено" + kept, done)
         return
     if how == "failed":
-        mark("push не удался", done)
+        mark("push не удался" + kept, done)
         return
     if how == "empty":
-        mark("правка не попала в коммит (только сабмодуль или исключённые пути) — не запушено", done)
+        mark("правка не попала в коммит (только сабмодуль или исключённые пути) — не запушено" + kept, done)
         return
+    if red and os.path.exists(red):
+        os.remove(red)  # запушено — патч не нужен
     mark("запушено", done, mr=mr_ref)
 
 

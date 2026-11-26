@@ -92,6 +92,26 @@ class TestTaskReview(unittest.TestCase):
         self.assertIn("доки параметров", ex.call_args[0][4]("repo"))
         self.assertTrue(any("дописал" in t for t in reports))
 
+    def test_nothing_to_change_is_done_not_failed(self):
+        """27.11 (ревью): кодер нашёл, что нужное уже есть (pushed=None) — сделано, без ложного «❗ правка не легла»."""
+        from unittest import mock
+
+        ctx = self._ctx(Eng({}))
+        reports = []
+        ctx.report = lambda target, text, once="": reports.append(text)
+        p = {"ticket": "ADAS-7", "mr": _mr(1, "opened"), "tasks": [[1, {"task": "доки параметров"}]]}
+        done = {1: {"summary": "доки уже есть", "result": ""}}
+        with (
+            mock.patch.object(R.work, "foreign_recent", return_value=[]),
+            mock.patch.object(R, "open_task_session", return_value=("ses", "")),
+            mock.patch.object(R, "save_session"),
+            mock.patch.object(R.work, "execute", return_value=(done, {}, "", None, "ses", False)),
+        ):
+            got = R._run_queued(ctx, p)
+        self.assertEqual(got, {"ticket": "ADAS-7", "done": 1, "left": 0})
+        self.assertFalse(any("❗" in t for t in reports))
+        self.assertTrue(any("ничего не менял" in t for t in reports))
+
     def test_verify_drops_gaps_without_ticket_quote(self):
         gaps = [
             {"quote": "актуализировать существующую доку по appware", "missing": "нет docs", "mr": "a/aw!1"},

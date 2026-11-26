@@ -32,8 +32,10 @@ def remember(ctx, key: str, needs: str) -> list[str]:
     if not (needs or "").strip() or open_items._NOTHING.match(" ".join(needs.split())):
         units.put(ctx.ledger, key, "wait", None)  # «ничего блокирующего нет» — ждать нечего
         return []
+    prev = units.get(ctx.ledger, key, "wait") or {}
     units.put(ctx.ledger, key, "wait", {"mrs": refs(needs), "needs": needs[:500], "since": time.time()})
-    open_items.from_needs(ctx, key, needs, source="plan")
+    # те же needs, что в прошлом прогоне — уже дождавшиеся пункты не заводим снова (петля resume); новые needs — ждём
+    open_items.from_needs(ctx, key, needs, source="plan", skip_waited=prev.get("needs") == needs[:500])
     return refs(needs)
 
 

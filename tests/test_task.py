@@ -837,6 +837,26 @@ class CheckoutNewMrAndHold(unittest.TestCase):
         self.assertTrue(branch.startswith("orc/ADAS-1-contentequals"))
         self.assertEqual(fw.call_args[0][3], "master")
 
+    def test_separate_mr_does_not_take_task_edits(self):
+        """27.11 (ревью): GitLab отдаёт новые MR первыми — правка задачи идёт в MR задачи, а не в отдельный."""
+        ctx = self._ctx([
+            {"id": "g/aw!390", "branch": "orc/ADAS-1-contentequals", "mine": True, "state": "opened"},
+            {"id": "g/aw!376", "branch": "orc/ADAS-1", "mine": True, "state": "opened"},
+        ])
+        with patch_task("ensure_repo", return_value="/wt"):
+            self.assertEqual(T._checkout(ctx, "ADAS-1", "g/aw"), ("/wt", "orc/ADAS-1", "g/aw!376"))
+
+    def test_repeated_new_mr_reuses_its_mr(self):
+        """27.11 (ревью): повторный new_mr — в свой же MR (раньше checkout -B от базы, push отклонялся)."""
+        ctx = self._ctx([
+            {"id": "g/aw!390", "branch": "orc/ADAS-1-contentequals", "mine": True, "state": "opened"},
+            {"id": "g/aw!376", "branch": "orc/ADAS-1", "mine": True, "state": "opened"},
+        ])
+        with patch_task("ensure_repo", return_value="/wt"), patch_task("fresh_worktree") as fw:
+            got = T._checkout(ctx, "ADAS-1", "g/aw", "", "ContentEquals")
+        self.assertEqual(got, ("/wt", "orc/ADAS-1-contentequals", "g/aw!390"))
+        fw.assert_not_called()
+
     def test_new_mr_keeps_stack_base(self):
         """27.11 ADAS-55590: base rc!1 + new_mr — ветка поверх orc/ADAS-55566, не от пустого master."""
         ctx = self._ctx([])
@@ -899,6 +919,38 @@ class TestBuildFirst(unittest.TestCase):
 
     def test_built_in_turn_no_extra_turn(self):
         self.assertEqual(len(self._run(built=True)), 1)
+
+    def test_failed_push_keeps_patch(self):
+        """27.11 (ревью): push отклонён — патч правки остаётся и указан в статусе (продолжение кладёт его без модели)."""
+        plan = {"analysis": "a", "jira_comment": "ответ", "steps": [{"repo": "g/lmb", "title": "t", "action": "a"}]}
+        oc = Oc(plan)
+        tmp = tempfile.mkdtemp(prefix="task_")
+        os.makedirs(os.path.join(tmp, "var", "traces"))
+        ctx = Context(
+            Settings({"workspace": tmp, "checkouts": {"g/lmb": os.path.join(tmp, "lmb")}}),
+            SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=FakeJira([TICKET])),
+            Ledger(os.path.join(tmp, "var", "ledger.sqlite3")),
+            Logger(quiet=True),
+            dry_run=False,
+        )
+
+        def save(wt, dest):
+            with open(dest, "w") as f:
+                f.write("diff")
+
+        with (
+            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
+            patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
+            patch_task("land_check", return_value=""),
+            patch_task("save_patch", side_effect=save),
+            mock.patch.object(W, "push_branch_mr", return_value=("failed", "g/lmb!7")),
+            mock.patch.object(W, "called_tool", return_value=True),
+            patch_task("repo_dir", return_value="lmb"),
+        ):
+            out = T.task_one(ctx, {"id": "ADAS-1"})
+        status = out["details"][0]["status"]
+        self.assertIn("push не удался; патч правки:", status)
+        self.assertTrue(os.path.exists(status.split("патч правки: ")[1].split()[0]))
 
     def test_continuation_step_not_first(self):
         """27.11 (ревью): продолжение с ждущим шагом n=2 — метки по n шага, а не по позиции (был KeyError)."""

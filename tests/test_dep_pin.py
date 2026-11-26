@@ -122,11 +122,23 @@ class DepPinTest(unittest.TestCase):
     # --- ревью 26.11 ---------------------------------------------------------------------------------------------
     def test_no_rewait_after_build_came(self):
         """п.6: needs пишутся в конце каждого прогона — закрытый build заводился заново → закрывался → resume → план."""
-        open_items.from_needs(self.ctx, "ADAS-55566", self.NEEDS)
+        from orchestrator.agents.care.tickets import task_wait
+
+        task_wait.remember(self.ctx, "ADAS-55566", self.NEEDS)
         p = next(p for p in open_items.open_list(self.ctx.ledger, "ADAS-55566") if p["kind"] == "build")
         open_items.close(self.ctx, "ADAS-55566", p["id"], "сборка есть")
-        open_items.from_needs(self.ctx, "ADAS-55566", self.NEEDS)  # следующий прогон с теми же needs
+        task_wait.remember(self.ctx, "ADAS-55566", self.NEEDS)  # следующий прогон с теми же needs
         self.assertEqual([q["kind"] for q in open_items.open_list(self.ctx.ledger, "ADAS-55566")], [])
+
+    def test_new_needs_wait_again(self):
+        """27.11 (ревью): новые needs (фикс v2) — то же ожидание (сборка пакета) снова пункт, а не тишина."""
+        from orchestrator.agents.care.tickets import task_wait
+
+        task_wait.remember(self.ctx, "ADAS-55566", self.NEEDS)
+        p = next(p for p in open_items.open_list(self.ctx.ledger, "ADAS-55566") if p["kind"] == "build")
+        open_items.close(self.ctx, "ADAS-55566", p["id"], "сборка есть")
+        task_wait.remember(self.ctx, "ADAS-55566", self.NEEDS + " (после фикса v2)")
+        self.assertIn("build", [q["kind"] for q in open_items.open_list(self.ctx.ledger, "ADAS-55566")])
 
     def test_release_not_waited_for_task_package_mr(self):
         """п.15: «мержа adas/software/rc!1 и тега» — не release (до тега), а build (сборка MR)."""
