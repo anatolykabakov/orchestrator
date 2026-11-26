@@ -111,6 +111,19 @@ class TestSubmodulePlan(unittest.TestCase):
         b = BD.plan(_ctx(self.gl), MR)
         self.assertEqual([(x["new_ver"], x["branch"]) for x in b], [("mmmm9999", "master")])
 
+    def test_pointer_inherited_from_target_is_left(self):
+        """adcu!2991, 26.11: указатель стоял так же на базе MR (пришёл из master, MR его не менял) — «влитый MR
+        сабмодуля» не повод его поднимать; изменённый этим MR — поднимается, как прежде."""
+        self.gl.commit_mr = {
+            (SUB, "aaaa1111"): [{"iid": 341, "state": "merged", "merge_sha": "mmmm9999", "target": "master"}]
+        }
+        self.gl.bases = {MR["id"]: "base1"}
+        self.gl.subs[("g/soc", "base1")] = [{"path": "depend/atom_addon", "project": SUB, "sha": "aaaa1111"}]
+        self.assertEqual(BD.plan(_ctx(self.gl), MR), [])
+        BD._PLAN_CACHE.clear()
+        self.gl.subs[("g/soc", "base1")] = [{"path": "depend/atom_addon", "project": SUB, "sha": "0000beef"}]
+        self.assertEqual([x["new_ver"] for x in BD.plan(_ctx(self.gl), MR)], ["mmmm9999"])
+
     def test_rebased_mr_followed_via_commit_mrs(self):
         """atom_addon!328 переребейзили: старого коммита нет в ветке, потомков нет — идём на новую голову MR,
         в который коммит входил (было: брался чужой !334 или ничего)."""
