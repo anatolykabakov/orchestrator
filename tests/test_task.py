@@ -12,6 +12,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
+from orchestrator.tests._task_patch import patch_task
 
 TICKET = {
     "id": "ADAS-1",
@@ -128,13 +129,13 @@ class TestTask(unittest.TestCase):
         oc = Oc(plan)
         ctx, jira = self._ctx(oc)
         with (
-            mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
-            mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
-            mock.patch.object(T, "land_check", return_value=""),
+            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
+            patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
+            patch_task("land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True),
             mock.patch.object(W, "git_authurl"),
             mock.patch.object(W, "_git", side_effect=_new_head()),
-            mock.patch.object(T, "repo_dir", return_value="lmb"),
+            patch_task("repo_dir", return_value="lmb"),
         ):
             out = T.task_one(ctx, {"id": "ADAS-1"})
         dev = oc.runs[1]
@@ -152,11 +153,11 @@ class TestTask(unittest.TestCase):
         }
         ctx, _ = self._ctx(Oc(plan))
         with (
-            mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "")),
-            mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
-            mock.patch.object(T, "land_check", return_value=""),
+            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "")),
+            patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
+            patch_task("land_check", return_value=""),
             mock.patch.object(T.work, "push_branch_mr", return_value=("pushed", "g/lmb!8")) as push,
-            mock.patch.object(T, "repo_dir", return_value="lmb"),
+            patch_task("repo_dir", return_value="lmb"),
         ):
             T.task_one(ctx, {"id": "ADAS-1"})
         self.assertEqual(push.call_args[0][4], "ADAS-1: бамп пакета")
@@ -177,9 +178,9 @@ class TestTask(unittest.TestCase):
         oc = Oc(plan)
         ctx, _ = self._ctx(oc)
         with (
-            mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "")),
-            mock.patch.object(T, "_git", return_value=""),
-            mock.patch.object(T, "repo_dir", return_value="aw"),
+            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "")),
+            patch_task("_git", return_value=""),
+            patch_task("repo_dir", return_value="aw"),
         ):
             T.task_one(ctx, {"id": "ADAS-1"})
         dev = oc.runs[1]["prompt"]
@@ -194,9 +195,9 @@ class TestTask(unittest.TestCase):
         }
         ctx, jira = self._ctx(Oc(plan, done=False))
         with (
-            mock.patch.object(T, "_checkout", return_value=("/wt", "b", "")),
-            mock.patch.object(T, "_git", return_value=""),
-            mock.patch.object(T, "repo_dir", return_value="lmb"),
+            patch_task("_checkout", return_value=("/wt", "b", "")),
+            patch_task("_git", return_value=""),
+            patch_task("repo_dir", return_value="lmb"),
             mock.patch.object(W, "push_branch") as push,
         ):
             out = T.task_one(ctx, {"id": "ADAS-1"})
@@ -232,14 +233,14 @@ class TestTask(unittest.TestCase):
         gl.create_mr = mock.Mock(return_value="g/lmb!9")
         co = {"g/lmb": ("/lmb", "orc/ADAS-1", ""), "g/soc": ("/soc", "orc/ADAS-1", "")}
         with (
-            mock.patch.object(T, "_checkout", side_effect=lambda c, k, r, b="", n="": co[r]),
-            mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
-            mock.patch.object(T, "land_check", return_value=""),
+            patch_task("_checkout", side_effect=lambda c, k, r, b="", n="": co[r]),
+            patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
+            patch_task("land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True) as push,
             mock.patch.object(W, "called_tool", return_value=True),  # кодер собирал сам — без хода «собери»
             mock.patch.object(W, "git_authurl"),
             mock.patch.object(W, "_git", side_effect=_new_head()),
-            mock.patch.object(T, "repo_dir", side_effect=lambda c, wt: wt.strip("/")),
+            patch_task("repo_dir", side_effect=lambda c, wt: wt.strip("/")),
             mock.patch.object(gl, "default_branch", return_value="master", create=True),
         ):
             out = T.task_one(ctx, {"id": "ADAS-1"})
@@ -528,12 +529,12 @@ class TestRedBuildFixTurn(unittest.TestCase):
         )
         fixed = []
         with (
-            mock.patch.object(T, "land_check", side_effect=checks),
-            mock.patch.object(T, "_git", return_value=" M a.cpp"),
-            mock.patch.object(T, "_discard"),
-            mock.patch.object(T, "dry_patch"),
-            mock.patch.object(T, "tracedir", return_value="/tmp"),
-            mock.patch.object(T, "mr_body", return_value=""),
+            patch_task("land_check", side_effect=checks),
+            patch_task("_git", return_value=" M a.cpp"),
+            patch_task("_discard"),
+            patch_task("dry_patch"),
+            patch_task("tracedir", return_value="/tmp"),
+            patch_task("mr_body", return_value=""),
             mock.patch.object(W, "push_branch_mr", return_value=("pushed", "x/nav!5")) as push,
         ):
             T._land(
@@ -600,9 +601,9 @@ class TestEmptyPlanAndThread(unittest.TestCase):
             settings=SimpleNamespace(get=lambda k, d=None: d), log=SimpleNamespace(info=lambda *a: None)
         )
         with (
-            mock.patch.object(T, "_turn", return_value=({}, "ses")),
-            mock.patch.object(T, "_runbook_index", return_value=""),
-            mock.patch.object(T, "workspace", return_value="/tmp"),
+            patch_task("_turn", return_value=({}, "ses")),
+            patch_task("_runbook_index", return_value=""),
+            patch_task("workspace", return_value="/tmp"),
             mock.patch.object(T.prompts, "render", return_value="p"),
             mock.patch.object(T.prompts, "tools_note", return_value=""),
         ):
@@ -744,7 +745,7 @@ class TestStackedChain(unittest.TestCase):
 
     def test_checkout_from_base_branch(self):
         ctx, _ = self._ctx({})
-        with mock.patch.object(T, "fresh_worktree", return_value="/wt") as fw:
+        with patch_task("fresh_worktree", return_value="/wt") as fw:
             wt, branch, mr = T._checkout(ctx, "ADAS-54817", "g/replay", "orc/ADAS-54815")
         self.assertEqual(fw.call_args[0][3], "orc/ADAS-54815")
         self.assertEqual((wt, branch, mr), ("/wt", "orc/ADAS-54817", ""))
@@ -797,7 +798,7 @@ class CheckoutNewMrAndHold(unittest.TestCase):
 
     def test_new_mr_ignores_open_task_mr(self):
         ctx = self._ctx([{"id": "g/aw!376", "branch": "legacy", "mine": True, "state": "opened"}])
-        with mock.patch.object(T, "fresh_worktree", return_value="/wt") as fw:
+        with patch_task("fresh_worktree", return_value="/wt") as fw:
             wt, branch, ref = T._checkout(ctx, "ADAS-1", "g/aw", "", "ContentEquals в TypedPublisher")
         self.assertEqual((wt, ref), ("/wt", ""))
         self.assertTrue(branch.startswith("orc/ADAS-1-contentequals"))
@@ -839,14 +840,14 @@ class TestBuildFirst(unittest.TestCase):
             dry_run=False,
         )
         with (
-            mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
-            mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
-            mock.patch.object(T, "land_check", return_value=""),
+            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
+            patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
+            patch_task("land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True),
             mock.patch.object(W, "called_tool", return_value=built),
             mock.patch.object(W, "git_authurl"),
             mock.patch.object(W, "_git", side_effect=_new_head()),
-            mock.patch.object(T, "repo_dir", return_value="lmb"),
+            patch_task("repo_dir", return_value="lmb"),
         ):
             T.task_one(ctx, {"id": "ADAS-1"})
         return [r for r in oc.runs if r["agent"] == "orc-dev"]

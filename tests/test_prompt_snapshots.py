@@ -16,6 +16,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
+from orchestrator.tests._task_patch import patch_task
 
 SNAP = os.path.join(os.path.dirname(__file__), "snapshots")
 T0 = 1794470400.0  # 12.11.2026 — фиксированное время для детерминированных промптов
@@ -87,14 +88,14 @@ class TestTaskPrompts(Snap):
             dry_run=False,
         )
         with (
-            mock.patch.object(T, "_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
-            mock.patch.object(T, "_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
-            mock.patch.object(T, "land_check", return_value=""),
+            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
+            patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
+            patch_task("land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True),
             mock.patch.object(W, "called_tool", return_value=True),
             mock.patch.object(W, "git_authurl"),
             mock.patch.object(W, "_git", side_effect=lambda wt, *a: "sha"),
-            mock.patch.object(T, "repo_dir", return_value="lmb"),
+            patch_task("repo_dir", return_value="lmb"),
         ):
             T.task_one(ctx, {"id": "ADAS-1"})
         self.check("task", [r["prompt"] for r in oc.runs], tmp)

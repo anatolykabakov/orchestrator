@@ -11,6 +11,7 @@ from orchestrator.agents import task as T
 from orchestrator.core.ledger import Ledger
 from orchestrator.services import units
 from orchestrator.services.aw import migration as aw_migration
+from orchestrator.tests._task_patch import patch_task
 
 ITEMS = [
     {"id": "contract", "ok": True, "detail": ""},
@@ -26,7 +27,7 @@ class TestGateStage(unittest.TestCase):
         units.put(led, "ADAS-1", "aw", {"node": "gnss_node", **({"stage": stage} if stage else {})})
         ctx = SimpleNamespace(ledger=led, log=SimpleNamespace(info=lambda *a: None))
         with (
-            mock.patch.object(T, "stage_all"),
+            patch_task("stage_all"),
             mock.patch.object(T.subprocess, "run", return_value=SimpleNamespace(stdout="abc")),
             mock.patch.object(aw_migration, "passport", return_value={"node": "gnss_node"}),
             mock.patch.object(aw_migration, "formula_gate", return_value=ITEMS),

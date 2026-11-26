@@ -14,6 +14,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import units
+from orchestrator.tests._task_patch import patch_task
 
 KEY = "ADAS-1"
 TK = {"key": KEY, "summary": "перенос rc", "description": "в отдельную репу", "comments": []}
@@ -131,16 +132,16 @@ class ContinuationTest(unittest.TestCase):
         jira = SimpleNamespace(add_comment=lambda *a: None)
         self.ctx.services = SimpleNamespace(jira=jira)
         with (
-            mock.patch.object(T, "_ticket", return_value=dict(TK)),
-            mock.patch.object(T, "plan_turn", side_effect=AssertionError("план заново")),
-            mock.patch.object(T, "implement", side_effect=implement),
-            mock.patch.object(T, "engine", return_value=SimpleNamespace(name="opencode")),
-            mock.patch.object(T, "task_session", return_value="ses_1"),
-            mock.patch.object(T, "save_session"),
-            mock.patch.object(T, "_prefetch_bags", return_value=[]),
-            mock.patch.object(T, "_bag_passports", return_value=""),
-            mock.patch.object(T, "recap", return_value=""),
-            mock.patch.object(T, "own_last_comment", return_value=""),
+            patch_task("_ticket", return_value=dict(TK)),
+            patch_task("plan_turn", side_effect=AssertionError("план заново")),
+            patch_task("implement", side_effect=implement),
+            patch_task("engine", return_value=SimpleNamespace(name="opencode")),
+            patch_task("task_session", return_value="ses_1"),
+            patch_task("save_session"),
+            patch_task("_prefetch_bags", return_value=[]),
+            patch_task("_bag_passports", return_value=""),
+            patch_task("recap", return_value=""),
+            patch_task("own_last_comment", return_value=""),
             mock.patch.object(self.ctx, "report"),
             mock.patch("orchestrator.services.vcs.repo.build_configured", return_value=True),
         ):
