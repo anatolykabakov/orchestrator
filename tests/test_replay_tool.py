@@ -330,6 +330,25 @@ class TestTap(unittest.TestCase):
                 self.assertEqual(R.tap("/r", "s-x", "BAG", "1", "2", "LocalMap"), "собираю")
                 build.assert_called_once_with("s-x")
 
+    def test_topic_to_short_name(self):
+        """Реальные ITC-топики tap (стенд s-ce6e5834d4, 26.11): отладка — по имени типа, одометрия — по таблице;
+        чужое — None (сводка покажет), а не молча в первый попавшийся."""
+        from orchestrator.services import replay_tap_run as T
+
+        want = ["LocalMap", "VisionLaneMarkList", "FusedObjectList/acc", "odom", "fused_odom", "localization", "ldw"]
+        cases = {
+            "/vehicle/atom/adcu/Localization/Odometry": "odom",
+            "/vehicle/atom/adcu/Localization/FusedOdometry": "fused_odom",
+            "/vehicle/atom/adcu/Localization/Debug": "localization",
+            "/adas/assist_debug/LdwDebug": "ldw",
+            "/adas/dynamic_object_fusion/FusedObjectList/acc": "FusedObjectList/acc",
+            "/adas/dynamic_object_fusion/FusedObjectList": None,  # не ACC-список
+            "/x/LocalMap": "LocalMap",
+            "/x/TsrDebug": None,  # tsr не запрошен
+        }
+        for topic, short in cases.items():
+            self.assertEqual(T.short_of(topic, want), short, topic)
+
     def test_runner_values(self):
         try:
             from adas_spec.vehicle.atom.adcu.local_map_pb2 import LocalMap

@@ -39,6 +39,27 @@ TYPES = {
     "ahb": "adas.assist_debug.AhbDebug",
 }
 _STEP = re.compile(r"^(\w+)(?:\[(\d+)\])?$")
+# ITC-топики, у которых хвост — не имя типа (tap_node.h): одометрия и отладка локализации
+KNOWN = {
+    "localization": ("/vehicle/atom/adcu/Localization/Debug",),
+    "odom": ("/vehicle/atom/adcu/Localization/Odometry",),
+    "fused_odom": ("/vehicle/atom/adcu/Localization/FusedOdometry",),
+}
+
+
+def short_of(topic: str, wanted: list[str]) -> str | None:
+    """ITC-топик сообщения → короткое имя tap. Таблица KNOWN, иначе хвост топика = простое имя proto-типа
+    (GenerateTopic<T>: …/LdwDebug, …/LocalMap; объекты ACC — …/FusedObjectList/acc) или само короткое имя.
+    Не сопоставилось — None: вызывающий считает такие топики, а не отбрасывает молча."""
+    for t in wanted:
+        if topic in KNOWN.get(t, ()):
+            return t
+    for t in sorted(wanted, key=len, reverse=True):
+        name = TYPES[t].rsplit(".", 1)[1]
+        tails = {name + ("/acc" if t.endswith("/acc") else ""), t}
+        if any(topic == "/" + x or topic.endswith("/" + x) for x in tails):
+            return t
+    return None
 
 
 def _classes(names):
@@ -170,7 +191,7 @@ def main() -> int:
     cols = [(t, p) for t in topics for p in fields.get(t, [])]
     counts = {t: 0 for t in topics}
     unparsed = {t: 0 for t in topics}
-    by_suffix = sorted(topics, key=len, reverse=True)  # «FusedObjectList/acc» раньше «…List»
+    unmatched: dict[str, int] = {}
     replay = pyreplay.Replay(config)
     replay.start()
     with open(spec["out"], "w", newline="") as f:
@@ -179,10 +200,9 @@ def main() -> int:
         try:
             while replay.step_bag():
                 for msg in replay.pop_messages():
-                    short = next((t for t in by_suffix if msg.topic.endswith("/" + t) or msg.topic.endswith(t)), None)
-                    if short is None and len(topics) == 1:
-                        short = topics[0]
+                    short = short_of(msg.topic, topics)
                     if short is None:
+                        unmatched[msg.topic] = unmatched.get(msg.topic, 0) + 1
                         continue
                     counts[short] += 1
                     cls = classes.get(short)
@@ -200,7 +220,7 @@ def main() -> int:
                     w.writerow(row)
         finally:
             replay.stop()
-    print(json.dumps({"counts": counts, "unparsed": unparsed, "types_missing": [t for t, c in classes.items() if c is None]}))
+    print(json.dumps({"unmatched": unmatched, "counts": counts, "unparsed": unparsed, "types_missing": [t for t, c in classes.items() if c is None]}))
     return 0
 
 

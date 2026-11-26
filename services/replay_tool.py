@@ -820,6 +820,9 @@ def tap(
              "  по топикам (весь прогон с разгоном): " + ", ".join(f"{t} {n}" for t, n in info["counts"].items())]
     if info.get("types_missing"):
         lines.append(f"  ❗ типов нет в adas_spec Python: {', '.join(info['types_missing'])} — их поля пусты")
+    if info.get("unmatched"):
+        lines.append("  ❗ сообщения с топиков, не сопоставленных ни с одним из topics (не в CSV): "
+                     + ", ".join(f"{k} {v}" for k, v in info["unmatched"].items()))
     if any(info.get("unparsed", {}).values()):
         lines.append("  ❗ не разобрались: " + ", ".join(f"{t} {n}" for t, n in info["unparsed"].items() if n))
     if empty:
