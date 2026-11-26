@@ -106,7 +106,7 @@
 | `chat.follow_per_run` | `10` | Тредов на проверку за тик (давно не проверенные первыми) | `agents/inbox/follow.py` |
 | `chat.follow_discover_min` | `10` | Как часто искать новые треды со ссылкой на мой MR/тикет | `agents/inbox/follow.py` |
 | `chat.follow_big_thread` | `40` | Тред длиннее — канал команды: берём только сообщения со ссылкой на работу / моим именем | `agents/inbox/follow.py` |
-| `prereqs.nudge_days` | `2` | Открытый пункт висит дольше — напоминание (ждём других — один раз, мой ход — и дальше раз в неделю) и шаг «напомнить» в «до закрытия» | `agents/care/prereqs.py` |
+| `prereqs.nudge_days` | `2` | Открытый пункт висит дольше — напоминание (ждём других — один раз, мой ход — и дальше раз в неделю) и шаг «напомнить» в «до закрытия» | `agents/care/tickets/open_items.py` |
 | `open_items.expire_days` | `14` | Пункт «к тебе» без правила проверки закрывается как истёкший | `agents/care/tickets/open_items.py` |
 | `scenarios.pin_rollback` | `report` | Откат пина сабмодуля: `report` — «❗ к тебе» с командой; `fix` — сам вернуть как в target (коммит + push в мой MR) | `agents/care/mr/scenarios.py` |
 | `scenarios.common_min` | `2` | «Падает у всех»: та же джоба красная минимум в стольких других MR проекта (других авторов) | `agents/care/mr/scenarios.py` |
@@ -117,7 +117,7 @@
 Мапа «проект или короткое имя → путь к файлу» (относительно пакета). `runbooks` — рунбук репы
 (скилл `config/skills/runbook-<репа>/SKILL.md`), `usecase_runbooks` — контекст и грабли юзкейса
 (`config/runbooks/usecases/*.md`), подмешиваются в первый ход сессии. Читает `bootstrap.py` (сервис
-`Runbooks`) и `agents/task.py` (список рунбуков в промпте задачи). Деф. — `{}`.
+`Runbooks`) и `agents/task/` (список рунбуков в промпте задачи). Деф. — `{}`.
 
 ### `engines`, `claude`, `qwen`, `coder` — движок ходов
 
@@ -137,7 +137,7 @@
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
 | `workspace` | `~/atom` | Общий каталог реп: cwd сессий задач; клоны демона — `<workspace>/.orc/<имя>` | `services/vcs/repo.py _ws`, `agents/taskctx.py` |
-| `checkouts.<проект>` | `<workspace>/<имя>` | Нестандартный путь ручного чекаута (от него строится клон демона) | `services/vcs/repo.py checkout_path`, `agents/task.py` |
+| `checkouts.<проект>` | `<workspace>/<имя>` | Нестандартный путь ручного чекаута (от него строится клон демона) | `services/vcs/repo.py checkout_path`, `agents/task/` |
 | `checkout_links.<проект>` | `[]` | Маски путей вне git (игнорируемые), которые симлинкуются из ручного чекаута в клон демона (`depend/*` у adcu) | `services/vcs/repo.py _link_ignored` |
 | `builds.<проект>` | — | Команда build-gate, если нет `config/verify/<group__proj>.sh` (скрипт приоритетнее) | `services/vcs/repo.py build_ok` |
 
@@ -162,9 +162,9 @@
 | `gitlab_chat.max_per_run` | `2` | Команд `@qwen` в GitLab за тик | `agents/inbox/gitlab.py` (`gitlab_chat`) |
 | `gitlab_chat.poll_limit` | `10` | Сколько тредов смотреть | `agents/inbox/gitlab.py` (`gitlab_chat`) |
 | `gitlab_chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/gitlab.py` (`gitlab_chat`) |
-| `task.tickets` | `""` | Явные тикеты через запятую (ставит `cli run task --ticket`) | `agents/task.py select` |
-| `task.max_nudges` | `1` | Реплик «доделай» той же сессией при незакрытых шагах | `agents/task.py` |
-| `task.prefetch_bags` | `true` | Индексировать бэги из описания задачи заранее | `agents/task.py _prefetch_bags` |
+| `task.tickets` | `""` | Явные тикеты через запятую (ставит `cli run task --ticket`) | `agents/task/ select` |
+| `task.max_nudges` | `1` | Реплик «доделай» той же сессией при незакрытых шагах | `agents/task/` |
+| `task.prefetch_bags` | `true` | Индексировать бэги из описания задачи заранее | `agents/task/ _prefetch_bags` |
 | `session.fresh` | `false` | Не резюмить сессии задач (как `cli run --fresh` / `ORC_SESSION_FRESH=1`) | `agents/taskctx.py` |
 | `fix_pipeline.rebase` | `needed` | `always` — ребейз при любом отставании; иначе только при конфликте, красном CI или требовании GitLab | `agents/care/mr/pipeline.py _rebase_needed` |
 | `fix_pipeline.resolve_conflicts` | `true` | Конфликт в коде — merge target, разрешает модель; `false` — сразу к человеку | `agents/care/mr/pipeline.py _rebase` |

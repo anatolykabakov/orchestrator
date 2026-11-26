@@ -13,8 +13,7 @@ import time
 from orchestrator.services import units
 from orchestrator.agents.inbox import queue
 
-RESUME_KIND = "task.resume"
-_MR = re.compile(r"\b([\w.-]+(?:/[\w.-]+)+)!(\d+)\b")
+from orchestrator.agents.care.tickets.open_items import _MR, RESUME_KIND  # noqa: E402 — одни константы с open_items
 
 
 def refs(text: str) -> list[str]:

@@ -585,7 +585,7 @@ def _gitlab_comments_one(ctx, mr):
     threads = _flush_pending(ctx, mr, _actionable(ctx, mr))
     if not threads:
         raise SkipItem(f"{mr['id']}: нет тредов, ждущих меня")
-    key, _ = core.session_for(core.Request("gitlab", ticket=parent_ticket(mr), mr=mr), session_key(mr))
+    key, _ = core.session_for(parent_ticket(mr), mr, session_key(mr))
     eng = engine(ctx, "gitlab_comments")
     addressed, skipped = {}, {}
     coder_failed = False
@@ -981,11 +981,8 @@ def _chat(ctx, item, stack):
     if not query:
         raise SkipItem(f"{mr['id']}#{item['id']}: пустой запрос")
     ticket = parent_ticket(mr)
-    req = core.Request(
-        "gitlab_chat", text=query, ticket=ticket, mr=mr, reply_to=item["id"], dedup_key=_chat_key(item), raw=item
-    )
     skey, task_chat = core.session_for(
-        req, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}")
+        ticket, mr, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}")
     )
     from orchestrator.core.slots import session_busy, session_chain
 
@@ -1041,7 +1038,7 @@ def _chat(ctx, item, stack):
         raise
     answer = (final or "").strip()
     if not answer:  # модель не ответила: повтор следующим тиком, после 3 попыток — честно об этом в тред
-        akey = f"glc.attempts.{req.dedup_key}"
+        akey = f"glc.attempts.{_chat_key(item)}"
         n = int(ctx.ledger.get_state(akey, "0") or 0) + 1
         if not ctx.dry_run:
             ctx.ledger.set_state(akey, str(n))
@@ -1058,7 +1055,7 @@ def _chat(ctx, item, stack):
         if sid and not ctx.dry_run and not task_chat:
             ctx.ledger.set_state(skey, sid)
         ctx.log.info(f"gitlab_chat: {mr['id']}#{item['id']} — продолжение запустило {', '.join(watched)}, жду итога")
-        core.mark(ctx, "glc", req.dedup_key)
+        core.mark(ctx, "glc", _chat_key(item))
         return {"mr": mr["id"], "thread": item["id"], "silent": watched}
     if watched:
         answer = re.sub(r"(?im)^.*(пингани|пинговни|напомни|переспроси)[^\n]*$", "", answer).strip()
@@ -1078,7 +1075,7 @@ def _chat(ctx, item, stack):
     )
     if ctx.dry_run:
         ctx.ledger.audit("gitlab_chat.reply", where, "dry", query[:60], run_id=ctx.run_id)
-    core.mark(ctx, "glc", req.dedup_key)
+    core.mark(ctx, "glc", _chat_key(item))
     return {"mr": mr["id"], "thread": item["id"], "chars": len(answer)}
 
 

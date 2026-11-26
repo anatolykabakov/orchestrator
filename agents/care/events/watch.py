@@ -171,18 +171,17 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
             continue
         if state not in ("merged", "closed"):
             continue  # открыт, просто не попал в снимок (сбой опроса, снят assignee) — база остаётся
-        if state in ("merged", "closed"):
-            n += bool(
-                events.emit(
-                    ctx,
-                    "MR",
-                    old.get("unit") or f"mr:{mid}",
-                    f"mr.{state}",
-                    f"mr.{state}:{mid}",
-                    {"mr": {"id": mid, "project": proj}},
-                    f"{mid.rsplit('/', 1)[-1]}: {'влит' if state == 'merged' else 'закрыт без мержа'}",
-                )
+        n += bool(
+            events.emit(
+                ctx,
+                "MR",
+                old.get("unit") or f"mr:{mid}",
+                f"mr.{state}",
+                f"mr.{state}:{mid}",
+                {"mr": {"id": mid, "project": proj}},
+                f"{mid.rsplit('/', 1)[-1]}: {'влит' if state == 'merged' else 'закрыт без мержа'}",
             )
+        )
         _put(ctx, skey, None)
     if first and not ctx.dry_run:
         ctx.ledger.set_state("watch.started.mr", "1")

@@ -326,9 +326,7 @@ def delta_note(ctx, key: str, mr: dict) -> str:
         return ""
     # 22.11 (ревью сессий ADAS-52774): только диапазон sha — модель искала коммиты сама (shell отбит, git_read);
     # список коммитов и файлов — сразу, если клон демона их знает
-    from orchestrator.services.vcs.repo import daemon_path
-
-    path = daemon_path(ctx.settings, mr.get("project", "")) if mr.get("project") else ""
+    path = path0
     log = _git_out(path, "log", "--oneline", "--stat", "--format=%h %an: %s", f"{seen}..{sha}") if path else ""
     note = prompts.render("session.delta", branch=mr.get("branch", ""), mr=mr["id"], seen=seen[:8], sha=sha[:8])
     if log:

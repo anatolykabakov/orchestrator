@@ -27,7 +27,7 @@ import re
 import time
 
 from orchestrator.core import ForEach, Produce, registry
-from orchestrator.services import units
+from orchestrator.services import identity, units
 
 ME, DAEMON, OTHERS = "я", "демон", "другие"
 INBOX = "inbox"  # пункты без работы (упоминания, лички)
@@ -802,7 +802,7 @@ def lines(led, limit: int = 15) -> list[str]:
             ""
             if p["unit"] == INBOX
             else (
-                f"[{p['unit']}](https://jira.e-kama.com/browse/{p['unit']}) "
+                f"[{p['unit']}]({identity.jira_url().rstrip('/')}/browse/{p['unit']}) "
                 if not p["unit"].startswith("mr:")
                 else f"{p['unit'][3:]} "
             )

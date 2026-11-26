@@ -524,7 +524,7 @@ def _run_queued(ctx, p) -> dict:
         )
         return {"ticket": key, "done": 0, "left": len(works), "busy": True}
     eng = engine(ctx, "jira_comments")  # движок сессии задачи — тот же, что у её work из Jira
-    skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
+    skey, _ = core.session_for(key, None, "")
     sid, prefix = open_task_session(ctx, skey, key, None, "taskreview-ctx", eng=eng)
     tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)
     done, skipped, sha, pushed, sid, bad = work.execute(

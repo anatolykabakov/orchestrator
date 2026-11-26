@@ -13,33 +13,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 from orchestrator.agents.taskctx import session_key
 
 ANSWER, WORK, HUMAN, IGNORE = "answer", "work", "human", "ignore"
 
 
-@dataclass
-class Request:
-    """Сообщение человека, на которое inbox отвечает."""
-
-    source: str  # gitlab | gitlab_chat | jira | mm
-    author: str = ""
-    mine: bool = False  # написал владелец аккаунта (без подписи ИИ)
-    text: str = ""
-    ticket: str = ""  # ADAS-NNNNN — ключ сессии задачи; пусто — сессия треда
-    mr: dict | None = None
-    reply_to: str = ""  # куда отвечать: тред MR / тикет / пост MM
-    dedup_key: str = ""
-    raw: dict = field(default_factory=dict)  # исходный элемент адаптера
-
-
-def session_for(req: Request, thread: str) -> tuple[str, bool]:
+def session_for(ticket: str, mr: dict | None, thread: str) -> tuple[str, bool]:
     """Ключ сессии запроса → (ключ, это сессия задачи). Тикет и MR не чужой → сессия задачи; иначе — thread
-    (ключ сессии треда/MR, его строит адаптер: у каждого источника свой, они уже в ledger)."""
-    if req.ticket and (req.mr is None or req.mr.get("mine")):
-        return session_key(req.mr, req.ticket), True
+    (ключ сессии треда/MR, его строит адаптер: у каждого источника свой, они уже в ledger). 27.11 (ревью): без
+    dataclass Request — его поля author/mine/raw никто не читал."""
+    if ticket and (mr is None or mr.get("mine")):
+        return session_key(mr, ticket), True
     return thread, False
 
 

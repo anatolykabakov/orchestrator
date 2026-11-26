@@ -31,11 +31,13 @@ class Snap(unittest.TestCase):
     def check(self, name: str, prompts: list[str], tmp: str):
         got = "\n\n=========== ХОД ===========\n\n".join(_norm(p, tmp) for p in prompts)
         path = os.path.join(SNAP, f"{name}.txt")
-        if os.environ.get("ORC_UPDATE_SNAPSHOTS") or not os.path.exists(path):
+        if os.environ.get("ORC_UPDATE_SNAPSHOTS"):
             os.makedirs(SNAP, exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(got)
             return
+        # 27.11 (ревью): снимка нет — провал, а не тихая запись (удалённый снимок перезаписывался зелёным тестом)
+        self.assertTrue(os.path.exists(path), f"снимка {name} нет — ORC_UPDATE_SNAPSHOTS=1, чтобы записать осознанно")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(got, f.read(), f"промпт {name} изменился — реструктуризация не должна менять промпты")
 

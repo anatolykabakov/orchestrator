@@ -171,7 +171,7 @@ def _handle_one(ctx, item):
     key = item["key"]
     comments = item["comments"]
     eng = engine(ctx, "jira_comments")
-    skey, _ = core.session_for(core.Request("jira", ticket=key, reply_to=key), "")
+    skey, _ = core.session_for(key, None, "")
     sid, prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
     mrs = _ticket_mrs(ctx, key)
     mrs_txt = "\n".join(f"- {m['id']} «{m.get('title', '')}» (ветка {m.get('branch', '')})" for m in mrs) or "(нет)"

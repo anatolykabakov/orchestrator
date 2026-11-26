@@ -372,8 +372,6 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
     if not ctx.dry_run:
         # пакет из соседнего шага задачи: stable ещё не выпущен — пин на сборку его MR, нет сборки — ждём её
         from orchestrator.agents.care.mr import dep_pin
-
-        # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
         from orchestrator.agents.care.tickets import open_items
 
         # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую

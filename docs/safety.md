@@ -25,7 +25,7 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 **Push только после зелёной проверки.** `services/vcs/repo.py build_ok`: скрипт `config/verify/<group__proj>.sh`,
 иначе `settings.builds.<проект>`. С `require=True` нет команды = не проверено = не пушим:
 - `agents/work.py land` (из `agents/inbox/gitlab.py`) — `require=True`; красная/не настроена — откат, тред человеку;
-- `agents/task.py` (приземление правки по репе) — `require=True`;
+- `agents/task/` (приземление правки по репе) — `require=True`;
 - `agents/care/mr/pipeline.py _merge_resolve` (слияние target с разрешением конфликтов моделью) — `require=True`.
 
 Исключения (по коду, а не по замыслу):

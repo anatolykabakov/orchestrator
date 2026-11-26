@@ -14,7 +14,7 @@
   - готовый flow **Fix CI/CD Pipeline**: читает логи джоб, коды выхода и открывает MR с фиксом; обрабатывает только
     последние 150 КиБ лога; рекомендуют agent configuration file с описанием тулчейна проекта;
   - работает с self-hosted моделями (GA с 18.8); что fix-pipeline проверен на них — не подтверждено.
-  - Аналог нашего конвейера задач (`agents/task.py`) и `fix-pipeline`.
+  - Аналог нашего конвейера задач (`agents/task/`) и `fix-pipeline`.
 - **Devin** — коммерческий, Jira + GitLab.
 - **ticketagent.dev** — тикет Jira → Claude пишет код, гоняет тесты, открывает PR и сам ревьюит; self-host бесплатно,
   v0.1, под GitHub.

@@ -15,18 +15,13 @@ def _ctx(settings=None, dry=False):
 
 class TestInboxCore(unittest.TestCase):
     def test_session_for(self):
-        R = core.Request
         # тикет → сессия задачи (Jira, мой MR); ключи — прежние, они уже в ledger
-        self.assertEqual(core.session_for(R("jira", ticket="ADAS-1"), "t"), ("opencode.session.ADAS-1", True))
+        self.assertEqual(core.session_for("ADAS-1", None, "t"), ("opencode.session.ADAS-1", True))
         mine = {"id": "g/p!1", "mine": True}
-        self.assertEqual(
-            core.session_for(R("gitlab", ticket="ADAS-1", mr=mine), "t"), ("opencode.session.ADAS-1", True)
-        )
+        self.assertEqual(core.session_for("ADAS-1", mine, "t"), ("opencode.session.ADAS-1", True))
         # чужой MR / нет тикета → сессия треда, которую строит адаптер
-        self.assertEqual(
-            core.session_for(R("gitlab_chat", ticket="ADAS-1", mr={"id": "x", "mine": False}), "t"), ("t", False)
-        )
-        self.assertEqual(core.session_for(R("mm"), "opencode.session.thread-p1"), ("opencode.session.thread-p1", False))
+        self.assertEqual(core.session_for("ADAS-1", {"id": "x", "mine": False}, "t"), ("t", False))
+        self.assertEqual(core.session_for("", None, "opencode.session.thread-p1"), ("opencode.session.thread-p1", False))
 
     def test_by_n(self):
         data = {"items": [{"n": "#2", "v": "a"}, {"n": "x"}, {"n": 1, "v": "b"}]}
