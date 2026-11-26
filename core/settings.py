@@ -10,6 +10,7 @@ settings.yaml и jobs.yaml; списки-из-мап не поддерживаю
 
 from __future__ import annotations
 
+from orchestrator import paths
 import re
 
 import os
@@ -239,7 +240,7 @@ def known_keys() -> tuple[set, set]:
         return _KNOWN_KEYS
     import os
 
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root = paths.ROOT
     keys, free = set(), set()
     try:
         shipped = parse_yaml(open(os.path.join(root, "config", "settings.yaml"), encoding="utf-8").read())

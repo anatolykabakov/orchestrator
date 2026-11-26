@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import json
 import os
 import re
@@ -423,7 +424,7 @@ def _has_changes(path: str) -> bool:
     return bool(r.stdout.strip())
 
 
-_ORC_ROOT = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ORC_ROOT = os.path.realpath(paths.ROOT)
 
 
 def protected_snapshot(ctx) -> dict:

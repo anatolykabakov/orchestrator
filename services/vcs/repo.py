@@ -210,6 +210,29 @@ def infra_failure(text: str) -> str:
 _LAST_LOG: dict[str, str] = {}
 
 
+def red_excerpt(log: str, limit: int = 120) -> str:
+    """Из лога красной сборки — то, что нужно кодеру: блоки упавших gtest ([ RUN ] … [  FAILED  ]), строки
+    error:/Failure/Expected, итог CTest. Не весь лог (тысячи строк конфигурации conan)."""
+    lines = log.splitlines()
+    keep, block = [], False
+    for ln in lines:
+        if "[ RUN      ]" in ln:
+            block, cur = True, [ln]
+            continue
+        if block:
+            cur.append(ln)
+            if "[       OK ]" in ln:
+                block = False
+            elif "[  FAILED  ]" in ln:
+                keep += cur[-40:]
+                block = False
+            continue
+        if re.search(r"error:|Failure|Expected|tests FAILED|\(Failed\)|\(Timeout\)|CMake Error", ln):
+            keep.append(ln)
+    out = list(dict.fromkeys(keep))
+    return "\n".join(out[-limit:]) or "\n".join(lines[-40:])
+
+
 def red_reason(text: str, limit: int = 3) -> str:
     """Что именно красное: упавшие тесты CTest («The following tests FAILED»), иначе первая ошибка
     компиляции. Хвост лога (200 символов) для этого не годится — 15.11 от «da_node_aw_test» в логе

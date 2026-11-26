@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import os
 
 from ...services import build_ok, lock_update, precommit_fix
@@ -144,7 +145,7 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
         return False, note
     regen = bool(locks) and os.path.isfile(
         os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+            paths.ROOT,
             "config",
             "lock",
             mr["project"].replace("/", "__") + ".sh",

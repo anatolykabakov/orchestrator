@@ -135,13 +135,10 @@ def cmd_daemon(args):
 
 def cmd_health(args):
     """Здоровье: конфиг, GitLab, Jira, Mattermost, модель, свежесть демона. Код выхода 1 — что-то красное."""
-    from .bootstrap import _read as read
-    from .core.settings import load_settings
     from .services.health import run_checks
+    from .services.identity import settings as _settings
 
-    settings = load_settings(
-        read(os.path.join(_HERE, "config", "settings.yaml")), read(os.path.join(_HERE, "config", "settings.local.yaml"))
-    )
+    settings = _settings()
     state = args.state or os.path.join(_HERE, "var")
     res = run_checks(settings, state, stale_after=args.stale)
     for name, ok, detail in res:

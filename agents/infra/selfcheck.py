@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import importlib.metadata as md
 import json
 import os
@@ -20,7 +21,7 @@ from ...core import Produce, registry
 
 PREFERRED = ("ChassisCommand", "LinuxStats", "ACCPlannerState")
 PACKAGES = ("protobuf", "numpy", "pyyaml", "mattermostdriver", "jira", "python-gitlab")
-_PKG_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_PKG_ROOT = paths.ROOT
 
 
 def _versions() -> dict[str, str]:

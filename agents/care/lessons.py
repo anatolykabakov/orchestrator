@@ -17,6 +17,7 @@ ADAS-54813 дал такие факты: a0 LocalMap — центр полосы
 
 from __future__ import annotations
 
+from orchestrator import paths
 import json
 import os
 import re
@@ -29,7 +30,7 @@ from ...services import identity
 from .. import prompts, work
 from ..taskctx import READER, engine
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ROOT = paths.ROOT
 SKILLS = os.path.join(_ROOT, "config", "skills")
 SECTION = "## Грабли из задач"
 

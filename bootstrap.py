@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from .core import Context, Ledger, Logger, Settings, load_settings
+from .core import Context, Ledger, Logger, Settings
 from .core import registry
 from .services import FakeGitlab, FakeJira, Runbooks
 from .services import FakeOpencode
@@ -47,10 +47,9 @@ def build_environment(
 ) -> Environment:
     log = Logger(quiet=quiet, logfile=os.path.join(state_dir, "orchestrator.log"))
     os.makedirs(os.path.join(state_dir, "traces"), exist_ok=True)  # трейсы сессий opencode (агенты пишут сюда)
-    settings = load_settings(
-        _read(os.path.join(_HERE, "config", "settings.yaml")),
-        _read(os.path.join(_HERE, "config", "settings.local.yaml")),
-    )
+    from .services.identity import settings as _settings
+
+    settings = _settings()  # settings.yaml + settings.local.yaml — один загрузчик на весь код
     ledger = Ledger(os.path.join(state_dir, "ledger.sqlite3"))
     from .core.settings import validate
 

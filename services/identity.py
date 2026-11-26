@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import os
 from functools import lru_cache
 
-_HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_HERE = paths.ROOT
 
 
 @lru_cache(maxsize=1)

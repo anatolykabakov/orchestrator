@@ -33,6 +33,7 @@ from ..taskctx import (
     tracedir,
     workspace,
 )
+from orchestrator.services.units import when as _when
 
 # меньше = срочнее
 _URGENCY = {
@@ -83,10 +84,6 @@ EVENTS_DAYS = 3  # окно событий при первом статусе з
 EVENTS_LIMIT = 40  # последних событий в промпт
 _PERMALINK = re.compile(r"https?://time\.e-kama\.com/[\w.-]+/pl/([a-z0-9]{26})")
 _ROBOT = re.compile(r"GitLab Robot|mentioned this issue in", re.I)
-
-
-def _when(ts: float) -> str:
-    return datetime.datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else "?"
 
 
 def _clip(text: str, n: int = 300) -> str:

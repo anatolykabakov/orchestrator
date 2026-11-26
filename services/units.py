@@ -233,11 +233,15 @@ def pipeline(c: dict) -> str:
     return "; ".join(parts)
 
 
-def _when(ts) -> str:
+def when(ts) -> str:
+    """Время для людей «ДД.ММ ЧЧ:ММ» (местное); пусто/битое — «?». Одно на весь код (было 4 копии)."""
     try:
-        return time.strftime("%d.%m %H:%M", time.localtime(float(ts)))
-    except (TypeError, ValueError):
+        return time.strftime("%d.%m %H:%M", time.localtime(float(ts))) if ts else "?"
+    except (TypeError, ValueError, OverflowError):
         return "?"
+
+
+_when = when
 
 
 def hint(led, u: str) -> str:

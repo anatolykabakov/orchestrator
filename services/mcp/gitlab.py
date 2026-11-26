@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортир�
 
 from orchestrator.services import identity  # noqa: E402
 from orchestrator import paths  # noqa: E402
+from orchestrator.services.units import when as _when  # noqa: E402
 
 
 _OUT = __import__("threading").Lock()
@@ -101,7 +102,7 @@ def _ci_trace(a):
     head = f"джоба {job.get('name', '?')} (стадия {job.get('stage', '?')}, id {job.get('id')})"
     if _re.search(r"\*\*\*(Failed|Exception|Timeout)|tests failed out of", raw) and hasattr(gl, "job_artifact"):
         # трейс тестовой джобы — только сводка ctest; подробности упавших тестов — в артефакте полного лога
-        from orchestrator.agents.task import red_excerpt
+        from orchestrator.services.vcs.repo import red_excerpt
         from orchestrator.services import identity as _id
 
         for path in _id.settings().get("ci.test_logs", ["out/tests/full_ctest.log"]) or []:
@@ -290,12 +291,6 @@ def _jira_search(a):
         )
         or "ничего"
     )
-
-
-def _when(ts: float) -> str:
-    import datetime
-
-    return datetime.datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else "?"
 
 
 _GIT_READ = {
@@ -591,7 +586,7 @@ def _build_check(a):
     import re
     import subprocess
 
-    from orchestrator.agents.task import red_excerpt
+    from orchestrator.services.vcs.repo import red_excerpt
     from orchestrator.services.vcs.repo import build_ok, last_build_log, last_build_log_path, red_reason
 
     path = os.path.realpath(os.path.expanduser(a.get("path", "")))

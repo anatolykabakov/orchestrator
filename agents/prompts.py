@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import json
 import os
 import re
 
 from ..services.runbooks import join_runbooks
 
-_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "prompts")
+_DIR = os.path.join(paths.ROOT, "config", "prompts")
 _MARK = re.compile(r"^<!-- prompt: ([\w.-]+) -->[ \t]*$", re.M)
 
 

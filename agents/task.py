@@ -21,6 +21,7 @@ jira_comment + ссылки на MR. dry (--dry-live): правка — патч
 
 from __future__ import annotations
 
+from orchestrator import paths
 import hashlib
 import os
 import re
@@ -43,7 +44,7 @@ from orchestrator.services.vcs.repo import (
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # корень оркестратора (config/…)
+_ROOT = paths.ROOT  # корень оркестратора (config/…)
 from .taskctx import (
     handoff_note,
     DEV,
@@ -60,6 +61,7 @@ from .taskctx import (
     workspace,
 )
 from orchestrator.services.vcs.repo import git_out as _git
+from orchestrator.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
 from .bag_facts import BAG as _BAG  # noqa: F401 — бэги задачи (agents/bag_facts)
 from .bag_facts import compact_passports  # noqa: F401
 from .bag_facts import passports as _bag_passports
@@ -691,29 +693,6 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                     fix_gate=fix_gate,
                 )
     return results, sid
-
-
-def red_excerpt(log: str, limit: int = 120) -> str:
-    """Из лога красной сборки — то, что нужно кодеру: блоки упавших gtest ([ RUN ] … [  FAILED  ]), строки
-    error:/Failure/Expected, итог CTest. Не весь лог (тысячи строк конфигурации conan)."""
-    lines = log.splitlines()
-    keep, block = [], False
-    for ln in lines:
-        if "[ RUN      ]" in ln:
-            block, cur = True, [ln]
-            continue
-        if block:
-            cur.append(ln)
-            if "[       OK ]" in ln:
-                block = False
-            elif "[  FAILED  ]" in ln:
-                keep += cur[-40:]
-                block = False
-            continue
-        if re.search(r"error:|Failure|Expected|tests FAILED|\(Failed\)|\(Timeout\)|CMake Error", ln):
-            keep.append(ln)
-    out = list(dict.fromkeys(keep))
-    return "\n".join(out[-limit:]) or "\n".join(lines[-40:])
 
 
 # Сбой инфраструктуры, не модели: lock/экспорт пакетов, песочница хода (ADAS-54976: две из трёх попыток ступени 2

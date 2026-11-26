@@ -17,6 +17,7 @@ var/reports/session-review/<имя>-<sid>.md, метрика review.session.<sid
 
 from __future__ import annotations
 
+from orchestrator import paths
 import collections
 import json
 import os
@@ -27,7 +28,7 @@ import time
 from ...core import ForEach, Produce, registry
 from . import session_audit as audit
 
-REPORTS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "var", "reports", "session-review")
+REPORTS = os.path.join(paths.ROOT, "var", "reports", "session-review")
 DEFAULTS = {
     "window_tokens": 262144,  # окно модели (opencode.json limit.context) — доля пика контекста
     "digest_chars": 40000,  # дайджест в промпт ревьюера
@@ -487,7 +488,7 @@ def main(argv=None):
     from ...bootstrap import build_environment
 
     args = list(sys.argv[1:] if argv is None else argv)
-    state = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "var")
+    state = os.path.join(paths.ROOT, "var")
     env = build_environment(state, quiet=True, live=True)
     ctx = env.ctx_factory("session-review-cli", dry_run=True)
     if args and args[0] == "--summary":

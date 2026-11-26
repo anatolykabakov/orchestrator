@@ -15,6 +15,7 @@ import sqlite3
 from types import SimpleNamespace
 
 from orchestrator.services import units
+from orchestrator.services.units import when as _t  # noqa: E402
 
 _PKG = paths.ROOT
 
@@ -55,13 +56,6 @@ def _j(led, key) -> dict:
         return json.loads(led.get_state(key, "") or "{}")
     except (ValueError, TypeError):
         return {}
-
-
-def _t(ts) -> str:
-    try:
-        return dt.datetime.fromtimestamp(float(ts)).strftime("%d.%m %H:%M")
-    except (TypeError, ValueError):
-        return "?"
 
 
 def status(ticket: str = "", led=None) -> str:
