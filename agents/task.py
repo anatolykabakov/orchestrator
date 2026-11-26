@@ -41,7 +41,8 @@ from orchestrator.services.vcs.repo import (
     save_patch,
     stage_all,
 )
-from ..services import ensure_repo, fresh_worktree, identity, repo_lock
+from ..services import identity
+from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree, repo_lock
 from . import prompts, work
 
 _ROOT = paths.ROOT  # корень оркестратора (config/…)

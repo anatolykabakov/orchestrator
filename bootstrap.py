@@ -12,8 +12,9 @@ from types import SimpleNamespace
 
 from .core import Context, Ledger, Logger, Settings
 from .core import registry
-from .services import FakeGitlab, FakeJira, Runbooks
-from .services import FakeOpencode
+from orchestrator.services.fakes import FakeGitlab, FakeJira
+from orchestrator.services.runbooks import Runbooks
+from orchestrator.services.engines.opencode import FakeOpencode
 
 _HERE = os.path.dirname(__file__)
 
@@ -60,7 +61,11 @@ def build_environment(
     slots.configure(settings.get("loop.model_slots", 1), settings.get("loop.model_slots_background"))  # ходов модели одновременно на процесс
 
     if live:
-        from .services import GitlabLive, JiraLive, MattermostLive, OpencodeService, GitService
+        from orchestrator.services.gitlab_api.live import GitlabLive
+        from orchestrator.services.integrations.jira import JiraLive
+        from orchestrator.services.integrations.mattermost import MattermostLive
+        from orchestrator.services.engines.opencode import OpencodeService
+        from orchestrator.services.vcs.git import GitService
 
         qmodel = settings.get("qwen.model", "halogen-qwen3.8-flash-next")
         gitlab = gitlab or GitlabLive()

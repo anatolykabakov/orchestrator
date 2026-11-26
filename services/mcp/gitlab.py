@@ -30,7 +30,7 @@ _JIRA = None
 def _gl():
     global _GL
     if _GL is None:
-        from orchestrator.services import GitlabLive
+        from orchestrator.services.gitlab_api.live import GitlabLive
 
         _GL = GitlabLive()
     return _GL
@@ -59,7 +59,7 @@ def _load_secrets() -> None:
 def _jira():
     global _JIRA
     if _JIRA is None:
-        from orchestrator.services import JiraLive
+        from orchestrator.services.integrations.jira import JiraLive
 
         _load_secrets()
 

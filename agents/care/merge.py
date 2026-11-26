@@ -6,7 +6,7 @@ from __future__ import annotations
 from orchestrator import paths
 import os
 
-from ...services import build_ok, lock_update, precommit_fix
+from orchestrator.services.vcs.repo import build_ok, lock_update, precommit_fix
 from orchestrator.services.gitlab_api.live import trace_errors
 from orchestrator.services.vcs.repo import build_configured, discard, last_build_log, touched_locks
 from .. import prompts, work

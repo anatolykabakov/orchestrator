@@ -34,7 +34,7 @@ def _env(args):
     gitlab = None
     mrs = getattr(args, "mr", None)
     if mrs:
-        from .services import GitlabLive
+        from orchestrator.services.gitlab_api.live import GitlabLive
 
         gitlab = GitlabLive(targets=mrs)
     return build_environment(

@@ -26,7 +26,7 @@ from contextlib import ExitStack
 
 
 from ..core.errors import SkipItem
-from ..services import git_authurl, push_branch, repo_lock, stage_all
+from orchestrator.services.vcs.repo import git_authurl, push_branch, repo_lock, stage_all
 from orchestrator.services.vcs.repo import INFRA_PREFIX, discard, dry_patch, land_check, save_patch
 from . import prompts
 from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace

@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 
-from ..services import checkout_path
+from orchestrator.services.vcs.repo import checkout_path
 from . import prompts
 
 # ссылка на MR: 'group/proj!iid' или gitlab-URL /merge_requests/<iid>

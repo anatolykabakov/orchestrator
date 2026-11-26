@@ -20,7 +20,7 @@ import fnmatch
 from ...core import ForEach, Limit, Produce
 from ...core import registry
 from ...core.errors import SkipItem
-from ...services import build_ok, precommit_fix, repo_lock
+from orchestrator.services.vcs.repo import build_ok, precommit_fix, repo_lock
 from orchestrator.services.vcs.repo import discard, touched_locks
 from orchestrator.services.gitlab_api.live import trace_errors
 from . import bump_deps as BD

@@ -25,7 +25,7 @@ import os
 import re
 
 from ...core.errors import SkipItem
-from ...services import lock_update
+from orchestrator.services.vcs.repo import lock_update
 from orchestrator.services.vcs.repo import discard
 from orchestrator.services.conan.bump import drop_from_lock, is_forward, pins, replace_pin, split_ref, version_key
 from ...core.context import mr_short as _short

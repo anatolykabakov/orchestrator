@@ -26,7 +26,7 @@ import re
 
 from ...core import ForEach, Produce, registry
 from ...core.errors import SkipItem
-from ...services import ensure_repo, repo_lock
+from orchestrator.services.vcs.repo import ensure_repo, repo_lock
 from orchestrator.services.engines.opencode import _extract_json
 from .. import prompts
 from ..taskctx import READER, engine, lockdir
