@@ -48,7 +48,7 @@ def remember_thread(ctx, root: str, text: str = "", session: str = "") -> None:
         return
     key = _thread_state(root)
     try:
-        cur = json.loads(ctx.ledger.get_state(key, "") or "{}")
+        cur = ctx.ledger.get_json(key, {})
     except ValueError:
         cur = {}
     if text and not cur.get("topic"):
@@ -63,7 +63,7 @@ def thread_fork(ctx, root: str, *, of: str = "", sid: str = "") -> dict:
     """Форк сессии работы, в котором идёт беседа треда: {of: ключ сессии, sid}. С of/sid — запомнить."""
     key = _thread_state(root)
     try:
-        cur = json.loads(ctx.ledger.get_state(key, "") or "{}")
+        cur = ctx.ledger.get_json(key, {})
     except ValueError:
         cur = {}
     if of and sid and not ctx.dry_run:
@@ -74,7 +74,7 @@ def thread_fork(ctx, root: str, *, of: str = "", sid: str = "") -> dict:
 
 def bound(ctx, root: str) -> str:
     try:
-        return json.loads(ctx.ledger.get_state(_thread_state(root), "") or "{}").get("session", "")
+        return ctx.ledger.get_json(_thread_state(root), {}).get("session", "")
     except ValueError:
         return ""
 

@@ -30,7 +30,7 @@ def failing_elsewhere(ctx, gl, mr: dict, names: list[str]) -> dict[str, list[str
         return {}
     key = f"ci.failing.{mr['project']}"
     try:
-        snap = json.loads(ctx.ledger.get_state(key, "") or "{}")
+        snap = ctx.ledger.get_json(key, {})
     except ValueError:
         snap = {}
     if time.time() - snap.get("at", 0) > COMMON_TTL:

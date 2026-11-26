@@ -99,7 +99,7 @@ PENDING = "backlog_pending.orc"  # замечания без темы (скле�
 
 def ingest_orc(ctx) -> int:
     try:
-        pending = json.loads(ctx.ledger.get_state(PENDING, "") or "[]")
+        pending = ctx.ledger.get_json(PENDING, [])
     except ValueError:
         pending = []
     findings = pending + _new_findings(ctx)

@@ -137,7 +137,7 @@ ROTATE_TOKENS = 130_000  # аудит сессий 21.11: история — 85%
 
 def _size(ctx, sid: str) -> dict:
     try:
-        return json.loads(ctx.ledger.get_state(f"session.ctx.{sid}", "") or "{}")
+        return ctx.ledger.get_json(f"session.ctx.{sid}", {})
     except ValueError:
         return {}
 

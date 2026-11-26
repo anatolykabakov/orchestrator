@@ -45,7 +45,7 @@ def remember(ctx, item: dict, query: str, answer: str) -> list[str]:
         ctx.ledger.del_state(key)
     if not ids:
         return ids
-    prev = json.loads(ctx.ledger.get_state(key, "") or "{}")
+    prev = ctx.ledger.get_json(key, {})
     rounds = int((item.get("bg") or {}).get("round", 0))  # продолжение — следующий круг; новая команда — с нуля
     if rounds >= MAX_ROUNDS:  # последний круг: дальше не следим, ответ уходит как есть
         return []

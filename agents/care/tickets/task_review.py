@@ -133,7 +133,7 @@ def _only_autopush(ctx, key: str, prev: dict, mrs: list[dict]) -> bool:
     if not heads or not gaps or prev.get("done") or set(heads) != {m["id"] for m in mrs}:
         return False
     try:
-        pushed = json.loads(ctx.ledger.get_state(f"task_review.autopush.{key}", "") or "{}")
+        pushed = ctx.ledger.get_json(f"task_review.autopush.{key}", {})
     except ValueError:
         return False
     moved = [m for m in mrs if (m.get("sha") or "") != heads.get(m["id"], "")]
@@ -545,7 +545,7 @@ def _run_queued(ctx, p) -> dict:
     link = f"[{short}]({mr.get('web_url', '')})" if mr.get("web_url") else short
     if done and pushed:
         if sha and not ctx.dry_run:  # свой пуш: следующее ревью этого head — прицельная проверка, не полное
-            got = json.loads(ctx.ledger.get_state(f"task_review.autopush.{key}", "") or "{}")
+            got = ctx.ledger.get_json(f"task_review.autopush.{key}", {})
             ctx.ledger.set_state(f"task_review.autopush.{key}", json.dumps({**got, mr["id"]: sha}))
         what = "; ".join(d["summary"] for d in done.values())[:300]
         ctx.report(key, f"ревью задачи: дописал в {link} (коммит `{sha}`) — {what}")

@@ -237,6 +237,16 @@ class Ledger:
         rows = self._q("SELECT val FROM state WHERE key=?", (key,))
         return rows[0]["val"] if rows else default
 
+    def get_json(self, key: str, default=None):
+        """JSON-значение ключа; нет, пусто или битое — default (27.11, ревью: 28 копий json.loads(get_state(…) or "{}"))."""
+        import json
+
+        raw = self.get_state(key, "") or ""
+        try:
+            return json.loads(raw) if raw else default
+        except ValueError:
+            return default
+
     def close(self):
         with self._lock, closing(self._db):
             pass

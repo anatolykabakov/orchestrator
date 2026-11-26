@@ -33,7 +33,7 @@ _KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 
 
 def _state(ctx, version: str) -> dict:
-    return json.loads(ctx.ledger.get_state(f"aw_ride.{version}", "") or "{}")
+    return ctx.ledger.get_json(f"aw_ride.{version}", {})
 
 
 def _save(ctx, version: str, st: dict) -> None:

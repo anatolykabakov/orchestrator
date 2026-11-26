@@ -550,7 +550,7 @@ def _state(ctx, key: str) -> dict:
     import json
 
     try:
-        return json.loads(ctx.ledger.get_state(key, "") or "{}")
+        return ctx.ledger.get_json(key, {})
     except (ValueError, TypeError):
         return {}
 
@@ -802,7 +802,7 @@ def compose(ctx, units):
 
         from orchestrator.services.facts import jira_hygiene
 
-        tickets = _json.loads(ctx.ledger.get_state("my_tickets", "") or "{}").get("tickets") or []
+        tickets = _ctx.ledger.get_json("my_tickets", {}).get("tickets") or []
         from orchestrator.services import units as unitstore
 
         tm = {

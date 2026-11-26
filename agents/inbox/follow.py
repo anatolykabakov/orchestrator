@@ -63,7 +63,7 @@ def follow(ctx, root: str, unit: str, channel: str = "") -> None:
 
 def _get(ctx, root: str) -> dict:
     try:
-        return json.loads(ctx.ledger.get_state(PREFIX + root, "") or "{}") or {}
+        return ctx.ledger.get_json(PREFIX + root, {}) or {}
     except ValueError:
         return {}
 

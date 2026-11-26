@@ -23,7 +23,7 @@ def _key(mr_id: str) -> str:
 
 def get(ctx, mr_id: str) -> dict:
     try:
-        return json.loads(ctx.ledger.get_state(_key(mr_id), "") or "{}")
+        return ctx.ledger.get_json(_key(mr_id), {})
     except ValueError:
         return {}
 

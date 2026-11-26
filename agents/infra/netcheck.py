@@ -130,7 +130,7 @@ def _auth_check(ctx) -> dict:
             if 500 <= int(getattr(e, "code", 0) or getattr(e, "status", 0) or 0) < 600:
                 continue
             res[name] = f"{type(e).__name__}: {str(e)[:120]}"
-    prev = json.loads(ctx.ledger.get_state("netcheck.auth", "") or "{}")
+    prev = ctx.ledger.get_json("netcheck.auth", {})
     res = {**{k: v for k, v in prev.items() if k not in res}, **res}  # пропущенный (5xx) — как было
     for name, err in res.items():
         if err and not prev.get(name):

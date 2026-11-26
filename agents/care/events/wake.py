@@ -32,7 +32,7 @@ def poke(ctx, job: str, key: str) -> None:
     """Разбудить джобу по единице (MR id, тикет): возьмёт её при ближайшем прогоне."""
     if ctx.dry_run or not key:
         return
-    cur = set(json.loads(ctx.ledger.get_state(_key(job), "") or "[]"))
+    cur = set(ctx.ledger.get_json(_key(job), []))
     if key not in cur:
         ctx.ledger.set_state(_key(job), json.dumps(sorted(cur | {key})))
 
@@ -41,13 +41,13 @@ def gate(ctx, job: str) -> tuple[bool, set[str]] | None:
     """→ None — прогон пустой (событий нет, полный обход не пора); иначе (full, keys) — ключи забраны."""
     minutes = float((ctx.settings.get("event_jobs", {}) or {}).get(job, FULL_MIN.get(job, 120)))
     full = time.time() - float(ctx.ledger.get_state(f"wake.full.{job}", "0") or 0) >= 60 * minutes
-    keys = set(json.loads(ctx.ledger.get_state(_key(job), "") or "[]"))
+    keys = set(ctx.ledger.get_json(_key(job), []))
     if not full and not keys:
         return None
     if not ctx.dry_run:
         # забираем только прочитанные ключи: poke из соседнего потока между чтением и записью не теряется
         # (ревью 26.11: событие пропадало до полного обхода — 2–4 ч)
-        left = set(json.loads(ctx.ledger.get_state(_key(job), "") or "[]")) - keys
+        left = set(ctx.ledger.get_json(_key(job), [])) - keys
         ctx.ledger.set_state(_key(job), json.dumps(sorted(left)) if left else "")
         if full:
             ctx.ledger.set_state(f"wake.full.{job}", str(time.time()))

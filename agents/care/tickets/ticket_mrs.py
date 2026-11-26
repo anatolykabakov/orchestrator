@@ -29,7 +29,7 @@ def my_tickets(ctx) -> list[dict]:
     my_tickets. Jira недоступна — исключение, как у самого poll (вызывающий решает, пропустить ли тик)."""
     ttl = float(ctx.settings.get("jira_close.tickets_cache_s", 300))
     try:
-        got = json.loads(ctx.ledger.get_state("my_tickets", "") or "{}")
+        got = ctx.ledger.get_json("my_tickets", {})
     except ValueError:
         got = {}
     if got and time.time() - float(got.get("at", 0)) < ttl:

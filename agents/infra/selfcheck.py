@@ -101,7 +101,7 @@ def run(ctx, _v):
         if not ok:
             ctx.report("selfcheck", f"❗ {name}: {detail}")
     cur = _versions()
-    prev = json.loads(ctx.ledger.get_state("selfcheck.versions", "") or "{}")
+    prev = ctx.ledger.get_json("selfcheck.versions", {})
     changed = [f"{p} {prev.get(p, '—')} → {v}" for p, v in cur.items() if prev and prev.get(p) != v]
     if changed:
         ctx.report("selfcheck", "версии пакетов поменялись: " + ", ".join(changed))

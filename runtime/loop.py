@@ -13,7 +13,6 @@ Loop НЕ агент: агент — чистый (ctx,value)->value,
 
 from __future__ import annotations
 
-import json
 import signal
 import os
 import threading
@@ -277,7 +276,7 @@ class Scheduler:
         """netcheck сказал: корп-сеть лежит (GitLab/Jira недоступны)."""
         ledger = getattr(self.runner, "ledger", None)
         try:
-            st = json.loads(ledger.get_state("netcheck.state", "") or "{}") if ledger is not None else {}
+            st = ledger.get_json("netcheck.state", {}) if ledger is not None else {}
         except (ValueError, TypeError):
             return False
         return st.get("ok") is False

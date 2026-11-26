@@ -43,7 +43,7 @@ def enqueue(ctx, kind: str, key: str, payload: dict) -> int | None:
 def take(ctx, _p):
     n = core.limit(ctx, "inbox", "work_per_run", 1)
     try:
-        net = json.loads(ctx.ledger.get_state("netcheck.state", "") or "{}")
+        net = ctx.ledger.get_json("netcheck.state", {})
     except ValueError:
         net = {}
     if net.get("ok") is False:

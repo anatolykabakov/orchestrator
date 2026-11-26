@@ -536,7 +536,7 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
     перезапуск через 4 с после push — тред остался без ответа, следующий прогон нашёл правку уже в ветке,
     «файлы не изменены» → к человеку). Публикует их и возвращает треды без отвеченных."""
     try:
-        pend = json.loads(ctx.ledger.get_state(_pending_key(mr), "") or "{}")
+        pend = ctx.ledger.get_json(_pending_key(mr), {})
     except ValueError:
         pend = {}
     if not pend.get("items") or ctx.dry_run:

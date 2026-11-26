@@ -8,9 +8,9 @@
 from __future__ import annotations
 
 from orchestrator import paths
-import json
 import os
 import sqlite3
+from orchestrator.core.ledger import Ledger
 from types import SimpleNamespace
 
 from orchestrator.services import units
@@ -38,6 +38,8 @@ class _RO:
         r = self._q("SELECT val FROM state WHERE key=?", (key,))
         return r[0]["val"] if r else default
 
+    get_json = Ledger.get_json  # тот же разбор, что у Ledger (зовёт self.get_state)
+
     def done(self, kind, key):
         return bool(self._q("SELECT 1 FROM done WHERE kind=? AND key=?", (kind, key)))
 
@@ -52,7 +54,7 @@ def _mm_link(root: str) -> str:
 
 def _j(led, key) -> dict:
     try:
-        return json.loads(led.get_state(key, "") or "{}")
+        return led.get_json(key, {})
     except (ValueError, TypeError):
         return {}
 

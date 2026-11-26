@@ -341,7 +341,7 @@ def select(ctx, _p):
             continue
         if a.get("total", 0) < lim["min_total"] and not a.get("findings"):
             continue
-        prev = json.loads(ctx.ledger.get_state(f"review.session.{sid}", "") or "{}")
+        prev = ctx.ledger.get_json(f"review.session.{sid}", {})
         if prev and a.get("total", 0) < prev.get("total", 0) * lim["grow"]:
             continue
         out.append({"sid": sid, "name": a.get("name", sid), "total": a.get("total", 0)})
