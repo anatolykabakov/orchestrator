@@ -40,10 +40,10 @@ from orchestrator.agents.taskctx import (
 )
 from orchestrator.services.vcs.repo import git_out as _git
 from orchestrator.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
-from orchestrator.agents.bag_facts import compact_passports  # noqa: F401
-from orchestrator.agents.bag_facts import passports as _bag_passports
-from orchestrator.agents.bag_facts import prefetch as _prefetch_bags
-from orchestrator.agents.task_render import (  # noqa: F401 — тексты задачи для людей (agents/task_render)
+from orchestrator.services.bags.passports import compact_passports  # noqa: F401
+from orchestrator.services.bags.passports import passports as _bag_passports
+from orchestrator.services.bags.passports import prefetch as _prefetch_bags
+from orchestrator.agents.task.render import (  # noqa: F401 — тексты задачи для людей (agents/task/render)
     step_labels,
     plan_text,
     mr_body,

@@ -21,7 +21,7 @@ from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import DEV, lockdir, repo_dir, resumed, session_key, tracedir
 from orchestrator.services.vcs.repo import git_out as _git
 from orchestrator.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
-from orchestrator.agents.task_render import step_labels, mr_body
+from orchestrator.agents.task.render import step_labels, mr_body
 from orchestrator.agents.task.plan import _turn  # noqa: F401
 
 

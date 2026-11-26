@@ -473,7 +473,7 @@ class TestCards(_Base):
 
 class TestSessionArchive(_Base):
     def test_closed_ticket_and_merged_mr_archived_open_kept(self):
-        from orchestrator.agents.care import session_archive as SA
+        from orchestrator.agents.infra import session_archive as SA
 
         self.ledger.set_state("opencode.session.ADAS-7", "s7")  # тикет в работе
         self.ledger.set_state("opencode.session.ADAS-5", "s5")  # закрыт

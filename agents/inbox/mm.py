@@ -478,7 +478,7 @@ def unbacked_claim(text: str) -> bool:
 def _ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
     """Накатная ветка (test/… | temp/…) из текстов (действие, сообщение), иначе из треда — весь тред или его корень
     (пост «Сборка на накат»)."""
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     branch = ride_pin.branch_of(*texts)
     if branch or root_of(msg) == msg["post_id"] and root_only:
@@ -497,7 +497,7 @@ def _ride_facts(ctx, msg, query: str) -> str:
     коммиты против master в обе стороны, пины против master и прошлого наката, открытые MR в ветку. 17.11:
     «саммари ветки против мастера» модель сравнила с точкой ответвления (19 коммитов master не заметила) и
     сказала «парковки нет», не увидев открытый MR парковки в ветку."""
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     branch = _ride_branch(ctx, msg, query, root_only=True)
     if not branch:
@@ -717,7 +717,7 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     """«fix»: правка в моём MR этого разговора — очередь work (сборка, push), итог «Сделал: … коммит» в тред."""
     from orchestrator.agents.inbox import act
 
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     ride = ride_pin.branch_of(what, msg.get("text", ""))
     if ride and not re.search(r"![0-9]+|merge_requests/[0-9]+", what):
@@ -744,7 +744,7 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
 def _take_pin(ctx, msg, what: str) -> dict:
     """«pin»: пакеты в накатную ветку adcu (test/* | temp/*) — только conanfile, граф conan до push (ride_pin).
     Ветка — из действия, сообщения или треда («в ветку из поста»)."""
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     branch = _ride_branch(ctx, msg, what, msg.get("text", ""))
     refs = ride_pin.refs_of(what) or ride_pin.refs_of(msg.get("text", ""))
@@ -767,7 +767,7 @@ def _take_pin(ctx, msg, what: str) -> dict:
 
 def _take_ride_update(ctx, msg, what: str) -> dict:
     """«ride_update»: влить master в накатную ветку (ride_pin.update); ветка — из действия, сообщения или треда."""
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     branch = _ride_branch(ctx, msg, what, msg.get("text", ""))
     if not branch:
@@ -827,7 +827,7 @@ def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
 
 def _ride_mr(ctx, text: str, tgt: dict) -> dict | None:
     """Мой открытый MR adcu: !N из текста, MR разговора или единственный MR adcu тикета (fail-closed: mine)."""
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     gl = ctx.services.gitlab
     m = re.search(r"!(\d+)|merge_requests/(\d+)", text or "")
@@ -1159,7 +1159,7 @@ def _register() -> None:
     """Возможности чата. Строки промпта — config/prompts/actions.md (секция = имя возможности, step_<имя> — для
     шагов «до закрытия»); здесь — только рамка, проверка и исполнители."""
     from orchestrator.agents import capabilities as caps
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     S, mm = caps.Capability, "mm"
     caps.register(

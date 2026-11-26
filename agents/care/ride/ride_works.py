@@ -1,6 +1,6 @@
 """Работы для наката: мои готовые MR, сгруппированные по тикету (18.11: «пакет в своей репе как LMB, MR в adcu или
 кросс-репо — одним коммитом в ветку наката»). Сборки здесь нет: MR adcu собирает от master его CI, пакет — CI пакета;
-целевая сборка одна — на ветке наката, перед push (inbox/ride_pin.ride_work, на пост бота — care/ride_bot).
+целевая сборка одна — на ветке наката, перед push (care/ride/ride_pin.ride_work, на пост бота — care/ride_bot).
 
 Готова: MR не Draft, без конфликтов; adcu — пайплайн зелёный (AW-задача — ещё и гейт формулы); пакет, который adcu
 пинует в conanfile, — сборка MR опубликована (`@atom/mr-N`). Любой MR работы не готов (adcu или пакета) — ждёт
@@ -19,7 +19,7 @@ _KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 def works(ctx, conanfile: str, include_blocked: bool = False) -> dict[str, dict]:
     """Мои готовые MR по работам: {тикет: {"adcu": MR|None, "pkgs": [{mr, refs}], "title"}}."""
     from orchestrator.services.aw.migration import PROJECT
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     gl = ctx.services.gitlab
     names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
@@ -64,7 +64,7 @@ def refs_of(w: dict) -> list[str]:
 
 def clashes(ws: dict[str, dict]) -> dict[str, list[str]]:
     """Один пакет в нескольких работах (LMB !182 в ADAS-52713 и !150 в ADAS-52774): в ветке один пин → {пакет: [тикеты]}."""
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     by: dict[str, set] = {}
     for key, w in ws.items():

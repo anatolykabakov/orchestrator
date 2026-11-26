@@ -39,7 +39,7 @@ BUILD_MIN = 20  # сборка adcu + тесты на слиянии (~8 мин)
 
 def parse(text: str) -> dict | None:
     """Пост бота → {version, branch, deadline: "HH:MM" | ""}; не пост наката — None."""
-    from orchestrator.agents.inbox.ride_pin import branch_of
+    from orchestrator.agents.care.ride.ride_pin import branch_of
 
     m = _TITLE.search(text or "")
     if not m:
@@ -360,7 +360,7 @@ def ride_text(
 
 @queue.handler(RIDE_KIND)
 def run_merge(ctx, p: dict) -> dict:
-    from orchestrator.agents.inbox.ride_pin import ride_work
+    from orchestrator.agents.care.ride.ride_pin import ride_work
 
     post, mr, key = p["post"], p["mr"], p["key"]
     left = minutes_left(post["ts"], post["deadline"])

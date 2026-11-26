@@ -56,7 +56,8 @@ def register(cap: Capability) -> Capability:
 
 def load() -> None:
     """Модули, которые регистрируют возможности (импорт идемпотентен)."""
-    from orchestrator.agents.inbox import mm, ride_pin  # noqa: F401
+    from orchestrator.agents.care.ride import ride_pin  # noqa: F401
+    from orchestrator.agents.inbox import mm  # noqa: F401
 
 
 def get(name: str) -> Capability | None:

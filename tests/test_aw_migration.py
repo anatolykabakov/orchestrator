@@ -16,7 +16,7 @@ from orchestrator.agents.care.tickets import close as CL
 from orchestrator.agents.care.tickets import open_items as OI
 from orchestrator.agents.care.ride import ride_bot as RB
 from orchestrator.agents.care.ride import ride_checklist as RC
-from orchestrator.agents.inbox import ride_pin as RP
+from orchestrator.agents.care.ride import ride_pin as RP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -504,7 +504,7 @@ class TestRideBot(unittest.TestCase):
         }
         with (
             mock.patch.object(RB, "minutes_left", return_value=120),
-            mock.patch("orchestrator.agents.inbox.ride_pin.ride_work", return_value=dict(res)),
+            mock.patch("orchestrator.agents.care.ride.ride_pin.ride_work", return_value=dict(res)),
         ):
             r = RB.run_merge(ctx, {"post": post, "key": "ADAS-1", "mr": {"id": "x!1"}, "desc": "RC → AW", "work": {}})
         self.assertEqual(r["mr"], "adas/mw/adcu/adcu_soc_sw!77")

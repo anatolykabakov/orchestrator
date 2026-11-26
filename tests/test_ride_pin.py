@@ -1,11 +1,11 @@
-"""Пин пакета в накатную ветку adcu (inbox/ride_pin): разбор просьбы, правка conanfile, зависимые пины из Overrides
+"""Пин пакета в накатную ветку adcu (care/ride/ride_pin): разбор просьбы, правка conanfile, зависимые пины из Overrides
 conan, отказ fix для накатной ветки (17.11: «закинь LMB@mr-182 в ветку из поста» ушло правкой в !182)."""
 
 import unittest
 from unittest import mock
 
 from orchestrator.agents.inbox import mm as MM
-from orchestrator.agents.inbox import ride_pin as RP
+from orchestrator.agents.care.ride import ride_pin as RP
 from orchestrator.core import autonomy
 
 CONANFILE = """

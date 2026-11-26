@@ -32,7 +32,7 @@ PUBLISH = ("publish", "cpp_publish")
 
 def plan(ride_cf: str, master_cf: str, work: dict) -> list[dict]:
     """Пакеты работы, которые в ветке наката уже пинованы другим: [{pkg, their, ours, mr}]."""
-    from orchestrator.agents.inbox.ride_pin import _name, pinned
+    from orchestrator.agents.care.ride.ride_pin import _name, pinned
 
     ride, master = pinned(ride_cf), pinned(master_cf)
     out = []

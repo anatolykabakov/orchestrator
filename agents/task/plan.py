@@ -8,7 +8,7 @@ import subprocess
 from orchestrator.services import units
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import handoff_note, READER, repo_dir, resumed, session_key, workspace
-from orchestrator.agents.bag_facts import BAG as _BAG  # noqa: F401 — бэги задачи (agents/bag_facts)
+from orchestrator.services.bags.passports import BAG as _BAG  # noqa: F401 — бэги задачи (services/bags/passports)
 
 
 _ROOT = paths.ROOT  # корень оркестратора (config/…)

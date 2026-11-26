@@ -553,7 +553,7 @@ def _orc_ctx():
 
 
 def _ride_branch(a):
-    from orchestrator.agents.inbox import ride_pin
+    from orchestrator.agents.care.ride import ride_pin
 
     branch = ride_pin.branch_of(a.get("branch", ""))
     if not branch:

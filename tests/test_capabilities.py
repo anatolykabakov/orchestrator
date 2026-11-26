@@ -12,7 +12,7 @@ from unittest import mock
 from orchestrator.agents import capabilities as caps
 from orchestrator.agents.care.tickets import open_items as OI
 from orchestrator.agents.inbox import mm as MM
-from orchestrator.agents.inbox import ride_pin as RP
+from orchestrator.agents.care.ride import ride_pin as RP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

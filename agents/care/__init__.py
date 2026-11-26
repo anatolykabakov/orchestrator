@@ -14,14 +14,14 @@
   close_plan — что сделать, чтобы закрыть мои задачи и эпики (пайплайн close_plan, до дайджеста);
   watch / events — опросчик моей работы → события (core/events) и их диспетчер с обработчиками сценариев;
   scenarios — сценарии рутины без чата: откат пина сабмодуля (по событию mr.head), «падает у всех» (в fix_pipeline);
-  session_archive — сессии влитых MR / закрытых тикетов в архив (пайплайн session_archive, раз в день);
   ride_combine — пакет уже пинован в накате другим: их коммит + мой MR одной сборкой;
   ride_review — беги наката по задачам: правки в MR, без правок — последний гейт перед влитием;
   ride_works — работы для наката: мои готовые MR по тикету (MR adcu + MR пакетов);
   ride_bot  — пост накатного бота → мои MR, помеченные «катать», в ветку наката (сборка, «чужое не тронуто»);
   close     — мои тикеты: все MR задачи смержены → комментарий и перевод в «Готово» (пайплайн jira_close).
-Подпакеты: ride (накат), mr (доводка MR), tickets (задачи и тикеты), events (watch, wake); node_health, session_archive.
+Подпакеты: ride (накат, ride_pin — пины и ветки наката), mr (доводка MR), tickets (задачи и тикеты), events (watch,
+wake); node_health. Архив сессий — agents/infra/session_archive (уборка, как housekeeping).
 Запись в git — через agents/work.py. Импорт пакета регистрирует пайплайны (имена прежние — джобы их знают).
 """
 
-from orchestrator.agents.care import events, mr, node_health, ride, session_archive, tickets  # noqa: F401 — регистрация
+from orchestrator.agents.care import events, mr, node_health, ride, tickets  # noqa: F401 — регистрация
