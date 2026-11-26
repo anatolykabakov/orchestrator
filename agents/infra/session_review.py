@@ -190,12 +190,48 @@ def events(ctx, name: str, since: float, sid: str = "", until: float | None = No
     except Exception:  # noqa: BLE001
         return []
     rows = sorted(set(rows), key=lambda r: r[0])[:80]
+    lines = [
+        (at, f"{time.strftime('%d.%m %H:%M', time.localtime(at))} {action} {target} {status} {str(detail or '')[:140]}")
+        for at, action, target, status, detail in rows
+    ]
+    projects = {m.split("!", 1)[0] for m in mrs}
+    lines += _gate_lines(_log_path(ctx), projects, since, until)
+    return [text for _at, text in sorted(lines, key=lambda x: x[0])]
+
+
+_GATE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[\w+\] (?:\[job:[\w-]+\] )?build-gate (\S+): (.*)$")
+
+
+def _log_path(ctx) -> str:
+    fh = getattr(getattr(ctx, "log", None), "_fh", None)
+    return getattr(fh, "name", "") or os.path.join(os.path.dirname(REPORTS), "..", "orchestrator.log")
+
+
+def _gate_lines(path: str, projects: set, since: float, until: float) -> list[tuple[float, str]]:
+    """Сборка build-gate по проектам сессии из лога оркестратора (в audit её нет).
+
+    26.11 (ревью сессии ADAS-55526): «пуш после слияния без build-gate» — гейт был (02:02 красный → починка →
+    сборка → пуш 02:09), но жил только в логе; ревьюер видел git.push без сборки перед ним."""
+    import datetime as dt
+
+    if not projects or not path or not os.path.isfile(path):
+        return []
     out = []
-    for at, action, target, status, detail in rows:
-        out.append(
-            f"{time.strftime('%d.%m %H:%M', time.localtime(at))} {action} {target} {status} {str(detail or '')[:140]}"
-        )
-    return out
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                if "build-gate " not in ln:
+                    continue
+                m = _GATE.match(ln.rstrip("\n"))
+                if not m or m.group(2) not in projects:
+                    continue
+                at = dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+                if since <= at <= until:
+                    stamp = time.strftime("%d.%m %H:%M", time.localtime(at))
+                    out.append((at, f"{stamp} build-gate {m.group(2)} {m.group(3)[:140]}"))
+    except OSError:
+        return []
+    return out[-30:]
 
 
 def _norm(data) -> dict:

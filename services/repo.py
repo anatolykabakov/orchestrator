@@ -120,6 +120,8 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
                 log.info(f"build-gate {project}: таймаут {limit} с — сборка прервана, считаю красной")
             return False
         if r.returncode == 0:
+            if log:  # 26.11: зелёный не писался — ревью сессий видело «сборка…» без итога и решало «гейта не было»
+                log.info(f"build-gate {project}: зелёный")
             return True
         dest = _save_build_log(project, r)
         if log:

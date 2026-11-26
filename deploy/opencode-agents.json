@@ -96,8 +96,14 @@
           "*tokens.json*": "deny",
           "grep -r*": "deny",
           "grep -R*": "deny",
-          "grep -*r* *": "deny",
-          "grep -*R* *": "deny",
+          "grep -?r*": "deny",
+          "grep -?R*": "deny",
+          "grep -inr*": "deny",
+          "grep -nir*": "deny",
+          "grep -Inr*": "deny",
+          "grep -nIr*": "deny",
+          "grep -lnr*": "deny",
+          "grep -inR*": "deny",
           "grep *--recursive*": "deny",
           "grep * -r*": "deny",
           "grep * -R*": "deny",
@@ -136,7 +142,7 @@
           "/proc/**": "deny"
         },
         "external_directory": {
-          "/workspace/.conan2/p/*/p/include/**": "allow"
+          "/workspace/.conan2/**": "allow"
         }
       }
     },
@@ -241,8 +247,14 @@
           "*tokens.json*": "deny",
           "grep -r*": "deny",
           "grep -R*": "deny",
-          "grep -*r* *": "deny",
-          "grep -*R* *": "deny",
+          "grep -?r*": "deny",
+          "grep -?R*": "deny",
+          "grep -inr*": "deny",
+          "grep -nir*": "deny",
+          "grep -Inr*": "deny",
+          "grep -nIr*": "deny",
+          "grep -lnr*": "deny",
+          "grep -inR*": "deny",
           "grep *--recursive*": "deny",
           "grep * -r*": "deny",
           "grep * -R*": "deny",
@@ -270,7 +282,7 @@
           "/home/gmktec/atom/orchestrator/config/skills/**": "allow",
           "/workspace/atom/orchestrator/var/traces/**": "allow",
           "/home/gmktec/atom/orchestrator/var/traces/**": "allow",
-          "/workspace/.conan2/p/*/p/include/**": "allow"
+          "/workspace/.conan2/**": "allow"
         },
         "read": {
           "*": "allow",
@@ -395,8 +407,14 @@
           "*tokens.json*": "deny",
           "grep -r*": "deny",
           "grep -R*": "deny",
-          "grep -*r* *": "deny",
-          "grep -*R* *": "deny",
+          "grep -?r*": "deny",
+          "grep -?R*": "deny",
+          "grep -inr*": "deny",
+          "grep -nir*": "deny",
+          "grep -Inr*": "deny",
+          "grep -nIr*": "deny",
+          "grep -lnr*": "deny",
+          "grep -inR*": "deny",
           "grep *--recursive*": "deny",
           "grep * -r*": "deny",
           "grep * -R*": "deny",
@@ -433,7 +451,7 @@
           "/proc/**": "deny"
         },
         "external_directory": {
-          "/workspace/.conan2/p/*/p/include/**": "allow"
+          "/workspace/.conan2/**": "allow"
         }
       }
     }

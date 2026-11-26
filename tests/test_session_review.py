@@ -113,6 +113,29 @@ class TestSessionReview(unittest.TestCase):
         self.assertIn("gitlab_chat.reply", ev)
         self.assertNotIn("чужой MR", ev)
 
+    def test_events_include_build_gate_from_log(self):
+        """26.11 ADAS-55526: build-gate жил только в логе — ревьюер решил, что пуш был без сборки."""
+        tmp = tempfile.mkdtemp()
+        led = Ledger(os.path.join(tmp, "l.db"))
+        log = os.path.join(tmp, "orchestrator.log")
+        with open(log, "w") as f:
+            f.write(
+                "2026-11-26 02:02:06 [info] [job:fix-pipeline] build-gate adas/software/navigation/navigation: сборка…\n"
+                "2026-11-26 02:03:37 [info] [job:fix-pipeline] build-gate adas/software/navigation/navigation: КРАСНЫЙ — x\n"
+                "2026-11-26 02:08:00 [info] [job:fix-pipeline] build-gate adas/software/navigation/navigation: зелёный\n"
+                "2026-11-26 02:08:30 [info] [job:fix-pipeline] build-gate adas/other/repo: зелёный\n"
+            )
+        ctx = SimpleNamespace(ledger=led, log=SimpleNamespace(_fh=SimpleNamespace(name=log)))
+        led.audit("gitlab_comments.session", "adas/software/navigation/navigation!430", detail="ses_abc")
+        led.audit("git.push", "adas/software/navigation/navigation!430", detail="aw/typed-publishers-dev")
+        import datetime as dt
+
+        since = dt.datetime(2026, 11, 26, 2, 0).timestamp()
+        ev = R.events(ctx, "ADAS-55526", since, sid="ses_abc", until=R.time.time() + 60)
+        gates = [e for e in ev if "build-gate" in e]
+        self.assertEqual(len(gates), 3)  # чужая репа не попала
+        self.assertIn("зелёный", gates[-1])
+
     def test_review_runs_engine_saves_and_reports(self):
         tmp = tempfile.mkdtemp()
         led = Ledger(os.path.join(tmp, "l.db"))

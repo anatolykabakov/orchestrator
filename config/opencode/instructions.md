@@ -14,9 +14,11 @@
   и Jira — только через MCP.
 - Код MR — в клоне демона `/workspace/atom/.orc/<репа>` (или где указано в задании); ручные `/workspace/atom/<репа>` —
   чужие ветки, не этот MR.
-- Заголовки зависимостей (pod/pb adas-spec, appware и др.) — в conan-кэше, только чтение read/grep:
-  `/workspace/.conan2/p/<пакет>/p/include/…` (не `/root/.conan2`, не `~/.conan2`). Какая версия пакета у репы —
-  её conan.lock; в кэше бывает несколько версий одного пакета.
+- Заголовки зависимостей (pod/pb adas-spec, appware и др.) — в conan-кэше, только чтение, инструментами
+  grep/glob/read (не shell): `/workspace/.conan2/p/<пакет>/p/include/…` (не `/root/.conan2`, не `~/.conan2`).
+  Не знаешь пакет — `grep({path: "/workspace/.conan2/p", pattern: "<символ>", include: "*.h"})`. Какая версия
+  пакета у репы — requires в её `conan/conanfile.py` (или `conanfile.py`), conan.lock — если есть; в кэше бывает
+  несколько версий одного пакета.
 - GitLab/Jira не отвечают (таймауты, URLError, 403 от gitlab.int), или человек просит «подключи сеть / VPN» —
   `tools.orcgitlab.netbird({})`: статус корп-VPN; не подключён — вернёт SSO-ссылку, отдай её человеку дословно.
   Человек вошёл — `netbird({wait: "120"})` дождётся подключения.

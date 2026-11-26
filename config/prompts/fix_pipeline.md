@@ -13,7 +13,9 @@ gitlab_grep/gitlab_file и зеркаль ПОЛНОСТЬЮ (имя И тип/p
 Последней строкой ответа: `cause: <что было не так>`.
 
 <!-- prompt: merge -->
-{tools}{context}{runbook}Ты автор MR {mr}. Ветка отстала от {target}; оркестратор вливает {target} в ветку
+{tools}{context}{runbook}# ЗАДАЧА: влить {target} в ветку MR, разрешить конфликты
+
+Ты автор MR {mr}. Ветка отстала от {target}; оркестратор вливает {target} в ветку
 (`git merge`, без коммита), lockfile'ы уже слиты. Остались конфликты:
 {files}
 
