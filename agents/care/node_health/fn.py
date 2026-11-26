@@ -24,7 +24,7 @@ import glob
 import json
 import os
 
-from orchestrator.agents.care.node_health.core import GAP_MS, Node, node  # noqa: F401
+from orchestrator.agents.care.node_health.core import GAP_MS, Node
 
 CFG_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "..", "config", "node_health")
 STALE_MS = 2000

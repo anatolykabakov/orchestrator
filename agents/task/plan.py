@@ -2,56 +2,13 @@
 без модели, задача-анализ (solve_turn), контекст промпта плана (комментарии, рунбуки, открытые MR)."""
 from __future__ import annotations
 from orchestrator import paths
-import hashlib
 import os
 import re
 import subprocess
-import time
-from contextlib import ExitStack
-from orchestrator.core import Filter, ForEach, Limit, Produce, registry
 from orchestrator.services import units
-from orchestrator.services.disclosure import role_of
-from orchestrator.services.vcs.repo import (
-    discard,
-    dry_patch,
-    land_check,
-    last_build_log,
-    last_build_log_path,
-    save_patch,
-    stage_all,
-)
-from orchestrator.services import identity
-from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree, repo_lock
 from orchestrator.agents import prompts, work
-from orchestrator.agents.taskctx import (
-    handoff_note,
-    DEV,
-    READER,
-    engine,
-    lockdir,
-    repo_dir,
-    repo_dir_for,
-    resumed,
-    save_session,
-    session_key,
-    task_session,
-    tracedir,
-    workspace,
-)
-from orchestrator.services.vcs.repo import git_out as _git
-from orchestrator.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
+from orchestrator.agents.taskctx import handoff_note, READER, repo_dir, resumed, session_key, workspace
 from orchestrator.agents.bag_facts import BAG as _BAG  # noqa: F401 — бэги задачи (agents/bag_facts)
-from orchestrator.agents.bag_facts import compact_passports  # noqa: F401
-from orchestrator.agents.bag_facts import passports as _bag_passports
-from orchestrator.agents.bag_facts import prefetch as _prefetch_bags
-from orchestrator.agents.task_render import (  # noqa: F401 — тексты задачи для людей (agents/task_render)
-    step_labels,
-    plan_text,
-    mr_body,
-    _OWN_INFRA,
-    _public_status,
-    jira_comment,
-)
 
 
 _ROOT = paths.ROOT  # корень оркестратора (config/…)

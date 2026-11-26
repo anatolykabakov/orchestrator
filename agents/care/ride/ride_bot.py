@@ -29,7 +29,6 @@ import time
 from orchestrator.core import ForEach, Produce, registry
 from orchestrator.core.context import mr_short
 from orchestrator.services import units
-from orchestrator.agents import prompts
 from orchestrator.agents.inbox import queue
 
 RIDE_KIND = "ride.merge"

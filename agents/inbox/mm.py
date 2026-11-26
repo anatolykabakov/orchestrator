@@ -27,7 +27,7 @@ from orchestrator.core import ForEach, Limit, Produce, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity, units
 from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import READER, resolve_ticket, session_key
+from orchestrator.agents.taskctx import READER, resolve_ticket
 
 CHAT_AGENT = "orc-chat"  # deploy/opencode-agents.json: чтение + MCP, bash по белому списку
 from orchestrator.agents.inbox import core, queue

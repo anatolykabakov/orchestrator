@@ -1,38 +1,16 @@
 """replay.run — прогон окна бэга на стенде (CSV/rrd): подготовка топиков, старт плеера, время бэга, сводка прогона."""
 
 from __future__ import annotations
-import csv
 import datetime as dt
 import fcntl
-import fnmatch
-import hashlib
 import json
 import os
 import re
 import statistics
 import subprocess
-import sys
 import time
 from pathlib import Path
 from orchestrator.services.bags import BagError, BagStore, fmt_ms, parse_time
-from orchestrator.services.replay.table import (  # noqa: F401 — аналитика таблицы прогона (replay/table)
-    _pick,
-    _short,
-    _FUNCS,
-    _FORMULA,
-    _split_cols,
-    _resolve_col,
-    _compile,
-    _formulas,
-    _window,
-    SPAN_GAP_S,
-    _over,
-    _col_stats,
-    _fmt_over,
-    _fmt_stats,
-    _on_grid,
-    _fmt_diff,
-)
 from orchestrator.services.replay.common import CAMERA, HEAVY, LIVE, RECORDED, RUNS, RUN_WAIT_S, STANDS, _STAMP, _host_path, _params_tag, _store, _zone_s, node_flags  # noqa: F401
 from orchestrator.services.replay.stand import stands  # noqa: F401
 

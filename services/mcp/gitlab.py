@@ -11,7 +11,6 @@ opencode нативно читает/грепает только локальн�
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 
@@ -19,7 +18,7 @@ sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортир�
 
 from orchestrator.services import identity  # noqa: E402
 from orchestrator import paths  # noqa: E402
-from orchestrator.services.mcp.server import _bad_args, _send, serve  # noqa: E402,F401 — протокол MCP
+from orchestrator.services.mcp.server import serve
 from orchestrator.services.units import when as _when  # noqa: E402
 
 

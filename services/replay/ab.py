@@ -1,38 +1,14 @@
 """replay.ab — A/B: запись против live на двух стендах, фоновые задания, проверка фикса MR по бэгу."""
 
 from __future__ import annotations
-import csv
-import datetime as dt
-import fcntl
-import fnmatch
 import hashlib
 import json
 import os
 import re
-import statistics
 import subprocess
 import sys
 import time
-from pathlib import Path
-from orchestrator.services.bags import BagError, BagStore, fmt_ms, parse_time
-from orchestrator.services.replay.table import (  # noqa: F401 — аналитика таблицы прогона (replay/table)
-    _pick,
-    _short,
-    _FUNCS,
-    _FORMULA,
-    _split_cols,
-    _resolve_col,
-    _compile,
-    _formulas,
-    _window,
-    SPAN_GAP_S,
-    _over,
-    _col_stats,
-    _fmt_over,
-    _fmt_stats,
-    _on_grid,
-    _fmt_diff,
-)
+from orchestrator.services.replay.table import _fmt_over, _fmt_stats, _fmt_diff
 from orchestrator.services.replay.common import FOCUS, RUNS, STANDS, TRIGGERS, _alive, _host_path, node_flags  # noqa: F401
 from orchestrator.services.replay.stand import _lock_of, _replay_ref, stand  # noqa: F401
 from orchestrator.services.replay.run import run  # noqa: F401

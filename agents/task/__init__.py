@@ -19,37 +19,19 @@ jira_comment + ссылки на MR. dry (--dry-live): правка — патч
 комментарий и MR — в лог/traces, наружу ничего, сессия в ledger не пишется."""
 
 from __future__ import annotations
-from orchestrator import paths
 import hashlib
 import os
-import re
 import subprocess
-import time
-from contextlib import ExitStack
 from orchestrator.core import ForEach, Produce, registry
-from orchestrator.services import units
 from orchestrator.services.disclosure import role_of
-from orchestrator.services.vcs.repo import (
-    discard,
-    dry_patch,
-    land_check,
-    last_build_log,
-    last_build_log_path,
-    save_patch,
-    stage_all,
-)
-from orchestrator.services import identity
-from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree, repo_lock
+from orchestrator.services.vcs.repo import dry_patch, land_check, save_patch, stage_all
+from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import (
-    handoff_note,
-    DEV,
     READER,
     engine,
     lockdir,
     repo_dir,
-    repo_dir_for,
-    resumed,
     save_session,
     session_key,
     task_session,
@@ -58,7 +40,6 @@ from orchestrator.agents.taskctx import (
 )
 from orchestrator.services.vcs.repo import git_out as _git
 from orchestrator.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
-from orchestrator.agents.bag_facts import BAG as _BAG  # noqa: F401 — бэги задачи (agents/bag_facts)
 from orchestrator.agents.bag_facts import compact_passports  # noqa: F401
 from orchestrator.agents.bag_facts import passports as _bag_passports
 from orchestrator.agents.bag_facts import prefetch as _prefetch_bags
@@ -66,47 +47,27 @@ from orchestrator.agents.task_render import (  # noqa: F401 — тексты з�
     step_labels,
     plan_text,
     mr_body,
-    _OWN_INFRA,
-    _public_status,
     jira_comment,
 )
-from orchestrator.agents.task.plan import (  # noqa: F401 — план и продолжение (реэкспорт)
-    _BLOCK_HEAD,
-    _PATCH,
-    _ROOT,
-    _SHA,
+from orchestrator.agents.task.plan import (  # noqa: F401 — реэкспорт для тестов и inbox
     _comments,
-    _ctx_text,
-    _dedupe_blocks,
-    _landed,
-    _plan_path,
     _remember_plan,
     _runbook_index,
-    _solve_parse,
     _stale_blocks,
-    _title_key,
     _turn,
-    _unclosed,
-    _where,
     continuation,
     open_mrs_block,
     plan_turn,
     solve_turn,
     still_blocked,
 )
-from orchestrator.agents.task.land import (  # noqa: F401 — правка и посадка (реэкспорт)
-    GATE_LOCAL,
-    INFRA,
-    STAGE_GATE,
-    _PATH,
+from orchestrator.agents.task.land import (  # noqa: F401 — реэкспорт для тестов и inbox
     _apply_saved,
     _checkout,
     _discard,
     _land,
-    _pick,
     aw_gate_local,
     implement,
-    infra,
     overlaps,
     stack_base,
 )
