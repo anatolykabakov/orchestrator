@@ -96,9 +96,11 @@ def _python_build(stand_id: str) -> str:
         "cmake -DBUILD_PYTHON_BINDINGS=ON build/Release && cmake --build build/Release -j8"
     )
     with open(log, "w") as f:
+        # 27.11 (ревью): под .run.lock стенда (порядок как у run/tap: run.lock, затем тяжёлый слот) — сборка перелинковывает
+        # replay и разворачивает config/share; без лока она шла под идущим прогоном A/B, и prune её не видел
         p = subprocess.Popen(
-            wrap(["bash", "-c", cmd]), stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            start_new_session=True, cwd=str(d),
+            ["flock", str(STANDS / f"{stand_id}.run.lock"), *wrap(["bash", "-c", cmd])],
+            stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(d),
         )
     pid.write_text(str(p.pid))
     return (

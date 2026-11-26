@@ -184,7 +184,8 @@ class MrQueriesMixin:
         """Все заметки обсуждений MR хронологически: реплики людей и агента + значимые системные
         (апрув, Draft/Ready, мерж). Для событий дайджеста и MCP mr_discussions."""
         proj, iid = self._parts(mr_id)
-        disc = self._disc.get(mr_id) or self._discussions(proj, iid)
+        # 27.11 (ревью): всегда свежие — кеш _disc не протухал, а MCP живёт днями: модель не видела новых замечаний
+        disc = self._discussions(proj, iid)
         out = []
         for d in disc:
             ns = d.get("notes") or []

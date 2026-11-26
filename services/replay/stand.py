@@ -89,12 +89,14 @@ def _lock_of(spec: str) -> tuple[str, Path]:
     from orchestrator.services.gitlab_api.live import GitlabLive
 
     ref = spec.partition("@")[2]
-    m = re.fullmatch(r"([\w./-]+?)(?:!(\d+))?", ref)
+    m = re.fullmatch(r"([\w./-]+?)(?:!(\d+))?(?:@([0-9a-f]{7,40}))?", ref)
     if not m:
-        raise BagError(f"«{spec}»: нужен lock@<project>[!N], например lock@adcu!2830 или lock@adcu")
+        raise BagError(f"«{spec}»: нужен lock@<project>[!N][@sha], например lock@adcu!2830 или lock@adcu")
     project = ALIASES.get(m.group(1), m.group(1))
     gl = GitlabLive()
-    if m.group(2):
+    if m.group(3):  # закреплённый коммит (fix_check: A и B — с одного head, повтор — тот же стенд)
+        sha, what = m.group(3), f"{project}@{m.group(3)[:8]}"
+    elif m.group(2):
         sha = gl.mr_state(project, int(m.group(2))).get("sha") or ""
         what = f"{project}!{m.group(2)}"
     else:
@@ -138,7 +140,7 @@ def stands() -> str:
 def _replay_ref(spec: str) -> tuple[str, str]:
     """Версия самого replay для стенда: «replay@master» (по умолчанию), «replay@!71» (ветка MR), «replay@<ветка>»,
     «replay@<sha>» → (метка, sha). Раньше версию задавал ручной checkout SRC на ветку (стенды для !2830 —
-    на неслитом !71). Сеть недоступна — текущий HEAD клона."""
+    на неслитом !71). Сеть недоступна — ошибка (не HEAD клона: стенды A/B разъезжались по версии replay)."""
     ref = spec.partition("@")[2].strip() or "master"
     branch, label = ref, f"replay@{ref}"
     if ref.startswith("!"):
@@ -153,12 +155,17 @@ def _replay_ref(spec: str) -> tuple[str, str]:
             ["git", "-C", str(SRC), "rev-parse", branch], capture_output=True, text=True
         ).stdout.strip()
     else:
-        f = subprocess.run(["git", "-C", str(SRC), "fetch", "-q", "origin", branch], capture_output=True, text=True)
-        sha = subprocess.run(
-            ["git", "-C", str(SRC), "rev-parse", "FETCH_HEAD" if f.returncode == 0 else "HEAD"],
+        # 27.11 (ревью): в свою ссылку, не в общий FETCH_HEAD (демон и cli читали sha друг друга); fetch не прошёл —
+        # ошибка, а не тихий откат на HEAD клона (B собирался на replay от 15.11, разница списывалась на MR)
+        mine = f"refs/orc-replay/{re.sub(r'[^A-Za-z0-9._/-]', '-', branch)}"
+        f = subprocess.run(
+            ["git", "-C", str(SRC), "fetch", "-q", "origin", f"+refs/heads/{branch}:{mine}"],
             capture_output=True,
             text=True,
-        ).stdout.strip()
+        )
+        if f.returncode != 0:
+            raise BagError(f"{spec}: fetch adas/replay {branch} не прошёл — {(f.stderr or '').strip()[-160:]}")
+        sha = subprocess.run(["git", "-C", str(SRC), "rev-parse", mine], capture_output=True, text=True).stdout.strip()
     if not sha:
         raise BagError(f"{spec}: версию replay не нашёл")
     return f"{label}@{sha[:8]}", sha
@@ -311,11 +318,15 @@ def prune(days: float = 7.0, dry: bool = False) -> str:
             if not dry:
                 shutil.rmtree(run_dir, ignore_errors=True)
         else:
-            used.add("-".join(run_dir.name.split("-")[:2]))  # «s-xxxxxxxxxx-2026_…» → id стенда
+            # id стенда где угодно в имени: «s-xxxxxxxxxx-2026_…», ручные «e0-loc-s-xxxxxxxxxx» (27.11, ревью)
+            m = re.search(r"s-[0-9a-f]{10}", run_dir.name)
+            if m:
+                used.add(m.group(0))
     for meta in STANDS.glob("s-*.json"):
         sid = meta.stem
         d = STANDS / sid
-        if sid in used or _alive(STANDS / f"{sid}.building") or meta.stat().st_mtime >= cutoff or _busy(sid):
+        building = _alive(STANDS / f"{sid}.building") or _alive(STANDS / f"{sid}.py.building")
+        if sid in used or building or meta.stat().st_mtime >= cutoff or _busy(sid):
             continue
         freed += size(d)
         gone.append(sid)

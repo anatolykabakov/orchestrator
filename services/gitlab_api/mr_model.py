@@ -35,7 +35,6 @@ class MrModelMixin:
         mr = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}")
         mr_id = f"{proj}!{iid}"
         disc = self._discussions(proj, iid)
-        self._disc[mr_id] = disc
         threads, my_threads, resolved_log = [], [], []
         me = self.me()
         mine = me in {mr["author"]["username"], *(a.get("username") for a in (mr.get("assignees") or []))}
@@ -161,8 +160,6 @@ class MrModelMixin:
         return self._mr_dict(mr_id)
 
     def unresolved_threads(self, mr_id: str) -> list[dict]:
-        if mr_id not in self._disc:
-            self._mr_dict(mr_id)  # наполнит кеш
         return [t for t in self._mr_dict(mr_id)["threads"] if not t["resolved"]]
 
     def mr_state(self, project: str, iid: int) -> dict:

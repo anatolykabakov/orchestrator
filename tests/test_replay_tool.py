@@ -420,3 +420,72 @@ class TestTap(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPinnedVersions(unittest.TestCase):
+    """27.11 (ревью): A и B — с одних версий replay и adcu; fetch не прошёл — ошибка, не HEAD клона."""
+
+    def test_fix_check_pins_both_stands_and_repeat(self):
+        from orchestrator.services.replay import ab as AB
+
+        calls = []
+
+        def stand(pins, root=None, bag=""):
+            calls.append(list(pins))
+            return "стенд s-0123456789 собирается"
+
+        with (
+            mock.patch("orchestrator.services.facts.packages", return_value={"navigation": "adas/software/navigation/navigation"}),
+            patch_replay("_replay_ref", return_value=("replay@master@abcdef12", "abcdef1234567890")),
+            patch_replay("_lock_of", return_value=("lock", Path("/x/adas__mw__adcu__adcu_soc_sw_master_1234567890.lock"))),
+            patch_replay("stand", side_effect=stand),
+        ):
+            out = AB.fix_check(None, mr="navigation!426", bag="B", t0="1", t1="2")
+        self.assertEqual(calls[0], ["lock@adcu@1234567890", "replay@abcdef1234567890"])
+        self.assertEqual(calls[1][:2], calls[0])
+        self.assertIn("with=replay@abcdef1234567890,lock@adcu@1234567890", out)
+
+    def test_lock_pinned_sha_skips_master_lookup(self):
+        from orchestrator.services.replay import stand as ST
+
+        gl = mock.Mock()
+        gl.raw_file.return_value = "{}"
+        with tempfile.TemporaryDirectory() as d, patch_replay("LOCKS", Path(d)), mock.patch(
+            "orchestrator.services.gitlab_api.live.GitlabLive", return_value=gl
+        ):
+            label, path = ST._lock_of("lock@adcu@1234567890")
+        gl.mr_state.assert_not_called()
+        gl.cli.json.assert_not_called()
+        self.assertEqual(gl.raw_file.call_args[0][2], "1234567890")
+        self.assertIn("@12345678", label)
+
+    def test_replay_ref_fetch_failure_is_error(self):
+        from orchestrator.services.replay import stand as ST
+
+        with mock.patch.object(ST.subprocess, "run", return_value=mock.Mock(returncode=128, stderr="network", stdout="")):
+            with self.assertRaises(ST.BagError):
+                ST._replay_ref("replay@master")
+
+
+class TestPrune(unittest.TestCase):
+    def test_manual_run_keeps_stand(self):
+        """27.11 (ревью): ручной прогон «e0-loc-s-<id>» — стенд в работе, prune его не удаляет."""
+        import os
+        import time
+
+        from orchestrator.services.replay import stand as ST
+
+        with tempfile.TemporaryDirectory() as d:
+            stands, runs = Path(d) / "stands", Path(d) / "runs"
+            stands.mkdir()
+            runs.mkdir()
+            old = time.time() - 30 * 86400
+            for sid in ("s-0123456789", "s-9999999999"):
+                (stands / f"{sid}.json").write_text("{}")
+                (stands / sid).mkdir()
+                os.utime(stands / f"{sid}.json", (old, old))
+            (runs / "e0-loc-s-0123456789").mkdir()
+            with patch_replay("STANDS", stands), patch_replay("RUNS", runs):
+                out = ST.prune(days=7, dry=True)
+        self.assertIn("s-9999999999", out)
+        self.assertNotIn("s-0123456789", out)

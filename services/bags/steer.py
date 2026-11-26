@@ -314,6 +314,10 @@ def replay(
         return f"стенд {stand} занят другим прогоном"
     open(lock, "w").close()
     backup = tw + ".bak"
+    if os.path.exists(backup):
+        # 27.11 (ревью): прошлый прогон убит (SIGKILL MCP-сервера) до finally — переопределения остались в конфиге и
+        # стали бы «базой» следующих прогонов, а повтор с params затёр бы оригинал. Сначала вернуть оригинал.
+        shutil.move(backup, tw)
     try:
         if params:
             shutil.copy(tw, backup)

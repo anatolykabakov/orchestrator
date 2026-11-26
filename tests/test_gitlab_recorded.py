@@ -29,7 +29,7 @@ def _load(name):
     with open(os.path.join(_FX, f"gitlab_{name}.json"), encoding="utf-8") as f:
         rec = json.load(f)
     gl = GitlabLive.__new__(GitlabLive)
-    gl.cli, gl.targets, gl._me, gl._disc = _Replay(rec), [], "me", {}
+    gl.cli, gl.targets, gl._me = _Replay(rec), [], "me"
     gl._cache = {}
     return gl, gl._mr_dict("g/p!1")
 
@@ -105,7 +105,7 @@ class BotThreadsTest(unittest.TestCase):
             }
         )
         gl = GitlabLive.__new__(GitlabLive)
-        gl.cli, gl.targets, gl._me, gl._disc, gl._cache = _Replay(rec), [], "me", {}, {}
+        gl.cli, gl.targets, gl._me, gl._cache = _Replay(rec), [], "me", {}
         mr = gl._mr_dict("g/p!1")
         self.assertNotIn("dbot", {t["id"] for t in mr["threads"]})
         self.assertEqual(len(mr["threads"]), 7)
@@ -135,7 +135,7 @@ class _TagCli:
 class TagPublishedTest(unittest.TestCase):
     def _gl(self, jobs):
         gl = GitlabLive.__new__(GitlabLive)
-        gl.cli, gl.targets, gl._me, gl._disc, gl._cache = _TagCli(jobs), [], "me", {}, {}
+        gl.cli, gl.targets, gl._me, gl._cache = _TagCli(jobs), [], "me", {}
         return gl
 
     def test_any_publish_job_counts_one_success_is_enough(self):
@@ -174,5 +174,5 @@ class _TwoPipelinesCli(_TagCli):
 class TagPublishedPipelinesTest(unittest.TestCase):
     def test_any_pipeline_of_tag_counts(self):
         gl = GitlabLive.__new__(GitlabLive)
-        gl.cli, gl.targets, gl._me, gl._disc, gl._cache = _TwoPipelinesCli([]), [], "me", {}, {}
+        gl.cli, gl.targets, gl._me, gl._cache = _TwoPipelinesCli([]), [], "me", {}
         self.assertEqual(gl.tag_published("g/nav", "v0.15.0", ["cpp_publish"])["status"], "success")

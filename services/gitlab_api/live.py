@@ -25,7 +25,6 @@ class GitlabLive(MrModelMixin, MrQueriesMixin, RepoFilesMixin, WriteMixin, CiMix
         self.cli = _Pat(GITLAB, pat or _pat())
         self.targets = targets or []
         self._me = None
-        self._disc: dict[str, list[dict]] = {}  # mr_id -> raw discussions
         self.replies: list[dict] = []
         self.resolved: list[tuple] = []
         self.descriptions: dict[str, str] = {}

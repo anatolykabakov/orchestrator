@@ -34,7 +34,7 @@ from orchestrator.services.replay.table import (  # noqa: F401 — аналит�
     _fmt_diff,
 )
 from orchestrator.services.replay.common import FOCUS, RUNS, STANDS, TRIGGERS, _alive, _host_path, node_flags  # noqa: F401
-from orchestrator.services.replay.stand import stand  # noqa: F401
+from orchestrator.services.replay.stand import _lock_of, _replay_ref, stand  # noqa: F401
 from orchestrator.services.replay.run import run  # noqa: F401
 from orchestrator.services.replay.results import column_stats, diff  # noqa: F401
 
@@ -269,12 +269,22 @@ def fix_check(
         return (f"{mr}: пакет не определить — нужен MR пакета «group/proj!N» или «пакет!N» (пакеты: {known}); "
                 "номер без репы («426») не подходит")
     extra = [p.strip() for p in with_pins.split(",") if p.strip()]
-    sa = stand(["lock@adcu"], root, bag)
-    sb = stand(["lock@adcu", f"{pkg}@mr-{iid}", *extra], root, bag)
+    # 27.11 (ревью): версии replay и лока adcu — одни на A и B и на повторы: раньше каждый stand() брал master заново
+    # (мерж в adcu за 5–20 мин сборки — новые стенды, сбой fetch — B на старом replay)
+    rspec = next((p for p in extra if p.startswith("replay@")), "") or f"replay@{_replay_ref('replay@master')[1]}"
+    lspec = next((p for p in extra if p.startswith("lock@adcu")), "")
+    if not lspec:
+        _label, path = _lock_of("lock@adcu")
+        lspec = f"lock@adcu@{path.stem.rsplit('_', 1)[-1]}"
+    extra = [p for p in extra if p not in (rspec, lspec)]
+    sa = stand([lspec, rspec], root, bag)
+    sb = stand([lspec, rspec, f"{pkg}@mr-{iid}", *extra], root, bag)
     ids = [re.search(r"стенд (s-[0-9a-f]+)", x) for x in (sa, sb)]
     ready = [" готов" in x for x in (sa, sb)]
     if not all(ready) or not all(ids):
-        return f"стенды ещё не готовы — повтори replay_fix_check через несколько минут:\nA: {sa}\nB: {sb}"
+        pinned = ",".join([rspec, lspec, *extra])
+        return (f"стенды ещё не готовы — повтори replay_fix_check через несколько минут с with={pinned} (те же "
+                f"версии — те же стенды):\nA: {sa}\nB: {sb}")
     lv = live or _live_for(pkg, ids[1].group(1))
     if not lv:
         return (f"{mr}: какой модуль запускать вживую для пакета {pkg}, не знаю — укажи live (ноды стенда: "
