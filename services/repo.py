@@ -82,21 +82,44 @@ def lock_update(project: str, wt: str, log=None) -> bool | None:
     return r.returncode == 0
 
 
+_VERIFY_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "verify")
+
+
+def _conan_with_tests(wt: str) -> bool:
+    """Рецепт conan с опцией build_testing (conan/conanfile.py или в корне) — то, что умеет общий _conan.sh."""
+    for rel in ("conan/conanfile.py", "conanfile.py"):
+        try:
+            with open(os.path.join(wt, rel), encoding="utf-8", errors="replace") as f:
+                if "build_testing" in f.read():
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def verify_cmd(settings, project: str, wt: str = "") -> tuple[str | None, str]:
+    """Команда build-gate → (команда | None, откуда): config/verify/<slug>.sh (свой на репо) → settings.builds →
+    по умолчанию _conan.sh для conan-рецепта с build_testing. ADAS-55566: новая репа rc — обычный conan-пакет,
+    но без своего скрипта демон не пушил («нет verify»). Без тестов _conan.sh красный (CTestTestfile не найден),
+    так что дефолт не даёт ложного зелёного."""
+    script = os.path.join(_VERIFY_DIR, project.replace("/", "__") + ".sh")
+    if os.path.isfile(script):
+        return f"bash {script}", "config/verify"
+    builds = (settings.get("builds") if settings is not None else None) or {}
+    if isinstance(builds, dict) and builds.get(project):
+        return builds[project], "settings.builds"
+    if wt and _conan_with_tests(wt):
+        return f"bash {os.path.join(_VERIFY_DIR, '_conan.sh')}", "по умолчанию (conan)"
+    return None, ""
+
+
 def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -> bool:
-    """Build-gate (сборка+тесты) перед пушем — команда из settings.builds.<project>.
+    """Build-gate (сборка+тесты) перед пушем — команда verify_cmd.
 
     require=True: нет команды → НЕ verified → False,
     пуш невозможен, пока не сказано, как собирать. require=False — мягкий (fix_pipeline).
     """
-    # verify-скрипт на репо (config/verify/<slug>.sh) — приоритет; иначе settings.builds
-    vdir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "verify")
-    slug = project.replace("/", "__")
-    script = os.path.join(vdir, slug + ".sh")  # verify-скрипт НА ЭТОТ репо (opt-in)
-    builds = settings.get("builds") or {}
-    if os.path.isfile(script):
-        cmd = f"bash {script}"
-    else:
-        cmd = builds.get(project) if isinstance(builds, dict) else None
+    cmd, origin = verify_cmd(settings, project, wt)
     if not cmd:
         if log:
             log.info(
@@ -105,7 +128,7 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
             )
         return not require
     if log:
-        log.info(f"build-gate {project}: сборка…")
+        log.info(f"build-gate {project}: сборка…" + (f" (verify {origin})" if origin.startswith("по умолч") else ""))
     limit = int((settings.get("build_timeout_s") if settings else None) or 7200)
     retries = int((settings.get("build_infra_retries") if settings else None) or 2)
     pause = float((settings.get("build_infra_pause_s") if settings else None) or 60)
@@ -640,7 +663,7 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
     from .clang_format import format_changed
 
     format_changed(wt, log)  # clang-format версии CI — даже если pre-commit не поднялся (adas/replay!67)
-    if not build_configured(settings, project):
+    if not build_configured(settings, project, wt):
         log and log.info(f"build-gate не настроен для {project} — НЕ пушу (verify обязателен)")
         return f"нет verify для {project} (config/verify) — не пушу"
     ok = build_ok(settings, project, wt, log, require=True)
@@ -660,13 +683,9 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
     return ""
 
 
-def build_configured(settings, project: str) -> bool:
-    """Есть ли build-gate для репы: config/verify/<slug>.sh или settings.builds.<project>."""
-    script = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "config", "verify", project.replace("/", "__") + ".sh"
-    )
-    builds = settings.get("builds") or {}
-    return os.path.isfile(script) or bool(isinstance(builds, dict) and builds.get(project))
+def build_configured(settings, project: str, wt: str = "") -> bool:
+    """Есть ли build-gate для репы: свой скрипт, settings.builds или conan-рецепт с тестами в wt (verify_cmd)."""
+    return verify_cmd(settings, project, wt)[0] is not None
 
 
 def save_patch(wt: str, dest: str) -> None:

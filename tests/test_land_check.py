@@ -240,3 +240,54 @@ class GitlabFileWindowTest(unittest.TestCase):
 
         e = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
         self.assertIn("файла нет", self._gl(exc=e).file("g/x", "a.cpp"))
+
+
+class DefaultConanVerifyTest(unittest.TestCase):
+    """ADAS-55566: новая conan-репа без своего config/verify — verify по умолчанию _conan.sh, а не «нет verify»."""
+
+    WITH_TESTS = 'options = {"build_testing": [True, False]}\n'
+
+    def _wt(self, recipe, where="conan/conanfile.py"):
+        wt = tempfile.mkdtemp(prefix="vdef_")
+        if recipe is not None:
+            os.makedirs(os.path.dirname(os.path.join(wt, where)), exist_ok=True)
+            with open(os.path.join(wt, where), "w") as f:
+                f.write(recipe)
+        return wt
+
+    def test_choice_order(self):
+        from orchestrator.services import repo as R
+
+        cmd, origin = R.verify_cmd({}, "g/new", self._wt(self.WITH_TESTS))
+        self.assertTrue(cmd.endswith("_conan.sh"))
+        self.assertEqual(origin, "по умолчанию (conan)")
+        self.assertEqual(R.verify_cmd({}, "g/new", self._wt(self.WITH_TESTS, "conanfile.py"))[1], "по умолчанию (conan)")
+        # рецепт без тестов и репа без conan — проверять нечем, как раньше
+        self.assertEqual(R.verify_cmd({}, "g/new", self._wt("class X: pass\n")), (None, ""))
+        self.assertEqual(R.verify_cmd({}, "g/new", self._wt(None)), (None, ""))
+        self.assertEqual(R.verify_cmd({}, "g/new"), (None, ""))  # без рабочего дерева — дефолта нет
+        self.assertFalse(R.build_configured({}, "g/new", self._wt(None)))
+        self.assertTrue(R.build_configured({}, "g/new", self._wt(self.WITH_TESTS)))
+        # settings.builds и свой скрипт — важнее дефолта
+        self.assertEqual(
+            R.verify_cmd({"builds": {"g/new": "make check"}}, "g/new", self._wt(self.WITH_TESTS)),
+            ("make check", "settings.builds"),
+        )
+        cmd, origin = R.verify_cmd({}, "adas/software/navigation/navigation", self._wt(self.WITH_TESTS))
+        self.assertEqual(origin, "config/verify")
+        self.assertIn("adas__software__navigation__navigation.sh", cmd)
+
+    def test_build_ok_runs_default(self):
+        from unittest import mock
+
+        from orchestrator.services import repo as R
+
+        calls = []
+
+        def fake(cmd, timeout=None, shell=None, cwd=None, **_kw):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+        with mock.patch.object(R, "_bounded", side_effect=fake):
+            self.assertTrue(R.build_ok({}, "g/new", self._wt(self.WITH_TESTS), None, require=True))
+        self.assertTrue(calls and calls[0].endswith("_conan.sh"))

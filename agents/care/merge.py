@@ -207,7 +207,7 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
             work.commit(ctx, wt, "Update conan lockfile")
             git._git(wt.path, "branch", "-f", preview, "HEAD")
         ctx.log.info(f"{mr['id']}: слияние {target} — {verdict[:200]}")
-        if not build_configured(ctx.settings, mr["project"]):  # не «красная»: проверить нечем
+        if not build_configured(ctx.settings, mr["project"], wt.path):  # не «красная»: проверить нечем
             return False, f"нет verify для {mr['project']} (config/verify) — не пушу; итог — {preview}"
         if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
             # смысловой конфликт: текст слился, но target поменял контракт, а код MR о нём не знает
