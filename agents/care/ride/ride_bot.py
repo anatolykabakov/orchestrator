@@ -169,7 +169,7 @@ def one(ctx, post: dict) -> dict:
     left = minutes_left(post["ts"], post["deadline"])
     cands = candidates(ctx, post["version"])
     try:  # мои готовые работы сверх помеченных — тем же путём, одним коммитом в ветку наката
-        from orchestrator.agents.care import ride_works
+        from orchestrator.agents.care.ride import ride_works
 
         all_ws = ride_works.works(ctx, master_conanfile(ctx), include_blocked=True)
         ws = {k: w for k, w in all_ws.items() if not w.get("blocked")}
@@ -249,7 +249,7 @@ def _combined(ctx, post: dict, c: dict) -> bool:
     """Пакеты работы, уже пинованные в ветке наката другими (не как в master), — совместить (care/ride_combine):
     их коммит + коммиты моего MR, своя сборка. Готово — подставить её в работу и разрешить заменить их пин; нет —
     работа ждёт (пост смотрится каждый тик), совмещение идёт заданием и продвигается здесь же."""
-    from orchestrator.agents.care import ride_combine as RC
+    from orchestrator.agents.care.ride import ride_combine as RC
 
     w = c.get("work") or {}
     if not w.get("pkgs"):

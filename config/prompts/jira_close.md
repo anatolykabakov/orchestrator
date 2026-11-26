@@ -1,4 +1,4 @@
-<!-- jira_close: закрытие моих тикетов, когда все MR задачи смержены (agents/care/close.py). Секции — маркер «prompt: имя». -->
+<!-- jira_close: закрытие моих тикетов, когда все MR задачи смержены (agents/care/tickets/close.py). Секции — маркер «prompt: имя». -->
 
 <!-- prompt: comment -->
 {done}Сделано, MR смержены:

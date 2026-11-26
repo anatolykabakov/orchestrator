@@ -6,8 +6,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import bump_deps as BD
-from orchestrator.agents.care import pipeline as FP
+from orchestrator.agents.care.mr import bump_deps as BD
+from orchestrator.agents.care.mr import pipeline as FP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -551,7 +551,7 @@ class TestDropFromLock(unittest.TestCase):
 
 class TestFromHead(unittest.TestCase):
     def test_squash_build_of_current_head(self):
-        from orchestrator.agents.care.bump_deps import from_head
+        from orchestrator.agents.care.mr.bump_deps import from_head
         from orchestrator.services.conan.bump import is_forward
 
         old, new = "0.15.0-22-gacea22ec", "0.15.0-3-g9812325e"

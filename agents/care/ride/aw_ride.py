@@ -47,7 +47,7 @@ def _channel(ctx) -> str:
 
 
 def minutes_left(ctx, post: dict) -> float:
-    from orchestrator.agents.care.ride_bot import minutes_left as adcu_left
+    from orchestrator.agents.care.ride.ride_bot import minutes_left as adcu_left
 
     return adcu_left(post["ts"], post["deadline"]) - float(ctx.settings.get("aw_ride.lead_min", 60))
 
@@ -137,7 +137,7 @@ def abi(ctx, mr: dict) -> str:
 
 
 def _adcu() -> str:
-    from orchestrator.agents.care.ride_bot import ride_project
+    from orchestrator.agents.care.ride.ride_bot import ride_project
 
     return ride_project()
 
@@ -145,7 +145,7 @@ def _adcu() -> str:
 # --- джоба: пост, сбор ссылок, продвижение ---------------------------------------------------------------------------
 @registry.agent("aw_ride.select")
 def select(ctx, _p):
-    from orchestrator.agents.care.ride_bot import latest_post
+    from orchestrator.agents.care.ride.ride_bot import latest_post
 
     if not ctx.settings.get("aw_ride.enabled", True):
         return []
@@ -417,7 +417,7 @@ def master_dev_ref(ctx, sha: str) -> str:
 
 def _queue_adcu(ctx, v: str, st: dict, ref: str) -> None:
     """MR в накатную ветку adcu: пин appware (если выпущен) и каждая AW-правка adcu — путём care/ride_bot."""
-    from orchestrator.agents.care import ride_bot
+    from orchestrator.agents.care.ride import ride_bot
 
     post = st["post"]
     reply_to = {"channel": _channel(ctx), "root": st.get("post_id", "")}

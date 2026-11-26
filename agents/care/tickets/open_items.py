@@ -194,7 +194,7 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
     release = bool(_RELEASE.search(text))
     built = []
     if not analysis:  # пакет из моего открытого MR задачи: ждём не мержа и тега, а его сборки (care/dep_pin)
-        from orchestrator.agents.care.dep_pin import task_packages
+        from orchestrator.agents.care.mr.dep_pin import task_packages
 
         try:
             built = task_packages(ctx, unit, text)
@@ -285,7 +285,7 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
     from orchestrator.services.aw import migration as aw_migration
     from orchestrator.agents import prompts
     from orchestrator.agents.inbox import aw
-    from orchestrator.agents.care import bag_gate, ride_bot, ride_checklist
+    from orchestrator.agents.care.ride import bag_gate, ride_bot, ride_checklist
 
     gl = ctx.services.gitlab
     mrs = [m for m in gl.mrs_for_ticket(unit, repo=aw_migration.PROJECT) if m.get("mine") is True]
@@ -463,7 +463,7 @@ def check_one(ctx, unit: str, p: dict) -> str:
         t, ref = "ride_round", old.group(1)
     try:
         if t == "ride_round":  # накат прошёл: бот уже объявил следующий или пост версии старше суток
-            from orchestrator.agents.care import ride_bot
+            from orchestrator.agents.care.ride import ride_bot
 
             post = ride_bot.latest_post(ctx, max_age_h=20)
             if not post or post.get("version") != ref:
@@ -480,11 +480,11 @@ def check_one(ctx, unit: str, p: dict) -> str:
             tags = gl.tags_containing(_mr(ref)[0], st.get("merge_sha", "")) if st.get("merge_sha") else []
             return f"выпущен: {sorted(tags)[0]}" if tags else ""
         if t == "manual":  # «ждём мержа и тега …rc…» из needs, записанный до пункта build (dep_pin)
-            from orchestrator.agents.care import dep_pin
+            from orchestrator.agents.care.mr import dep_pin
 
             return dep_pin.built_dependency(ctx, unit, p.get("what", ""))
         if t == "build":  # ref — «пакет@проект»: сборка MR пакета по этой задаче или выпущенный stable
-            from orchestrator.agents.care import dep_pin
+            from orchestrator.agents.care.mr import dep_pin
 
             name, _, project = ref.partition("@")
             mr = dep_pin.source_mr(ctx, unit, project)

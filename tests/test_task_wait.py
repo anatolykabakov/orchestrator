@@ -8,8 +8,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import open_items as P
-from orchestrator.agents.care import task_wait as TW
+from orchestrator.agents.care.tickets import open_items as P
+from orchestrator.agents.care.tickets import task_wait as TW
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

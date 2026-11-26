@@ -6,7 +6,7 @@ import unittest
 import unittest.mock
 from types import SimpleNamespace
 
-from orchestrator.agents.care import pipeline as FP
+from orchestrator.agents.care.mr import pipeline as FP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger
@@ -126,7 +126,7 @@ class TestFixPipeline(unittest.TestCase):
     def test_unmergeable_lockfile_goes_to_merge_path(self):
         """Lockfile, не слившийся построчно при rebase, — в merge (lock берётся стороной MR и
         перегенерируется), как и конфликт в коде; раньше оба шли под «конфликт не в lockfile»."""
-        from orchestrator.agents.care import merge as MG
+        from orchestrator.agents.care.mr import merge as MG
 
         ctx, gl = self._ctx({**MR, "merge_status": "need_rebase", "has_conflicts": True})
         ctx.dry_run = False

@@ -23,10 +23,10 @@ from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import build_ok, precommit_fix, repo_lock
 from orchestrator.services.vcs.repo import discard, touched_locks
 from orchestrator.services.gitlab_api.live import trace_errors
-from orchestrator.agents.care import bump_deps as BD
+from orchestrator.agents.care.mr import bump_deps as BD
 from orchestrator.agents import prompts, work
-from orchestrator.agents.care.lint import _lint_fix  # noqa: F401 — реэкспорт
-from orchestrator.agents.care.merge import _TRIED, _rebase  # noqa: F401 — реэкспорт
+from orchestrator.agents.care.mr.lint import _lint_fix  # noqa: F401 — реэкспорт
+from orchestrator.agents.care.mr.merge import _TRIED, _rebase  # noqa: F401 — реэкспорт
 from orchestrator.agents.taskctx import (
     engine,
     coder_turn,
@@ -116,7 +116,7 @@ def _rebase_needed(ctx, gl, mr) -> str:
         # ребейз ~25 мин CI без шанса на зелёный. Все красные джобы красные и у других MR — ребейз не поможет
         failed = ci.get("failed") or []
         if failed and not ci.get("net"):
-            from orchestrator.agents.care.scenarios import failing_elsewhere
+            from orchestrator.agents.care.mr.scenarios import failing_elsewhere
 
             need = int(ctx.settings.get("scenarios.common_min", 2))
             try:
@@ -264,7 +264,7 @@ def _do_ci(ctx, gl, mr, ci):
     ]
     if lock_failed:
         return _lock_update(ctx, gl, mr, lock_failed)
-    from orchestrator.agents.care.scenarios import common_failure
+    from orchestrator.agents.care.mr.scenarios import common_failure
 
     # сетевой сбой в джобе (pypi/apt/registry) — перезапуск, даже если у других MR то же самое: сеть общая
     common = "" if ci.get("net") else common_failure(ctx, gl, mr, ci.get("failed") or [])
@@ -351,7 +351,7 @@ def _lock_update(ctx, gl, mr, lock_failed):
 def _do_subdrift(ctx, gl, mr, paths):
     """Указатель подмодуля в MR откатил бот CI (lint-коммит) — вернуть кодом и запушить (agents/care/subdrift)."""
     from orchestrator.services.vcs.repo import checkout_path
-    from orchestrator.agents.care import subdrift
+    from orchestrator.agents.care.mr import subdrift
 
     if not ctx.dry_run:  # на этот head — один раз, чем бы ни кончилось
         ctx.ledger.mark("subdrift", f"{mr['id']}@{mr.get('sha', '')}")
@@ -380,7 +380,7 @@ def _do_subdrift(ctx, gl, mr, paths):
 
 
 def _need_subdrift(ctx, gl, mr):
-    from orchestrator.agents.care import subdrift
+    from orchestrator.agents.care.mr import subdrift
 
     key = f"{mr['id']}@{mr.get('sha', '')}"
     # на этот head уже проверяли (сделали или чисто) — без /changes (полный дифф) каждый отбор (ревью 26.11)
@@ -421,7 +421,7 @@ def select_mrs(ctx, _params):
         mrs = gl.open_mrs(projects or None)
     else:
         # полный обход раз в час (target ушёл вперёд — событием не видно); между ними — MR с событием CI / мержа
-        from orchestrator.agents.care import wake
+        from orchestrator.agents.care.events import wake
         from orchestrator.agents.inbox.gitlab import _by_id
 
         g = wake.gate(ctx, "fix-pipeline")

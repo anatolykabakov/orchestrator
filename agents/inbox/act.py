@@ -327,7 +327,7 @@ def run_work(ctx, p) -> dict:
     (очередь повторит). Под локом цепочки сессии (порядок «сессия → репа»)."""
     mr, ticket, skey, items = p.get("mr"), p.get("ticket", ""), p["skey"], p["items"]
     # замечание к MR наката — правка в исходном MR задачи, перенос коммитом в ветку MR наката (care/ride_port)
-    from orchestrator.agents.care import ride_port
+    from orchestrator.agents.care.ride import ride_port
 
     ride_mr, src = None, ride_port.source_of(ctx, mr)
     if src:

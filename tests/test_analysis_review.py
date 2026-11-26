@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import analysis_review as A
+from orchestrator.agents.care.tickets import analysis_review as A
 from orchestrator.agents.inbox import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -108,7 +108,7 @@ class TestAnalysisReview(unittest.TestCase):
         self.assertFalse(A.is_analysis(ctx, "ADAS-9", {"title": "Анализ", "messages": []}))  # ревью сказало «код»
 
     def test_tickets_cached_between_jobs(self):
-        from orchestrator.agents.care.ticket_mrs import my_tickets
+        from orchestrator.agents.care.tickets.ticket_mrs import my_tickets
 
         ctx = self._ctx(Eng({}))
         with mock.patch.object(self.jira, "poll", wraps=self.jira.poll) as p:

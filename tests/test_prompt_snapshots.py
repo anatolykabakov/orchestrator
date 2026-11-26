@@ -312,7 +312,7 @@ class TestReviewPrompts(Snap):
     def test_first_review(self):
         import json
 
-        from orchestrator.agents.care import review as R
+        from orchestrator.agents.care.mr import review as R
         from orchestrator.tests import test_review as TR
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -335,7 +335,7 @@ class TestReviewPrompts(Snap):
     def test_followup(self):
         import json
 
-        from orchestrator.agents.care import review as R
+        from orchestrator.agents.care.mr import review as R
         from orchestrator.tests import test_review as TR
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -463,7 +463,7 @@ class TestFixPipelinePrompts(Snap):
         return tmp, gl, git, eng, ctx
 
     def test_code_fix(self):
-        from orchestrator.agents.care import pipeline as FP
+        from orchestrator.agents.care.mr import pipeline as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: не объявлена x\nfix: объявил")
         ctx.ledger.set_state("opencode.session.ADAS-1", "ses_t")
@@ -477,7 +477,7 @@ class TestFixPipelinePrompts(Snap):
         self.assertEqual(ctx.ledger.get_state("task.ADAS-1.seen.g/lmb!150"), "head1234567890")
 
     def test_merge_resolve(self):
-        from orchestrator.agents.care import merge as FP
+        from orchestrator.agents.care.mr import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("=== context ===\nконтекст\nготово")
         mr = gl.get_mr("g/lmb!150")
@@ -506,7 +506,7 @@ class TestFixPipelinePrompts(Snap):
 
     def test_merge_attempt_marked_after_not_before(self):
         """Метка попытки — после неё: оборванная перезапуском (сборка убита) не блокирует повтор на 4 ч."""
-        from orchestrator.agents.care import merge as FP
+        from orchestrator.agents.care.mr import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("готово")
         mr = gl.get_mr("g/lmb!150")
@@ -527,7 +527,7 @@ class TestFixPipelinePrompts(Snap):
     def test_merge_red_build_gets_one_repair_turn(self):
         """navigation!254: текст слился, verify красный (смысловой конфликт) — один ход кодера с ошибками
         сборки и коммитами target, коммит правки, verify снова зелёный → пуш слияния вместе с правкой."""
-        from orchestrator.agents.care import merge as FP
+        from orchestrator.agents.care.mr import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: AW-нода слала сырой DaDebug, dev перевёл топик на POD")
         mr = gl.get_mr("g/lmb!150")
@@ -551,7 +551,7 @@ class TestFixPipelinePrompts(Snap):
         self.assertEqual(git.ops[-2], ("push", "fix/ADAS-1"))
 
     def test_merge_repair_that_does_not_help_is_not_pushed(self):
-        from orchestrator.agents.care import merge as FP
+        from orchestrator.agents.care.mr import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: что-то")
         mr = gl.get_mr("g/lmb!150")

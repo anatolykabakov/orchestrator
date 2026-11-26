@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.agents.care import subdrift
+from orchestrator.agents.care.mr import subdrift
 
 
 def g(repo, *a, **kw):

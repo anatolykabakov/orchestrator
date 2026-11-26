@@ -171,7 +171,7 @@ class TestRideWorks(unittest.TestCase):
     def test_works_group_and_clash(self):
         from types import SimpleNamespace
 
-        from orchestrator.agents.care import ride_works as RP
+        from orchestrator.agents.care.ride import ride_works as RP
         from orchestrator.core.ledger import Ledger
         from orchestrator.services import units
 

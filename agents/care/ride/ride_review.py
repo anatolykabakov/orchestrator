@@ -59,7 +59,7 @@ def riders(ctx, version: str) -> dict[str, dict]:
     """Мои открытые MR, которые попали в накат version любым путём (18.11: LMB !182 и adas-spec !159 запинил в
     test/2026.47.3 Иван): пакет — сборка MR (`@atom/mr-N`) в conanfile или conan.lock ветки наката; adcu — голова
     MR в ветке. → {тикет: {"mrs": [MR], "desc": заголовок}}."""
-    from orchestrator.agents.care.ride_bot import ride_project
+    from orchestrator.agents.care.ride.ride_bot import ride_project
 
     gl = ctx.services.gitlab
     branch = f"test/{version}"
@@ -148,7 +148,7 @@ def run(ctx, p: dict) -> dict:
     from orchestrator.services.bags.smoke import smoke
     from orchestrator.services.bags.read import env_root
     from orchestrator.agents.taskctx import READER, engine
-    from orchestrator.agents.care import open_items, task_review
+    from orchestrator.agents.care.tickets import open_items, task_review
 
     unit, bag, version = p["unit"], p["bag"], p["version"]
     card = units.get(ctx.ledger, unit, "ride") or {}
@@ -355,7 +355,7 @@ def _off(ctx, unit: str, bag: str, version: str, key: str, summary: str) -> dict
     """Заезд задачу не проверяет — выключено конфигом. Мне — одна строка с действием (раз на ключ), открытый пункт;
     следующие беги с тем же выключенным ключом — без хода модели (_still_off). 21.11 ADAS-54976: «rc»=false во всех
     профилях atom_addon — разбор ушёл «без вывода», хотя причина была найдена."""
-    from orchestrator.agents.care import open_items
+    from orchestrator.agents.care.tickets import open_items
 
     what = f"«{key}»" if key else "нода задачи"
     action = (
@@ -424,7 +424,7 @@ def one(ctx, item: dict):
 @registry.agent("ride_review.announce")
 def announce(ctx, results):
     """Новые беги наката → одним сообщением в тред наката AW этой версии (~adas-aw): имя, машина, длительность."""
-    from orchestrator.agents.care import aw_ride
+    from orchestrator.agents.care.ride import aw_ride
 
     by_version: dict[str, list[dict]] = {}
     for r in results or []:

@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care import close as C
-from orchestrator.agents.care import task_review as R
+from orchestrator.agents.care.tickets import close as C
+from orchestrator.agents.care.tickets import task_review as R
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -178,7 +178,7 @@ class TestTaskReview(unittest.TestCase):
         self.assertFalse(any("закрыть?" in r for r in ctx.reports))
 
     def test_ticket_mrs_cached_between_jobs(self):
-        from orchestrator.agents.care.ticket_mrs import all_mrs
+        from orchestrator.agents.care.tickets.ticket_mrs import all_mrs
 
         calls = []
         self.gl.mrs_for_ticket = lambda key, repo=None, state="opened": calls.append(key) or [_mr(1, "opened")]
@@ -388,7 +388,7 @@ class TestEventDriven(unittest.TestCase):
         import time as _t
         from types import SimpleNamespace
 
-        from orchestrator.agents.care import wake
+        from orchestrator.agents.care.events import wake
         from orchestrator.core.context import Context, Logger
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings

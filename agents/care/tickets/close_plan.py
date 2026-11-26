@@ -126,7 +126,7 @@ def mr_steps(ctx, key: str) -> tuple[list[dict], int]:
 
 def _is_common(ctx, gl, mr: dict) -> bool:
     """Красные джобы MR падают и в других MR проекта (снимок care/scenarios.failing_elsewhere)."""
-    from orchestrator.agents.care.scenarios import failing_elsewhere
+    from orchestrator.agents.care.mr.scenarios import failing_elsewhere
 
     try:
         names = (gl.ci(mr["id"]) or {}).get("failed") or [] if hasattr(gl, "ci") else []
@@ -144,7 +144,7 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
         "need info" in st
     ):  # что делать по комментариям — решает jira_comments (ответ / работа / к тебе → открытые пункты)
         steps.append({"who": ME, "what": "Need Info — ответить на вопрос в тикете или вернуть в работу"})
-    from orchestrator.agents.care import open_items
+    from orchestrator.agents.care.tickets import open_items
 
     pre = open_items.steps(ctx.ledger, key, float(ctx.settings.get("prereqs.nudge_days", 2)))
     steps += pre
@@ -153,7 +153,7 @@ def state_steps(ctx, t: dict, n_mrs: int) -> list[dict]:
         steps.append({"who": OTHERS, "what": f"ждём: {wait[:150]}"})
     u = units.load(ctx.ledger, key)
     if not n_mrs and u["open_mrs"]:  # кэш MR тикета отстал (последний MR влит после записи кэша) — обновить
-        from orchestrator.agents.care.ticket_mrs import all_mrs
+        from orchestrator.agents.care.tickets.ticket_mrs import all_mrs
 
         all_mrs(ctx, key, fresh=True)
         u = units.load(ctx.ledger, key)
@@ -272,7 +272,7 @@ def one(ctx, t: dict) -> dict:
     }
     units.put(ctx.ledger, t["key"], "close", out, dry=ctx.dry_run)
     if not ctx.dry_run:
-        from orchestrator.agents.care import open_items
+        from orchestrator.agents.care.tickets import open_items
 
         open_items.sync_steps(ctx, t["key"], steps)  # шаги — открытые пункты: возраст, напоминания, демон делает свои
     return out

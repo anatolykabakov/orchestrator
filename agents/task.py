@@ -784,7 +784,10 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         red = ""
     if not ctx.dry_run:
         # пакет из соседнего шага задачи: stable ещё не выпущен — пин на сборку его MR, нет сборки — ждём её
-        from orchestrator.agents.care import dep_pin, open_items
+        from orchestrator.agents.care.mr import dep_pin
+
+        # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
+        from orchestrator.agents.care.tickets import open_items
 
         # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
         fresh = {r["repo"] for r in results if r.get("repo") != repo and str(r.get("status", "")).startswith("запушено")}
@@ -1162,7 +1165,7 @@ def _task_one(ctx, ticket):
         ctx.report(key, line, once=f"task:{key}:{'|'.join(done_mrs)}:{'|'.join(failed)}")
     if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
         ctx.ledger.mark("task_seen", _seen_key(tk))
-        from orchestrator.agents.care.task_wait import remember
+        from orchestrator.agents.care.tickets.task_wait import remember
 
         remember(ctx, key, plan.get("needs") or "")  # needs с MR → продолжить, когда их вольют (task_wait)
     if plan.get("verdict"):

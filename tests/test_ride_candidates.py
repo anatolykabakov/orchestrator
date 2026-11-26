@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care import ride_bot
+from orchestrator.agents.care.ride import ride_bot
 from orchestrator.core.ledger import Ledger
 from orchestrator.services import units
 

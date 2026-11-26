@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.agents.care import review as R
+from orchestrator.agents.care.mr import review as R
 
 
 def _git(cwd, *a):

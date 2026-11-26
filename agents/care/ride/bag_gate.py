@@ -122,7 +122,7 @@ def run(ctx, p: dict) -> dict:
     from orchestrator.services.aw import migration as aw_migration
     from orchestrator.services.bags.read import env_root
     from orchestrator.services.bags import DEFAULT_API, BagStore, catalog
-    from orchestrator.agents.care import ride_bot, ride_checklist
+    from orchestrator.agents.care.ride import ride_bot, ride_checklist
 
     key, node = p["key"], p["node"]
     cl = units.get(ctx.ledger, key, "ride_checklist") or {}

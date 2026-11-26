@@ -9,8 +9,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import aw_ride as AW
-from orchestrator.agents.care import ride_bot
+from orchestrator.agents.care.ride import aw_ride as AW
+from orchestrator.agents.care.ride import ride_bot
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -233,7 +233,7 @@ class MergedAppwareGate(unittest.TestCase):
         return SimpleNamespace(services=SimpleNamespace(gitlab=gl), settings={})
 
     def test_merged(self):
-        from orchestrator.agents.care import aw_ride as A
+        from orchestrator.agents.care.ride import aw_ride as A
 
         mr, why = A.gate(self._ctx("merged"), f"{A.APPWARE}!374")
         self.assertEqual(why, "")

@@ -7,9 +7,9 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import open_items
-from orchestrator.agents.care import ride_review as RR
-from orchestrator.agents.care import task_review
+from orchestrator.agents.care.tickets import open_items
+from orchestrator.agents.care.ride import ride_review as RR
+from orchestrator.agents.care.tickets import task_review
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -113,13 +113,13 @@ class TestRideReview(unittest.TestCase):
         other = {"id": "g/navigation!999", "title": "ADAS-9: nav", "mine": True, "sha": "z"}
         adcu = {"id": "adas/mw/adcu/adcu_soc_sw!5", "title": "ADAS-7: adcu", "mine": True, "sha": "aaa"}
         self.open = [lmb, spec, other, adcu]
-        with mock.patch("orchestrator.agents.care.ride_bot.ride_project", return_value="adas/mw/adcu/adcu_soc_sw"):
+        with mock.patch("orchestrator.agents.care.ride.ride_bot.ride_project", return_value="adas/mw/adcu/adcu_soc_sw"):
             got = RR.riders(self.ctx(), "2026.47.3")
         self.assertEqual(sorted(got), ["ADAS-52713", "ADAS-7"])
         self.assertEqual([m["id"] for m in got["ADAS-52713"]["mrs"]], [lmb["id"], spec["id"]])
 
     def test_ride_bags_announced_once_in_aw_thread(self):
-        from orchestrator.agents.care import aw_ride
+        from orchestrator.agents.care.ride import aw_ride
 
         said = []
         aw_ride._save(self.ctx(), "2026.47.4", {"post_id": "root1", "phase": "adcu", "links": {}})

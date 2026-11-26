@@ -20,30 +20,8 @@
   ride_works — работы для наката: мои готовые MR по тикету (MR adcu + MR пакетов);
   ride_bot  — пост накатного бота → мои MR, помеченные «катать», в ветку наката (сборка, «чужое не тронуто»);
   close     — мои тикеты: все MR задачи смержены → комментарий и перевод в «Готово» (пайплайн jira_close).
+Подпакеты: ride (накат), mr (доводка MR), tickets (задачи и тикеты), events (watch, wake); node_health, session_archive.
 Запись в git — через agents/work.py. Импорт пакета регистрирует пайплайны (имена прежние — джобы их знают).
 """
 
-from orchestrator.agents.care import (  # noqa: F401 — регистрация в реестре
-    analysis_review,
-    aw_ride,
-    bag_gate,
-    bump_deps,
-    close,
-    close_plan,
-    lessons,
-    node_health,
-    pipeline,
-    precheck,
-    open_items,
-    review,
-    ride_bot,
-    ride_combine,
-    ride_review,
-    ride_works,
-    rides,
-    scenarios,
-    session_archive,
-    task_review,
-    task_wait,
-    watch,
-)
+from orchestrator.agents.care import events, mr, node_health, ride, session_archive, tickets  # noqa: F401 — регистрация

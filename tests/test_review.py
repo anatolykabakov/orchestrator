@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import review as R
+from orchestrator.agents.care.mr import review as R
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger

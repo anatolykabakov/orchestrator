@@ -542,7 +542,7 @@ def select_queue(ctx, _params):
     queue = getattr(gl, "review_queue", gl.open_mrs)  # прод: MR где я ревьюер; fake: все
     from orchestrator.agents.inbox import hold
     from orchestrator.agents.inbox.gitlab import _by_id
-    from orchestrator.agents.care import wake
+    from orchestrator.agents.care.events import wake
 
     if getattr(gl, "targets", None):
         found = queue(projects or None)
@@ -564,7 +564,7 @@ _BUDGET: dict[str, list[int]] = {}  # run_id → [ревью ходом моде
 def _again(ctx, mr) -> None:
     """Ревью MR не состоялось/отложено — следующим прогоном (не ждать полного обхода очереди). Не больше 3 раз на
     head: 25.11 adcu!2970 после мержа (ветки нет) — 16 прогонов подряд с «couldn't find remote ref» (ревью 26.11)."""
-    from orchestrator.agents.care import wake
+    from orchestrator.agents.care.events import wake
 
     key = f"review.again.{mr.get('id', '')}@{str(mr.get('sha', ''))[:12]}"
     n = int(ctx.ledger.get_state(key, "0") or 0)

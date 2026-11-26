@@ -5,7 +5,7 @@ review.py — тикет, план и другие MR задачи в его п�
 Режимы (тип задачи — один раз, общий отбор и пропуски):
 - «код»: закрывает ли суммарная правка её MR то, что требует тикет (ниже);
 - «анализ»: есть ли в моих комментариях вывод по каждому пункту «Результата», нет ли противоречий —
-  agents/care/analysis_review.py. Ждёт уточнений владельца (план без шагов, с needs) — не проверяем.
+  agents/care/tickets/analysis_review.py. Ждёт уточнений владельца (план без шагов, с needs) — не проверяем.
 
 Ревью MR смотрит один дифф и не знает, всё ли сделано по тикету (кросс-репо: доки в другой репе, тест,
 бамп в потребителе). Здесь — тикет ↔ все MR задачи разом (ADAS-54796: в MR был только пример, доки
@@ -20,7 +20,7 @@ review.py — тикет, план и другие MR задачи в его п�
 - фильтр в коде: пробел без дословной цитаты из тикета выбрасывается (защита от придумок модели);
 - пробел с открытым моим MR → задание в очередь work: ход сессии задачи дописывает в тот же MR, итог —
   в канал; без MR (новая репа, всё уже смержено) → «❗ к тебе». В тикет промежуточное не пишем —
-  только итог при закрытии (agents/care/close.py берёт summary ревью и ждёт чистого ревью).
+  только итог при закрытии (agents/care/tickets/close.py берёт summary ревью и ждёт чистого ревью).
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from orchestrator.core.errors import SkipItem
 from orchestrator.agents import prompts, work
 from orchestrator.agents.inbox import queue
 from orchestrator.agents.taskctx import READER, engine, open_task_session, save_session, tracedir
-from orchestrator.agents.care.ticket_mrs import all_mrs, my_tickets
+from orchestrator.agents.care.tickets.ticket_mrs import all_mrs, my_tickets
 
 WORK_KIND = "task_review.work"
 _LIVE = ("opened", "locked", "merged")
@@ -69,7 +69,7 @@ def select(ctx, _p):
     """Мои незакрытые тикеты с MR, у которых набор MR / head-sha поменялся с прошлого ревью."""
     if not enabled(ctx):
         return []
-    from orchestrator.agents.care import wake
+    from orchestrator.agents.care.events import wake
 
     g = wake.gate(ctx, "task-review")  # полный обход раз в 2 ч, между ними — тикеты с событиями по их MR
     if g is None:
@@ -82,7 +82,7 @@ def select(ctx, _p):
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"task_review: Jira недоступна ({type(e).__name__}) — пропуск")
         return []
-    from orchestrator.agents.care import analysis_review as AR
+    from orchestrator.agents.care.tickets import analysis_review as AR
 
     out = []
     for t in tickets:
@@ -342,7 +342,7 @@ def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
 
 
 def _open_left(ctx, key: str) -> bool:
-    from orchestrator.agents.care.open_items import open_list
+    from orchestrator.agents.care.tickets.open_items import open_list
 
     return bool(open_list(ctx.ledger, key))
 
@@ -351,7 +351,7 @@ def _blockers(ctx, key: str, mine: list[dict]) -> list[str]:
     """Что мешает считать задачу сделанной, кроме пробелов по тикету: красный CI открытого MR, открытые пункты
     задачи. 22.11 (ревью сессий ADAS-55324): «done, 0 пробелов» при красном CI и невозвращённом указателе
     подмодуля — тикет шёл к закрытию с несделанным."""
-    from orchestrator.agents.care.open_items import open_list
+    from orchestrator.agents.care.tickets.open_items import open_list
 
     out = [
         f"CI {m['id'].rsplit('/', 1)[-1]}: {(m.get('pipeline') or {}).get('status')}"
@@ -380,7 +380,7 @@ def review_one(ctx, item: dict):
     if item.get("mode") == "followup":
         return followup(ctx, item)
     if item.get("mode") == "analysis":
-        from orchestrator.agents.care.analysis_review import review_one as analysis_one
+        from orchestrator.agents.care.tickets.analysis_review import review_one as analysis_one
 
         return analysis_one(ctx, item)
     key, mrs = item["key"], item["mrs"]

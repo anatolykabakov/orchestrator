@@ -257,7 +257,7 @@ def select(ctx, _p):
 
     from orchestrator.services.bags import fitness as bag_fitness
     from orchestrator.services.bags import DEFAULT_API, catalog
-    from orchestrator.agents.care.ride_review import ride_versions
+    from orchestrator.agents.care.ride.ride_review import ride_versions
 
     today = dt.date.today()
     rows = catalog(DEFAULT_API, today - dt.timedelta(days=int(ctx.settings.get("node_health.days", 2))), today, limit=500)

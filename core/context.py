@@ -121,7 +121,7 @@ class Context:
         self._card_event(mr, text)
         if "❗ к тебе" in text and not self.dry_run:  # «к тебе» — открытый пункт с правилом закрытия (care/open_items)
             try:
-                from ..agents.care import open_items
+                from orchestrator.agents.care.tickets import open_items
 
                 open_items.capture(self, mr, text, once)
             except Exception:  # noqa: BLE001 — отчёт не ломаем

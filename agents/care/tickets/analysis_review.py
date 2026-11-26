@@ -1,4 +1,4 @@
-"""Ревью задачи, режим «анализ» (вызывается из agents/care/task_review.py, своей джобы нет) — задачи на анализ: есть ли в тикете вывод по каждому пункту «Результат» и не противоречат
+"""Ревью задачи, режим «анализ» (вызывается из agents/care/tickets/task_review.py, своей джобы нет) — задачи на анализ: есть ли в тикете вывод по каждому пункту «Результат» и не противоречат
 ли выводы друг другу.
 
 Для задачи на анализ «MR смержены» — не «готово» (ADAS-54609: смержен вспомогательный MR логирования, а
@@ -25,7 +25,7 @@ from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import READER, engine
-from orchestrator.agents.care import task_review
+from orchestrator.agents.care.tickets import task_review
 
 
 def _state(ctx, key: str) -> dict:

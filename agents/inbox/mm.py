@@ -384,7 +384,7 @@ def answer(ctx, msg, query: str) -> dict:
         from orchestrator.services import facts
 
         if re.search(r"(?i)висит", fast.group(1)):  # открытые пункты всех работ (care/open_items)
-            from orchestrator.agents.care.open_items import lines as open_lines
+            from orchestrator.agents.care.tickets.open_items import lines as open_lines
 
             text = "\n".join(["Висит (дн. · чей ход · что):"] + (open_lines(ctx.ledger, 30) or ["ничего"]))
         else:
@@ -405,18 +405,18 @@ def answer(ctx, msg, query: str) -> dict:
         }
     rej = REJECT_LESSONS_CMD.match(query)
     if rej:  # «отклони уроки ADAS-N» / «отклони урок ADAS-N 2» — вето на автоподтверждение уроков
-        from orchestrator.agents.care.lessons import reject
+        from orchestrator.agents.care.tickets.lessons import reject
 
         n = int(rej.group(2)) if rej.group(2) else None
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, reject(ctx, rej.group(1).upper(), n))}
     lessons = LESSONS_CMD.match(query)
     if lessons:  # «прими уроки ADAS-N» — дописать предложения джобы lessons в скиллы
-        from orchestrator.agents.care.lessons import accept
+        from orchestrator.agents.care.tickets.lessons import accept
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, accept(ctx, lessons.group(1).upper()))}
     to_review = REVIEW_CMD.match(query)
     if to_review:  # «в ревью ADAS-N» — ответ на вопрос analysis_review: решает код, не модель
-        from orchestrator.agents.care.analysis_review import review_by_command
+        from orchestrator.agents.care.tickets.analysis_review import review_by_command
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, review_by_command(ctx, to_review.group(1).upper()))}
     held = PAUSE_CMD.match(query) or RESUME_CMD.match(query)
@@ -426,7 +426,7 @@ def answer(ctx, msg, query: str) -> dict:
         return {"post": msg["post_id"], **_take_hold(ctx, msg, f"{ref} {why}".strip(), {}, held.re is PAUSE_CMD)}
     close = CLOSE_CMD.match(query)
     if close:  # «закрой ADAS-N» — ответ на вопрос jira_close «закрыть?»: решает код, не модель
-        from orchestrator.agents.care.close import close_by_command
+        from orchestrator.agents.care.tickets.close import close_by_command
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, close_by_command(ctx, close.group(1).upper()))}
     from orchestrator.agents import capabilities as caps
@@ -621,7 +621,7 @@ def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict
     """«ждём …» — пререквизит задачи разговора (care/open_items: тип по тексту — MR, релиз, пакет, заезд, ответ);
     «дождались …» — закрыть подходящий (или единственный открытый) и, если больше нечего ждать, продолжить задачу."""
     from orchestrator.services import units
-    from orchestrator.agents.care import open_items as OI
+    from orchestrator.agents.care.tickets import open_items as OI
 
     unit = new or tgt.get("ticket") or (units.unit(tgt["mr"]) if tgt.get("mr") else "")
     if not unit:
@@ -788,7 +788,7 @@ WHEN_READY = re.compile(r"когда\s+(?:будет\s+|станет\s+)?гот�
 def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
     """«ride_merge»: мой MR adcu — в ветку накатного бота (care/ride_bot). Пост есть и до дедлайна успеваем —
     задание сейчас; иначе — пометка «катать в ближайший накат», джоба ride-bot докинет на следующий пост."""
-    from orchestrator.agents.care import ride_bot
+    from orchestrator.agents.care.ride import ride_bot
 
     mr = _ride_mr(ctx, what or msg.get("text", ""), tgt)
     if not mr:
@@ -937,7 +937,7 @@ def _mr_link(ref: str) -> str:
 
 @queue.handler(DESCRIBE_KIND)
 def run_describe(ctx, msg) -> dict:
-    from orchestrator.agents.care.precheck import describe
+    from orchestrator.agents.care.mr.precheck import describe
 
     text = describe(ctx, msg["mr"])
     _reply(ctx, msg, text)

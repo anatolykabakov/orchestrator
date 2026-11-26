@@ -8,7 +8,9 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import dep_pin, open_items
+from orchestrator.agents.care.mr import dep_pin
+
+from orchestrator.agents.care.tickets import open_items
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -107,7 +109,7 @@ class DepPinTest(unittest.TestCase):
         self.assertNotIn("manual", [k for k, _ in kinds])
 
     def test_pipeline_event_resumes_waiting_task(self):
-        from orchestrator.agents.care import watch
+        from orchestrator.agents.care.events import watch
 
         open_items.add(self.ctx, "ADAS-55566", "manual", "9e143ef9", self.NEEDS[:200], blocks=True)
         self.ctx.report = lambda *a, **k: None

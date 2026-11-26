@@ -1,4 +1,4 @@
-<!-- aw_ride: накат AW — пост в ~adas-aw и проверка ABI MR appware (agents/care/aw_ride.py). Секции — маркер «prompt: имя». -->
+<!-- aw_ride: накат AW — пост в ~adas-aw и проверка ABI MR appware (agents/care/ride/aw_ride.py). Секции — маркер «prompt: имя». -->
 
 <!-- prompt: post -->
 **Накат AW ({version})** — appware и AW-правки adcu в накатную ветку `{branch}`.

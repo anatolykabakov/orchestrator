@@ -21,7 +21,7 @@ from collections import Counter
 from orchestrator.core import Produce
 from orchestrator.core import registry
 from orchestrator.agents import prompts
-from orchestrator.agents.care.ticket_mrs import my_tickets
+from orchestrator.agents.care.tickets.ticket_mrs import my_tickets
 from orchestrator.agents.taskctx import (
     READER,
     delta_note,
@@ -679,7 +679,7 @@ def pending_commands(ctx) -> list[str]:
             try:
                 import time
 
-                from orchestrator.agents.care.lessons import _load
+                from orchestrator.agents.care.tickets.lessons import _load
 
                 at = float(_load(os.path.join(d, f)).get("at") or 0)
                 left = (
@@ -811,7 +811,7 @@ def compose(ctx, units):
     if hyg:
         out += ["\n🗂 JIRA НЕ ПО ФАКТУ"] + hyg
     try:  # шаги до закрытия моих задач и эпиков (care/close_plan, утром до дайджеста)
-        from orchestrator.agents.care.close_plan import digest_lines
+        from orchestrator.agents.care.tickets.close_plan import digest_lines
 
         shown = {u["key"] for u in units if _SECTION[u["bucket"]][0] == "you"}  # уже в «ждут тебя» — не повторяем
         close = digest_lines(ctx.ledger, shown)
@@ -821,7 +821,7 @@ def compose(ctx, units):
     if close:
         out += ["\n🎯 ЧТОБЫ ЗАКРЫТЬ (шаги от тебя)"] + close
     try:  # открытые пункты: «к тебе», ожидания других, что делает демон — самые старые первыми (care/open_items)
-        from orchestrator.agents.care.open_items import lines as open_lines
+        from orchestrator.agents.care.tickets.open_items import lines as open_lines
 
         hang = open_lines(ctx.ledger, 15)
     except Exception as e:  # noqa: BLE001

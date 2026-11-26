@@ -474,7 +474,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
 @registry.agent("gitlab_comments.select")
 def select_my_mrs(ctx, _p):
     """Полный обход моих MR раз в 2 ч; между ними — только MR с новыми репликами (watch: mr.note / mr.new)."""
-    from orchestrator.agents.care import wake
+    from orchestrator.agents.care.events import wake
 
     gl = ctx.services.gitlab
     if getattr(gl, "targets", None):  # явный --mr
@@ -491,7 +491,7 @@ def select_my_mrs(ctx, _p):
 
 def _wake_again(ctx, mr) -> None:
     """Работа по MR осталась на следующий прогон — разбудить gitlab-comments по нему (agents/care/wake)."""
-    from orchestrator.agents.care import wake
+    from orchestrator.agents.care.events import wake
 
     wake.poke(ctx, "gitlab-comments", mr.get("id", ""))
 

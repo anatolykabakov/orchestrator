@@ -12,10 +12,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import close as CL
-from orchestrator.agents.care import open_items as OI
-from orchestrator.agents.care import ride_bot as RB
-from orchestrator.agents.care import ride_checklist as RC
+from orchestrator.agents.care.tickets import close as CL
+from orchestrator.agents.care.tickets import open_items as OI
+from orchestrator.agents.care.ride import ride_bot as RB
+from orchestrator.agents.care.ride import ride_checklist as RC
 from orchestrator.agents.inbox import ride_pin as RP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -461,7 +461,7 @@ class TestRideBot(unittest.TestCase):
 
     def test_flagged_waiting_work_blocks_rival(self):
         # 18.11: ADAS-52713 (LMB !182) помечена и ждёт navigation!418; ADAS-52774 (LMB !150) — тот же пакет: не катить
-        from orchestrator.agents.care import ride_works as RW
+        from orchestrator.agents.care.ride import ride_works as RW
 
         lmb = lambda iid: {"mr": {"id": f"g/lmb!{iid}"}, "refs": [f"local_map_builder/0.4.14-{iid}@atom/mr-{iid}"]}
         all_ws = {
@@ -822,7 +822,7 @@ void atomApptoCAN_node::Start() { if (rc_node) { rc_node->Start(); } }
 
 class TestBagGate(unittest.TestCase):
     def test_pick_and_evaluate(self):
-        from orchestrator.agents.care import bag_gate as BG
+        from orchestrator.agents.care.ride import bag_gate as BG
 
         rows = [
             {

@@ -443,7 +443,7 @@ class TestJiraCommentFacts(unittest.TestCase):
 
 class TestTaskReviewUnlanded(unittest.TestCase):
     def test_plan_repo_without_mr_is_a_gap(self):
-        from orchestrator.agents.care import task_review as TR
+        from orchestrator.agents.care.tickets import task_review as TR
         import json as _j
 
         led = Ledger(":memory:")

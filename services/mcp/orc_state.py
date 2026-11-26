@@ -116,7 +116,7 @@ def status(ticket: str = "", led=None) -> str:
             out += [f"  {_t(a['at'])} {a['action']} {a['status']} {(a['detail'] or '')[:100]}" for a in aud]
         return "\n".join(out) if len(out) > 1 else f"{mid}: в ledger ничего нет"
     key = ticket.strip().upper()
-    from orchestrator.agents.care.close_plan import lines as close_lines
+    from orchestrator.agents.care.tickets.close_plan import lines as close_lines
 
     u = units.load(led, key)
     out = [f"{tlink(key)}:"] + close_lines(led, key) + units.render(led, key, _mm_link)

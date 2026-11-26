@@ -738,11 +738,11 @@ class TestFixTargetAndBump(_Base):
         )  # у ADAS-7 MR нет — не угадываем
 
     def test_bump_resumes_task_waiting_for_package(self):
-        from orchestrator.agents.care import task_wait as TW
-        from orchestrator.agents.care import watch as W
+        from orchestrator.agents.care.tickets import task_wait as TW
+        from orchestrator.agents.care.events import watch as W
         from orchestrator.core import events
 
-        from orchestrator.agents.care import open_items as prereqs
+        from orchestrator.agents.care.tickets import open_items as prereqs
 
         ctx = self.ctx()
         prereqs.add(ctx, "ADAS-7", "package", "adas-spec", "пин adas-spec с полем input_status", blocks=True)
@@ -771,7 +771,7 @@ class TestFixTargetAndBump(_Base):
 
 class TestWaitCommands(_Base):
     def test_wait_then_unwait_resumes(self):
-        from orchestrator.agents.care import open_items as P
+        from orchestrator.agents.care.tickets import open_items as P
 
         tgt = {"key": "task:ADAS-7", "skey": "opencode.session.ADAS-7", "mr": None, "ticket": "ADAS-7"}
         ctx = self.ctx()

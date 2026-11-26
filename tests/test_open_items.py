@@ -7,7 +7,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care import open_items as OI
+from orchestrator.agents.care.tickets import open_items as OI
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -79,9 +79,9 @@ class TestOpenItems(unittest.TestCase):
         OI.add(self.ctx, "ADAS-52774", "note", "ride:2026.47.2:ADAS-52774", "старый пункт до правила", owner=OI.ME)
         rows = OI.open_list(self.led, "ADAS-52774")
         self.assertIn(("ride_round", "2026.47.3"), [(p["kind"], p["ref"]) for p in rows])
-        with mock.patch("orchestrator.agents.care.ride_bot.latest_post", return_value={"version": "2026.47.3"}):
+        with mock.patch("orchestrator.agents.care.ride.ride_bot.latest_post", return_value={"version": "2026.47.3"}):
             self.assertEqual(self.check()[0]["closed"], 1)  # идёт этот накат — открыт; старый note закрылся
-        with mock.patch("orchestrator.agents.care.ride_bot.latest_post", return_value={"version": "2026.47.4"}):
+        with mock.patch("orchestrator.agents.care.ride.ride_bot.latest_post", return_value={"version": "2026.47.4"}):
             self.assertEqual(self.check()[0]["closed"], 1)
         self.assertEqual(OI.open_list(self.led, "ADAS-52774"), [])
 

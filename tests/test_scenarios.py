@@ -7,8 +7,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import pipeline as FP
-from orchestrator.agents.care import scenarios as SC
+from orchestrator.agents.care.mr import pipeline as FP
+from orchestrator.agents.care.mr import scenarios as SC
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

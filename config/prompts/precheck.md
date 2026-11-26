@@ -1,4 +1,4 @@
-<!-- precheck: предпроверка моих MR (agents/care/precheck.py). Секции — маркер «prompt: имя». -->
+<!-- precheck: предпроверка моих MR (agents/care/mr/precheck.py). Секции — маркер «prompt: имя». -->
 
 <!-- prompt: describe -->
 Напиши описание MR {mr} «{title}» по диффу и тикету. Только факты из диффа: не придумывай проверок, которых

@@ -18,8 +18,8 @@ import re
 from orchestrator.services import units
 from orchestrator.core import ForEach, Produce, registry
 from orchestrator.agents import prompts
-from orchestrator.agents.care import task_review
-from orchestrator.agents.care.ticket_mrs import all_mrs, my_tickets
+from orchestrator.agents.care.tickets import task_review
+from orchestrator.agents.care.tickets.ticket_mrs import all_mrs, my_tickets
 
 _DONE_STATES = ("merged",)
 _OPEN_STATES = ("opened", "locked")
@@ -138,7 +138,7 @@ def select(ctx, _p):
 @registry.agent("jira_close.one")
 def aw_blockers(ctx, key: str) -> list[str]:
     """Открытые пункты AW-миграции задачи (гейт ADAS-52330, разбор заезда по чек-листу) — закрывать рано."""
-    from orchestrator.agents.care import open_items
+    from orchestrator.agents.care.tickets import open_items
 
     return [
         p["what"]

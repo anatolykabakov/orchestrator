@@ -98,7 +98,7 @@ def rules(diff: str, mr: dict) -> list[str]:
 
 @registry.agent("precheck.select")
 def select(ctx, _p):
-    from orchestrator.agents.care import wake
+    from orchestrator.agents.care.events import wake
 
     gl = ctx.services.gitlab
     if wake.gate(ctx, "precheck") is None:  # новый head / MR — событие watch; без них — не ходим в GitLab

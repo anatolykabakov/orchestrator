@@ -85,7 +85,7 @@ class SelectAllBags(unittest.TestCase):
         ]
         vers = {"0aca5c9e01ff": [], "1111111111": ["2026.47.3"]}
         with mock.patch("orchestrator.services.bags.catalog", return_value=rows), \
-                mock.patch("orchestrator.agents.care.ride_review.ride_versions", lambda c, b, s: vers[s]):
+                mock.patch("orchestrator.agents.care.ride.ride_review.ride_versions", lambda c, b, s: vers[s]):
             out = NH.select(ctx, None)
         out = [o for o in out if o["node"] == "lmb"]  # 24.11: бег выбирается на каждую включённую ноду
         self.assertEqual([(o["bag"], o["versions"]) for o in out],

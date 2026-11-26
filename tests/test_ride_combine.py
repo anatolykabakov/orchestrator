@@ -8,8 +8,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care import ride_bot as RB
-from orchestrator.agents.care import ride_combine as RC
+from orchestrator.agents.care.ride import ride_bot as RB
+from orchestrator.agents.care.ride import ride_combine as RC
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

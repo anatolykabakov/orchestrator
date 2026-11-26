@@ -28,7 +28,7 @@ from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import READER, engine, lockdir, open_task_session, save_session, session_key
 from orchestrator.agents.inbox import act, core
 from orchestrator.agents.inbox.core import ANSWER, HUMAN, IGNORE, WORK
-from orchestrator.agents.care.ticket_mrs import my_tickets
+from orchestrator.agents.care.tickets.ticket_mrs import my_tickets
 
 _ROBOT = re.compile(r"GitLab Robot|gitlab-integration|mentioned this issue in", re.I)
 _SERVICE = re.compile(r"orc-backlog", re.I)
@@ -69,7 +69,7 @@ def poll(ctx, _params):
     if jira is None or not hasattr(jira, "comments_full"):
         ctx.log.info("jira_comments: Jira недоступна — пропуск")
         return []
-    from orchestrator.agents.care import wake
+    from orchestrator.agents.care.events import wake
 
     g = wake.gate(ctx, "jira-comments")  # полный обход раз в 2 ч; между ними — тикеты, обновлённые с прошлого
     if g is None:

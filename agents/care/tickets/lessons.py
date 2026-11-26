@@ -135,7 +135,7 @@ def _hours(ctx) -> float:
 
 def repo_runbooks(ctx, key: str) -> list[str]:
     """Рунбуки реп, которые задача трогала (MR по ключу тикета), из существующих скиллов runbook-<репа>."""
-    from orchestrator.agents.care.ticket_mrs import all_mrs
+    from orchestrator.agents.care.tickets.ticket_mrs import all_mrs
 
     try:
         mrs = all_mrs(ctx, key)

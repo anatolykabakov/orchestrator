@@ -25,7 +25,7 @@ def refs(text: str) -> list[str]:
 def remember(ctx, key: str, needs: str) -> list[str]:
     """Конец задачи: needs плана → текст «ждём» (карточка) и пререквизиты (care/open_items: мерж, выпуск, пакет, заезд,
     ответ…) — их проверяет джоба open-items и продолжает задачу, когда всё выполнено. needs нет — ожидание снимается."""
-    from orchestrator.agents.care import open_items
+    from orchestrator.agents.care.tickets import open_items
 
     if ctx.dry_run:
         return []
