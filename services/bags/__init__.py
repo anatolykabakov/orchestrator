@@ -36,6 +36,24 @@ API_PAGE_SIZE = 20  # сервер режет page_size до 20 независи
 BLOCK = 512
 INDEX_READAHEAD = 4 << 20
 PREFIX = "/engineering/adcu/debug/ZMQ/"
+_SEG_TS = re.compile(r"(\d{4})_(\d\d)_(\d\d)_(\d\d)_(\d\d)_(\d\d)")
+
+
+def zone_h(params: dict) -> float:
+    """Пояс бэга, часы: zone_delta_hours из params.json (имена сегментов и метки — местное время)."""
+    return float((params or {}).get("zone_delta_hours") or 0)
+
+
+def seg_utc(name: str, zone: float = 0.0) -> float | None:
+    """Имя сегмента/бэга с местным временем «2026_09_03_13_27_23…» → секунды UTC (пояс zone, часы); нет метки — None.
+    Одно место на весь код (раньше — три разбора: окно сегментов, _utc, старт плеера replay; ADAS-51624)."""
+    m = _SEG_TS.search(name or "")
+    if not m:
+        return None
+    return dt.datetime(*map(int, m.groups()), tzinfo=dt.timezone.utc).timestamp() - zone * 3600
+
+
+BAG_RE = re.compile(r"BAG_\d{4}(?:_\d\d){5}")  # имя бэга в тексте (тикет, тред, ссылка)
 _DATE_RE = re.compile(r"_(\d{4})_(\d{2})_(\d{2})_")
 CAMERA_DIRS = ("__J3__debug__ZMQ__camera", "__J3__debug__ZMQ__camera_meta")
 
@@ -413,7 +431,7 @@ class BagStore:
                 start = self.start_ms(bag)
                 lo = parse_time(window[0], bag, start) - int(pad_s * 1000)
                 hi = parse_time(window[1], bag, start) + int(pad_s * 1000)
-                data = self._window(seg, lo, hi, int(self.params(bag).get("zone_delta_hours") or 0))
+                data = self._window(seg, lo, hi, zone_h(self.params(bag)))
             need = sum(m[2] for m in data if not self._have(out, m))
             if need > max_bytes:
                 raise BagError(f"слишком много: {need >> 20} МБ > {max_bytes >> 20} МБ — сузь окно/топики")
@@ -436,11 +454,10 @@ class BagStore:
         by_dir: dict[str, dict[int, list]] = {}
         for m in seg:
             d, stem = m[0].split("/")[-2], Path(m[0]).stem
-            try:
-                t = dt.datetime.strptime(stem[:19], "%Y_%m_%d_%H_%M_%S")
-            except ValueError:
+            t = seg_utc(stem[:19], zone_h)
+            if t is None:
                 continue
-            ms = int((t - dt.timedelta(hours=zone_h)).replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+            ms = int(t * 1000)
             by_dir.setdefault(d, {}).setdefault(ms, []).append(m)
         keep = []
         for starts in by_dir.values():
@@ -494,12 +511,13 @@ _KEY_TOPICS = (
 
 def _utc(ts: str, zone_h: float = 0.0) -> dt.datetime | None:
     """«2026_11_10_11_04_16» / «2026-11-10T14:01:10» (местное, zone_h) → UTC."""
-    for fmt in ("%Y_%m_%d_%H_%M_%S", "%Y-%m-%dT%H:%M:%S"):
-        try:
-            return dt.datetime.strptime(ts, fmt).replace(tzinfo=dt.timezone.utc) - dt.timedelta(hours=zone_h)
-        except ValueError:
-            continue
-    return None
+    t = seg_utc(ts, zone_h) if re.fullmatch(r"\d{4}(?:_\d\d){5}", ts or "") else None
+    if t is not None:
+        return dt.datetime.fromtimestamp(t, dt.timezone.utc)
+    try:
+        return dt.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc) - dt.timedelta(hours=zone_h)
+    except (ValueError, TypeError):
+        return None
 
 
 _CFG_RE = re.compile(r"(?i)(^|/)(config|configs|etc)/.*(da_|navigation|tinyware|control|node_run).*\.(json|cfg|ya?ml)$")
@@ -538,7 +556,7 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
     store.fetch(bag, [])  # params.json + meta/
     root = store.root / bag
     p = store.params(bag)
-    zone = float(p.get("zone_delta_hours") or 0)
+    zone = zone_h(p)
     t0 = dt.datetime.fromtimestamp(int(p["start_time"]) / 1e9, dt.timezone.utc) if p.get("start_time") else None
     t1 = dt.datetime.fromtimestamp(int(p["stop_time"]) / 1e9, dt.timezone.utc) if p.get("stop_time") else None
     hm = lambda t: t.strftime("%H:%M:%S") if t else "?"  # noqa: E731

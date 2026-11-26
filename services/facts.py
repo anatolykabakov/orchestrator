@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 ADCU = "adas/mw/adcu/adcu_soc_sw"
 _PIN = re.compile(r'"([A-Za-z0-9_.+-]+)/([^"@#%]+)@([^"#%]+)')
-_BAG = re.compile(r"BAG_\d{4}(?:_\d\d){5}")
+from orchestrator.services.bags import BAG_RE as _BAG  # noqa: E402
 
 
 def _enc(p: str) -> str:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 
-BAG = re.compile(r"BAG_\d{4}(?:_\d\d){5}")
+from orchestrator.services.bags import BAG_RE as BAG  # noqa: E402
 _BOT = re.compile(r"(?i)bot$|-bot\b|informer")
 
 

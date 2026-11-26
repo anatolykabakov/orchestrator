@@ -86,7 +86,6 @@ RUN_WAIT_S = 1800
 CAMERA = ["/J3/debug/ZMQ/camera", "/J3/debug/ZMQ/camera_meta"]  # для rrd: кадр J3 с наложением линий
 HEAVY = re.compile(r"image|rgb|h265|raw2rgb|camera_frame|lidar|point_cloud|ParkingMap|uss", re.I)
 _STAMP = re.compile(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]")
-_SEG = re.compile(r"(\d{4})_(\d\d)_(\d\d)_(\d\d)_(\d\d)_(\d\d)\.bin$")
 
 
 def _store(root) -> BagStore:
@@ -94,7 +93,9 @@ def _store(root) -> BagStore:
 
 
 def _zone_s(store: BagStore, bag: str) -> float:
-    return float(store.params(bag).get("zone_delta_hours") or 0) * 3600
+    from orchestrator.services.bags import zone_h
+
+    return zone_h(store.params(bag)) * 3600
 
 
 # --- стенды ------------------------------------------------------------------------------------
@@ -365,14 +366,13 @@ def input_gaps(root, bag: str, topics: list[str], t_from: float, t_to: float) ->
 def _player_start(bag_dir: Path, zone_s: float, topics: list[str]) -> float:
     """t=0 плеера — начало самого раннего скачанного сегмента среди проигрываемых топиков (скачанные, но не
     проигрываемые, например Localization/Debug, его не сдвигают). Имена сегментов — местное время."""
-    from orchestrator.services.bags import topic_dir
+    from orchestrator.services.bags import seg_utc, topic_dir
 
     best = None
     files = [f for t in topics for f in (bag_dir / topic_dir(t)).glob("*.bin")]
     for f in files:
-        m = _SEG.search(f.name)
-        if m:
-            t = dt.datetime(*map(int, m.groups()), tzinfo=dt.timezone.utc).timestamp() - zone_s
+        t = seg_utc(f.stem, zone_s / 3600)
+        if t is not None:
             best = t if best is None else min(best, t)
     if best is None:
         raise BagError("в бэге нет скачанных сегментов")

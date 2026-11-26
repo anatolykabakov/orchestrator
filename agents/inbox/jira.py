@@ -103,7 +103,7 @@ def _render(comments) -> str:
 def _new_bag_passports(ctx, comments) -> str:
     """Бэги из новых комментариев (заезд-эксперимент, новые данные к анализу) → паспорта сборки фактом в триаж:
     версии из git_info на момент записи, а не из подписи в комментарии (ADAS-54813)."""
-    from ..task import _BAG, _bag_passports, _prefetch_bags
+    from ..bag_facts import BAG as _BAG, passports as _bag_passports, prefetch as _prefetch_bags
 
     text = " ".join(c.get("body") or "" for c in comments)
     if not _BAG.search(text):
