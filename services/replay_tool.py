@@ -371,10 +371,27 @@ def _player_start(bag_dir: Path, zone_s: float, topics: list[str]) -> float:
     return best
 
 
-def _abs0(log_text: str, bag_day: str, zone_s: float) -> float | None:
-    """Время бэга в момент старта воспроизведения: первая метка лога с датой бэга (местное время)."""
+def _bag_days(t_from: float, t_to: float, zone_s: float) -> tuple[str, ...]:
+    """Даты (местное время бэга) окна прогона — метки лога replay в местном времени бэга.
+
+    26.11 ADAS-51624: дата бралась по UTC — бэг 06.09 21:20 UTC (07.09 00:20 местного) давал «воспроизведение не
+    стартовало (нет меток времени бэга в логе)»: метки 2026-09-07 не совпадали с днём 2026-09-06."""
+    days, t = [], t_from
+    while t <= t_to + 1:
+        d = dt.datetime.fromtimestamp(t + zone_s, dt.timezone.utc).strftime("%Y-%m-%d")
+        if d not in days:
+            days.append(d)
+        t += 3600
+    end = dt.datetime.fromtimestamp(t_to + zone_s, dt.timezone.utc).strftime("%Y-%m-%d")
+    return tuple(days + ([end] if end not in days else []))
+
+
+def _abs0(log_text: str, bag_day, zone_s: float) -> float | None:
+    """Время бэга в момент старта воспроизведения: первая метка лога с датой бэга (местное время).
+    bag_day — дата или кортеж дат окна (_bag_days); метки настенного времени самого прогона (сегодня) отсекаются."""
+    days = (bag_day,) if isinstance(bag_day, str) else tuple(bag_day)
     for m in _STAMP.finditer(log_text):
-        if m.group(1).startswith(bag_day):
+        if m.group(1).startswith(days):
             t = dt.datetime.strptime(m.group(1)[:23], "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=dt.timezone.utc)
             return t.timestamp() - zone_s
     return None
@@ -513,8 +530,7 @@ def run(
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
     text = (out / "replay.log").read_text(errors="replace")
-    day = dt.datetime.fromtimestamp(a, dt.timezone.utc).strftime("%Y-%m-%d")
-    abs0 = _abs0(text, day, zone)
+    abs0 = _abs0(text, _bag_days(a - lead_s - 120, b + tail_s + 120, zone), zone)
     meta = {
         "lead": lead_s,
         "calib": calib_name,
@@ -526,6 +542,7 @@ def run(
         "t1": b,
         "live": mods,
         "abs0": abs0,
+        "zone": zone,
         "rc": r.returncode,
         "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"],
     }
@@ -612,6 +629,11 @@ def _load(rid: str):
         have = sorted(p.name for p in RUNS.glob("*") if (p / "run.json").exists())[-10:]
         raise BagError(f"прогона {rid} нет; последние: {', '.join(have) or '—'}")
     meta = json.loads((out / "run.json").read_text())
+    if meta.get("abs0") is None and meta.get("zone") is not None and (out / "replay.log").exists():
+        # прогон до 26.11 с бэгом около полуночи UTC: старт не нашёлся (_bag_days) — досчитываем из его лога
+        log = (out / "replay.log").read_text(errors="replace")
+        days = _bag_days(meta["t0"] - meta.get("lead", 0) - 120, meta["t1"] + 120, meta["zone"])
+        meta["abs0"] = _abs0(log, days, meta["zone"])
     with open(out / "out.csv") as f:
         rows = list(csv.reader(f))
     return meta, rows[0] if rows else [], rows[1:]

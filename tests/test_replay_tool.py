@@ -47,6 +47,22 @@ class TestPure(unittest.TestCase):
         t = R._abs0(log, "2026-09-29", 3 * 3600)
         self.assertEqual(R.fmt_ms(int(t * 1000)), "09:20:55.410")
 
+    def test_abs0_bag_near_midnight_utc(self):
+        """26.11 ADAS-51624: бэг 06.09 21:20 UTC — в логе метки 07.09 (местное UTC+3); день по UTC их не находил."""
+        import datetime as dt
+
+        log = (
+            "[2026-11-26 12:30:00.000] [bag_common_cpp] [info] init\n"
+            "[P:1] [#76] [2026-09-07 00:20:04.100] [replay] [debug] x\n"
+        )
+        zone = 3 * 3600
+        t0 = dt.datetime(2026, 9, 6, 21, 20, 19, tzinfo=dt.timezone.utc).timestamp()
+        self.assertIsNone(R._abs0(log, "2026-09-06", zone))  # как было — не находил
+        days = R._bag_days(t0 - 15 - 120, t0 + 24 + 120, zone)
+        self.assertIn("2026-09-07", days)
+        self.assertNotIn("2026-11-26", days)  # настенное время прогона — мимо
+        self.assertEqual(R.fmt_ms(int(R._abs0(log, days, zone) * 1000)), "21:20:04.100")
+
     def test_bag_pins_from_passport(self):
         text = (
             "пакеты (conan.lock коммита): navigation 0.11.5-30-g42561c1@atom/temp, appware 2.6.3@atom/stable, "
