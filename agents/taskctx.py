@@ -159,6 +159,17 @@ def task_session(ctx, key: str, eng=None) -> str:
     return sid
 
 
+def needs_rotation(ctx, key: str, eng=None) -> bool:
+    """Сессия задачи разрослась (следующий ход задачи начнётся с ротации)."""
+    eng = _eng(ctx, eng)
+    sid = ctx.ledger.get_state(ekey(eng, key), "") or ""
+    if not sid:
+        return False
+    size = _size(ctx, sid)
+    limit = int(ctx.settings.get("session.rotate_tokens", ROTATE_TOKENS) or 0)
+    return bool(limit and (size.get("ctx", 0) >= limit or size.get("compacted")))
+
+
 def rotate(ctx, key: str, sid: str, eng, size: dict) -> str:
     """Передача дел: короткий ход в старой сессии → «=== handoff ===» в units (handoff), старая сессия — под
     <key>#prev (подключиться руками), ключ задачи очищен → '' (холодный старт с брифом и передачей дел)."""
@@ -387,6 +398,24 @@ def open_task_session(
     if mr:
         mark_seen(ctx, key, mr["id"], mr.get("sha", ""))
     return sid, ""
+
+
+def work_pending(ctx, mr: dict) -> str:
+    """По MR идёт или ждёт работа (цепочка сессии задачи занята; в очереди work — элемент её тикета или этого MR)
+    → что именно; '' — свободен. Ревью и тяжёлые сборки на head, который вот-вот сменится, — впустую (ревью 26.11:
+    adcu!2949 — ревью за 5 мин до пуша задачи и лишний ход ответов «уже сделано»; ~7 сборок TDA4 за неделю)."""
+    from ..core.slots import session_busy
+
+    skey = session_key(mr)
+    if session_busy(skey, lockdir(ctx)):
+        return f"сессия {_tk(skey)} занята"
+    ticket = parent_ticket(mr)
+    for st in ("running", "queued"):
+        for w in ctx.ledger.work_items(st, limit=200):
+            k = str(w.get("key") or "")
+            if (ticket and k.startswith(ticket)) or mr.get("id", "?") in k or mr.get("id", "?") in str(w.get("payload") or ""):
+                return f"в очереди: {w.get('kind')} {k[:60]} ({st})"
+    return ""
 
 
 def _has_changes(path: str) -> bool:

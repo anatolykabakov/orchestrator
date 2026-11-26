@@ -177,7 +177,17 @@ def _do_bump(ctx, gl, mr, bumps):
 
 
 def _need_play(ctx, gl, mr):
-    return gl.ci(mr["id"])["status"] != "failed" and _to_play(ctx, mr)
+    if gl.ci(mr["id"])["status"] == "failed":
+        return []
+    jobs = _to_play(ctx, mr)
+    if jobs and not ctx.dry_run:
+        from ..taskctx import work_pending
+
+        busy = work_pending(ctx, mr)
+        if busy:  # head вот-вот сменится — сборка TDA4 (~20 мин) впустую; нажмём на новом head
+            ctx.log.info(f"fix_pipeline {mr['id']}: play отложен — {busy}")
+            return []
+    return jobs
 
 
 def _do_play(ctx, gl, mr, jobs):

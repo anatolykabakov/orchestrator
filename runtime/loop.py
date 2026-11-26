@@ -184,11 +184,29 @@ class Scheduler:
             t.start()  # под замком: wait() не увидит не стартовавший поток
         return True
 
+    DAILY_RETRY_S, DAILY_RETRIES = 1800, 3
+
+    def _retry_daily(self, outcomes: list, now: float) -> None:
+        """Ежедневная джоба упала — повтор через 30 мин (до 3 раз за день): 20–23.11 дайджест 4 дня подряд падал
+        (переполнение, таймаут Jira в сетевом окне) и ждал следующего утра (ревью сессий 26.11)."""
+        tries = self.__dict__.setdefault("_daily_tries", {})
+        for o in outcomes:
+            j = next((x for x in self.jobs if x.name == o.name or x.pipeline == o.name), None)
+            if j is None or not isinstance(j.trigger, DailyTrigger) or o.status != "error":
+                continue
+            day = time.strftime("%Y-%m-%d", time.localtime(now))
+            n = tries.get((j.name, day), 0)
+            if n < self.DAILY_RETRIES:
+                tries[(j.name, day)] = n + 1
+                j._next = now + self.DAILY_RETRY_S
+                self.log.info(f"loop: {j.name} упал — повтор через {self.DAILY_RETRY_S // 60} мин ({n + 1}/{self.DAILY_RETRIES})")
+
     def launch(self, now: float) -> tuple[list[str], list]:
         """Тик демона: due-джобы — по потокам, не дожидаясь. → (запущенные, итоги завершившихся
         с прошлого тика). После сигнала останова запускает только чат-джобы (priority_jobs): пока доделывается
         фоновая (gitlab-comments со сборкой — до часа), чат отвечает (20.11: «@qwen» висел 30 мин)."""
         outcomes = self._collect()
+        self._retry_daily(outcomes, now)
         started = []
         for j in self.due(now):
             if self._stop and j.name not in self.priority_jobs:

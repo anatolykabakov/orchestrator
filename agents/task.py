@@ -69,6 +69,7 @@ def _ticket(ctx, key: str) -> dict:
             return {**jira.issue(key), "key": key}
     except Exception as e:  # noqa: BLE001 — без Jira агент сам сходит jira_issue
         ctx.log.info(f"task {key}: jira недоступна ({type(e).__name__})")
+        return {"key": key, "_unread": f"{type(e).__name__}: {e}"[:160]}
     return {"key": key}
 
 
@@ -1251,6 +1252,10 @@ def _task_one(ctx, ticket):
         tk = ticket if "comments" in ticket else _ticket(ctx, key)
     else:
         key, tk = str(ticket), _ticket(ctx, str(ticket))
+    if tk.get("_unread"):
+        # 26.11 (ревью сессий ADAS-55324 21.11): Jira лежала — два плана по 14–22 мин вслепую, оба в мусор на URLError.
+        # Сеть — не попытка задачи: очередь вернёт задачу без счёта (inbox/queue._network)
+        raise ConnectionError(f"{key}: тикет не прочитан ({tk['_unread']}) — задачу не планирую вслепую")
     request = (ticket.get("request") or "").strip() if isinstance(ticket, dict) else ""
     change = bool(ticket.get("change")) if isinstance(ticket, dict) else False
     # 26.11 (ревью сессий ADAS-55515): авто-шаг и «дождались» подавались как слова владельца — модель сузила объём

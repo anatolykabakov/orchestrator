@@ -640,6 +640,12 @@ def fingerprint(wt: str, target: str) -> str:
 
 def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     """Ревью в чекауте демона (под repo_lock)."""
+    from ..taskctx import work_pending
+
+    busy = work_pending(ctx, mr) if not ctx.dry_run else ""
+    if busy:
+        _again(ctx, mr)
+        raise SkipItem(f"{mr['id']}: по MR идёт работа ({busy}) — ревью после неё")
     wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log)
     if not wt:
         _again(ctx, mr)

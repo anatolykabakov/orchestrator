@@ -17,7 +17,7 @@ class McpCache(unittest.TestCase):
         out = []
         with mock.patch.object(sys, "stdin", stdin), mock.patch.object(M, "_send", out.append):
             M.serve(tools, "t")
-        texts = [o["result"]["content"][0]["text"] for o in out]
+        texts = [o["result"]["content"][0]["text"] for o in sorted(out, key=lambda o: o["id"])]  # ответы — по id
         self.assertEqual(len(calls), 3)  # mr_info — один раз, ci_job_play (действие) — оба
         self.assertTrue(texts[1].startswith("(повтор"))
         self.assertEqual(texts[3], "нажал")

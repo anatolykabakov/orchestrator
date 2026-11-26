@@ -110,12 +110,21 @@ def _port_open(port: int) -> bool:
         return False
 
 
+_PROCS: dict[int, subprocess.Popen] = {}  # свои serve: poll() прибирает зомби (демон — PID 1 без init)
+
+
 def _alive(pid: int) -> bool:
+    p = _PROCS.get(pid)
+    if p is not None:
+        return p.poll() is None
     try:
         os.kill(pid, 0)
-        return True
     except (OSError, TypeError):
         return False
+    try:  # зомби (вышел, но не прибран) — не живой
+        return open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
 
 
 def _read() -> dict:
@@ -147,9 +156,25 @@ def _stop(d: dict) -> None:
             if not _alive(pid):
                 break
             time.sleep(0.1)
+        else:  # 26.11 (ревью): не умер за 5 с — порт держит старый, новый не поднимется, а пароль в состоянии новый
+            try:
+                os.killpg(pid, 9)
+            except OSError:
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+            for _ in range(30):
+                if not _alive(pid) or not _port_open(int(d.get("port") or 0)):
+                    break
+                time.sleep(0.1)
 
 
 def _start(binary: str, env: dict, port: int, log=None) -> dict:
+    if _port_open(port):
+        # порт занят чужим (старый serve не умер, второй процесс поднял свой) — иначе в состояние лёг бы наш pid и
+        # пароль при чужом сервере: каждый ход «requires a password» → --standalone (ревью 26.11)
+        raise RuntimeError(f"порт {port} уже занят — не мой opencode serve")
     password = secrets.token_urlsafe(24)
     env = {**env, "OPENCODE_SERVER_PASSWORD": password}
     env.pop("PWD", None)
@@ -164,15 +189,16 @@ def _start(binary: str, env: dict, port: int, log=None) -> dict:
             stdin=subprocess.DEVNULL,
             start_new_session=True,  # своя группа: останов демона не рвёт ход посреди, останов сервера — вся группа
         )
+    _PROCS[p.pid] = p
     for _ in range(200):
+        if p.poll() is not None:  # сначала «жив ли наш»: открытый порт мог оказаться чужим
+            raise RuntimeError(f"opencode serve вышел сразу (rc={p.returncode}), лог {_LOG}")
         if _port_open(port):
             break
-        if p.poll() is not None:
-            raise RuntimeError(f"opencode serve вышел сразу (rc={p.returncode}), лог {_LOG}")
         time.sleep(0.1)
     else:
         raise RuntimeError(f"opencode serve не открыл порт {port} за 20 с")
-    d = {"pid": p.pid, "port": port, "password": password, "fp": _fingerprint(), "at": time.time()}
+    d = {"pid": p.pid, "port": port, "password": password, "fp": _fingerprint(), "at": time.time(), "owner": os.getpid()}
     _write(d)
     if log:
         log.info(f"opencode serve: поднят на 127.0.0.1:{port} (pid {p.pid})")
@@ -182,12 +208,19 @@ def _start(binary: str, env: dict, port: int, log=None) -> dict:
 def ensure(binary: str, env: dict, port: int = 49480, log=None) -> dict | None:
     """→ {url, password} живого сервера (поднимет / перезапустит при смене конфига, если на нём нет ходов);
     None — сервер недоступен (вызывающий идёт по-старому, --standalone)."""
-    with _LOCK:
+    import fcntl
+
+    os.makedirs(os.path.dirname(_STATE), exist_ok=True)
+    with _LOCK, open(_STATE + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)  # демон и ручной cli — не поднимают два сервера разом (ревью 26.11)
         d = _read()
         ok = d and _alive(int(d.get("pid") or 0)) and _port_open(int(d.get("port") or 0))
         stale = ok and d.get("fp") != _fingerprint()
+        # перезапуск по смене конфига — только процессом-хозяином: _ACTIVE считает ходы СВОЕГО процесса, и cli с
+        # _ACTIVE == 0 перезапускал сервер посреди хода демона
+        mine = d.get("owner") in (None, os.getpid()) or not _alive(int(d.get("owner") or 0))
         try:
-            if stale and _ACTIVE == 0:
+            if stale and _ACTIVE == 0 and mine:
                 if log:
                     log.info("opencode serve: конфиг opencode изменился — перезапуск")
                 _stop(d)

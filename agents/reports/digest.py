@@ -376,6 +376,12 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
     first = mrs[0]["mr"]
     ticket = u["key"] if u["kind"] == "ticket" else parent_ticket(first)
     key = session_key(first, ticket)
+    from ..taskctx import needs_rotation
+
+    if needs_rotation(ctx, key):
+        # 26.11 (ревью сессий): статус дня ротировал сессии задач (5 из 22 ротаций за неделю) и форкал историю на
+        # 160–187 тыс. токенов. Разросшаяся сессия — ротирует сама задача своим ходом; статус — батчем
+        return ""
     sid = task_session(ctx, key)
     if not sid:  # холодный старт — в пределах бюджета (None = без ограничения)
         if budget["cold"] is not None:
