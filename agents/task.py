@@ -1183,7 +1183,13 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
     if not plan.get("steps") and plan.get("needs") and not plan.get("continued"):
         # начать нельзя: явно «нужно уточнить» + вывод + что нужно — владелец доуточнит комментарием в тикете,
         # jira-comments подхватит и продолжит (ADAS-52487)
-        head = "*В нынешнем виде задачу не начать — нужно уточнить.*"
+        from .care.open_items import _MR, _RELEASE, _RIDE
+
+        # ждём события (заезд, мерж, выпуск) — не вопрос владельцу (26.11 ревью сессий ADAS-55323: «нужно уточнить»,
+        # хотя ждали заезда)
+        waits = bool(_RIDE.search(plan["needs"]) or _MR.search(plan["needs"]) or _RELEASE.search(plan["needs"]))
+        head = ("*Ждём внешнего события — продолжу, когда оно случится.*" if waits
+                else "*В нынешнем виде задачу не начать — нужно уточнить.*")
         verdict = (plan.get("verdict") or plan.get("deliverable") or "").strip()
         body = "\n\n".join(
             x
@@ -1191,8 +1197,9 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
                 head,
                 verdict if verdict and verdict not in body else "",
                 body,
-                f"*Нужно от владельца:* {plan['needs']}" if plan["needs"] not in body else "",
-                "Доуточни комментарием здесь — продолжу с ним.",
+                (f"*Ждём:* {plan['needs']}" if waits else f"*Нужно от владельца:* {plan['needs']}")
+                if plan["needs"] not in body else "",
+                "" if waits else "Доуточни комментарием здесь — продолжу с ним.",
             )
             if x
         )

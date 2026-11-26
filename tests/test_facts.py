@@ -168,3 +168,37 @@ class TestStage3(unittest.TestCase):
         with mock.patch.object(F, "packages", return_value={"navigation": "adas/software/navigation/navigation"}):
             out = "\n".join(F.untagged_merges(g))
         self.assertIn("тега с ним нет: пакет navigation не выпущен", out)
+
+
+class TestRideWithFix(unittest.TestCase):
+    """Ревью 26.11 п.72: заезд — бег на сборке с фиксом (коммит прошивки бега), не «фикс есть в ветке заезда»."""
+
+    def _gl(self, proj):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            mrs_for_ticket=lambda key, state="all": [{"id": f"{proj}!5", "project": proj, "state": "merged"}],
+            mr_state=lambda p, iid: {"merge_sha": "fixsha", "merged_at": "2026-11-24T10:00:00Z"},
+            tags_containing=lambda p, s: ["v0.4.15"],
+        )
+
+    ROWS = [
+        {"bag_name": "BAG_OLD", "adas_root_commit": "c_old", "record_date": "2026-11-25T08:00:00", "vehicle": "v1"},
+        {"bag_name": "BAG_NEW", "adas_root_commit": "c_new", "record_date": "2026-11-26T08:00:00", "vehicle": "v1"},
+        {"bag_name": "BAG_BEFORE", "adas_root_commit": "c_new", "record_date": "2026-11-20T08:00:00", "vehicle": "v1"},
+    ]
+
+    def test_package_fix_needs_bag_with_fixed_pin(self):
+        gl = self._gl("g/lmb")
+        pins = {"c_old": {"local_map_builder": "0.4.14@atom/stable"}, "c_new": {"local_map_builder": "0.4.15@atom/stable"}}
+        with mock.patch.object(F, "packages", return_value={"local_map_builder": "g/lmb"}), \
+                mock.patch.object(F, "pins", side_effect=lambda g, c: pins.get(c, {})):
+            self.assertIn("BAG_NEW", F.ride_with_fix(gl, "ADAS-1", self.ROWS))
+            self.assertEqual(F.ride_with_fix(gl, "ADAS-1", self.ROWS[:1]), "")  # только бег без фикса
+
+    def test_firmware_fix_by_ancestry(self):
+        gl = self._gl(F.ADCU)
+        with mock.patch.object(F, "packages", return_value={}), \
+                mock.patch.object(F, "_contains", side_effect=lambda g, p, fix, pin: "да" if "c_new" in pin else "нет"):
+            self.assertIn("BAG_NEW", F.ride_with_fix(gl, "ADAS-1", self.ROWS))
+            self.assertEqual(F.ride_with_fix(gl, "ADAS-1", self.ROWS[:1]), "")

@@ -501,12 +501,16 @@ def check_one(ctx, unit: str, p: dict) -> str:
             need = max(1, int(sig.get("approvals_required", 1) or 1))
             return f"апрувов {sig['approved']}/{need}" if sig.get("approved", 0) >= need else ""
         if t == "ride":
-            from ...services.facts import where_fix
+            # заезд — бег, снятый на сборке с фиксом (коммит прошивки бега), а не «фикс есть в ветке заезда»
+            import datetime as dt
 
-            text = where_fix(gl, ref)
-            ride = [ln for ln in text.splitlines() if "фикс есть" in ln and not ln.strip().startswith("adcu master")]
-            ride += [ln for ln in text.splitlines() if "ветки с ней:" in ln and re.search(r"temp/|test/", ln)]
-            return f"фикс в сборке заезда ({ride[0].strip()[:80]})" if ride else ""
+            from ...services.bags import DEFAULT_API, catalog
+            from ...services.facts import ride_with_fix
+
+            today = dt.date.today()
+            since = today - dt.timedelta(days=int(ctx.settings.get("prereqs.ride_days", 14)))
+            bag = ride_with_fix(gl, ref, catalog(DEFAULT_API, since, today, limit=300))
+            return f"заезд со сборкой с фиксом: {bag}" if bag else ""
         if t == "answer":
             from ...services.disclosure import role_of
 

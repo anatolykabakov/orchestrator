@@ -174,6 +174,7 @@ class MrModelMixin:
             "web_url": m.get("web_url", ""),
             "sha": m.get("sha") or "",
             "merge_sha": m.get("merge_commit_sha") or m.get("squash_commit_sha") or "",
+            "merged_at": m.get("merged_at") or "",
         }
 
     def mr_base_sha(self, mr_id: str) -> str:

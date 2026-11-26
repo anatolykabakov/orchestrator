@@ -415,7 +415,10 @@ class TestTaskFromChat(unittest.TestCase):
         plan = {"jira_comment": "Поля добавлены в adas-spec.", "needs": "тег adas-spec с !155"}
         body = jira_comment(plan, [{"mr": "adas/adas-spec!155", "title": "поля", "action": "x"}])
         self.assertIn("Ждём: тег adas-spec с !155", body)
-        self.assertNotIn("Ждём", jira_comment({**plan, "jira_comment": "нечего делать"}, []))
+        idle = jira_comment({**plan, "jira_comment": "нечего делать"}, [])
+        # шагов нет, ждём тега — «ждём события», а не «нужно уточнить» (ревью 26.11, п.72)
+        self.assertIn("Ждём внешнего события", idle)
+        self.assertNotIn("нужно уточнить", idle)
 
     def test_foreign_or_unknown_ticket_refused(self):
         for out in (

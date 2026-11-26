@@ -153,6 +153,50 @@ def _contains(gl, project: str, fix_sha: str, pin: str) -> str:
     return ""  # по версии — решает вызывающий (первый тег с фиксом)
 
 
+def ride_with_fix(gl, ref: str, rows: list[dict]) -> str:
+    """Заезд со сборкой, где есть фикс тикета/MR: бег каталога (rows — строки bag-navigator) с коммитом прошивки
+    (adas_root_commit), в котором фикс есть. → «BAG_… (машина, дата)» или ''. Фикс в прошивке — merge_sha предок
+    коммита бега; фикс в пакете — пин пакета в conan.lock коммита бега содержит фикс (сборка -g<hash> — по
+    merge-base, версия — не раньше первого тега с фиксом).
+    26.11 (ревью сессий ADAS-55323): «фикс в ветке заезда» принимался за заезд — пункт закрывался без бега."""
+    ref = (ref or "").strip()
+    pk = {v: k for k, v in packages().items()}
+    if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", ref):
+        mrs = [m for m in gl.mrs_for_ticket(ref, state="all") if m.get("state") == "merged"]
+    else:
+        m = gl.get_mr(ref) or {}
+        mrs = [m] if m else []
+    fixes = []
+    for m in mrs:
+        proj = m.get("project") or m["id"].split("!")[0]
+        st = gl.mr_state(proj, int(m["id"].split("!")[1])) if hasattr(gl, "mr_state") else {}
+        if st.get("merge_sha"):
+            tags = sorted((t for t in gl.tags_containing(proj, st["merge_sha"]) if _ver(t)), key=_ver) if proj != ADCU else []
+            fixes.append((proj, st["merge_sha"], st.get("merged_at") or "", tags[0] if tags else ""))
+    if not fixes:
+        return ""
+    since = min((f[2] for f in fixes if f[2]), default="")[:10]
+    cache: dict = {}
+    for row in sorted(rows, key=lambda r: r.get("record_date", ""), reverse=True):
+        commit = str(row.get("adas_root_commit") or "")
+        if not commit or (since and str(row.get("record_date", ""))[:10] < since):
+            continue
+        if commit not in cache:
+            ok = True
+            for proj, fix, _at, first in fixes:
+                if proj == ADCU:
+                    has = _contains(gl, ADCU, fix, f"0.0.0-g{commit}@x") == "да"
+                else:
+                    pin = pins(gl, commit).get(pk.get(proj, ""), "")
+                    has = bool(pin) and (_contains(gl, proj, fix, pin) == "да" or bool(
+                        first and _ver(pin.split("@")[0])[:4] >= _ver(first)[:4]))
+                ok = ok and has
+            cache[commit] = ok
+        if cache[commit]:
+            return f"{row.get('bag_name') or row.get('name') or '?'} ({row.get('vehicle', '')}, {str(row.get('record_date', ''))[:10]})"
+    return ""
+
+
 def where_fix(gl, ref: str, jira=None) -> str:
     """Тикет (ADAS-N) или MR → по каждому смерженному MR: первый тег пакета с фиксом и есть ли он в пине
     adcu master и в свежих ветках заездов/наката."""
