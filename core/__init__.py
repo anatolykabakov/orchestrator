@@ -7,7 +7,6 @@ from .agent import (
     Filter,
     Produce,
     Limit,
-    agent_fn,
 )
 from .context import Context, Logger, Services
 from .settings import Settings, parse_yaml, load_settings
@@ -24,7 +23,6 @@ __all__ = [
     "Filter",
     "Produce",
     "Limit",
-    "agent_fn",
     "Context",
     "Logger",
     "Services",

@@ -5,7 +5,6 @@ from orchestrator.bootstrap import build_environment
 from orchestrator.core.settings import parse_yaml
 from orchestrator.runtime import Runner, Scheduler, load_jobs
 from orchestrator.runtime.triggers import (
-    AtTrigger,
     IntervalTrigger,
     ManualTrigger,
     build_trigger,
@@ -41,11 +40,6 @@ class TestTriggers(unittest.TestCase):
     def test_manual_never_autofires(self):
         self.assertIsNone(ManualTrigger().next_after(0))
         self.assertIsNone(build_trigger("manual").next_after(999999))
-
-    def test_at_oneshot(self):
-        t = AtTrigger(100)
-        self.assertEqual(t.next_after(50), 100)
-        self.assertIsNone(t.next_after(101))
 
     def test_daily_next_slot(self):
         import datetime

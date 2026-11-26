@@ -163,8 +163,6 @@
 | `gitlab_chat.poll_limit` | `10` | Сколько тредов смотреть | `agents/inbox/gitlab.py` (`gitlab_chat`) |
 | `gitlab_chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/gitlab.py` (`gitlab_chat`) |
 | `task.tickets` | `""` | Явные тикеты через запятую (ставит `cli run task --ticket`) | `agents/task.py select` |
-| `task.jql` | `assignee = currentUser() AND status = "In Progress" …` | Отбор тикетов без явных | `agents/task.py select` |
-| `task.max_per_run` | `1` | Тикетов за прогон | `agents/task.py` |
 | `task.max_nudges` | `1` | Реплик «доделай» той же сессией при незакрытых шагах | `agents/task.py` |
 | `task.prefetch_bags` | `true` | Индексировать бэги из описания задачи заранее | `agents/task.py _prefetch_bags` |
 | `session.fresh` | `false` | Не резюмить сессии задач (как `cli run --fresh` / `ORC_SESSION_FRESH=1`) | `agents/taskctx.py` |

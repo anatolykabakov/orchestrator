@@ -5,7 +5,6 @@ python3 -m orchestrator.cli run status
 python3 -m orchestrator.cli run mr_review                  # live (деф.): боевые бэкенды, пишет
 python3 -m orchestrator.cli --dry run mr_review            # dry: наружу ничего не пишем
 python3 -m orchestrator.cli run gitlab_comments --mr <URL>
-python3 -m orchestrator.cli tick                     # один тик Scheduler по jobs.yaml
 python3 -m orchestrator.cli daemon                   # демон-планировщик (prod: systemd)
 python3 -m orchestrator.cli --dry daemon             # демон, все джобы форсированы в dry
 python3 -m orchestrator.cli runs | audit
@@ -18,7 +17,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 
 from .bootstrap import build_environment, _read
 from .core import registry
@@ -83,19 +81,6 @@ def cmd_run(args):
         print(val["digest"])  # рендер уже готов — печатаем его, не dict-repr
     elif val is not None:
         print(val)
-
-
-def cmd_tick(args):
-    env = _env(args)
-    jobs = load_jobs(parse_yaml(_read(os.path.join(_HERE, "config", "jobs.yaml"))))
-    runner = Runner(env.ctx_factory, env.ledger)
-    sched = Scheduler(jobs, runner, env.log)
-    now = args.now if args.now is not None else time.time()
-    outcomes = sched.tick(now)
-    for o in outcomes:
-        print(f"  {o.name:16} -> {o.status}")
-    if not outcomes:
-        print("  (нет due-job'ов в этот тик; интервальные ждут своего слота)")
 
 
 def cmd_daemon(args):
@@ -222,7 +207,7 @@ def main(argv=None):
     p.add_argument(
         "--workdir",
         help="рабочая директория: chdir перед запуском (дочерние процессы — "
-        "aider/git/verify — и относительные пути будут от неё)",
+        "git/verify — и относительные пути будут от неё)",
     )
     p.add_argument(
         "--dry",
@@ -256,9 +241,6 @@ def main(argv=None):
     )
     r.set_defaults(fn=cmd_run)
 
-    t = sub.add_parser("tick", help="один тик Scheduler по jobs.yaml")
-    t.add_argument("--now", type=float, default=None, help="подменить время (для теста)")
-    t.set_defaults(fn=cmd_tick)
 
     dm = sub.add_parser("daemon", help="демон-планировщик: тикает и запускает созревшие джобы")
     dm.add_argument("--interval", type=float, default=1.0, help="сон между тиками, сек")

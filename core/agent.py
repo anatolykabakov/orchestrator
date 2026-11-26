@@ -36,15 +36,6 @@ class FunctionAgent(Agent):
         return self.fn(ctx, value)
 
 
-def agent_fn(name: str | None = None):
-    """Декоратор: функция `(ctx, value) -> value` становится агентом."""
-
-    def deco(fn):
-        return FunctionAgent(fn, name=name or fn.__name__)
-
-    return deco
-
-
 def _coerce(x) -> Agent:
     if isinstance(x, Agent):
         return x

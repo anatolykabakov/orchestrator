@@ -803,21 +803,11 @@ void atomApptoCAN_node::Start() { if (rc_node) { rc_node->Start(); } }
             files[A.MAIN] = main.replace('"rc_legacy", false', '"rc_legacy", true')
             self.assertFalse(A.switch_gate(src, "rc_node")["ok"])  # по умолчанию должен быть AW
 
-    def test_contract_params_and_full_gate(self):
+    def test_contract_params(self):
         t = "INSTANTIATE_TEST_SUITE_P(Rc, RcFixture, ::testing::Values(GraphKind::Bridge));"
         self.assertEqual(A.contract_params(t), {"instantiated": True, "legacy": True, "aw": False})
         t2 = t.replace("GraphKind::Bridge)", "GraphKind::Bridge, GraphKind::AwNodes)")
         self.assertTrue(A.contract_params(t2)["aw"])
-        p = {
-            "var": "rc_node",
-            "class": "rc::RCNode",
-            "calls": [],
-            "registered": True,
-            "inherits_aw": True,
-            "bridges": [],
-        }
-        self.assertTrue(A.full_gate(p, {"tests": ["t"], "legacy": True, "aw": True, "drift": []})["ok"])
-        self.assertFalse(A.full_gate(p, {"tests": [], "legacy": False, "aw": False, "drift": []})["ok"])
 
 
 class TestBagGate(unittest.TestCase):

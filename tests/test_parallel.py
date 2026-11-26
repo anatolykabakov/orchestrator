@@ -150,17 +150,6 @@ class TestParallelScheduler(unittest.TestCase):
         self.assertNotIn("late", r.calls)  # фоновая — нет
         self.assertEqual(sched.running(), [])
 
-    def test_after_chain_fires_on_finish(self):
-        r = GateRunner()
-        jobs = _jobs("a") + [L.Job(name="b", pipeline="netcheck", trigger_spec={"after": "a"})]
-        sched = L.Scheduler(jobs, r, _Log())
-        sched.launch(0.0)
-        self.assertTrue(_wait_idle(sched))
-        started, outs = sched.launch(0.5)
-        self.assertEqual([o.name for o in outs], ["a"])
-        self.assertEqual(started, ["b"])
-        sched.wait()
-
     def test_chat_thread_has_model_priority(self):
         seen = {}
 

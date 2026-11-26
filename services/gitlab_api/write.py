@@ -122,10 +122,6 @@ class WriteMixin:
         )
         self.descriptions[mr_id] = body
 
-    def push(self, mr_id: str):
-        # push — это git в чекауте, не API; делает coder-flow. Здесь только трек.
-        self.pushes.append(mr_id)
-
     def rebase(self, mr_id: str, wait: float = 180.0, poll: float = 3.0) -> str:
         """Серверный rebase (API, без чекаута). Асинхронный: PUT лишь ставит его в очередь — ждём конца
         (`rebase_in_progress`) и читаем `merge_error`. → '' — ветка перебазирована; иначе причина

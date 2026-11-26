@@ -406,15 +406,6 @@ class TestTaskPipeline(unittest.TestCase):
         out, oc = self._run({"task": {"tickets": "ADAS-1"}}, jira)
         self.assertEqual(out["tickets"], 1)
         self.assertEqual(len(jira.commented), 1)
-        tk = {**jira.issue("ADAS-1")}
-        self.assertTrue(self.ledger.done("task_seen", T._seen_key(tk)))
-
-    def test_signature_ignores_own_comments_tracks_others(self):
-        base = {**TICKET, "key": "ADAS-1", "assignee": "Я"}
-        own = {**base, "comments": base["comments"] + [{"author": "Я", "body": "мой ответ"}]}
-        other = {**base, "comments": base["comments"] + [{"author": "Софья", "body": "срок?"}]}
-        self.assertEqual(T._signature(base), T._signature(own))  # свой ответ — не новое состояние
-        self.assertNotEqual(T._signature(base), T._signature(other))
 
 
 class TestJiraCommentFacts(unittest.TestCase):

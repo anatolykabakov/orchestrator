@@ -26,15 +26,6 @@ RUN groupadd --gid $USER_GID $USERNAME \
     && chmod 0440 /etc/sudoers.d/$USERNAME
 # Install Python packages and setup symlinks
 RUN pip3 install jinja2 pre-commit cmakelang yapf pylint pybind11-stubgen conan
-# AI-кодер (aider+qwen) для orchestrator (fix_comments/fix_pipeline/task). ИЗОЛИРУЕМ в
-# --target, чтобы пины aider (litellm и пр.) не ломали системный conan; на PATH — тонкий
-# враппер (AiderCoder зовёт `aider` по умолчанию).
-RUN pip3 install --target=/opt/aider aider-chat \
-    && printf '#!/bin/sh\nexport PYTHONPATH=/opt/aider\nexec python3 -m aider "$@"\n' > /usr/local/bin/aider \
-    && chmod +x /usr/local/bin/aider
-# AIDER_BIN явным путём: в рантайме HOME-маунт кладёт в PATH сломанный хостовый pipx-aider
-# (python 3.12) ПЕРЕД /usr/local/bin — он бы перекрыл наш. AiderCoder читает AIDER_BIN первым.
-ENV AIDER_BIN=/usr/local/bin/aider
 # Install LLVM
 RUN wget https://apt.llvm.org/llvm.sh && chmod +x llvm.sh \
     && ./llvm.sh 20 \

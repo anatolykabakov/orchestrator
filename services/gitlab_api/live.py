@@ -31,7 +31,6 @@ class GitlabLive(MrModelMixin, MrQueriesMixin, RepoFilesMixin, WriteMixin, CiMix
         self.replies: deque = deque(maxlen=100)
         self.resolved: deque = deque(maxlen=100)
         self.descriptions: dict[str, str] = {}
-        self.pushes: deque = deque(maxlen=100)
         self.rebased: deque = deque(maxlen=100)
         self.retried: deque = deque(maxlen=100)
         self.played: deque = deque(maxlen=100)

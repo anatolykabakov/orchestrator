@@ -7,8 +7,8 @@ from orchestrator.core import (
     Pipeline,
     Produce,
     SkipItem,
-    agent_fn,
 )
+from orchestrator.core.agent import FunctionAgent
 from orchestrator.core.context import Context, Logger
 
 
@@ -22,8 +22,8 @@ class TestCombinators(unittest.TestCase):
         self.assertEqual(p(_ctx(), 1), 20)
 
     def test_pipe_operator(self):
-        inc = agent_fn("inc")(lambda c, v: v + 1)
-        dbl = agent_fn("dbl")(lambda c, v: v * 2)
+        inc = FunctionAgent(lambda c, v: v + 1, name="inc")
+        dbl = FunctionAgent(lambda c, v: v * 2, name="dbl")
         self.assertEqual((inc | dbl)(_ctx(), 3), 8)
 
     def test_foreach_collect_skips_failures(self):

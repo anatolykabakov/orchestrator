@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from ..core import registry, slots
 from .lock import job_lock
-from .triggers import AfterTrigger, DailyTrigger, ManualTrigger, build_trigger
+from .triggers import DailyTrigger, ManualTrigger, build_trigger
 
 
 @dataclass
@@ -139,15 +139,6 @@ class Scheduler:
                 outcomes.append(out)
             # перепланировать СТРОГО после текущего момента (не зациклиться на слоте)
             j._next = j.trigger.next_after(now + 1e-6)
-        # after-цепочки: job'ы, слушающие финиш отработавших
-        finished = {o.name for o in outcomes if o.status in ("ok", "partial")}
-        for j in self.jobs:
-            if self._stop:
-                break
-            if isinstance(j.trigger, AfterTrigger) and j.trigger.job in finished:
-                out = self._dispatch(j, now)
-                if out is not None:
-                    outcomes.append(out)
         return outcomes
 
     # --- параллельный режим (демон) --------------------------------------------------------
@@ -257,13 +248,6 @@ class Scheduler:
                 started.append(j.name)
                 j._next = j.trigger.next_after(now + 1e-6)
             # иначе лимит фоновых занят — джоба остаётся due и стартует, когда место освободится
-        # after-цепочки: по успешному финишу слушаемой джобы
-        finished = {o.name for o in outcomes if o.status in ("ok", "partial")}
-        for j in self.jobs:
-            if self._stop:
-                break
-            if isinstance(j.trigger, AfterTrigger) and j.trigger.job in finished and self._start(j, now):
-                started.append(j.name)
         return started, outcomes
 
     def wait(self, poll: float = 60.0) -> list:

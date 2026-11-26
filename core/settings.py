@@ -148,10 +148,6 @@ class Settings:
                 return default
         return node
 
-    def section(self, path: str) -> "Settings":
-        node = self.get(path, {})
-        return Settings(node if isinstance(node, dict) else {})
-
     def merged(self, *overlays: dict) -> "Settings":
         data = self._data
         for ov in overlays:

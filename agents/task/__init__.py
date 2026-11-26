@@ -26,7 +26,7 @@ import re
 import subprocess
 import time
 from contextlib import ExitStack
-from orchestrator.core import Filter, ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Produce, registry
 from orchestrator.services import units
 from orchestrator.services.disclosure import role_of
 from orchestrator.services.vcs.repo import (
@@ -124,22 +124,6 @@ def _ticket(ctx, key: str) -> dict:
     return {"key": key}
 
 
-DEFAULT_JQL = 'assignee = currentUser() AND status = "In Progress" ORDER BY updated DESC'
-
-
-def _signature(tk: dict) -> str:
-    """Состояние тикета для дедупа: статус + описание + комменты НЕ исполнителя. Свой ответ в тикет
-    подпись не меняет — иначе демон гонял бы тикет по кругу."""
-    me = tk.get("assignee", "")
-    others = [c for c in tk.get("comments") or [] if c.get("author") != me]
-    raw = f"{tk.get('status', '')}|{tk.get('description', '')}|{len(others)}"
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
-
-
-def _seen_key(tk: dict) -> str:
-    return f"{tk['key']}@{_signature(tk)}"
-
-
 def _task_sig(tk: dict) -> str:
     """Что задаёт задачу: заголовок, описание и комментарии людей (подписанные ответы ассистента — нет, автор не важен:
     бот пишет от имени исполнителя). Не изменилось — прошлый план годится для продолжения."""
@@ -150,24 +134,13 @@ def _task_sig(tk: dict) -> str:
 
 @registry.agent("task.select")
 def select_tickets(ctx, _p):
-    """Тикеты к работе: явные (--ticket → task.tickets) или по JQL (task.jql; деф. мои In Progress).
-    Каждый — целиком (с комментами): по ним дедуп и промпт анализа."""
+    """Тикеты к работе: явные (--ticket → task.tickets), каждый целиком (с комментами) — для промпта анализа.
+    Ручной режим по JQL убран 27.11 (ревью): ни одна джоба его не звала, задачи идут из чата и очереди work."""
     explicit = str(ctx.settings.get("task.tickets", "") or "")
     keys = [k for k in explicit.replace(",", " ").split() if k]
-    targeted = bool(keys)
-    if not targeted:
-        try:
-            rows = ctx.services.jira.search(ctx.settings.get("task.jql", DEFAULT_JQL), limit=20)
-            keys = [r["key"] for r in rows]
-        except Exception as e:  # noqa: BLE001
-            ctx.log.info(f"task: jira недоступна ({type(e).__name__}) — нечего брать")
-            return []
-    out = []
-    for k in keys:
-        tk = _ticket(ctx, k)
-        out.append({**tk, "targeted": targeted, "seen": ctx.ledger.done("task_seen", _seen_key(tk))})
-    ctx.log.info(f"task: тикетов {len(out)}, новых {sum(1 for t in out if not t['seen'])}")
-    return out
+    if not keys:
+        ctx.log.info("task: тикет не указан — `cli run task --ticket ADAS-N`")
+    return [_ticket(ctx, k) for k in keys]
 
 
 def own_last_comment(ctx, key: str) -> str:
@@ -367,8 +340,7 @@ def _task_one(ctx, ticket):
         if failed:
             line = "❗ к тебе: " + line + "; не сделано: " + "; ".join(f"{repo} — {st}" for repo, st in failed.items())
         ctx.report(key, line, once=f"task:{key}:{'|'.join(done_mrs)}:{'|'.join(failed)}")
-    if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
-        ctx.ledger.mark("task_seen", _seen_key(tk))
+    if not ctx.dry_run:
         from orchestrator.agents.care.tickets.task_wait import remember
 
         remember(ctx, key, plan.get("needs") or "")  # needs с MR → продолжить, когда их вольют (task_wait)
@@ -400,8 +372,6 @@ task = registry.pipeline(
     [
         Produce(lambda ctx: None),
         select_tickets,
-        Filter(lambda t: t.get("targeted") or not t.get("seen")),
-        Limit(lambda ctx: ctx.settings.get("task.max_per_run", 1)),
         ForEach(task_one, on_error="collect"),
         report,
     ],

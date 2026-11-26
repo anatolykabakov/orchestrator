@@ -20,7 +20,6 @@ class FakeGitlab:
         self.replies: list[dict] = []  # ответы в тредах (gitlab_comments)
         self.resolved: list[tuple] = []  # (mr_id, thread_id)
         self.descriptions: dict[str, str] = {}
-        self.pushes: list[str] = []
         self.rebased: list[str] = []  # fix_pipeline
         self.retried: list[str] = []
         self.played: list = []
@@ -84,9 +83,6 @@ class FakeGitlab:
 
     def set_description(self, mr_id: str, body: str):
         self.descriptions[mr_id] = body
-
-    def push(self, mr_id: str):
-        self.pushes.append(mr_id)
 
     # --- CI / rebase (fix_pipeline) --------------------------------------
     def ci(self, mr_id: str) -> dict:

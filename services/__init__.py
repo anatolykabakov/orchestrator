@@ -8,29 +8,14 @@ from __future__ import annotations
 
 import importlib
 
-_LAZY = {
+_LAZY = {  # только то, что импортируют (27.11, ревью: 15 из 22 имён не звал никто)
     "FakeGitlab": ".fakes",
     "FakeJira": ".fakes",
-    "OpencodeService": ".engines.opencode",
-    "FakeOpencode": ".engines.opencode",
-    "Runbooks": ".runbooks",
-    "join_runbooks": ".runbooks",
     "GitlabLive": ".gitlab_api.live",
-    "JiraLive": ".integrations.jira",
-    "MattermostLive": ".integrations.mattermost",
-    "build_ok": ".vcs.repo",
-    "lock_update": ".vcs.repo",
     "precommit_fix": ".vcs.repo",
-    "stage_all": ".vcs.repo",
-    "checkout_path": ".vcs.repo",
     "ensure_repo": ".vcs.repo",
-    "fresh_worktree": ".vcs.repo",
-    "git_authurl": ".vcs.repo",
-    "push_branch": ".vcs.repo",
     "repo_lock": ".vcs.repo",
     "RepoBusy": ".vcs.repo",
-    "GitService": ".vcs.git",
-    "Worktree": ".vcs.git",
 }
 
 __all__ = list(_LAZY)
