@@ -24,6 +24,15 @@ def _suite_on_path():
         sys.path.insert(0, str(src))
 
 
+_REL_LINK = re.compile(r"\[([^\]\n]+)\]\((?!https?://|mailto:|#)([^)\s]+)\)")
+
+
+def mm_links(text: str) -> str:
+    """Относительная ссылка модели «[base_types.h](src/…/base_types.h)» → `base_types.h`: Mattermost достраивает её
+    своим хостом в битую (27.11, тред ADAS-55590). Абсолютные (http/https, mailto, #якорь) — как есть."""
+    return _REL_LINK.sub(lambda m: m.group(1) if m.group(1).startswith("`") else f"`{m.group(1)}`", text or "")
+
+
 class MattermostLive:
     def __init__(self):
         self._client = None
@@ -133,6 +142,7 @@ class MattermostLive:
             cid = c.create_direct_channel(me.id, me.id).id
         else:
             cid = target
+        text = mm_links(text)
         c.create_post(cid, text)
         self.posted.append({"channel": cid, "chars": len(text)})
 
@@ -140,19 +150,19 @@ class MattermostLive:
         """Пост в канал (root_id — ответом в тред) → id поста: отчёты по единицам работы (runtime/notify)."""
         c = self._c()
         cid = c.create_direct_channel(self.me().id, self.me().id).id if not target or target == "self" else target
-        p = c.create_post(cid, text, root_id=root_id or None)
+        p = c.create_post(cid, mm_links(text), root_id=root_id or None)
         self.posted.append({"channel": cid, "chars": len(text), "root": root_id})
         return getattr(p, "id", "") or (p.get("id", "") if isinstance(p, dict) else "")
 
     def update_post(self, post_id: str, text: str) -> None:
         """Правка своего поста (корень треда единицы работы: пометка «❗ ждёт тебя»)."""
-        self._c().update_post(post_id, text)
+        self._c().update_post(post_id, mm_links(text))
 
     def reply(self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat"):
         """Ответ в канал, тредом под root_id (если задан); с пометкой ИИ-ассистента."""
         from orchestrator.services.disclosure import mark
 
-        text = mark(text, role, where="mm")
+        text = mm_links(mark(text, role, where="mm"))
         self._c().create_post(channel_id, text, root_id=root_id or None)
         self.posted.append({"channel": channel_id, "chars": len(text), "root": root_id})
 
