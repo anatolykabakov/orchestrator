@@ -6,12 +6,13 @@ navigation рядом). Слот — flock-файл в var/locks: его бер�
 
 from __future__ import annotations
 
+from orchestrator import paths
 import contextlib
 import fcntl
 import os
 import time
 
-LOCK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "var", "locks", "heavy.lock")
+LOCK = os.path.join(paths.ROOT, "var", "locks", "heavy.lock")
 
 
 def holder() -> str:

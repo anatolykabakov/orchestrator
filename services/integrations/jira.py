@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 
-from . import identity
+from orchestrator.services import identity
 import pathlib
 import sys
 
@@ -78,7 +78,7 @@ class JiraLive:
     def transition(self, key: str, to_status: str, comment: str = "", role: str = "task") -> str:
         """Перевести тикет (имя перехода или статуса) и, если дан, — комментарий тем же запросом. → статус,
         куда перевели. Перехода нет из текущего статуса — исключение со списком доступных (не глотаем)."""
-        from .disclosure import mark
+        from orchestrator.services.disclosure import mark
 
         c = self._c()
         want = to_status.strip().lower()
@@ -130,7 +130,7 @@ class JiraLive:
 
     def add_comment(self, key: str, body: str, role: str = "task"):
         """Коммент в тикет (бэклог orc-backlog)."""
-        from .disclosure import mark
+        from orchestrator.services.disclosure import mark
 
         body = mark(body, role, where="jira")
         self._c().add_comment(key, body)
@@ -138,7 +138,7 @@ class JiraLive:
 
     def update_comment(self, key: str, comment_id: str, body: str, role: str = "task"):
         """Заменить текст своего комментария (итог задачи обновляется на месте, а не новым комментарием)."""
-        from .disclosure import mark
+        from orchestrator.services.disclosure import mark
 
         self._c().update_comment(key, comment_id, mark(body, role, where="jira"))
         self.commented.append((key, body[:60]))
@@ -149,7 +149,7 @@ class JiraLive:
 
     def comments_full(self, key: str) -> list[dict]:
         """Комменты тикета с автором и временем, хронологически (события дайджеста, MCP)."""
-        from .gitlab_live import iso_ts
+        from orchestrator.services.gitlab_api.live import iso_ts
 
         out = [
             {

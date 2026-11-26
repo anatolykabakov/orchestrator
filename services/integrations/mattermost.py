@@ -150,7 +150,7 @@ class MattermostLive:
 
     def reply(self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat"):
         """Ответ в канал, тредом под root_id (если задан); с пометкой ИИ-ассистента."""
-        from .disclosure import mark
+        from orchestrator.services.disclosure import mark
 
         text = mark(text, role, where="mm")
         self._c().create_post(channel_id, text, root_id=root_id or None)
@@ -160,7 +160,7 @@ class MattermostLive:
     def poll_mentions_of_me(self, limit: int = 20, max_age_s: int = 6 * 3600) -> list[dict]:
         """Свежие посты ДРУГИХ людей с @<мой логин> по каналам команды: [{post_id, channel_id, root_id, text,
         ts, author}], новейшие первыми. Мои посты, боты (…bot…) и ответы ассистента (🤖:) — мимо."""
-        from .disclosure import is_ai
+        from orchestrator.services.disclosure import is_ai
 
         c = self._c()
         me = self.me()
@@ -198,7 +198,7 @@ class MattermostLive:
         """Личные сообщения 1:1 от людей, на которые я ещё не ответил: серия сообщений собеседника после моего
         последнего поста в канале — один запрос. → [{post_id (последнее), ids, channel_id, root_id '' (ответ —
         обычным сообщением), thread 'dm-<канал>', text, ts, author, context, dm}]. Боты и ответы ассистента — мимо."""
-        from .disclosure import is_ai
+        from orchestrator.services.disclosure import is_ai
 
         c = self._c()
         me = self.me()

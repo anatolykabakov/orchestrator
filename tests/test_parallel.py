@@ -234,7 +234,7 @@ class TestModelSlots(unittest.TestCase):
         self.assertEqual(order, ["chat", "bg"])
 
     def test_opencode_run_goes_through_global_slot(self):
-        from orchestrator.services.opencode import OpencodeService
+        from orchestrator.services.engines.opencode import OpencodeService
 
         cur, peak, mu = [0], [0], threading.Lock()
 
@@ -251,7 +251,7 @@ class TestModelSlots(unittest.TestCase):
         slots.configure(1)
         try:
             svc = OpencodeService()
-            with mock.patch("orchestrator.services.opencode.subprocess.run", fake_run):
+            with mock.patch("orchestrator.services.engines.opencode.subprocess.run", fake_run):
                 ts = [threading.Thread(target=svc.ask, args=("q",)) for _ in range(4)]
                 for t in ts:
                     t.start()

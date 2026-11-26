@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import re
 
-from ...services import aw_migration, identity, units
+from ...services import identity, units
+from orchestrator.services.aw import migration as aw_migration
 from .. import prompts
 
 
@@ -201,7 +202,7 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "")
 def take_ride_check(ctx, msg, arg: str, tgt: dict, send) -> dict:
     """«ride_check»: бэг заезда против чек-листа задачи — есть ли топики раздела «записать» (по индексу архива,
     без скачивания); ручные пункты «проверить» — мне открытыми пунктами."""
-    from ...services.bagread import env_root
+    from orchestrator.services.bags.read import env_root
     from ...services.bags import BagStore
     from ..care import open_items, ride_checklist
 

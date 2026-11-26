@@ -1,7 +1,7 @@
 """Проверка сборки через CI — для реп, которые локально не собрать (adcu_soc_sw на appware 2.7: `bev` не
 линкуется вне CI). Запускается verify-скриптом репы (config/verify/<slug>.sh) в рабочем дереве MR:
 
-  python3 -m orchestrator.services.ci_verify --project <group/proj> --job "<имя джобы сборки>"
+  python3 -m orchestrator.services.vcs.ci_verify --project <group/proj> --job "<имя джобы сборки>"
 
 1. Состояние рабочего дерева (с незакоммиченной правкой — во временный коммит, ветка не двигается).
 2. push во временную ветку `orc/verify/<sha12>` без MR → GitLab создаёт push-пайплайн (workflow adcu:
@@ -30,7 +30,7 @@ def snapshot_sha() -> str:
     рабочее дерево не меняются; чужое неотслеживаемое — как в stage_all)."""
     if not _git("status", "--porcelain").stdout.strip():
         return _git("rev-parse", "HEAD").stdout.strip()
-    from .repo import _FOREIGN, _gitdir
+    from orchestrator.services.vcs.repo import _FOREIGN, _gitdir
 
     gd = _gitdir(".")
     idx = os.path.join(gd, "orc-verify-index")
@@ -58,8 +58,8 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout-min", type=int, default=90)
     a = ap.parse_args(argv)
 
-    from .gitlab_live import GitlabLive
-    from .repo import git_authurl, git_net
+    from orchestrator.services.gitlab_api.live import GitlabLive
+    from orchestrator.services.vcs.repo import git_authurl, git_net
 
     gl = GitlabLive()
     P = gl._enc(a.project)

@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services.repo import land_check, save_patch
+from orchestrator.services.vcs.repo import land_check, save_patch
 
 
 def _git(wt, *a):
@@ -70,7 +70,7 @@ class LockByCiTest(unittest.TestCase):
         from unittest import mock
 
         from orchestrator.core.settings import Settings
-        from orchestrator.services import repo as R
+        from orchestrator.services.vcs import repo as R
 
         wt = self._wt()
 
@@ -82,7 +82,7 @@ class LockByCiTest(unittest.TestCase):
         with (
             mock.patch.object(R, "lock_update", side_effect=regen),
             mock.patch.object(R, "precommit_fix"),
-            mock.patch("orchestrator.services.clang_format.format_changed"),
+            mock.patch("orchestrator.services.vcs.clang_format.format_changed"),
             mock.patch.object(R, "build_configured", return_value=True),
             mock.patch.object(R, "build_ok", return_value=True),
         ):
@@ -103,14 +103,14 @@ class BuildInfraTest(unittest.TestCase):
     CONAN = "ERROR: Package 'x' not resolved: Remote 'atom' is not available\nSSL: UNEXPECTED_EOF_WHILE_READING\n"
 
     def test_infra_failure_recognised(self):
-        from orchestrator.services.repo import infra_failure
+        from orchestrator.services.vcs.repo import infra_failure
 
         self.assertIn("not available", infra_failure("ok\nERROR: remote 'atom' not available in this context\n"))
         self.assertIn("database lock", infra_failure("ERROR: Conan failed to acquire database lock in 20s"))
         self.assertTrue(infra_failure("ERROR: No matching distribution found for pytest"))
 
     def test_code_failure_is_not_infra(self):
-        from orchestrator.services.repo import infra_failure
+        from orchestrator.services.vcs.repo import infra_failure
 
         self.assertEqual(infra_failure("a.cpp:3:5: error: 'x' was not declared\nConnection refused\n"), "")
         self.assertEqual(infra_failure("      1 - zmq_test (Failed)\nConnection refused\n"), "")
@@ -119,7 +119,7 @@ class BuildInfraTest(unittest.TestCase):
     def _run(self, outputs):
         from unittest import mock
 
-        from orchestrator.services import repo as R
+        from orchestrator.services.vcs import repo as R
 
         calls = []
 
@@ -146,7 +146,7 @@ class BuildInfraTest(unittest.TestCase):
     def test_infra_persisting_reported_as_infra_not_red(self):
         from unittest import mock
 
-        from orchestrator.services import repo as R
+        from orchestrator.services.vcs import repo as R
 
         wt = tempfile.mkdtemp(prefix="land_")
         _git(wt, "init", "-q")
@@ -165,7 +165,7 @@ class BuildInfraTest(unittest.TestCase):
             mock.patch.object(R, "_bounded", side_effect=fake),
             mock.patch.object(R, "_save_build_log", return_value=""),
             mock.patch.object(R, "precommit_fix", return_value=None),
-            mock.patch("orchestrator.services.clang_format.format_changed", return_value=None),
+            mock.patch("orchestrator.services.vcs.clang_format.format_changed", return_value=None),
         ):
             why = R.land_check(settings, "g/x", wt)
         self.assertTrue(why.startswith(R.INFRA_PREFIX), why)
@@ -178,7 +178,7 @@ class GitReadTagTest(unittest.TestCase):
     def test_tag_list_only(self):
         from unittest import mock
 
-        from orchestrator.services import mcp_gitlab as M
+        from orchestrator.services.mcp import gitlab as M
 
         ws = tempfile.mkdtemp()
         repo = os.path.join(ws, "r")
@@ -256,7 +256,7 @@ class DefaultConanVerifyTest(unittest.TestCase):
         return wt
 
     def test_choice_order(self):
-        from orchestrator.services import repo as R
+        from orchestrator.services.vcs import repo as R
 
         cmd, origin = R.verify_cmd({}, "g/new", self._wt(self.WITH_TESTS))
         self.assertTrue(cmd.endswith("_conan.sh"))
@@ -280,7 +280,7 @@ class DefaultConanVerifyTest(unittest.TestCase):
     def test_build_ok_runs_default(self):
         from unittest import mock
 
-        from orchestrator.services import repo as R
+        from orchestrator.services.vcs import repo as R
 
         calls = []
 

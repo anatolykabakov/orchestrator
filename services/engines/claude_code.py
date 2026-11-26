@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import json
 import os
 import re
@@ -17,10 +18,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ..core.slots import model_turn
-from .opencode import _extract_json
+from orchestrator.core.slots import model_turn
+from orchestrator.services.engines.opencode import _extract_json
 
-_HERE = Path(__file__).resolve().parent
+_HERE = Path(paths.ROOT) / "services"  # запускалки MCP — по старым путям (services/mcp_*.py)
 
 # bash только на чтение — тот же смысл, что permission.bash у orc-reader/orc-dev в opencode
 _READ_BASH = [

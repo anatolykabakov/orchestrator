@@ -18,6 +18,7 @@ import sys
 sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортировать orchestrator вне cwd
 
 from orchestrator.services import identity  # noqa: E402
+from orchestrator import paths  # noqa: E402
 
 
 def _send(msg):
@@ -45,9 +46,9 @@ def _facts():
 
 
 def _load_secrets() -> None:
-    """Пароли — не из окружения opencode (оттуда их убрали, services/opencode._env), а из config/secrets.env:
+    """Пароли — не из окружения opencode (оттуда их убрали, services/engines/opencode._env), а из config/secrets.env:
     MCP — отдельный процесс, модели файл закрыт правами агентов (deploy/opencode-agents.json)."""
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "secrets.env")
+    path = os.path.join(paths.ROOT, "config", "secrets.env")
     try:
         with open(path, encoding="utf-8") as f:
             for ln in f:
@@ -80,7 +81,7 @@ def _ci_trace(a):
     21.11: от трейса оставались «Internal error: 73» и «exit code 8» без имени джобы — ход занял 73 вызова."""
     import re as _re
 
-    from orchestrator.services.gitlab_live import trace_errors
+    from orchestrator.services.gitlab_api.live import trace_errors
 
     gl = _gl()
     if not hasattr(gl, "failed_trace"):
@@ -208,11 +209,11 @@ def _gitlab_grep(a):
 
 
 def _aw_publishers(a):
-    from orchestrator.services import aw_inventory as inv
+    from orchestrator.services.aw import inventory as inv
 
     rep = inv.load()
     if not rep:
-        return "отчёта нет: python3 -m orchestrator.services.aw_inventory adas (скан всех реп, минуты)"
+        return "отчёта нет: python3 -m orchestrator.services.aw.inventory adas (скан всех реп, минуты)"
     text = inv.render(rep, only_legacy=str(a.get("all", "")).lower() not in ("1", "true", "да"))
     q = str(a.get("filter") or "").strip().lower()
     if q:
@@ -385,7 +386,7 @@ def _refresh_remote(path: str) -> None:
         pass
     import subprocess
 
-    from orchestrator.services.repo import RepoBusy, git_net, repo_lock
+    from orchestrator.services.vcs.repo import RepoBusy, git_net, repo_lock
 
     # без --force: в ручном чекауте владельца локальные теги не перезаписываем (ревью кода, S3); в клоне демона
     # (.orc/*) — под тем же flock, что джобы: fetch не лезет посреди чужого checkout/rebase, занято — читаем что есть
@@ -393,7 +394,7 @@ def _refresh_remote(path: str) -> None:
     if os.sep + ".orc" + os.sep in path + os.sep:
         url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
         m = __import__("re").search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url)
-        locks = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "var", "locks")
+        locks = os.path.join(paths.ROOT, "var", "locks")
         try:
             with repo_lock(locks, m.group(1) if m else os.path.basename(path), wait=False):
                 git_net(cmd)
@@ -414,7 +415,7 @@ def _fetch_missing(path: str, args: list[str]) -> bool:
     import re
     import subprocess
 
-    from orchestrator.services.repo import git_authurl
+    from orchestrator.services.vcs.repo import git_authurl
 
     url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
     m = re.search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url)
@@ -512,7 +513,7 @@ def _orc_ctx():
     общих с демоном). Лог молчит — stdout занят протоколом MCP."""
     from types import SimpleNamespace
 
-    from orchestrator.services.orc_state import ledger_path
+    from orchestrator.services.mcp.orc_state import ledger_path
 
     quiet = SimpleNamespace(info=lambda *a, **k: None, warn=lambda *a, **k: None, debug=lambda *a, **k: None)
     return SimpleNamespace(
@@ -535,8 +536,8 @@ def _ride_branch(a):
 
 def _netbird(a):
     """26.11: VPN слетел — ссылку на вход давал только сторож на хосте (а он не был установлен), человек шёл в
-    терминал с sudo. Теперь ссылку отдаёт чат (qwen в MM, opencode): services/netbird."""
-    from orchestrator.services import netbird
+    терминал с sudo. Теперь ссылку отдаёт чат (qwen в MM, opencode): services/integrations/netbird."""
+    from orchestrator.services.integrations import netbird
 
     wait = min(300.0, float(a.get("wait") or 0)) if str(a.get("wait") or "0").replace(".", "", 1).isdigit() else 0.0
     return netbird.render(netbird.check(wait))
@@ -550,7 +551,7 @@ def _build_check(a):
     import subprocess
 
     from orchestrator.agents.task import red_excerpt
-    from orchestrator.services.repo import build_ok, last_build_log, last_build_log_path, red_reason
+    from orchestrator.services.vcs.repo import build_ok, last_build_log, last_build_log_path, red_reason
 
     path = os.path.realpath(os.path.expanduser(a.get("path", "")))
     if "/.orc/" not in path + "/" or not os.path.isdir(os.path.join(path, ".git")):
@@ -578,13 +579,13 @@ def _build_check(a):
 
 
 def _aw_src(ref: str):
-    from orchestrator.services import aw_migration
+    from orchestrator.services.aw import migration as aw_migration
 
     return aw_migration.fetch(_orc_ctx(), ref or "master")
 
 
 def _aw_passport(a):
-    from orchestrator.services import aw_migration
+    from orchestrator.services.aw import migration as aw_migration
 
     src = _aw_src(a.get("ref", ""))
     if not src:
@@ -596,7 +597,7 @@ def _aw_passport(a):
 
 
 def _aw_status(a):
-    from orchestrator.services import aw_migration
+    from orchestrator.services.aw import migration as aw_migration
 
     src = _aw_src(a.get("ref", ""))
     if not src:
@@ -797,14 +798,14 @@ TOOLS = {
         "work и последние действия демона по тикету. Без ticket: мои тикеты одной строкой каждый, вопросы, "
         "ждущие команды владельца (закрой / в ревью / прими уроки), последние сбои джоб. Отвечая на «что по "
         "задаче / что ждёт меня / что сделал демон», бери это, а не память.",
-        lambda a: __import__("orchestrator.services.orc_state", fromlist=["status"]).status(a.get("ticket") or ""),
+        lambda a: __import__("orchestrator.services.mcp.orc_state", fromlist=["status"]).status(a.get("ticket") or ""),
     ),
     "orc_queue": (
         {},
         [],
         "Чем занят демон: задания work (идут и в очереди), джобы, которые идут сейчас, и последний прогон "
         "каждой джобы со статусом.",
-        lambda a: __import__("orchestrator.services.orc_state", fromlist=["queue"]).queue(),
+        lambda a: __import__("orchestrator.services.mcp.orc_state", fromlist=["queue"]).queue(),
     ),
     "ride_branch": (
         {"branch": _STR},

@@ -64,8 +64,8 @@ def motion_check(ledger, root: str, bag: str, settings=None) -> tuple[str, dict]
     if got:
         d = json.loads(got)
         return d.get("why", ""), d.get("m", {})
-    from .bagread import frames
-    from .bags import BagStore
+    from orchestrator.services.bags.read import frames
+    from orchestrator.services.bags import BagStore
 
     c = _cfg(settings)
     try:

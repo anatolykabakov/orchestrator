@@ -14,8 +14,8 @@ import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from .repo import ensure_repo, git_authurl, git_net, stage_all
-from .identity import git_author
+from orchestrator.services.vcs.repo import ensure_repo, git_authurl, git_net, stage_all
+from orchestrator.services.identity import git_author
 
 
 @dataclass
@@ -256,7 +256,7 @@ class GitService:
         return out
 
     def _submodule_project(self, wt: "Worktree", path: str) -> str:
-        from .gitlab_api.files import submodule_project
+        from orchestrator.services.gitlab_api.files import submodule_project
 
         r = self._git(wt.path, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$")
         name = next(

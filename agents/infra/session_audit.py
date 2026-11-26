@@ -235,7 +235,7 @@ def _sessions(ctx, days: float) -> dict[str, str]:
 
 
 def _export(ctx, sid: str) -> dict:
-    from ...services.opencode import OpencodeService
+    from orchestrator.services.engines.opencode import OpencodeService
     from ..taskctx import workspace
 
     eng = getattr(ctx.services, "opencode", None)
@@ -356,7 +356,7 @@ session_audit = registry.pipeline(
 
 
 def main(argv=None):
-    from ...services.opencode import OpencodeService
+    from orchestrator.services.engines.opencode import OpencodeService
 
     for sid in argv if argv is not None else sys.argv[1:]:
         exp = OpencodeService().export_session(sid, "/workspace")

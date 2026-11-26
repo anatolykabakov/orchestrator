@@ -6,8 +6,8 @@ from __future__ import annotations
 import os
 
 from ...services import build_ok, lock_update, precommit_fix
-from ...services.gitlab_live import trace_errors
-from ...services.repo import build_configured, discard, last_build_log, touched_locks
+from orchestrator.services.gitlab_api.live import trace_errors
+from orchestrator.services.vcs.repo import build_configured, discard, last_build_log, touched_locks
 from .. import prompts, work
 from ..taskctx import (
     lockdir,

@@ -20,11 +20,11 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `user.login` | `""` | Логин в GitLab/Jira/Mattermost; пусто — предупреждение при старте | `services/identity.py login` → `services/jira_live.py` |
-| `git.author_name` | `orchestrator` | Автор коммитов демона в продуктовых репах | `services/identity.py git_author` → `services/repo.py _set_identity`, `services/git.py`, `services/ci_verify.py` |
+| `user.login` | `""` | Логин в GitLab/Jira/Mattermost; пусто — предупреждение при старте | `services/identity.py login` → `services/integrations/jira.py` |
+| `git.author_name` | `orchestrator` | Автор коммитов демона в продуктовых репах | `services/identity.py git_author` → `services/vcs/repo.py _set_identity`, `services/vcs/git.py`, `services/vcs/ci_verify.py` |
 | `git.author_email` | `orc@atom.team` | То же, почта | то же |
 | `jira.url` | `https://jira.e-kama.com` | База Jira (ссылки на тикеты, netcheck) | `services/identity.py jira_url` → `agents/infra/netcheck.py`, `services/mcp_gitlab.py` |
-| `gitlab.host` | `gitlab.int.e-kama.com` | Хост GitLab | `services/identity.py gitlab_url` → `services/gitlab_live.py`, `agents/infra/netcheck.py` |
+| `gitlab.host` | `gitlab.int.e-kama.com` | Хост GitLab | `services/identity.py gitlab_url` → `services/gitlab_api/live.py`, `agents/infra/netcheck.py` |
 
 Логин GitLab для «мои MR» берётся из токена (`GitlabLive.me()`), а не из `user.login`.
 
@@ -99,7 +99,7 @@
 | `chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/mm.py` |
 | `chat.route` | `true` | `@qwen` без явной ссылки на MR/тикет и без привязки треда — ход выбора сессии по каталогу (по смыслу); `false` — сессия треда | `agents/inbox/sessions.py` |
 | `chat.mentions` | `all` | Упоминания меня другими в MM: `off` — не смотреть; `answer` — только ответы (правки и работа → «к тебе»); `all` — ещё правка в моём MR / работа на чтение | `agents/inbox/mention.py` |
-| `chat.dms` | `on` | Личные сообщения 1:1 от людей — как упоминания (серия после моего последнего ответа — один запрос; ответ — сообщением в личку); `off` — не смотреть | `agents/inbox/mention.py`, `services/mattermost_live.py` |
+| `chat.dms` | `on` | Личные сообщения 1:1 от людей — как упоминания (серия после моего последнего ответа — один запрос; ответ — сообщением в личку); `off` — не смотреть | `agents/inbox/mention.py`, `services/integrations/mattermost.py` |
 | `chat.mentions_max_age_h` | `6` | Упоминания старше — не берём | `agents/inbox/mention.py` |
 | `chat.mentions_per_run` | `2` | Упоминаний за тик (после моих @qwen) | `agents/inbox/mention.py` |
 | `chat.follow` | `on` | Слежение за тредами MM по моей работе (`inbox/follow.py`); `off` — выключить | `agents/inbox/follow.py` |
@@ -136,10 +136,10 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `workspace` | `~/atom` | Общий каталог реп: cwd сессий задач; клоны демона — `<workspace>/.orc/<имя>` | `services/repo.py _ws`, `agents/taskctx.py` |
-| `checkouts.<проект>` | `<workspace>/<имя>` | Нестандартный путь ручного чекаута (от него строится клон демона) | `services/repo.py checkout_path`, `agents/task.py` |
-| `checkout_links.<проект>` | `[]` | Маски путей вне git (игнорируемые), которые симлинкуются из ручного чекаута в клон демона (`depend/*` у adcu) | `services/repo.py _link_ignored` |
-| `builds.<проект>` | — | Команда build-gate, если нет `config/verify/<group__proj>.sh` (скрипт приоритетнее) | `services/repo.py build_ok` |
+| `workspace` | `~/atom` | Общий каталог реп: cwd сессий задач; клоны демона — `<workspace>/.orc/<имя>` | `services/vcs/repo.py _ws`, `agents/taskctx.py` |
+| `checkouts.<проект>` | `<workspace>/<имя>` | Нестандартный путь ручного чекаута (от него строится клон демона) | `services/vcs/repo.py checkout_path`, `agents/task.py` |
+| `checkout_links.<проект>` | `[]` | Маски путей вне git (игнорируемые), которые симлинкуются из ручного чекаута в клон демона (`depend/*` у adcu) | `services/vcs/repo.py _link_ignored` |
+| `builds.<проект>` | — | Команда build-gate, если нет `config/verify/<group__proj>.sh` (скрипт приоритетнее) | `services/vcs/repo.py build_ok` |
 
 ### `fix_pipeline`
 
@@ -184,7 +184,7 @@
 | `ORC_SESSION_FRESH=1` | Холодный старт сессий задач |
 | `ORC_NO_PROXYCHAINS=1` | Демон ходит в корп напрямую (NetBird), без SOCKS — `deploy/entrypoint.sh` |
 | `ORC_WORKSPACE` | Workspace для MCP `git_read` (деф. `~/atom`) — `services/mcp_gitlab.py` |
-| `ORC_BAGS_ROOT`, `ORC_BAGS_MAX_FETCH_MB` | Кэш бэгов (деф. `~/atom/bags`) и лимит скачивания — `services/bagread.py`, `services/mcp_bags.py` |
+| `ORC_BAGS_ROOT`, `ORC_BAGS_MAX_FETCH_MB` | Кэш бэгов (деф. `~/atom/bags`) и лимит скачивания — `services/bags/read.py`, `services/mcp_bags.py` |
 | `ORC_ADCU_REPO` | Чекаут adcu_soc_sw для `bag_build` |
 | `ORC_ADCU_VERIFY=ci` | verify adcu через CI вместо локальной сборки — `config/verify/adas__mw__adcu__adcu_soc_sw.sh` |
 | `ORC_CONTAINER`, `ORC_WATCHDOG_SILENT_MIN`, `ORC_NOTIFY_CHANNEL` | Сторож на хосте — `deploy/watchdog.py` |
@@ -210,9 +210,9 @@ jobs:
 Без `trigger` или `trigger: manual` — только `cli run`. Голая строка `trigger: 5m` — интервал.
 Разбор — `runtime/loop.py load_jobs`, триггеры — `runtime/triggers.py build_trigger`. Джобы демона идут
 параллельно (`loop.max_concurrency`), ходы модели — через семафор (`loop.model_slots`); лок джобы (`var/locks/<джоба>.lock`, `runtime/lock.py`) берёт только планировщик —
-ручной `cli run` его не берёт, но checkout→commit→push одной репы сериализует `services/repo.py repo_lock`
+ручной `cli run` его не берёт, но checkout→commit→push одной репы сериализует `services/vcs/repo.py repo_lock`
 (в `gitlab_comments`, `fix_pipeline`, `task`, `mr_review`, `gitlab_chat`). `cli --dry daemon` форсит `dry_run` у всех джоб.
 
 | `fix_pipeline.retry_jobs` | `{}` | Проект/glob → шаблоны имён упавших джоб, которые демон просто перезапускает (HIL на стенде). Порядок шаблонов — порядок перезапуска: поздние (гейты) ждут ранние. Шаг `retry_job` идёт до разбора CI кодером | `agents/care/pipeline.py _need_retry` |
 | `fix_pipeline.max_job_retries` | `2` | Сколько раз перезапускать одну джобу на один head MR | `agents/care/pipeline.py _do_retry` |
-| `fix_pipeline.submodules` | `[]` | Проекты сабмодулей, ссылки на которые bump_deps поднимает до головы ветки открытого MR сабмодуля (ссылка стоит на коммите этого MR, ветка ушла вперёд; коммит уже в target сабмодуля или кандидатов несколько — не трогаем). Конфликт ссылки при слиянии снимается для всех сабмодулей: потомок побеждает, разошлись — человеку (`services/git.py _resolve_gitlink`) | `agents/care/bump_deps.py _submodules` |
+| `fix_pipeline.submodules` | `[]` | Проекты сабмодулей, ссылки на которые bump_deps поднимает до головы ветки открытого MR сабмодуля (ссылка стоит на коммите этого MR, ветка ушла вперёд; коммит уже в target сабмодуля или кандидатов несколько — не трогаем). Конфликт ссылки при слиянии снимается для всех сабмодулей: потомок побеждает, разошлись — человеку (`services/vcs/git.py _resolve_gitlink`) | `agents/care/bump_deps.py _submodules` |

@@ -1,7 +1,7 @@
 """Профиль функции ADAS (TSR, TLR, SEA, BLIS, DMS, ACC/DA, …) — из конфига config/node_health/fn_<имя>.json.
 
 Требования — SRS в репо adas/sys/architecture/reqs; критерий каждого — данные конфига по сигналам бега
-(services/signals: имя сигнала = имя поля MQTT vehicle_api.proto / CAN ADCU). Виды проверок:
+(services/bags/signals: имя сигнала = имя поля MQTT vehicle_api.proto / CAN ADCU). Виды проверок:
 
 - never:   {"kind": "never", "cond": P, "for_ms": N}            — P не держится дольше N мс;
 - implies: {"kind": "implies", "if": P, "then": Q, "after_ms": N} — когда P держится ≥ N мс, должно быть Q;
@@ -194,7 +194,7 @@ class FunctionNode(Node):
         return sorted(out)
 
     def load(self, ctx, bag: str, motion: dict):
-        from ....services.signals import Series, Signals
+        from orchestrator.services.bags.signals import Series, Signals
 
         sg = Signals(bag)
         names = self.signal_names()

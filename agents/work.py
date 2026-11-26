@@ -28,7 +28,7 @@ import subprocess
 
 from ..core.errors import SkipItem
 from ..services import git_authurl, push_branch, repo_lock, stage_all
-from ..services.repo import INFRA_PREFIX, discard, dry_patch, land_check, save_patch
+from orchestrator.services.vcs.repo import INFRA_PREFIX, discard, dry_patch, land_check, save_patch
 from . import prompts
 from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace
 
@@ -154,7 +154,7 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
 
 def repairer(ctx, eng, box: dict, repo: str, tag: str, project: str, path: str = ""):
     """→ repair(why) для land: ход кодера в сессии box["sid"] с хвостом лога красной сборки; box["sid"] обновляется."""
-    from ..services.repo import last_build_log, last_build_log_path
+    from orchestrator.services.vcs.repo import last_build_log, last_build_log_path
     from . import prompts
 
     def repair(why: str) -> bool:

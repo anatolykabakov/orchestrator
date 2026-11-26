@@ -31,7 +31,7 @@ from contextlib import ExitStack
 from ...core import Filter, ForEach, Limit, Produce, registry
 from ...core.errors import SkipItem
 from ...services import RepoBusy, ensure_repo, repo_lock
-from ...services.repo import discard
+from orchestrator.services.vcs.repo import discard
 from .. import prompts, work
 from ..taskctx import (
     DEV,

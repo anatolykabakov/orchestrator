@@ -258,11 +258,11 @@ def _aw_busy(ctx, unit: str) -> bool:
 
 
 def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
-    """Гейт формулы (services/aw_migration.formula_gate) по фактам MR задачи: первый красный пункт → его рецепт
+    """Гейт формулы (services/aw/migration.formula_gate) по фактам MR задачи: первый красный пункт → его рецепт
     (config/prompts/aw.md) в сессию задачи, тем же MR, если над задачей никто не работает; ≤ 2 попытки на рецепт,
     потом — мне. Всё зелёное → чек-лист заезда, свежие беги (bag_gate) и пункт «заезд». Задача на любой ступени
     (в т.ч. начатая до текущей схемы) догоняет схему сама — MR не закрывается и не пересоздаётся."""
-    from ...services import aw_migration
+    from orchestrator.services.aw import migration as aw_migration
     from .. import prompts
     from ..inbox import aw
     from . import bag_gate, ride_bot, ride_checklist
@@ -383,7 +383,7 @@ def _clean_ride(ctx, unit: str, node: str, res: dict) -> None:
 
 def _aw_legacy_rm(ctx, unit: str, node: str) -> str:
     """N чистых заездов → рецепт aw.legacy_rm в сессию задачи; легаси-ноды (фабрики `<ключ>_legacy`) нет — закрыт."""
-    from ...services import aw_migration
+    from orchestrator.services.aw import migration as aw_migration
     from .. import prompts
 
     gl = ctx.services.gitlab

@@ -69,7 +69,7 @@ class Src:
 
 def fetch(ctx, ref: str = "master") -> Src | None:
     """Клон демона adcu на ref: master / «!N» (head MR) / ветка. fetch под repo_lock (как остальные джобы)."""
-    from .repo import daemon_path, git_authurl, git_net, repo_lock
+    from orchestrator.services.vcs.repo import daemon_path, git_authurl, git_net, repo_lock
 
     base = daemon_path(ctx.settings, PROJECT)
     if not os.path.isdir(base):
@@ -86,7 +86,7 @@ def fetch(ctx, ref: str = "master") -> Src | None:
     )
     remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
     lockdir = os.path.join(os.path.dirname(ctx.ledger.path) or "/tmp", "locks")
-    from .repo import RepoBusy
+    from orchestrator.services.vcs.repo import RepoBusy
 
     try:  # только чтение: репу держит кодер (десятки минут) — не ждём, берём последний загруженный ref
         with repo_lock(lockdir, PROJECT, wait=False):

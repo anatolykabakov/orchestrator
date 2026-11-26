@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from orchestrator.services import replay_tool as R
+from orchestrator.services.replay import tool as R
 
 
 class TestPure(unittest.TestCase):
@@ -302,7 +302,7 @@ class TestFormulas(unittest.TestCase):
         self.assertIn("❗ в B больше", worse)
 
     def test_mcp_over_parsing(self):
-        from orchestrator.services import mcp_bags as M
+        from orchestrator.services.mcp import bags as M
 
         self.assertEqual(M._over({"over": "0,3"}), 0.3)
         self.assertIsNone(M._over({"over": ""}))
@@ -333,7 +333,7 @@ class TestTap(unittest.TestCase):
     def test_topic_to_short_name(self):
         """Реальные ITC-топики tap (стенд s-ce6e5834d4, 26.11): отладка — по имени типа, одометрия — по таблице;
         чужое — None (сводка покажет), а не молча в первый попавшийся."""
-        from orchestrator.services import replay_tap_run as T
+        from orchestrator.services.replay import tap_run as T
 
         want = ["LocalMap", "VisionLaneMarkList", "FusedObjectList/acc", "odom", "fused_odom", "localization", "ldw"]
         cases = {
@@ -354,7 +354,7 @@ class TestTap(unittest.TestCase):
             from adas_spec.vehicle.atom.adcu.local_map_pb2 import LocalMap
         except ImportError:
             self.skipTest("нет adas_spec/protobuf (есть в контейнере)")
-        from orchestrator.services import replay_tap_run as T
+        from orchestrator.services.replay import tap_run as T
 
         m = LocalMap()
         m.host_lane.valid = True

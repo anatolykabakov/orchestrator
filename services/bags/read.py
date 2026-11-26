@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import ast
 import re
 import importlib
@@ -19,9 +20,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
 
-from .bags import BagError, dir_topic, fmt_ms, parse_time, topic_dir
+from orchestrator.services.bags import BagError, dir_topic, fmt_ms, parse_time, topic_dir
 
-_OVERRIDES = Path(__file__).resolve().parents[1] / "config" / "bags" / "topics.json"
+_OVERRIDES = Path(paths.ROOT) / "config" / "bags" / "topics.json"
 
 
 # --- proto по топику --------------------------------------------------------------------------
@@ -373,13 +374,13 @@ def _shadow(root: Path, bag: str) -> str:
 
 def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | None = None) -> Iterator[tuple[int, dict]]:
     """(epoch-мс, плоские поля) по кадрам топика в окне."""
-    from .bags import BagStore
+    from orchestrator.services.bags import BagStore
 
     b = _bag(root, bag)
     name = next((t for t in b.get_topics() if topic_dir(t) == topic_dir(topic)), None)
     if not name:
         raise BagError(f"топика {topic} нет в скачанном {bag} — bag_fetch его")
-    from .bagraw import decode as raw_decode, layout_for
+    from orchestrator.services.bags.raw import decode as raw_decode, layout_for
 
     raw = layout_for(name)  # сырая C++-структура (DaDebug) — раскладка по длине кадра
     try:
@@ -405,7 +406,7 @@ def frames(root: str, bag: str, topic: str, t0: str | None = None, t1: str | Non
             yield ms, flat
             continue
         if cls is None:
-            yield ms, {"_error": f"сырой кадр {len(data)} байт — раскладки такой длины нет (services/bagraw.py)"}
+            yield ms, {"_error": f"сырой кадр {len(data)} байт — раскладки такой длины нет (services/bags/raw.py)"}
             continue
         try:
             yield ms, flatten(cls.FromString(data))

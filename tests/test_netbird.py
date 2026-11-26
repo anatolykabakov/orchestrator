@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest import mock
 
-from orchestrator.services import netbird as N
+from orchestrator.services.integrations import netbird as N
 
 
 class NetbirdTest(unittest.TestCase):

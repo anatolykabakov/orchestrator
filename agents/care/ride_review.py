@@ -145,8 +145,8 @@ def _save(ctx, unit: str, bag: str, rec: dict) -> None:
 
 @queue.handler(KIND)
 def run(ctx, p: dict) -> dict:
-    from ...services.bag_smoke import smoke
-    from ...services.bagread import env_root
+    from orchestrator.services.bags.smoke import smoke
+    from orchestrator.services.bags.read import env_root
     from ..taskctx import READER, engine
     from . import open_items, task_review
 
@@ -333,7 +333,7 @@ _RNC_FILE = "addon/atom/etc/node_run_config.json"  # инженерный про
 
 def _rnc(bag: str) -> dict:
     """node_run_config бега (последний снимок из params.json) — {} если бег/мета не скачаны."""
-    from ...services.bagread import env_root
+    from orchestrator.services.bags.read import env_root
     from ...services.bags import BagStore
 
     try:

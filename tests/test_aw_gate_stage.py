@@ -9,7 +9,8 @@ from unittest import mock
 
 from orchestrator.agents import task as T
 from orchestrator.core.ledger import Ledger
-from orchestrator.services import aw_migration, units
+from orchestrator.services import units
+from orchestrator.services.aw import migration as aw_migration
 
 ITEMS = [
     {"id": "contract", "ok": True, "detail": ""},

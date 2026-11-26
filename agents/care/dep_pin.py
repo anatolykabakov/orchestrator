@@ -14,7 +14,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 
-from ...services.bump import pins, replace_pin, split_ref
+from orchestrator.services.conan.bump import pins, replace_pin, split_ref
 from ...services.facts import packages
 
 CONANFILES = ("conan/conanfile.py", "conanfile.py")

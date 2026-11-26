@@ -262,7 +262,7 @@ def run_build(ctx, p: dict) -> dict:
 def build_branch(ctx, branch: str, items: list[dict], key: str) -> dict:
     """Ветка appware от master: по сквош-коммиту на MR, конфликт — модель, не вышло — MR выпадает; сборка и тесты.
     → {"ok", "sha", "dropped": {mr_id: причина}} | {"why", "dropped"}."""
-    from ...services.repo import build_ok, ensure_repo, git_authurl, git_net, repo_lock
+    from orchestrator.services.vcs.repo import build_ok, ensure_repo, git_authurl, git_net, repo_lock
     from ..taskctx import lockdir
 
     gl = ctx.services.gitlab
@@ -410,7 +410,7 @@ def _advance_publish(ctx, v: str, st: dict) -> None:
 def master_dev_ref(ctx, sha: str) -> str:
     """Пакет, который пайплайн master appware выпустил для коммита sha (cpp_publish_dev: appware/…-dev.N+g…@atom/dev);
     '' — ещё не выпущен / пайплайна нет."""
-    from ...services.bump import parse_uploads
+    from orchestrator.services.conan.bump import parse_uploads
 
     gl = ctx.services.gitlab
     enc = gl._enc(APPWARE)

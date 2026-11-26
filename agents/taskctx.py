@@ -199,7 +199,7 @@ def facts_now(ctx, key: str) -> str:
     """Факты по MR задачи, посчитанные кодом сейчас: head в GitLab, HEAD и незакоммиченное в клоне демона.
     22.11 (ревью сессий ADAS-55324): передача дел утверждала «правки не закоммичены», а HEAD был запушен —
     модель весь ход заново собирала состояние."""
-    from ..services.repo import daemon_path
+    from orchestrator.services.vcs.repo import daemon_path
 
     gl = getattr(ctx.services, "gitlab", None)
     if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", _tk(key)) or not hasattr(gl, "mrs_for_ticket"):
@@ -252,7 +252,7 @@ def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
 def _remember_size(ctx, sid: str, eng) -> None:
     """Контекст последнего хода сессии (поток opencode) → session.ctx.<sid>; было сжатие — отметки «правила/рунбуки уже
     отправлены» в эту сессию сбрасываются: после сжатия «правила — выше» указывали в пустоту (аудит 21.11: 38 из 173)."""
-    from ..services import opencode as oc_mod
+    from orchestrator.services.engines import opencode as oc_mod
 
     u = getattr(oc_mod, "USAGE", {}).get(sid)
     if not u or getattr(eng, "name", "opencode") != "opencode":
@@ -276,7 +276,7 @@ def delta_note(ctx, key: str, mr: dict) -> str:
     sha = mr.get("sha", "")
     if not (seen and sha and seen != sha):
         return ""
-    from ..services.repo import daemon_path
+    from orchestrator.services.vcs.repo import daemon_path
 
     path0 = daemon_path(ctx.settings, mr.get("project", "")) if mr.get("project") else ""
     if path0 and subprocess.run(
@@ -287,7 +287,7 @@ def delta_note(ctx, key: str, mr: dict) -> str:
         return ""
     # 22.11 (ревью сессий ADAS-52774): только диапазон sha — модель искала коммиты сама (shell отбит, git_read);
     # список коммитов и файлов — сразу, если клон демона их знает
-    from ..services.repo import daemon_path
+    from orchestrator.services.vcs.repo import daemon_path
 
     path = daemon_path(ctx.settings, mr.get("project", "")) if mr.get("project") else ""
     log = _git_out(path, "log", "--oneline", "--stat", "--format=%h %an: %s", f"{seen}..{sha}") if path else ""

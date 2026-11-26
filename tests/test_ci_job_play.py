@@ -3,7 +3,7 @@
 import unittest
 from unittest import mock
 
-from orchestrator.services import mcp_gitlab as M
+from orchestrator.services.mcp import gitlab as M
 
 
 class GL:

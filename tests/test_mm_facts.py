@@ -3,7 +3,7 @@
 import time
 import unittest
 
-from orchestrator.services import mm_facts as M
+from orchestrator.services.integrations import mm_facts as M
 
 
 class MM:

@@ -17,7 +17,7 @@ def select(ctx, _p):
     mm = getattr(ctx.services, "mattermost", None)
     if mm is None or not hasattr(mm, "search"):
         return []
-    from ...services.mm_facts import recent_bags
+    from orchestrator.services.integrations.mm_facts import recent_bags
 
     try:
         bags = recent_bags(mm, hours=int(ctx.settings.get("rides.hours", 24)))
@@ -31,8 +31,8 @@ def select(ctx, _p):
 
 @registry.agent("rides.one")
 def one(ctx, item: dict):
-    from ...services.bag_smoke import smoke
-    from ...services.bagread import env_root
+    from orchestrator.services.bags.smoke import smoke
+    from orchestrator.services.bags.read import env_root
 
     repo = os.path.expanduser(
         (ctx.settings.get("checkouts", {}) or {}).get("adas/mw/adcu/adcu_soc_sw", "~/atom/adcu_soc_sw")

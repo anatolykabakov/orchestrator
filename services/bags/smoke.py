@@ -13,8 +13,8 @@ DA_ACTIVE = 12  # DA_ACTIVE_CONTROL (DaDebug.da_status)
 
 
 def smoke(root: str, bag: str, adcu_repo: str = "") -> str:
-    from . import bagread
-    from .bags import BagStore, build_info
+    from orchestrator.services.bags import read as bagread
+    from orchestrator.services.bags import BagStore, build_info
 
     store = BagStore(root)
     out = []

@@ -221,7 +221,7 @@ class CiMixin:
         """Публикация пакета пайплайном тега: {status: success|running|failed|none, refs, job_url}."""
         from urllib.parse import quote
 
-        from ..bump import parse_uploads
+        from orchestrator.services.conan.bump import parse_uploads
 
         pls = (
             self.cli.json(
@@ -256,7 +256,7 @@ class CiMixin:
     def published(self, mr_id: str, names) -> list[dict]:
         """Пакеты, загруженные успешными джобами публикации (names) последнего пайплайна MR:
         ссылки из лога conan upload. → [{ref, rev, job_id, job_url}]."""
-        from ..bump import parse_uploads
+        from orchestrator.services.conan.bump import parse_uploads
 
         pl = self._latest_pipeline(mr_id)
         if not pl:

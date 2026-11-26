@@ -79,9 +79,9 @@ class ContinuationTest(unittest.TestCase):
 
     def test_still_blocked_by_verify(self):
         st = {"repo": "g/rc", "last": "нет verify для g/rc (config/verify) — не пушу"}
-        with mock.patch("orchestrator.services.repo.build_configured", return_value=False):
+        with mock.patch("orchestrator.services.vcs.repo.build_configured", return_value=False):
             self.assertIn("всё ещё нет verify", T.still_blocked(self.ctx, st))
-        with mock.patch("orchestrator.services.repo.build_configured", return_value=True):
+        with mock.patch("orchestrator.services.vcs.repo.build_configured", return_value=True):
             self.assertEqual(T.still_blocked(self.ctx, st), "")
         self.assertEqual(T.still_blocked(self.ctx, {"repo": "g/rc", "last": "сборка красная"}), "")
 
@@ -142,7 +142,7 @@ class ContinuationTest(unittest.TestCase):
             mock.patch.object(T, "recap", return_value=""),
             mock.patch.object(T, "own_last_comment", return_value=""),
             mock.patch.object(self.ctx, "report"),
-            mock.patch("orchestrator.services.repo.build_configured", return_value=True),
+            mock.patch("orchestrator.services.vcs.repo.build_configured", return_value=True),
         ):
             out = T._task_one(self.ctx, {"id": KEY, "request": "продолжи"})
         self.assertEqual([s["repo"] for s in seen["steps"]], ["g/rc"])

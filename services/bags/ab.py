@@ -13,7 +13,7 @@ import re
 
 
 def _windows(root, bag, v_min, v_max, n):
-    from .steer_metrics import find_windows
+    from orchestrator.services.bags.steer import find_windows
 
     text = find_windows(root, bag, v_min, v_max)
     wins = re.findall(r"(\d\d:\d\d:\d\d\.\d)–(\d\d:\d\d:\d\d\.\d) \((\d+) с\), (\d+) км/ч", text)
@@ -39,8 +39,8 @@ def _metric_row(text: str) -> dict:
 def ab(
     gl, root: str, bag_a: str, bag_b: str, target: str = "", v_min: float = 45, v_max: float = 65, n: int = 3
 ) -> str:
-    from . import facts
-    from .steer_metrics import window_metrics
+    from orchestrator.services import facts
+    from orchestrator.services.bags.steer import window_metrics
 
     out = [f"A/B: A = {bag_a}, B = {bag_b}"]
     diff = facts.config_diff(gl, bag_a, bag_b)

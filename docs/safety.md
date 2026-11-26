@@ -22,7 +22,7 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 `dry_run: true` джобы в `jobs.yaml`, `cli --dry daemon` (все джобы). Леджер помечает эффект только после
 факта — повторный прогон не делает то же дважды.
 
-**Push только после зелёной проверки.** `services/repo.py build_ok`: скрипт `config/verify/<group__proj>.sh`,
+**Push только после зелёной проверки.** `services/vcs/repo.py build_ok`: скрипт `config/verify/<group__proj>.sh`,
 иначе `settings.builds.<проект>`. С `require=True` нет команды = не проверено = не пушим:
 - `agents/work.py land` (из `agents/inbox/gitlab.py`) — `require=True`; красная/не настроена — откат, тред человеку;
 - `agents/task.py` (приземление правки по репе) — `require=True`;
@@ -40,30 +40,30 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 
 **Force-push — только своя переписанная история и только с lease.** Все пуши в ветку MR из
 `gitlab_comments`/`jira_comments`/`fix_pipeline`/`bump_deps` идут через `agents/work.py push` →
-`services/git.py GitService.push_with_lease`:
+`services/vcs/git.py GitService.push_with_lease`:
 `--force-with-lease=refs/heads/<ветка>:<sha, зафетченный при подготовке чекаута>`. Без ребейза это
 обычный fast-forward; после локального ребейза (`agents/care/pipeline.py _rebase`) — замена ветки, но
 только если в ней с момента fetch ничего не появилось (иначе отказ «ветку двигали?», к человеку).
 Конфликт в коде решается не ребейзом, а `merge` target в ветку — чужая история не переписывается.
-`task` пушит новую ветку обычным `git push` (`agents/work.py push_branch_mr` → `services/repo.py push_branch`). Голого `--force` в коде нет;
+`task` пушит новую ветку обычным `git push` (`agents/work.py push_branch_mr` → `services/vcs/repo.py push_branch`). Голого `--force` в коде нет;
 MCP `git_read` запрещает `--force` и флаги записи (`services/mcp_gitlab.py _git_read`).
 
-**Lock-файлы — только скрипт или CI.** `services/repo.py touched_locks` — изменённые `*.lock` в рабочем
+**Lock-файлы — только скрипт или CI.** `services/vcs/repo.py touched_locks` — изменённые `*.lock` в рабочем
 дереве после хода кодера. `agents/work.py land` (gitlab_comments, jira_comments) и `fix_pipeline._code_fix` при непустом списке откатывают
-правку целиком и отдают человеку. Lock перегенерирует `config/lock/<repo>.sh` (`services/repo.py
+правку целиком и отдают человеку. Lock перегенерирует `config/lock/<repo>.sh` (`services/vcs/repo.py
 lock_update`) или ручная CI-джоба lock-update (`fix_pipeline._lock_update`). `bump_deps.apply`: в репе есть
 `.lock`, а скрипта нет — не пушит (❗ в канал).
 
-**Указатели сабмодулей не коммитятся.** `services/repo.py stage_all` — `git add -A` с `:(exclude)` путей
+**Указатели сабмодулей не коммитятся.** `services/vcs/repo.py stage_all` — `git add -A` с `:(exclude)` путей
 сабмодулей из `.gitmodules` и чужого неотслеживаемого, которое лежало в чекауте до нас (`remember_foreign`).
 После каждого отката сабмодули возвращаются на коммиты HEAD (`reset_submodules`, `discard`).
 
-**Свой клон.** Демон правит только свой клон `<workspace>/.orc/<имя>` (`services/repo.py daemon_path`),
+**Свой клон.** Демон правит только свой клон `<workspace>/.orc/<имя>` (`services/vcs/repo.py daemon_path`),
 ручные чекауты в `~/atom` не переключает и не коммитит из них.
 
 **Подпись ИИ на всём, что читают люди.** `services/disclosure.py mark` ставится в сервисах на выходе:
-`services/gitlab_live.py` (`reply_thread`, `post_comment`, `post_note`, `set_description`, `create_mr`),
-`services/jira_live.py add_comment`, `services/mattermost_live.py reply`. Видимая строка
+`services/gitlab_api/live.py` (`reply_thread`, `post_comment`, `post_note`, `set_description`, `create_mr`),
+`services/integrations/jira.py add_comment`, `services/integrations/mattermost.py reply`. Видимая строка
 `🤖 Ответ подготовлен: <роль> · AI-generated` + в GitLab невидимый тег `<!-- orc:role:<роль> -->`.
 Отчёты в канал оркестратора (`MattermostLive.post`) и коммиты — без подписи; автор коммитов —
 `git.author_name/author_email` (по умолчанию `orchestrator <orc@atom.team>`).
@@ -80,7 +80,7 @@ GitLab вернул состояние апрувов, я ещё не апрув
 
 ## Чьи MR
 
-«Мой MR» — я автор **или** в Assignees: `services/gitlab_live.py open_mrs` (два запроса
+«Мой MR» — я автор **или** в Assignees: `services/gitlab_api/live.py open_mrs` (два запроса
 `author_username` и `assignee_username`) и `_mr_dict` (`mine = me in {author, *assignees}`).
 
 - `gitlab_comments` — только `mine` (`agents/inbox/gitlab.py`, фильтр пайплайна).
@@ -96,5 +96,5 @@ GitLab вернул состояние апрувов, я ещё не апрув
   пайплайнов (`orc-reader`, `orc-dev`) он выключен (`deploy/opencode-agents.json`: `orcgitlab_create_mr: false`);
   остаётся только чату — MR по прямой просьбе пользователя.
 - `build_ok` вызывается и в dry (чтобы показать «сборка зелёная/красная»); при `ORC_ADCU_VERIFY=ci`
-  verify adcu пушит временную ветку `orc/verify/<sha>` (`services/ci_verify.py`) — это запись в GitLab
+  verify adcu пушит временную ветку `orc/verify/<sha>` (`services/vcs/ci_verify.py`) — это запись в GitLab
   и в dry. По умолчанию verify adcu локальный.

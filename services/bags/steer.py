@@ -51,7 +51,7 @@ def _rows(root, bag, topic, fields, t0=None, t1=None):
     страницу — на целом бэге «Too many open files». Поля — по маске fields (через запятую, * — шаблон)."""
     import fnmatch
 
-    from . import bagread
+    from orchestrator.services.bags import read as bagread
 
     pats = [f.strip() for f in fields.split(",") if f.strip()]
     for ms, flat in bagread.frames(root, bag, topic, t0, t1):
@@ -64,7 +64,7 @@ def _rows(root, bag, topic, fields, t0=None, t1=None):
 def series(root, bag, t0=None, t1=None) -> dict:
     """Сигналы петли DA за окно (или весь бэг) → {имя: (t, x)} в UTC-секундах суток. Топики качаются окном."""
     np = _np()
-    from .bags import BagStore
+    from orchestrator.services.bags import BagStore
 
     BagStore(root).fetch(bag, [p for p, _ in TOPICS.values()], window=(t0, t1) if t0 and t1 else None, pad_s=5)
     out: dict = {}
@@ -292,7 +292,7 @@ def replay(
     и сравнить команду с записью. params — «Control.yaw_rate_damp_s=0.1;…» в config/tinyware.json стенда
     на время прогона; env — «ADAS54813_PP_LATENCY_COMP=0;…» (переопределения инструментированных сборок)."""
     np = _np()
-    from .bags import BagStore
+    from orchestrator.services.bags import BagStore
 
     st = stands()
     if stand not in st:

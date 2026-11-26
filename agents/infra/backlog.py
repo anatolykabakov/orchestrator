@@ -191,7 +191,7 @@ def _verify_orc(ctx, tid: str, t: dict) -> None:
         agent=READER,
         timeout=1200,
     )
-    from ...services.opencode import _extract_json
+    from orchestrator.services.engines.opencode import _extract_json
 
     d = _extract_json(final) if final else None
     d = d if isinstance(d, dict) else {}

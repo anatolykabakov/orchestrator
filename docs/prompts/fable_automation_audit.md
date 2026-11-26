@@ -32,9 +32,9 @@
   Открывай копию (`sqlite3 … .backup`), а не живую базу.
 - **GitLab, Jira, Mattermost** — через клиенты оркестратора внутри контейнера, например:
   `docker exec -i -w /workspace/atom orchestrator python3 - <<'EOF'` +
-  `from orchestrator.services.gitlab_live import GitlabLive` (`open_mrs`, `_discussions`, `trace`, `grep`,
-  `group_projects`, `cli.json("GET", "/api/v4/...")`), `services/mattermost_live.MattermostLive` (`thread`,
-  `channel_posts`, `search`, `poll_mentions`, `poll_dms_to_me`), `services/jira_live.JiraLive` (search, issue).
+  `from orchestrator.services.gitlab_api.live import GitlabLive` (`open_mrs`, `_discussions`, `trace`, `grep`,
+  `group_projects`, `cli.json("GET", "/api/v4/...")`), `services/integrations/mattermost.MattermostLive` (`thread`,
+  `channel_posts`, `search`, `poll_mentions`, `poll_dms_to_me`), `services/integrations/jira.JiraLive` (search, issue).
   Готовые срезы — функции MCP `services/mcp_gitlab.py` (`my_mrs`, `mrs_for_ticket`, `mr_discussions`, `jira_search`,
   `orc_status`, `orc_queue`, `ci_health`, `aw_publishers` и т. д.) можно звать как python-функции.
 - **Чекауты реп**: `~/atom/.orc/<repo>` (демона), `~/atom/*` (мои worktree).

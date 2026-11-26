@@ -83,8 +83,8 @@ class TestPort(_Base):
 
     def test_new_commits_of_task_mr_land_on_ride_branch(self):
         with (
-            mock.patch("orchestrator.services.repo.ensure_repo", return_value=self.base),
-            mock.patch("orchestrator.services.repo.git_authurl", return_value=None),
+            mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=self.base),
+            mock.patch("orchestrator.services.vcs.repo.git_authurl", return_value=None),
             mock.patch("orchestrator.agents.taskctx.lockdir", return_value=self.tmp),
         ):
             self.assertEqual(RP.port(self.ctx(), RIDE, self.before, self.after), "")

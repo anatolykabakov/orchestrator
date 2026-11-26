@@ -189,7 +189,7 @@ class FunctionChecks(unittest.TestCase):
 
     def _run(self, c, series):
         from orchestrator.agents.care.node_health import fn
-        from orchestrator.services.signals import Series
+        from orchestrator.services.bags.signals import Series
 
         ser = {n: Series(r, 2000) for n, r in series.items()}
         ts = sorted({t for s in ser.values() for t in s.t})
@@ -220,7 +220,7 @@ class FunctionChecks2(unittest.TestCase):
 
     def _run(self, c, series, stale=2000):
         from orchestrator.agents.care.node_health import fn
-        from orchestrator.services.signals import Series
+        from orchestrator.services.bags.signals import Series
 
         ser = {n: Series(r, stale) for n, r in series.items()}
         ts = sorted({t for s in ser.values() for t in s.t})

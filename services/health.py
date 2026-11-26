@@ -12,7 +12,7 @@ import urllib.request
 
 def _model_url(path: str = "") -> str:
     """baseURL провайдера модели по умолчанию из конфига opencode оркестратора."""
-    from .opencode_server import config_dir
+    from orchestrator.services.engines.opencode_server import config_dir
 
     with open(path or os.path.join(config_dir(), "opencode.json"), encoding="utf-8") as f:
         cfg = json.load(f)
@@ -65,13 +65,13 @@ def run_checks(settings, state_dir: str, stale_after: int = 1800) -> list[tuple[
         return f"я — {GitlabLive().me()}"
 
     def jira():
-        from .jira_live import JiraLive
+        from orchestrator.services.integrations.jira import JiraLive
 
         n = len(JiraLive().search("assignee = currentUser() ORDER BY updated DESC", limit=1))
         return f"поиск ok ({n})"
 
     def mattermost():
-        from .mattermost_live import MattermostLive
+        from orchestrator.services.integrations.mattermost import MattermostLive
 
         me = MattermostLive().me()
         return f"я — {getattr(me, 'username', me)}"

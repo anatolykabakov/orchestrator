@@ -7,7 +7,7 @@ from unittest import mock
 
 from google.protobuf import wrappers_pb2
 
-from orchestrator.services import bagread as R
+from orchestrator.services.bags import read as R
 
 
 class _Bag:

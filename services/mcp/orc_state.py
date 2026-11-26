@@ -7,15 +7,16 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import datetime as dt
 import json
 import os
 import sqlite3
 from types import SimpleNamespace
 
-from . import units
+from orchestrator.services import units
 
-_PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_PKG = paths.ROOT
 
 
 def ledger_path() -> str:
@@ -64,7 +65,7 @@ def _t(ts) -> str:
 
 
 def status(ticket: str = "", led=None) -> str:
-    from ..agents.reports.digest import mlink, pending_commands, pipeline_line, tlink
+    from orchestrator.agents.reports.digest import mlink, pending_commands, pipeline_line, tlink
 
     led = led or _RO(ledger_path())
     ctx = SimpleNamespace(ledger=led)
@@ -80,8 +81,8 @@ def status(ticket: str = "", led=None) -> str:
             out.append(f"- {tlink(key)} [{t.get('status', '')}] {t.get('title', '')[:70]}" + (f" — {pl}" if pl else ""))
         pend = pending_commands(ctx)
         out += ["", "Ждут твоей команды:"] + (pend or ["  нет"])
-        from ..core import autonomy
-        from ..core.settings import load_settings
+        from orchestrator.core import autonomy
+        from orchestrator.core.settings import load_settings
 
         try:
             with open(os.path.join(_PKG, "config", "settings.yaml"), encoding="utf-8") as f:
@@ -89,7 +90,7 @@ def status(ticket: str = "", led=None) -> str:
             out += ["", "Рамки автономии (auto — сам, notify — сам + отчёт, ask — спросить):"] + [
                 "  " + ln for ln in autonomy.table(SimpleNamespace(settings=st))
             ]
-            from ..agents import capabilities as caps
+            from orchestrator.agents import capabilities as caps
 
             out += ["", "Возможности по просьбе (вход: mm — чат, gl — тред MR, step — шаг до закрытия):"] + [
                 "  " + ln for ln in caps.table(SimpleNamespace(settings=st))
@@ -121,7 +122,7 @@ def status(ticket: str = "", led=None) -> str:
             out += [f"  {_t(a['at'])} {a['action']} {a['status']} {(a['detail'] or '')[:100]}" for a in aud]
         return "\n".join(out) if len(out) > 1 else f"{mid}: в ledger ничего нет"
     key = ticket.strip().upper()
-    from ..agents.care.close_plan import lines as close_lines
+    from orchestrator.agents.care.close_plan import lines as close_lines
 
     u = units.load(led, key)
     out = [f"{tlink(key)}:"] + close_lines(led, key) + units.render(led, key, _mm_link)

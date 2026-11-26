@@ -6,7 +6,7 @@ import os
 import subprocess
 
 from ...core.errors import SkipItem
-from ...services.clang_format import CXX as _CXX, formatter  # noqa: F401
+from orchestrator.services.vcs.clang_format import CXX as _CXX, formatter  # noqa: F401
 from .. import work
 
 
@@ -14,7 +14,7 @@ def _lint_fix(ctx, mr) -> list[str]:
     """Под repo_lock, как остальные шаги (ревью кода, M8): worktree add и fetch в базовом клоне .orc/<репа>
     вне лока гонялись с checkout/clean соседних джоб за index.lock и ref-lock."""
     from ..taskctx import lockdir
-    from ...services.repo import repo_lock
+    from orchestrator.services.vcs.repo import repo_lock
 
     with repo_lock(lockdir(ctx), mr["project"]):
         return _lint_fix_locked(ctx, mr)
@@ -57,7 +57,7 @@ def _lint_fix_locked(ctx, mr) -> list[str]:
         # остальные хуки lint CI (pre-commit репы по файлам MR): end-of-file-fixer, trailing-whitespace, black,
         # cmake-format… — clang-format их не видит (replay!73, 20.11: end-of-file-fixer по JSON мини-бега
         # трижды «линт не воспроизвёлся»). Лучшее усилие: нет pre-commit — останется только clang-format
-        from ...services.repo import precommit_fix
+        from orchestrator.services.vcs.repo import precommit_fix
 
         precommit_fix(wt.path, [f for f in all_changed if os.path.isfile(os.path.join(wt.path, f))], ctx.log)
         files = work.commit(ctx, wt, "style: lint CI (clang-format, pre-commit)")

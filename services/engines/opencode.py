@@ -10,19 +10,20 @@ opencode = движок исполнения на локальном qwen (ко�
 `opencode session export` (export_session/render_session_md/dump_session).
 
 Уроки спайка: не общий фоновый сервис хоста (рвался под частыми вызовами, не знает путей контейнера) — либо
-`--standalone` (свой сервер на ход), либо свой постоянный `opencode serve` (services/opencode_server, 23.11);
+`--standalone` (свой сервер на ход), либо свой постоянный `opencode serve` (services/engines/opencode_server, 23.11);
 резюмить сессию ТОЛЬКО по реальному `ses_<id>` (произвольная строка в -s ломает прогон).
 """
 
 from __future__ import annotations
 
+from orchestrator import paths
 import json
 import os
 import re
 import subprocess
 import tempfile
 
-from ..core.slots import model_turn
+from orchestrator.core.slots import model_turn
 
 
 def _bin() -> str:
@@ -62,7 +63,7 @@ def _env(cwd: str | None = None) -> dict:
     env["PATH"] = os.path.dirname(_bin()) + os.pathsep + os.environ.get("PATH", "")
     if cwd:
         env["PWD"] = os.path.abspath(cwd)
-    from .opencode_server import xdg_env
+    from orchestrator.services.engines.opencode_server import xdg_env
 
     env.update(xdg_env())  # свой каталог конфига оркестратора; ~/.config/opencode на хосте — для ручной работы
     return env
@@ -87,7 +88,7 @@ class OpencodeService:
         # xhigh («думай тщательно, проверяй альтернативы»). Вариант модели (`#low|medium|xhigh`, объявлены в
         # opencode.json — deploy/install.sh) — по агенту хода; нет варианта в конфиге — opencode берёт модель как есть
         self.effort = {str(k): str(v) for k, v in (effort or {}).items() if v}
-        self.server = server  # постоянный `opencode serve` (services/opencode_server) вместо сервера на каждый ход
+        self.server = server  # постоянный `opencode serve` (services/engines/opencode_server) вместо сервера на каждый ход
         self.server_port = server_port
 
     def _model(self, model) -> str:
@@ -120,7 +121,7 @@ class OpencodeService:
     ) -> tuple[str, str]:
         """Агентный прогон в cwd. Возвращает (final_text, session_id). Правки не коммитит.
         fork=True (с resume): ход в форке — видит историю, основная сессия не меняется; id форка."""
-        from . import opencode_server
+        from orchestrator.services.engines import opencode_server
 
         srv = (
             opencode_server.ensure(_bin(), _env(None), getattr(self, "server_port", 49480), self.log)
@@ -410,7 +411,7 @@ _LAST = __import__("threading").local()  # тексты последнего х�
 
 
 def _turns_log() -> str:
-    pkg = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    pkg = paths.ROOT
     return os.path.join(os.environ.get("ORC_STATE") or os.path.join(pkg, "var"), "model_turns.jsonl")
 
 

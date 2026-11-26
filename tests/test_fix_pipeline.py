@@ -141,7 +141,7 @@ class TestFixPipeline(unittest.TestCase):
         self.assertEqual(mr_.call_count, 1)
 
     def test_live_rebase_waits_and_reads_merge_error(self):
-        from orchestrator.services.gitlab_live import GitlabLive
+        from orchestrator.services.gitlab_api.live import GitlabLive
 
         states = iter(
             [

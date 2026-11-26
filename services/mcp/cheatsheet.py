@@ -6,7 +6,7 @@ build_contents({commit}) вместо {ref}, по 2–3 вызова search() р
 instructions (deploy/opencode-agents.json) — один раз на сессию, не в каждый ход; тест держит его в синхроне
 с TOOLS.
 
-Обновить: python3 -m orchestrator.services.mcp_cheatsheet > config/opencode/mcp_cheatsheet.md
+Обновить: python3 -m orchestrator.services.mcp.cheatsheet > config/opencode/mcp_cheatsheet.md
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ HEAD = (
 
 
 def render() -> str:
-    from orchestrator.services import mcp_bags, mcp_gitlab
+    from orchestrator.services.mcp import bags as mcp_bags
+    from orchestrator.services.mcp import gitlab as mcp_gitlab
 
     out = [HEAD]
     for server, mod in (("orcgitlab", mcp_gitlab), ("orcbags", mcp_bags)):

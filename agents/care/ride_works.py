@@ -18,7 +18,7 @@ _KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 
 def works(ctx, conanfile: str, include_blocked: bool = False) -> dict[str, dict]:
     """Мои готовые MR по работам: {тикет: {"adcu": MR|None, "pkgs": [{mr, refs}], "title"}}."""
-    from ...services.aw_migration import PROJECT
+    from orchestrator.services.aw.migration import PROJECT
     from ..inbox import ride_pin
 
     gl = ctx.services.gitlab

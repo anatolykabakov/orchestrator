@@ -39,7 +39,7 @@ class TestLintFix(unittest.TestCase):
                 f.write("\n")
 
         with (
-            mock.patch("orchestrator.services.repo.precommit_fix", side_effect=fake_precommit),
+            mock.patch("orchestrator.services.vcs.repo.precommit_fix", side_effect=fake_precommit),
             mock.patch.object(L.work, "commit", return_value=["params.json"]) as commit,
             mock.patch.object(L.work, "push", return_value="abc"),
         ):

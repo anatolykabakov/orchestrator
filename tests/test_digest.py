@@ -314,7 +314,7 @@ class TestEvents(unittest.TestCase):
 
 class TestMcpTools(unittest.TestCase):
     def test_mr_discussions_groups_threads(self):
-        from orchestrator.services import mcp_gitlab as m
+        from orchestrator.services.mcp import gitlab as m
 
         m._GL = EvGitlab()
         try:
@@ -477,7 +477,7 @@ class TestModelHealth(unittest.TestCase):
         led = Ledger(os.path.join(d, "l.sqlite3"))
         led.audit("fix_comments.fix", "x", "ok")
         led.audit("fix_comments.human", "x", "ok")
-        with mock.patch("orchestrator.services.opencode._turns_log", return_value=log):
+        with mock.patch("orchestrator.services.engines.opencode._turns_log", return_value=log):
             out = "\n".join(Dg.model_health(SimpleNamespace(ledger=led)))
         self.assertIn("ходов 3: без итога 1 (33%), JSON не разобран 1 из 2", out)
         self.assertIn("самый долгий 47 мин", out)

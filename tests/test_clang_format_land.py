@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services import clang_format as CF
+from orchestrator.services.vcs import clang_format as CF
 
 
 def sh(cwd, *a):

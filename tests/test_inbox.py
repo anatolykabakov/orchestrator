@@ -112,7 +112,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
         from unittest import mock
 
         from orchestrator.agents.inbox import gitlab as G
-        from orchestrator.services import replay_tool as R
+        from orchestrator.services.replay import tool as R
 
         mr = {"id": "g/p!7", "project": "g/p", "branch": "f", "mine": False, "title": "x"}
         cmd = {"mr": mr, "id": "t2", "last_note_id": "n5", "text": "@qwen сделай A/B тест"}

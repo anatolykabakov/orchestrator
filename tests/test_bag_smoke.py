@@ -3,7 +3,7 @@
 import unittest
 from unittest import mock
 
-from orchestrator.services import bag_smoke as S
+from orchestrator.services.bags import smoke as S
 
 
 class Store:
@@ -29,8 +29,8 @@ class TestSmoke(unittest.TestCase):
         with (
             mock.patch("orchestrator.services.bags.BagStore", Store),
             mock.patch("orchestrator.services.bags.build_info", return_value="СБОРКА: adcu_soc_sw abc"),
-            mock.patch("orchestrator.services.bagread.frames", frames),
-            mock.patch("orchestrator.services.bagread._bag", return_value=object()),
+            mock.patch("orchestrator.services.bags.read.frames", frames),
+            mock.patch("orchestrator.services.bags.read._bag", return_value=object()),
         ):
             out = S.smoke("/r", "BAG_X")
         self.assertIn("активен (status 12) 62%", out)
@@ -45,7 +45,7 @@ class TestSmoke(unittest.TestCase):
         with (
             mock.patch("orchestrator.services.bags.BagStore", Store),
             mock.patch("orchestrator.services.bags.build_info", return_value="СБОРКА: adcu_soc_sw abc"),
-            mock.patch("orchestrator.services.bagread._bag", bad),
+            mock.patch("orchestrator.services.bags.read._bag", bad),
         ):
             out = S.smoke("/r", "BAG_X")
         self.assertIn("СБОРКА", out)

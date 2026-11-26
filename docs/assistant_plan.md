@@ -330,7 +330,7 @@ jira_comments, окно 30 дней (неотвеченный комментар
 ## AW-миграция и накатный бот (17.11)
 
 ROADMAP перевода atom_app на Appware — `~/atom/aw_migration_roadmap.md` (инициатива ADAS-52330). Оркестратор:
-- `services/aw_migration.py` — разбор легаси-цикла `atomApptoCAN_node.cpp` кодом: паспорт ноды (каждый вызов со
+- `services/aw/migration.py` — разбор легаси-цикла `atomApptoCAN_node.cpp` кодом: паспорт ноды (каждый вызов со
   строкой и функцией, входы и есть ли они на шине BSW AW-адаптера / CameraFrameAdapter / J3Adapter, мосты, файлы,
   тесты), гейт критерия ADAS-52330, статус всех нод с эпиками (MCP `aw_status`, `aw_node_passport`);
 - скилл `config/skills/aw-node-migration` — шаблон переезда, ловушки, примерные MR;

@@ -48,7 +48,7 @@ CONFIG_DEFAULTS = {"max_prediction_interval_ms": 500, "marking_memory_ms": 1000}
 
 # --- источники из клона LMB ----------------------------------------------------------------------------------
 def _clone(ctx) -> str:
-    from ....services.repo import checkout_path
+    from orchestrator.services.vcs.repo import checkout_path
 
     return checkout_path(ctx.settings, LMB_PROJECT)
 
@@ -436,7 +436,7 @@ class Lmb(Node):
                         "sign_agree", "k_ratio_med", "wide_frac"}
 
     def load(self, ctx, bag: str, motion: dict):
-        from ....services.bagread import env_root
+        from orchestrator.services.bags.read import env_root
         from ....services.bags import BagStore
 
         clone = _clone(ctx)

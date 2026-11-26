@@ -24,7 +24,7 @@ def _ctx():
 
 
 def catalog(bag: str, flt: str = "") -> None:
-    from ....services.signals import Signals
+    from orchestrator.services.bags.signals import Signals
 
     sg = Signals(bag)
     for n, (t, _f, _d) in sorted(sg.catalog().items()):
@@ -34,7 +34,7 @@ def catalog(bag: str, flt: str = "") -> None:
 
 
 def series(bag: str, names: list[str]) -> None:
-    from ....services.signals import Signals
+    from orchestrator.services.bags.signals import Signals
 
     sg = Signals(bag)
     rows, missing = sg.load(names)

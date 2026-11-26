@@ -26,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-from .bags import BagError, BagStore, fmt_ms, parse_time
+from orchestrator.services.bags import BagError, BagStore, fmt_ms, parse_time
 
 HOME = Path(os.path.expanduser("~/atom/.orc"))
 SRC = HOME / "replay-src"
@@ -100,7 +100,7 @@ def _zone_s(store: BagStore, bag: str) -> float:
 # --- стенды ------------------------------------------------------------------------------------
 def _bag_pins(store: BagStore, bag: str) -> dict:
     """Пакеты сборки, на которой записан бэг (паспорт: «пакеты (conan.lock коммита): name ver@chan, …»)."""
-    from .bags import passport
+    from orchestrator.services.bags import passport
 
     text = passport(store, bag)
     line = next((ln for ln in text.splitlines() if "пакеты (conan.lock коммита)" in ln), "")
@@ -123,8 +123,8 @@ def _resolve(spec: str, store: BagStore | None, bag: str) -> str:
         return pins[name]
     m = re.fullmatch(r"mr-?(\d+)", how)
     if m:
-        from . import facts
-        from .gitlab_live import GitlabLive
+        from orchestrator.services import facts
+        from orchestrator.services.gitlab_api.live import GitlabLive
 
         project = facts.packages().get(name)
         if not project:
@@ -145,7 +145,7 @@ def _lock_of(spec: str) -> tuple[str, Path]:
     """«lock@<project>!N» (adcu!2830 — сокращение) → (метка с head-sha, путь к conan.lock MR на его head);
     «lock@<project>» без !N — лок головы master (стенд A для проверки MR adcu на регресс).
     Версии из лока берутся только для пакетов, которые replay вообще требует (build_with.sh --from-lock)."""
-    from .gitlab_live import GitlabLive
+    from orchestrator.services.gitlab_api.live import GitlabLive
 
     ref = spec.partition("@")[2]
     m = re.fullmatch(r"([\w./-]+?)(?:!(\d+))?", ref)
@@ -219,7 +219,7 @@ def _replay_ref(spec: str) -> tuple[str, str]:
     ref = spec.partition("@")[2].strip() or "master"
     branch, label = ref, f"replay@{ref}"
     if ref.startswith("!"):
-        from .gitlab_live import GitlabLive
+        from orchestrator.services.gitlab_api.live import GitlabLive
 
         m = GitlabLive().get_mr(f"adas/replay{ref}") or {}
         branch = m.get("branch") or m.get("source_branch") or ""
@@ -291,9 +291,9 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
         args += ["--from-lock", str(path)]
     for r in refs[len(locks) :]:
         args += ["--set", r]
-    from .heavy import wrap
+    from orchestrator.services.vcs.heavy import wrap
 
-    args = wrap(args)  # сборка стенда — тоже тяжёлая работа: ждёт слот (services/heavy.py)
+    args = wrap(args)  # сборка стенда — тоже тяжёлая работа: ждёт слот (services/vcs/heavy.py)
     with open(log, "w") as f:
         p = subprocess.Popen(
             args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(d)
@@ -318,7 +318,7 @@ RECORDED_PLANNER = "/engineering/adcu/debug/ZMQ/navigation_api/ACCPlannerState"
 def _recorded_set_speed(root, store: BagStore, bag: str, a: float, b: float) -> float | None:
     """Целевая скорость, заданная водителем на машине (записанный ACCPlannerState.target_speed, м/с →
     км/ч, медиана окна). Нет топика в бэге — None (DA останется на своей скорости по умолчанию)."""
-    from . import bagread
+    from orchestrator.services.bags import read as bagread
 
     if RECORDED_PLANNER not in {t["topic"] for t in store.topics(bag)}:
         return None
@@ -338,7 +338,7 @@ def input_gaps(root, bag: str, topics: list[str], t_from: float, t_to: float) ->
     """Дыры в записи шасси/IMU внутри окна, где DA должен работать: на дыре ≥ SIGNAL_GAP_S DA в replay
     выключается каждый раз («сигналы устарели») — окно непригодно, повторять прогон бессмысленно
     (15.11: BAG_2026_11_11_09_59_44 10:18:45 — ChassisPacket 440 мс, три попытки впустую)."""
-    from . import bagread
+    from orchestrator.services.bags import read as bagread
 
     out = []
     for t in topics:
@@ -358,7 +358,7 @@ def input_gaps(root, bag: str, topics: list[str], t_from: float, t_to: float) ->
 def _player_start(bag_dir: Path, zone_s: float, topics: list[str]) -> float:
     """t=0 плеера — начало самого раннего скачанного сегмента среди проигрываемых топиков (скачанные, но не
     проигрываемые, например Localization/Debug, его не сдвигают). Имена сегментов — местное время."""
-    from .bags import topic_dir
+    from orchestrator.services.bags import topic_dir
 
     best = None
     files = [f for t in topics for f in (bag_dir / topic_dir(t)).glob("*.bin")]
@@ -491,7 +491,7 @@ def run(
             if time.time() - waited > RUN_WAIT_S:
                 return f"стенд {stand_id} занят другим прогоном дольше {RUN_WAIT_S // 60} мин — повтори позже"
             time.sleep(5)
-    from .heavy import slot
+    from orchestrator.services.vcs.heavy import slot
 
     t_wall = time.time()
     artifacts = []
@@ -653,7 +653,7 @@ TAP_TOPICS = (
     "rcta",
     "ahb",
 )
-TAP_RUNNER = Path(__file__).with_name("replay_tap_run.py")
+TAP_RUNNER = Path(__file__).with_name("tap_run.py")
 DEFAULT_CALIB = "config/share/atom/calibrations/configs/15_PT-1011/calibrations"
 
 
@@ -671,7 +671,7 @@ def _python_build(stand_id: str) -> str:
     if log.exists() and not _pyreplay(d) and "error" in log.read_text(errors="replace").lower():
         err = [ln for ln in log.read_text(errors="replace").splitlines() if "error" in ln.lower()][-3:]
         return f"стенд {stand_id}: биндинги pyreplay не собрались (лог {log}):\n" + "\n".join(e[:300] for e in err)
-    from .heavy import wrap
+    from orchestrator.services.vcs.heavy import wrap
 
     cmd = (
         'conan build conan -s build_type=Release -o "&:build_python_bindings=True" --lockfile=conan/conan.lock '
@@ -793,7 +793,7 @@ def tap(
         "fields": fmap,
         "out": str(out / "out.csv"),
     }
-    from .heavy import slot
+    from orchestrator.services.vcs.heavy import slot
 
     lock = open(STANDS / f"{stand_id}.run.lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)  # стенд один на прогон (run и tap делят build/Release и config)
@@ -1438,7 +1438,7 @@ def fix_check(
     """Фикс MR модуля на окне бэга одним вызовом: A — сборка ADCU с головы master (lock@adcu), B — то же +
     пакет, опубликованный пайплайном MR (pkg@mr-N) и with_pins (зависимости фикса: «adas-spec@mr-129»).
     Стенды не готовы — запускает сборку и говорит повторить; готовы — A/B в фоне (id задания)."""
-    from . import facts
+    from orchestrator.services import facts
 
     proj, _, iid = mr.strip().rpartition("!")
     pkg = next((k for k, v in facts.packages().items() if v == proj), "")

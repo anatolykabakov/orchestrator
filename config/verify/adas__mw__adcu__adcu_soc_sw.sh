@@ -39,5 +39,5 @@ if [ "${ORC_ADCU_VERIFY:-local}" = "local" ]; then
   ctest_retry out/tests
   exit $?
 fi
-PYTHONPATH="$(dirname "$ORC_ROOT")${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m orchestrator.services.ci_verify \
+PYTHONPATH="$(dirname "$ORC_ROOT")${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m orchestrator.services.vcs.ci_verify \
   --project adas/mw/adcu/adcu_soc_sw --job "build eng TDA4 SOC"

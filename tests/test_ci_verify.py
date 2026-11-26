@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services import ci_verify as V
+from orchestrator.services.vcs import ci_verify as V
 
 
 class TestSnapshot(unittest.TestCase):

@@ -283,14 +283,14 @@ def _combined(ctx, post: dict, c: dict) -> bool:
 
 
 def master_conanfile(ctx) -> str:
-    from ...services import aw_migration
+    from orchestrator.services.aw import migration as aw_migration
 
     src = aw_migration.fetch(ctx, "master")
     return src.show("conan/conanfile.py") if src else ""
 
 
 def ride_project() -> str:
-    from ...services.aw_migration import PROJECT
+    from orchestrator.services.aw.migration import PROJECT
 
     return PROJECT
 

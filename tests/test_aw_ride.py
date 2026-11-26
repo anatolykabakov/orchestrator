@@ -203,9 +203,9 @@ class TestBranch(_Base):
     def test_squash_per_mr_conflict_dropped(self):
         items = [{"mr": {"id": f"{AW.APPWARE}!{i}", "iid": i, "title": f"MR {i}"}} for i in (1, 2, 3)]
         with (
-            mock.patch("orchestrator.services.repo.ensure_repo", return_value=self.base),
-            mock.patch("orchestrator.services.repo.git_authurl", return_value=None),
-            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=self.base),
+            mock.patch("orchestrator.services.vcs.repo.git_authurl", return_value=None),
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
             mock.patch("orchestrator.agents.taskctx.lockdir", return_value=self.tmp),
             mock.patch.object(AW, "_resolve"),  # модель не разрешила — маркеры остались
         ):

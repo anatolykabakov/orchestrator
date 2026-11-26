@@ -20,7 +20,7 @@ from orchestrator.agents.inbox import ride_pin as RP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import aw_migration as A
+from orchestrator.services.aw import migration as A
 from orchestrator.services import units
 
 MAIN = """
@@ -260,7 +260,7 @@ class TestRideWork(unittest.TestCase):
 
     def test_ride_after_build_and_foreign_check(self):
         with (
-            mock.patch("orchestrator.services.repo.build_ok", return_value=True) as build,
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True) as build,
             mock.patch("orchestrator.agents.work.push", return_value=True) as push,
         ):
             r = self._ride()
@@ -277,7 +277,7 @@ class TestRideWork(unittest.TestCase):
 
     def test_red_build_not_pushed(self):
         with (
-            mock.patch("orchestrator.services.repo.build_ok", return_value=False),
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=False),
             mock.patch("orchestrator.agents.work.push") as push,
         ):
             r = self._ride()
@@ -324,7 +324,7 @@ class TestRideWork(unittest.TestCase):
             open(f, "w").write(text)
 
         with (
-            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
             mock.patch("orchestrator.agents.work.push", return_value=True) as push,
         ):
             r = self._ride(resolve=resolve)
@@ -376,7 +376,7 @@ class TestRideWork(unittest.TestCase):
         with (
             mock.patch.object(RP, "apply_pins", side_effect=pins),
             mock.patch.object(RP, "check_graph", return_value=(True, "")) as graph,
-            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
             mock.patch("orchestrator.agents.work.push", return_value=True),
         ):
             r = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8")
@@ -411,7 +411,7 @@ class TestRideWork(unittest.TestCase):
         with (
             mock.patch.object(RP, "apply_pins", side_effect=pins),
             mock.patch.object(RP, "check_graph", return_value=(True, "")),
-            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
             mock.patch("orchestrator.agents.work.push", return_value=True),
         ):
             other = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8", supersede={"nav": "nav/6@atom/temp"})
@@ -422,7 +422,7 @@ class TestRideWork(unittest.TestCase):
 
     def test_already_in_ride(self):
         with (
-            mock.patch("orchestrator.services.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
             mock.patch("orchestrator.agents.work.push", return_value=True),
         ):
             self._ride()
@@ -974,7 +974,7 @@ class TestPassportFacts(unittest.TestCase):
 
 class TestLockUpdate(unittest.TestCase):
     def test_deps_change_triggers_lock(self):
-        from orchestrator.services import repo as R
+        from orchestrator.services.vcs import repo as R
 
         d = tempfile.mkdtemp()
         _git(d, "init", "-q")

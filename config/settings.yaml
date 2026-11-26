@@ -245,7 +245,7 @@ task_watch:
     closed_days: 1
     stale_days: 5
 
-# Постоянный `opencode serve` для ходов демона (services/opencode_server, 23.11): MCP не переподключается каждый ход —
+# Постоянный `opencode serve` для ходов демона (services/engines/opencode_server, 23.11): MCP не переподключается каждый ход —
 # каталог инструментов 1 раз вместо 5–8 за сессию, без «Unknown tool»; таймаут — session.interrupt на сервере; сервер
 # недоступен — ход по-старому (--standalone). Свой порт: 49374 занят opencode хоста.
 opencode:

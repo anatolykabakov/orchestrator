@@ -21,8 +21,8 @@ from ...core import ForEach, Limit, Produce
 from ...core import registry
 from ...core.errors import SkipItem
 from ...services import build_ok, precommit_fix, repo_lock
-from ...services.repo import discard, touched_locks
-from ...services.gitlab_live import trace_errors
+from orchestrator.services.vcs.repo import discard, touched_locks
+from orchestrator.services.gitlab_api.live import trace_errors
 from . import bump_deps as BD
 from .. import prompts, work
 from .lint import _lint_fix  # noqa: F401 — реэкспорт
@@ -319,7 +319,7 @@ def _lock_update(ctx, gl, mr, lock_failed):
 
 def _do_subdrift(ctx, gl, mr, paths):
     """Указатель подмодуля в MR откатил бот CI (lint-коммит) — вернуть кодом и запушить (agents/care/subdrift)."""
-    from ...services.repo import checkout_path
+    from orchestrator.services.vcs.repo import checkout_path
     from . import subdrift
 
     if not ctx.dry_run:  # на этот head — один раз, чем бы ни кончилось

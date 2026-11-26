@@ -10,7 +10,7 @@ from orchestrator.agents import taskctx as T
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import opencode as OC
+from orchestrator.services.engines import opencode as OC
 from orchestrator.services import units
 
 

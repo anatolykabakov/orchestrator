@@ -12,7 +12,7 @@ from orchestrator.agents import taskctx
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services.claude_code import ClaudeCodeService, _project_dir
+from orchestrator.services.engines.claude_code import ClaudeCodeService, _project_dir
 
 
 class Eng:
@@ -128,7 +128,7 @@ class TestGitRead(unittest.TestCase):
         )
 
     def _call(self, repo, args):
-        from orchestrator.services import mcp_gitlab as m
+        from orchestrator.services.mcp import gitlab as m
 
         with mock.patch.dict(os.environ, {"ORC_WORKSPACE": self.ws}):
             return m._git_read({"repo": repo, "args": args})
@@ -151,7 +151,7 @@ class TestOpencodeFailure(unittest.TestCase):
     def test_stderr_is_not_an_answer(self):
         from types import SimpleNamespace
         from unittest import mock
-        from orchestrator.services import opencode as O
+        from orchestrator.services.engines import opencode as O
 
         svc = O.OpencodeService.__new__(O.OpencodeService)
         svc.log, svc.timeout = None, 10
@@ -166,7 +166,7 @@ class TestJsonNotLast(unittest.TestCase):
         import json as _j
         from types import SimpleNamespace
         from unittest import mock
-        from orchestrator.services import opencode as O
+        from orchestrator.services.engines import opencode as O
 
         lines = [
             _j.dumps({"type": "text", "part": {"text": 'Итог:\n```json\n{"type": "analysis", "steps": []}\n```'}}),

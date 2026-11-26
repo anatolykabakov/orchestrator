@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from orchestrator.services import heavy
+from orchestrator.services.vcs import heavy
 
 
 class TestHeavySlot(unittest.TestCase):

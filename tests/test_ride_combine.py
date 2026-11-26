@@ -81,8 +81,8 @@ class TestCombineGit(unittest.TestCase):
         item = {"pkg": "navigation", "their": f"navigation/0.16.0-1-g{their[:7]}@atom/temp", "ours": "o",
                 "mr": _work()["pkgs"][0]["mr"]}
         with (
-            mock.patch("orchestrator.services.repo.ensure_repo", return_value=self.base),
-            mock.patch("orchestrator.services.repo.git_authurl", return_value=None),
+            mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=self.base),
+            mock.patch("orchestrator.services.vcs.repo.git_authurl", return_value=None),
             mock.patch("orchestrator.agents.taskctx.lockdir", return_value=self.tmp),
         ):
             return RC.run_combine(self._ctx(), {"unit": "ADAS-1", "post": POST, "item": item}), item

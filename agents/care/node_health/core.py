@@ -255,7 +255,7 @@ def select(ctx, _p):
     """Свежие бэги (каталог за node_health.days) × включённые ноды, ещё не измеренные; версии — по коммиту прошивки."""
     import datetime as dt
 
-    from ....services import bag_fitness
+    from orchestrator.services.bags import fitness as bag_fitness
     from ....services.bags import DEFAULT_API, catalog
     from ..ride_review import ride_versions
 
@@ -263,7 +263,7 @@ def select(ctx, _p):
     rows = catalog(DEFAULT_API, today - dt.timedelta(days=int(ctx.settings.get("node_health.days", 2))), today, limit=500)
     # 23.11: на выходных катали сборки не из наката (pt-1045, 4 сборки) — замера не было ни одного; все бэги
     # (node_health.all_bags) — не из наката группируются по сборке «сборка <sha>». Годность по каталогу (длина,
-    # распакован, не ноутбук) — services/bag_fitness; движение по GNSS — в one(), до скачивания топиков.
+    # распакован, не ноутбук) — services/bags/fitness; движение по GNSS — в one(), до скачивания топиков.
     all_bags = bool(ctx.settings.get("node_health.all_bags", True))
     nodes = enabled(ctx)
     out, by_sha = [], {}
@@ -299,8 +299,8 @@ def select(ctx, _p):
 
 @registry.agent("node_health.one")
 def one(ctx, item):
-    from ....services import bag_fitness
-    from ....services.bagread import env_root
+    from orchestrator.services.bags import fitness as bag_fitness
+    from orchestrator.services.bags.read import env_root
 
     nd = NODES[item.get("node") or "lmb"]
     done = k_done(nd.name)

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from .bags import BagError, BagStore, PREFIX
+from orchestrator.services.bags import BagError, BagStore, PREFIX
 
 CAN_BUSES = ("ch", "bd", "pt", "et")
 
@@ -32,7 +32,7 @@ def _is_signal_topic(topic: str) -> bool:
 @lru_cache(maxsize=512)
 def _fields(topic: str) -> tuple[tuple[str, object], ...]:
     """Поля сообщения топика: ((имя, значение по умолчанию), …); пусто — тип не известен."""
-    from .bagread import proto_for
+    from orchestrator.services.bags.read import proto_for
 
     try:
         cls = proto_for(topic)
@@ -71,7 +71,7 @@ class Signals:
     """Сигналы одного бега: каталог (без скачивания), докачка нужных топиков, ряды значений."""
 
     def __init__(self, bag: str, root: str | None = None, store: BagStore | None = None):
-        from .bagread import env_root
+        from orchestrator.services.bags.read import env_root
 
         self.bag = bag
         self.root = root or env_root()
@@ -97,7 +97,7 @@ class Signals:
 
     def values(self, name: str) -> list[str]:
         """Возможные значения enum-сигнала (номер → имя по порядку номеров); не enum — []."""
-        from .bagread import proto_for
+        from orchestrator.services.bags.read import proto_for
 
         hit = self.catalog().get(name)
         if not hit:
@@ -122,7 +122,7 @@ class Signals:
 
     def series(self, names: list[str]) -> dict[str, list[tuple[int, object]]]:
         """{сигнал: [(мс, значение)]} по времени; сигнала нет в беге — нет ключа. Топики должны быть скачаны."""
-        from .bagread import frames
+        from orchestrator.services.bags.read import frames
 
         cat = self.catalog()
         by_topic: dict[str, list[str]] = {}

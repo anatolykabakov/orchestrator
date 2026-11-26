@@ -31,7 +31,7 @@ class TestGroupGrep(unittest.TestCase):
 
 class TestAwInventory(unittest.TestCase):
     def test_legacy_vs_typed_src_vs_tests(self):
-        from orchestrator.services import aw_inventory as inv
+        from orchestrator.services.aw import inventory as inv
 
         class G:
             def grep(self, project, query, ref, limit):

@@ -14,7 +14,7 @@ from __future__ import annotations
 import fnmatch
 import subprocess
 
-from ...services.repo import build_ok, git_authurl, git_net, last_build_log, push_branch, stage_all
+from orchestrator.services.vcs.repo import build_ok, git_authurl, git_net, last_build_log, push_branch, stage_all
 from .. import work
 from ..taskctx import session_key
 

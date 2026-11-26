@@ -7,8 +7,8 @@ import sys
 import unittest
 from unittest import mock
 
-from orchestrator.services import mcp_cheatsheet
-from orchestrator.services import mcp_gitlab as M
+from orchestrator.services.mcp import cheatsheet as mcp_cheatsheet
+from orchestrator.services.mcp import gitlab as M
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -56,9 +56,9 @@ class McpNarrow(unittest.TestCase):
 
     def test_build_check_red_lists_failed_tests_and_caps_excerpt(self):
         log = "\n".join(["[ RUN      ] T.A"] + ["noise"] * 30 + ["[  FAILED  ] T.A"] + [f"x.cpp:{i}: error: e" * 5 for i in range(400)])
-        with mock.patch("orchestrator.services.repo.build_ok", return_value=False), \
-                mock.patch("orchestrator.services.repo.last_build_log", return_value=log), \
-                mock.patch("orchestrator.services.repo.last_build_log_path", return_value="/l.log"), \
+        with mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=False), \
+                mock.patch("orchestrator.services.vcs.repo.last_build_log", return_value=log), \
+                mock.patch("orchestrator.services.vcs.repo.last_build_log_path", return_value="/l.log"), \
                 mock.patch("subprocess.run", return_value=mock.Mock(stdout="git@h:adas/x.git\n")), \
                 mock.patch("os.path.isdir", return_value=True):
             out = M._build_check({"path": "/workspace/atom/.orc/x"})
@@ -70,7 +70,7 @@ class Cheatsheet(unittest.TestCase):
     def test_file_matches_tools(self):
         with open(os.path.join(ROOT, "config", "opencode", "mcp_cheatsheet.md"), encoding="utf-8") as f:
             self.assertEqual(f.read(), mcp_cheatsheet.render(),
-                             "обнови: python3 -m orchestrator.services.mcp_cheatsheet > config/opencode/mcp_cheatsheet.md")
+                             "обнови: python3 -m orchestrator.services.mcp.cheatsheet > config/opencode/mcp_cheatsheet.md")
 
     def test_in_opencode_instructions(self):
         with open(os.path.join(ROOT, "deploy", "opencode-agents.json"), encoding="utf-8") as f:

@@ -153,7 +153,7 @@ def apply_pins(path: str, refs: list[str]) -> dict:
 def pin(ctx, branch: str, refs: list[str], ref: str) -> dict:
     """Пины в ветку: граф до правки → правка conanfile → граф (+ зависимые пины, один раунд) → коммит → push.
     → {"ok": True, "sha", "done": [...]} или {"refused": причина}."""
-    from ...services.repo import repo_lock
+    from orchestrator.services.vcs.repo import repo_lock
     from .. import work
     from ..taskctx import lockdir
 
@@ -236,7 +236,7 @@ def render_facts(
 def facts(ctx, branch: str) -> str:
     """Факты о накатной ветке: fetch в клоне демона (под repo_lock), log/show по refs, открытые MR из GitLab.
     Не получилось (нет ветки, сеть) — пусто: чат ответит без блока."""
-    from ...services.repo import daemon_path, git_authurl, git_net, repo_lock
+    from orchestrator.services.vcs.repo import daemon_path, git_authurl, git_net, repo_lock
     from ..taskctx import lockdir
 
     base = daemon_path(ctx.settings, PROJECT)
@@ -348,7 +348,7 @@ def update(ctx, branch: str, ref: str) -> dict:
     """Слить master в накатную ветку: merge --no-ff; конфликт только в conanfile / conan.lock — conanfile master +
     пины ветки, лок перегенерировать (он же проверка графа); конфликт в коде — отказ. Push без force (слияние
     поверх ветки). → {"ok", "sha", "commits", "kept"} | {"refused"} | {"dry"}."""
-    from ...services.repo import repo_lock
+    from orchestrator.services.vcs.repo import repo_lock
     from .. import work
     from ..taskctx import lockdir
 
@@ -418,7 +418,7 @@ def update_text(branch: str, r: dict) -> str:
 def touched_nodes(before: str, after: str) -> set[str]:
     """Ноды atom_app, у которых между двумя версиями atomApptoCAN_node.cpp поменялись вызовы, регистрация, ключ
     конфига или которые появились/пропали."""
-    from ...services.aw_migration import nodes
+    from orchestrator.services.aw.migration import nodes
 
     b, a = nodes(before), nodes(after)
 
@@ -462,7 +462,7 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
     lock ветки, перегенерированный по её графу → «чужое не тронуто» → сборка adcu + тесты → один коммит
     `ADAS-N: … (MR…)` в своей ветке `orc/ride-<версия>-<тикет>` — в ветку наката сами не пушим (18.11), MR в неё
     открывает ride_bot. → {"ok", "source", "sha", "nodes", "pins", "resolved", "mrs", "combined"} | {"refused"} | {"dry"}."""
-    from ...services.repo import build_ok, git_authurl, git_net, lock_dep, repo_lock
+    from orchestrator.services.vcs.repo import build_ok, git_authurl, git_net, lock_dep, repo_lock
     from ..taskctx import lockdir
 
     git = ctx.services.git
@@ -478,7 +478,7 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
             return {"refused": f"ветки {branch} в adcu нет (или fetch упал)"}
 
         def version(r: str) -> dict:
-            from ...services.aw_migration import MAIN
+            from orchestrator.services.aw.migration import MAIN
 
             return {
                 "main": _git(wt.path, "show", f"{r}:{MAIN}").stdout,

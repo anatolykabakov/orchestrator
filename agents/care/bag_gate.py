@@ -29,7 +29,7 @@ def replay_flags(mr: str = "") -> list[str]:
     import os
     import subprocess
 
-    from ...services.replay_tool import node_flags
+    from orchestrator.services.replay.tool import node_flags
 
     base = os.path.expanduser("~/atom/.orc/replay")
     ref = "origin/master"
@@ -60,9 +60,9 @@ def replay_flag(var: str, key: str, flags: list[str]) -> str:
 
 
 def pick(rows: list[dict], cls: str, n: int = 3, min_s: int = 120, settings=None) -> list[dict]:
-    """Свежие беги под ноду: распакованы, не короче min_s, годны по каталогу (services/bag_fitness: не реплей с
+    """Свежие беги под ноду: распакованы, не короче min_s, годны по каталогу (services/bags/fitness: не реплей с
     ноутбука, сборка не грязная), новые первыми; парковке — с тегом парковки."""
-    from ...services.bag_fitness import catalog_check
+    from orchestrator.services.bags.fitness import catalog_check
 
     ok = [
         r
@@ -119,8 +119,8 @@ def queue_gate(ctx, key: str, node: str, mr: dict | None = None) -> int | None:
 
 @queue.handler(BAG_KIND)
 def run(ctx, p: dict) -> dict:
-    from ...services import aw_migration
-    from ...services.bagread import env_root
+    from orchestrator.services.aw import migration as aw_migration
+    from orchestrator.services.bags.read import env_root
     from ...services.bags import DEFAULT_API, BagStore, catalog
     from . import ride_bot, ride_checklist
 
@@ -142,7 +142,7 @@ def run(ctx, p: dict) -> dict:
         int(ctx.settings.get("bag_gate.min_s", 120)),
         ctx.settings,
     ):
-        from ...services.bag_fitness import motion_check
+        from orchestrator.services.bags.fitness import motion_check
 
         why, _m = motion_check(ctx.ledger, env_root(), r["bag_name"], ctx.settings)
         if why:  # 23.11: беги, где машина стояла, — не база для сравнения

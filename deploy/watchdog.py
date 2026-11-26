@@ -34,7 +34,7 @@ def _sh(*cmd) -> subprocess.CompletedProcess:
 def _post(text: str) -> bool:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # ~/atom — пакет orchestrator
     try:
-        from orchestrator.services.mattermost_live import MattermostLive
+        from orchestrator.services.integrations.mattermost import MattermostLive
 
         from orchestrator.services.identity import notify_channel
 
@@ -50,9 +50,9 @@ NB_LOG = pathlib.Path.home() / ".cache" / "orc-netbird-up.log"
 
 def _netbird(st: dict, now: str) -> None:
     """VPN не подключён → вход через SSO: ссылка в канал; подключился — строка «подключён».
-    Логика входа — services/netbird (та же, что у MCP orcgitlab.netbird для чата)."""
+    Логика входа — services/integrations/netbird (та же, что у MCP orcgitlab.netbird для чата)."""
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # ~/atom — пакет orchestrator
-    from orchestrator.services import netbird
+    from orchestrator.services.integrations import netbird
 
     d = netbird.login()
     if d["connected"]:

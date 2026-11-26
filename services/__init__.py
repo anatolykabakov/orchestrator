@@ -1,10 +1,10 @@
 from .fakes import FakeGitlab, FakeJira
-from .opencode import OpencodeService, FakeOpencode
+from orchestrator.services.engines.opencode import OpencodeService, FakeOpencode
 from .runbooks import Runbooks, join_runbooks
-from .gitlab_live import GitlabLive
-from .jira_live import JiraLive
-from .mattermost_live import MattermostLive
-from .repo import (
+from orchestrator.services.gitlab_api.live import GitlabLive
+from orchestrator.services.integrations.jira import JiraLive
+from orchestrator.services.integrations.mattermost import MattermostLive
+from orchestrator.services.vcs.repo import (
     build_ok,
     lock_update,
     precommit_fix,
@@ -17,7 +17,7 @@ from .repo import (
     repo_lock,
     RepoBusy,
 )
-from .git import GitService, Worktree
+from orchestrator.services.vcs.git import GitService, Worktree
 
 __all__ = [
     "FakeGitlab",

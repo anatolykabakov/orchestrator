@@ -34,7 +34,7 @@ def _key(mr_id: str, thread: str) -> str:
 
 def remember(ctx, item: dict, query: str, answer: str) -> list[str]:
     """Id фона из ответа, который ещё идёт → слежение за тредом. → id под слежением."""
-    from ...services import replay_tool as R
+    from orchestrator.services.replay import tool as R
 
     ids = sorted({m for m in R.BG_ID.findall(answer or "") if R.bg_state(m)[0] == "running"})
     if ctx.dry_run:
@@ -70,7 +70,7 @@ def remember(ctx, item: dict, query: str, answer: str) -> list[str]:
 def due(ctx, trigger: str, seen=lambda key: False) -> list[dict]:
     """Проверить слежения: упавшее/просроченное — ответ в тред тут же; готовое — элементы продолжения для
     gitlab_chat.handle_one (тот же тред, та же сессия). seen(ключ дедупа glc) — продолжение уже отвечено."""
-    from ...services import replay_tool as R
+    from orchestrator.services.replay import tool as R
 
     gl = ctx.services.gitlab
     out = []

@@ -3,7 +3,7 @@
 import unittest
 from unittest import mock
 
-from orchestrator.services import bag_ab as AB
+from orchestrator.services.bags import ab as AB
 
 METRIC = """X 10:00:00–10:00:16: 52.9 км/ч
   команда, °: rms в полосе 0.122, частота 0.53 Гц (в полосе 0.53)
@@ -33,7 +33,7 @@ class TestAB(unittest.TestCase):
         with (
             mock.patch("orchestrator.services.facts.config_diff", return_value=DIFF),
             mock.patch.object(AB, "_windows", return_value=[("10:00:00.0", "10:00:16.0", 52)]),
-            mock.patch("orchestrator.services.steer_metrics.window_metrics", return_value=METRIC),
+            mock.patch("orchestrator.services.bags.steer.window_metrics", return_value=METRIC),
         ):
             out = AB.ab(None, "/r", "A", "B", target="appware")
         self.assertIn("отличаются не только appware: ещё navigation", out)

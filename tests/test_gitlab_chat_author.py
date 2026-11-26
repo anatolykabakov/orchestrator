@@ -2,7 +2,7 @@
 
 import unittest
 
-from orchestrator.services.gitlab_live import GitlabLive
+from orchestrator.services.gitlab_api.live import GitlabLive
 
 
 def _note(nid, who, body):

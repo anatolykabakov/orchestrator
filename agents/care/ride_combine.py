@@ -75,7 +75,7 @@ def queue_combine(ctx, unit: str, post: dict, item: dict) -> int | None:
 @queue.handler(KIND)
 def run_combine(ctx, p: dict) -> dict:
     """Их коммит + cherry-pick коммитов моего MR → временная ветка пакета → push (пайплайн соберёт @atom/temp)."""
-    from ...services.repo import ensure_repo, git_authurl, git_net, push_branch, repo_lock
+    from orchestrator.services.vcs.repo import ensure_repo, git_authurl, git_net, push_branch, repo_lock
     from ..taskctx import lockdir
 
     unit, post, item = p["unit"], p["post"], p["item"]

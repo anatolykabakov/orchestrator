@@ -10,7 +10,7 @@ SSO: `netbird up` печатает ссылку и ЖДЁТ входа; проц
 там заявка — файл в общем home (~/.cache/orc-netbird-request), на хосте её подхватывает systemd path-юнит
 (deploy/orc-netbird.path → serve-request) и пишет статус в ~/.cache/orc-netbird-status.json.
 
-Руками: python3 -m orchestrator.services.netbird [status|login|serve-request]
+Руками: python3 -m orchestrator.services.integrations.netbird [status|login|serve-request]
 """
 
 from __future__ import annotations

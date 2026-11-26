@@ -37,7 +37,7 @@ def source_of(ctx, mr: dict | None) -> dict | None:
 
 def port(ctx, ride_mr: dict, before: str, after: str) -> str:
     """Коммиты исходного MR before..after → в ветку MR наката. → '' (перенесено) | причина отказа."""
-    from ...services.repo import ensure_repo, git_authurl, git_net, push_branch, repo_lock
+    from orchestrator.services.vcs.repo import ensure_repo, git_authurl, git_net, push_branch, repo_lock
     from ..taskctx import lockdir
 
     if not before or not after or before == after:

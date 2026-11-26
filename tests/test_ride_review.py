@@ -144,8 +144,8 @@ class TestRideReview(unittest.TestCase):
 
     def _run(self, answer):
         with (
-            mock.patch("orchestrator.services.bag_smoke.smoke", return_value="паспорт"),
-            mock.patch("orchestrator.services.bagread.env_root", return_value="/r"),
+            mock.patch("orchestrator.services.bags.smoke.smoke", return_value="паспорт"),
+            mock.patch("orchestrator.services.bags.read.env_root", return_value="/r"),
             mock.patch.object(RR.work, "turn", return_value=(answer, "s")),
         ):
             return RR.run(self.ctx(), {"unit": "ADAS-1", "bag": BAG, "version": "2026.47.4"})
@@ -198,8 +198,8 @@ class TestRideReview(unittest.TestCase):
         ctx.services.gitlab.cli = SimpleNamespace(json=lambda m, path, body=None: commits)
         passport = "local_map_builder 0.4.14-8-g85ad0240@atom/mr-2918"
         with (
-            mock.patch("orchestrator.services.bag_smoke.smoke", return_value=passport),
-            mock.patch("orchestrator.services.bagread.env_root", return_value="/r"),
+            mock.patch("orchestrator.services.bags.smoke.smoke", return_value=passport),
+            mock.patch("orchestrator.services.bags.read.env_root", return_value="/r"),
             mock.patch.object(RR.work, "turn", return_value=({"verdict": "clean", "summary": "ок"}, "s")),
         ):
             r = RR.run(ctx, {"unit": "ADAS-1", "bag": BAG, "version": "2026.47.4"})
@@ -212,8 +212,8 @@ class TestRideReview(unittest.TestCase):
         ctx = self.ctx()
         ctx.services.jira = SimpleNamespace(add_comment=lambda key, text, role="": notes.append((key, text)))
         with (
-            mock.patch("orchestrator.services.bag_smoke.smoke", return_value="паспорт"),
-            mock.patch("orchestrator.services.bagread.env_root", return_value="/r"),
+            mock.patch("orchestrator.services.bags.smoke.smoke", return_value="паспорт"),
+            mock.patch("orchestrator.services.bags.read.env_root", return_value="/r"),
             mock.patch.object(
                 RR.work, "turn", return_value=({"verdict": "unclear", "summary": "нода не работала"}, "s")
             ),

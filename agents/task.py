@@ -31,7 +31,15 @@ from contextlib import ExitStack
 from ..core import Filter, ForEach, Limit, Produce, registry
 from ..services import units
 from ..services.disclosure import role_of
-from ..services.repo import discard, dry_patch, land_check, last_build_log, last_build_log_path, save_patch, stage_all
+from orchestrator.services.vcs.repo import (
+    discard,
+    dry_patch,
+    land_check,
+    last_build_log,
+    last_build_log_path,
+    save_patch,
+    stage_all,
+)
 from ..services import ensure_repo, fresh_worktree, identity, repo_lock
 from . import prompts, work
 
@@ -136,7 +144,7 @@ def _remember_plan(ctx, key: str, plan: dict, results: list[dict], sig: str) -> 
 
 def still_blocked(ctx, step: dict) -> str:
     """Блокер прошлого прогона, который проверяется без модели и всё ещё на месте → причина; снят / не проверяется → ''."""
-    from ..services.repo import build_configured
+    from orchestrator.services.vcs.repo import build_configured
 
     if "нет verify" in step.get("last", "") and not build_configured(ctx.settings, step["repo"], _plan_path(ctx, step["repo"])):
         return f"всё ещё нет verify для {step['repo']} (config/verify) — не правлю"
@@ -274,7 +282,7 @@ def _prefetch_bags(ctx, tk: dict) -> list[str]:
     try:
         from concurrent.futures import ThreadPoolExecutor
 
-        from ..services.bagread import env_root
+        from orchestrator.services.bags.read import env_root
         from ..services.bags import BagStore
     except Exception:  # noqa: BLE001 — нет зависимостей бэгов — модель сделает сама
         return []
@@ -301,7 +309,7 @@ def _bag_passports(ctx, bags: list[str]) -> str:
     if not bags:
         return ""
     try:
-        from ..services.bagread import env_root
+        from orchestrator.services.bags.read import env_root
         from ..services.bags import BagStore, passport
     except Exception:  # noqa: BLE001
         return ""
@@ -370,7 +378,7 @@ def _where(ctx, project: str) -> str:
 def _plan_path(ctx, project: str) -> str:
     """Чекаут репы для плана: клон демона `.orc/<репа>`, если есть, иначе ручной. 22.11 (ревью сессий lmb!151):
     план показывал ручные ~/atom/<репа> — а instructions.md говорит, что ручные копии не этот MR."""
-    from ..services.repo import checkout_path, daemon_path
+    from orchestrator.services.vcs.repo import checkout_path, daemon_path
 
     d = daemon_path(ctx.settings, project)
     return d if os.path.isdir(os.path.join(d, ".git")) else checkout_path(ctx.settings, project)
@@ -818,7 +826,7 @@ STAGE_GATE = {"contract": ("contract", "contract_bus")}  # ступень → п
 
 def aw_gate_local(ctx, key: str, repo: str, wt: str) -> str:
     """AW-задача: гейт формулы по локальной правке (снимок рабочего дерева коммитом без HEAD) → красное или ''."""
-    from ..services import aw_migration
+    from orchestrator.services.aw import migration as aw_migration
 
     card = units.get(ctx.ledger, key, "aw") or {}
     if repo != aw_migration.PROJECT or not card.get("node"):

@@ -49,7 +49,7 @@ def resolve(gl, ref: str) -> tuple[str, str]:
     bag = _BAG.search(ref)
     if bag:
         try:
-            from .bagread import env_root
+            from orchestrator.services.bags.read import env_root
             from .bags import BagStore, build_info
 
             text = build_info(BagStore(env_root()), bag.group(0))
@@ -240,7 +240,7 @@ def _nodes(gl, ref: str) -> tuple[dict, str]:
     bag = _BAG.search(ref or "")
     if bag:
         try:
-            from .bagread import env_root
+            from orchestrator.services.bags.read import env_root
             from .bags import BagStore
 
             p = BagStore(env_root()).params(bag.group(0))
@@ -343,7 +343,7 @@ def my_mrs(gl) -> str:
 
 
 def my_tasks(led=None) -> str:
-    from .orc_state import status
+    from orchestrator.services.mcp.orc_state import status
 
     return status("", led)
 

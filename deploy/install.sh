@@ -147,7 +147,7 @@ if [ "$WATCHDOG" = 1 ]; then
   mkdir -p "$HOME/.config/systemd/user"
   ln -sf "$ROOT/deploy/orc-watchdog.service" "$HOME/.config/systemd/user/"
   ln -sf "$ROOT/deploy/orc-watchdog.timer" "$HOME/.config/systemd/user/"
-  # заявки на вход в NetBird из контейнера (MCP orcgitlab.netbird) — хост их исполняет (services/netbird)
+  # заявки на вход в NetBird из контейнера (MCP orcgitlab.netbird) — хост их исполняет (services/integrations/netbird)
   ln -sf "$ROOT/deploy/orc-netbird.path" "$HOME/.config/systemd/user/"
   ln -sf "$ROOT/deploy/orc-netbird.service" "$HOME/.config/systemd/user/"
   systemctl --user daemon-reload

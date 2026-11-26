@@ -11,6 +11,7 @@ fetch+checkout ветки MR в ней (тёплый build-кеш); нет — �
 
 from __future__ import annotations
 
+from orchestrator import paths
 import fcntl
 import os
 import re
@@ -56,7 +57,7 @@ def _bounded(cmd, *, timeout: int, shell: bool = False, cwd=None, env=None):
 
 def _set_identity(wt: str) -> None:
     """Автор коммитов демона в клоне (git.author_name / git.author_email), а не 'Your Name'."""
-    from .identity import git_author
+    from orchestrator.services.identity import git_author
 
     name, email = git_author()
     _run(["git", "-C", wt, "config", "user.name", name])
@@ -66,7 +67,7 @@ def _set_identity(wt: str) -> None:
 def lock_update(project: str, wt: str, log=None) -> bool | None:
     """Перегенерировать lockfile репы скриптом config/lock/<slug>.sh (как lock-джоба CI).
     None — скрипта для репы нет; True/False — получилось или нет."""
-    root = os.path.dirname(os.path.dirname(__file__))
+    root = paths.ROOT
     script = os.path.join(root, "config", "lock", project.replace("/", "__") + ".sh")
     if not os.path.isfile(script):
         return None
@@ -82,7 +83,7 @@ def lock_update(project: str, wt: str, log=None) -> bool | None:
     return r.returncode == 0
 
 
-_VERIFY_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "verify")
+_VERIFY_DIR = os.path.join(paths.ROOT, "config", "verify")
 
 
 def _conan_with_tests(wt: str) -> bool:
@@ -132,11 +133,11 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
     limit = int((settings.get("build_timeout_s") if settings else None) or 7200)
     retries = int((settings.get("build_infra_retries") if settings else None) or 2)
     pause = float((settings.get("build_infra_pause_s") if settings else None) or 60)
-    from .heavy import slot
+    from orchestrator.services.vcs.heavy import slot
 
     _LAST_INFRA.pop(project, None)
     for attempt in range(retries + 1):
-        with slot(f"verify {project}", log):  # одна тяжёлая работа на машину (services/heavy.py)
+        with slot(f"verify {project}", log):  # одна тяжёлая работа на машину (services/vcs/heavy.py)
             r = _bounded(cmd, timeout=limit, shell=True, cwd=wt)
         if r is None:
             if log:
@@ -230,7 +231,7 @@ def _save_build_log(project: str, r) -> str:
     """Полный вывод красной сборки → var/traces/build-<репо>-<время>.log (verify-скрипт свой лог удаляет)."""
     import time
 
-    tdir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "var", "traces")
+    tdir = os.path.join(paths.ROOT, "var", "traces")
     try:
         os.makedirs(tdir, exist_ok=True)
         dest = os.path.join(tdir, f"build-{project.rsplit('/', 1)[-1]}-{time.strftime('%Y%m%d-%H%M%S')}.log")
@@ -660,7 +661,7 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
             discard(wt, "HEAD")
             return "lock не перегенерировался после правки conanfile (config/lock) — откатил"
     precommit_fix(wt, log=log)  # стиль — до сборки, чтобы собиралось то, что уйдёт в пуш; не блокирует
-    from .clang_format import format_changed
+    from orchestrator.services.vcs.clang_format import format_changed
 
     format_changed(wt, log)  # clang-format версии CI — даже если pre-commit не поднялся (adas/replay!67)
     if not build_configured(settings, project, wt):

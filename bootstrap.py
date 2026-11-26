@@ -81,7 +81,7 @@ def build_environment(
 
         # редактор перед публикацией в GitLab / Jira (settings editor.*): короткий ход «перепиши для человека»
         disclosure.POLISH = editor.make(settings, opencode)
-        from .services.claude_code import ClaudeCodeService
+        from orchestrator.services.engines.claude_code import ClaudeCodeService
 
         # второй движок ходов (роутер: settings engines.<юзкейс>; Claude Code по подписке `claude`)
         claude = ClaudeCodeService(

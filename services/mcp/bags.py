@@ -2,7 +2,7 @@
 """stdio-MCP «orcbags»: бэги проездов для opencode-агентов — найти, скачать нужное, прочитать.
 
 Бэг целиком не качается: только params.json, meta/ и сегменты нужных топиков в окне (services/bags.py).
-Читаются скачанные — read / grep / stats по полям proto (services/bagread.py). Время: «10:30:37.9»
+Читаются скачанные — read / grep / stats по полям proto (services/bags/read.py). Время: «10:30:37.9»
 (UTC, день бэга), «+195» (секунды от первого сообщения) или epoch.
 
 Запуск (регистрируется в opencode): python3 orchestrator/services/mcp_bags.py
@@ -16,9 +16,9 @@ import sys
 
 sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортировать orchestrator вне cwd
 
-from orchestrator.services import bagread  # noqa: E402
+from orchestrator.services.bags import read as bagread  # noqa: E402
 from orchestrator.services.bags import BagStore, fmt_ms, passport  # noqa: E402
-from orchestrator.services.mcp_gitlab import serve  # noqa: E402
+from orchestrator.services.mcp.gitlab import serve  # noqa: E402
 
 ROOT = bagread.env_root()
 MAX_FETCH_MB = int(os.environ.get("ORC_BAGS_MAX_FETCH_MB", "4096"))
@@ -154,7 +154,7 @@ def _stats(a):
 
 
 def _da_windows(a):
-    from orchestrator.services import steer_metrics as SM
+    from orchestrator.services.bags import steer as SM
 
     return SM.find_windows(
         ROOT,
@@ -167,20 +167,20 @@ def _da_windows(a):
 
 
 def _steer(a):
-    from orchestrator.services import steer_metrics as SM
+    from orchestrator.services.bags import steer as SM
 
     return SM.window_metrics(ROOT, a["bag"], a["t0"], a["t1"])
 
 
 def _smoke(a):
-    from orchestrator.services.bag_smoke import smoke
+    from orchestrator.services.bags.smoke import smoke
 
     return smoke(ROOT, a["bag"], os.environ.get("ORC_ADCU_REPO", os.path.expanduser("~/atom/adcu_soc_sw")))
 
 
 def _ab(a):
-    from orchestrator.services.bag_ab import ab
-    from orchestrator.services.gitlab_live import GitlabLive
+    from orchestrator.services.bags.ab import ab
+    from orchestrator.services.gitlab_api.live import GitlabLive
 
     return ab(
         GitlabLive(),
@@ -194,7 +194,7 @@ def _ab(a):
 
 
 def _replay(a):
-    from orchestrator.services import steer_metrics as SM
+    from orchestrator.services.bags import steer as SM
 
     if not a.get("stand"):
         return "стенды: " + ", ".join(f"{k} (navigation {v})" for k, v in SM.stands().items())
@@ -202,7 +202,7 @@ def _replay(a):
 
 
 def _rt():
-    from orchestrator.services import replay_tool
+    from orchestrator.services.replay import tool as replay_tool
 
     return replay_tool
 

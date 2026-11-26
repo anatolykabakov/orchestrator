@@ -6,11 +6,12 @@
 код: по каждой репе группы серверный поиск, сводка по репам, рабочий код отдельно от тестов. Минуты; результат
 — var/reports/aw-publishers.json, бот читает его инструментом aw_publishers (MCP orcgitlab).
 
-Запуск: python3 -m orchestrator.services.aw_inventory [группа ...]   (по умолч. adas)
+Запуск: python3 -m orchestrator.services.aw.inventory [группа ...]   (по умолч. adas)
 """
 
 from __future__ import annotations
 
+from orchestrator import paths
 import json
 import os
 import re
@@ -18,7 +19,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-REPORT = os.path.join(os.path.dirname(os.path.dirname(__file__)), "var", "reports", "aw-publishers.json")
+REPORT = os.path.join(paths.ROOT, "var", "reports", "aw-publishers.json")
 PROBE = "CreatePublisher"  # есть в репе — это нода AW (легаси или typed: CreateTypedPublisher тоже матчится)
 QUERIES = {
     "legacy": "CreatePublisher",
@@ -159,7 +160,7 @@ def load(path: str = REPORT) -> dict:
 
 
 def main(argv=None):
-    from .gitlab_live import GitlabLive
+    from orchestrator.services.gitlab_api.live import GitlabLive
 
     groups = tuple((argv if argv is not None else sys.argv[1:]) or ["adas"])
     rep = scan(GitlabLive(), groups)

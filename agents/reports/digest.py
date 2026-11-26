@@ -574,7 +574,7 @@ def model_health(ctx, hours: int = 24) -> list[str]:
     import json as _json
     import time as _t
 
-    from ...services.opencode import _turns_log
+    from orchestrator.services.engines.opencode import _turns_log
 
     since = _t.time() - hours * 3600
     turns = []
@@ -758,7 +758,7 @@ def compose(ctx, units):
     if tidy:
         out += ["\n🧹 УБОРКА MR"] + tidy
     try:  # меня упомянули, ответа нет (план, D4)
-        from ...services.mm_facts import unanswered_mentions
+        from orchestrator.services.integrations.mm_facts import unanswered_mentions
 
         mm = getattr(ctx.services, "mattermost", None)
         ment = unanswered_mentions(mm) if mm is not None and hasattr(mm, "search") else []

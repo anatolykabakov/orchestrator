@@ -41,7 +41,7 @@
 
 ## Что ОСТАВИТЬ / АДАПТИРОВАТЬ
 Оставить наше: `core/agent.py` (комбинаторы), registry, context, ledger, settings, errors;
-`runtime/*` (с фиксами краша тика из первого ревью); `services/gitlab_live|jira_live|
+`runtime/*` (с фиксами краша тика из первого ревью); `services/gitlab_api/live|jira_live|
 mattermost_live|repo|runbooks`; `config/verify/*` + `build_ok(require=True)`.
 
 Адаптировать (портировать форму, движок — opencode):
@@ -53,7 +53,7 @@ mattermost_live|repo|runbooks`; `config/verify/*` + `build_ok(require=True)`.
 - `mention/handle.py` — resume-сессия по id + watermark «что нового с прошлого раза».
 
 ## Что ДОБАВИТЬ (тонкие модули)
-- `services/opencode.py` — единый сервис: `run(prompt, cwd, agent, resume, model) → (final,
+- `services/engines/opencode.py` — единый сервис: `run(prompt, cwd, agent, resume, model) → (final,
   session_id)`; `ask(prompt)` (без тулзов, pure); `export_session/render_session_md/dump_session`
   (наблюдаемость). Коммит правок — здесь (opencode не коммитит; push пушит HEAD).
 - `services/mcp_gitlab.py` — stdio-MCP: ci_health, mr_diff, gitlab_grep, jira_search. Регистрируем
@@ -80,7 +80,7 @@ README одну строку «как подключиться».
 
 ## Фазы
 0. Спайк (выше) — go/no-go.
-1. `services/opencode.py` + `mcp_gitlab.py` + opencode-агенты; `fix_pipeline` на них
+1. `services/engines/opencode.py` + `mcp_gitlab.py` + opencode-агенты; `fix_pipeline` на них
    (diagnose+implement+fail-closed verify+publish), ledger-сессии по тикету.
 2. Перевести fix_comments / review / chat(gitlab_chat,mm) на opencode run (chat = `-s <ticket>
    --continue`, человек-в-контуре).

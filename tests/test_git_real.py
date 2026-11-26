@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from orchestrator.core.settings import Settings
-from orchestrator.services import git as G
+from orchestrator.services.vcs import git as G
 
 
 def sh(cwd, *a):

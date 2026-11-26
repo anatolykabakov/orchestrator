@@ -429,7 +429,8 @@ class TestGitlabChatFix(_Base):
 
 class TestCards(_Base):
     def test_events_hint_render_and_status(self):
-        from orchestrator.services import orc_state, units
+        from orchestrator.services import units
+        from orchestrator.services.mcp import orc_state
 
         self.ledger.set_state("task.ADAS-7.context", "LMB публикует пустую полосу")
         units.event(self.ledger, "ADAS-7", "MM", "daniil: sync помогает, проверка падает ложно", "https://mm/pl/x")

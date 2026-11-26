@@ -14,7 +14,7 @@ authors = [{ name = "Anatoly Kabakov", email = "Anatoly.Kabakov@atom.team" }]
 dependencies = []
 
 [project.optional-dependencies]
-# бэги проездов (services/bagread.py, MCP orcbags); ещё нужны приватные player_api_py и adas_spec
+# бэги проездов (services/bags/read.py, MCP orcbags); ещё нужны приватные player_api_py и adas_spec
 bags = ["numpy", "protobuf"]
 
 [project.scripts]
