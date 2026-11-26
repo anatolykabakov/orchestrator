@@ -461,21 +461,25 @@ def _final_text(stdout: str) -> str:
 
 
 def _close_brackets(s: str) -> str:
-    """Дописать недостающие закрывающие скобки (модель обрывает JSON на последней `}`)."""
-    stack, in_str, esc = [], False, False
+    """Дописать недостающие закрывающие скобки (модель обрывает JSON на последней `}`) и заменить не ту закрывающую
+    на ожидаемую. 26.11 rc!1: массив items закрыт `}` (`…}}}` вместо `…}]}`) — внешний объект не разбирался,
+    брался вложенный пункт без items, вердикт fix по треду ушёл человеку."""
+    out, stack, in_str, esc = [], [], False, False
     for ch in s:
         if in_str:
             esc = ch == "\\" and not esc
             if ch == '"' and not esc:
                 in_str = False
+            out.append(ch)
             continue
         if ch == '"':
             in_str = True
         elif ch in "{[":
             stack.append("}" if ch == "{" else "]")
         elif ch in "}]" and stack:
-            stack.pop()
-    return s + "".join(reversed(stack)) if not in_str else s
+            ch = stack.pop()
+        out.append(ch)
+    return "".join(out) + "".join(reversed(stack)) if not in_str else s
 
 
 def _extract_json(text: str):

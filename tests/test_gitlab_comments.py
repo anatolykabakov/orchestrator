@@ -124,6 +124,16 @@ class TestParse(unittest.TestCase):
         d = _extract_json('итог:\n{"items": [{"n": 1, "verdict": "fix", "task": "a {b}"}]')
         self.assertEqual(d["items"][0]["task"], "a {b}")
 
+    def test_extract_json_wrong_closing_bracket(self):
+        """rc!1, 26.11: массив закрыт `}` — брался вложенный пункт без items, вердикт fix уходил человеку."""
+        from orchestrator.services.opencode import _extract_json
+
+        d = _extract_json(
+            'Тред ясен.\n{"items": [{"n": 1, "verdict": "fix", "task": "conan build conan -o \\"&:x=True\\" {a}"}}}'
+        )
+        self.assertEqual(d["items"][0]["verdict"], "fix")
+        self.assertIn("{a}", d["items"][0]["task"])  # скобки внутри строк не трогаются
+
     def test_extract_json_raw_newlines_in_string(self):
         """Тикет из треда MM: модель пишет переносы строк прямо внутри строки description."""
         from orchestrator.services.opencode import _extract_json
