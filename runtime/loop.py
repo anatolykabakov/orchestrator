@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from ..core import registry, slots
 from .lock import job_lock
-from .triggers import AfterTrigger, DailyTrigger, build_trigger
+from .triggers import AfterTrigger, DailyTrigger, ManualTrigger, build_trigger
 
 
 @dataclass
@@ -56,6 +56,7 @@ def load_jobs(cfg: dict) -> list[Job]:
 
 
 class Scheduler:
+    interrupted: set = set()  # джобы, прерванные прошлым процессом (cli daemon)
     def __init__(
         self,
         jobs: list[Job],
@@ -87,6 +88,11 @@ class Scheduler:
                 if first and self._missed(j, now):
                     j._next = now
                     self.log.info(f"loop: {j.name} — слот пропущен (демон был остановлен), догоняю")
+                elif first and j.name in self.interrupted and not isinstance(j.trigger, ManualTrigger):
+                    # 26.11 (ревью сессий): рестарт обрывал долгие джобы (node-health/backlog — по 75 мин) и они ждали
+                    # следующего слота (до суток); прерванная прошлым процессом — сразу
+                    j._next = now
+                    self.log.info(f"loop: {j.name} — прервана прошлым процессом, запускаю сразу")
 
     def _missed(self, j, now: float) -> bool:
         """O3: daily-слот прошёл, пока демон стоял, — прогона джобы после слота в ledger нет."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import os
 import re
 import sys
@@ -17,12 +18,23 @@ class Logger:
 
     def __init__(self, quiet: bool = False, logfile: str | None = None):
         self.quiet = quiet
-        self.records: list[tuple[str, str]] = []
+        # память — для тестов и разборов прогона; в демоне — последние строки, не всё с запуска (26.11: рос без предела)
+        self.records = collections.deque(maxlen=20000)
         self._fh = None
+        self._path = logfile
         self._lock = threading.Lock()  # джобы пишут из своих потоков — строки не перемешиваются
         if logfile:
             os.makedirs(os.path.dirname(logfile), exist_ok=True)
             self._fh = open(logfile, "a", encoding="utf-8")
+
+    def reopen(self) -> None:
+        """Файл лога повернули (housekeeping) — писать в новый."""
+        if not self._path:
+            return
+        with self._lock:
+            if self._fh:
+                self._fh.close()
+            self._fh = open(self._path, "a", encoding="utf-8")
 
     def _emit(self, level: str, msg: str):
         th = threading.current_thread()

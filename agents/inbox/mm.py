@@ -967,25 +967,28 @@ def _done(r: dict) -> bool:
     return bool(r.get("mr")) or str(r.get("status") or "").startswith(("запушено", "dry"))
 
 
-def _task_summary(key: str, details: list[dict]) -> str:
-    """Итог задачи в тред — коротко: MR по репам и сколько правок в каждом, сколько не сделано. Список шагов
-    (1.1…1.11) — в описании MR и комментарии тикета; в треде он дублировал (просьба 16.11)."""
-    mrs, skipped = {}, 0
+def _task_summary(key: str, details: list[dict], commented: bool = True) -> str:
+    """Итог задачи в тред — коротко: MR по репам и сколько правок в каждом, что не сделано и почему (по репам).
+    Список шагов (1.1…1.11) — в описании MR и комментарии тикета; в треде он дублировал (просьба 16.11).
+    26.11 (ревью сессий): «не сделано: 9 — подробности в тикете», а в тикет ничего не ушло, и причины («нет
+    чекаута», «нет verify») владелец искал в Jira — теперь причины здесь, ссылка — только если комментарий ушёл."""
+    mrs, skipped, why = {}, 0, {}
     for r in details:
         if r.get("mr") and _done(r):
             mrs[r["mr"]] = mrs.get(r["mr"], 0) + 1
         elif r.get("repo") and not _done(r):
             skipped += 1
+            why.setdefault(r["repo"].rsplit("/", 1)[-1], str(r.get("status") or "не сделан")[:140])
     head = (
         f"{key} — MR: " + ", ".join(f"{_mr_link(m)} ({n} {_plural(n)})" for m, n in mrs.items())
         if mrs
         else f"{key} — MR не открыты"
     )
-    return head + (
-        f"; не сделано: {skipped} — подробности в [тикете]({identity.jira_url().rstrip('/')}/browse/{key})"
-        if skipped
-        else ""
-    )
+    if not skipped:
+        return head
+    reasons = "; ".join(f"{repo} — {st}" for repo, st in why.items())
+    link = f" (итог — в [тикете]({identity.jira_url().rstrip('/')}/browse/{key}))" if commented else ""
+    return head + f"; не сделано: {skipped} — {reasons}{link}"
 
 
 def _plural(n: int) -> str:
@@ -1007,7 +1010,7 @@ def run_task(ctx, msg) -> dict:
     out = task_one(ctx, {"id": key, "request": req, "change": bool(msg.get("change"))}) or {}
     details = out.get("details") or []
     if any(r.get("repo") for r in details):
-        text = _task_summary(key, details)
+        text = _task_summary(key, details, bool(out.get("commented")))
         if out.get("needs"):  # шаг отложен до зависимости (MR/тег) — одна строка
             text += f"\nждём: {_short(out['needs'], 200)}"
     else:

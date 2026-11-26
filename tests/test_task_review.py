@@ -355,7 +355,8 @@ class TestTaskReplySummary(unittest.TestCase):
         self.assertEqual(
             text,
             "ADAS-52978 — MR: [appware!369](https://gl/adas/software/appware/-/merge_requests/369)"
-            " (2 правки); не сделано: 2 — подробности в [тикете](https://jira/browse/ADAS-52978)",
+            " (2 правки); не сделано: 2 — appware — пропущен: MR заводит оркестратор; adas-spec — пропущен: ждёт"
+            " релиза (итог — в [тикете](https://jira/browse/ADAS-52978))",
         )
         self.assertEqual(
             [mm._plural(n) for n in (1, 2, 5, 11, 21, 22)], ["правка", "правки", "правок", "правок", "правка", "правки"]

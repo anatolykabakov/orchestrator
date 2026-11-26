@@ -113,6 +113,7 @@ def cmd_daemon(args):
         env.log.info("daemon: --dry — все джобы форсированы в dry (наружу не пишем)")
     runner = Runner(env.ctx_factory, env.ledger)
     # старт демона: незакрытые прогоны прошлого процесса — оборваны (убит при остановке), не «идут»
+    cut = [r["job"] for r in env.ledger._q("SELECT DISTINCT job FROM runs WHERE status='running'")]
     stale = env.ledger.close_interrupted()
     if stale:
         env.log.info(f"daemon: {stale} прогон(ов) прошлого процесса помечены interrupted")
@@ -128,6 +129,7 @@ def cmd_daemon(args):
         max_concurrency=env.settings.get("loop.max_concurrency", 4),
         priority_jobs=env.settings.get("loop.priority_jobs", ["chat", "gitlab-chat"]),
     )
+    sched.interrupted = set(cut)
     sched.run_forever(tick_interval=args.interval, stop_after=args.stop_after, max_ticks=args.max_ticks)
 
 

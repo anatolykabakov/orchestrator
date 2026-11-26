@@ -91,6 +91,10 @@ def parse_report(data: dict) -> tuple[dict, dict]:
             skipped[int(str(it.get("n", "")).lstrip("#"))] = str(it.get("reason") or "").strip()
         except ValueError:
             continue
+    # пункт и в addressed, и в skipped — сделан не целиком: не «Поправил» ревьюеру (26.11 ревью сессий adcu!2970 —
+    # «Поправил», а файлы остались в ветке), а пропуск с причиной
+    for n in set(done) & set(skipped):
+        done.pop(n)
     return done, skipped
 
 

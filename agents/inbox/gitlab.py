@@ -120,12 +120,33 @@ def _qwen_command(ctx, t, me) -> bool:
     return author == me and trig in str(body or "").lower()
 
 
+_COMMAND = re.compile(
+    r"(?<![\w-])@?qwen\b|\?\s*$|^\s*(сделай|поправь|исправь|добавь|убери|удали|проверь|ответь|посмотри|перенеси|"
+    r"переделай|верни|обнови|допиши|глянь|разберись)",
+    re.I | re.M,
+)
+
+
+def _to_bot(text: str) -> bool:
+    """Реплика владельца — команда/вопрос боту (а не ответ ревьюеру)."""
+    return bool(_COMMAND.search(text or ""))
+
+
 def _answered(t, me) -> bool:
     """Последнее слово в треде — за ассистентом? Реплики пользователя без подписи ИИ и ассистента ревью — ждут
     ответа, как реплики людей."""
     v = t.get("last_voice")
     if v is None:
         return t.get("last_author") == me
+    if (
+        t.get("last_author") == me
+        and t.get("author") not in (me, None)
+        and not v.startswith("ai:")
+        and not _to_bot((t.get("replies") or [{}])[-1].get("text") or "")
+    ):
+        # 26.11 (ревью сессий appware!375): я сам ответил ревьюеру («Поправил в …») — бот писал в 5 тредов эхо
+        # «Проверил: да, так и есть». Моя реплика в чужом треде без обращения к боту — ответ, не команда
+        return True
     # последним ответил ассистент (правки по ревью, @qwen в треде, исполнитель правки) — тред отвечен; ассистент
     # ревью в моём MR не пишет. Иначе после ответа @qwen правки по ревью отвечали в тот же тред ещё раз (claude-plugins!8)
     return v.startswith("ai:") and v != "ai:review"
@@ -416,6 +437,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
         cwd=workspace(ctx),
         resume="",
         agent=READER,
+        timeout=int(ctx.settings.get("gitlab_comments.desc_timeout_s", 300)),  # 26.11: до 44 вызовов и 5 мин
         stream_path=os.path.join(tracedir(ctx), f"oc-desc-{ctx.run_id}.jsonl"),
     )
     m = re.search(r"===\s*description\s*===\s*(.+?)\s*===\s*end\s*===", final or "", re.S)

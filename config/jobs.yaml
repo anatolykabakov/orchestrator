@@ -250,3 +250,10 @@ jobs:
     trigger:
       interval: 5m
     dry_run: false
+
+  # суточная чистка: трейсы старше 14 дн., прогоны ok старше 30 дн., поворот лога > 50 МБ (agents/infra/housekeeping)
+  housekeeping:
+    pipeline: housekeeping
+    trigger:
+      daily: "04:30"
+    dry_run: false
