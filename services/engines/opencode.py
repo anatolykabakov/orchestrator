@@ -305,6 +305,39 @@ class OpencodeService:
         return data, sid
 
     # --- наблюдаемость: чтение сессии opencode ---------------------------
+    def _srv(self):
+        from orchestrator.services.engines import opencode_server
+
+        if not getattr(self, "server", False):
+            return None
+        return opencode_server.ensure(_bin(), _env(None), getattr(self, "server_port", 49480), self.log)
+
+    def label_session(self, session_id: str, label: str) -> bool:
+        """Префикс «[label] » в заголовке сессии (страница сессий: группировка поиском по задаче/MR). Заголовок
+        opencode придумывает сам после первого хода — пока его нет, False (повторим на следующем сохранении)."""
+        from orchestrator.services.engines.opencode_server import session_api
+
+        if not (label and session_id.startswith("ses_")):
+            return False
+        srv = self._srv()
+        info = session_api(srv, "GET", f"/api/session/{session_id}") or {}
+        info = info.get("data", info) if isinstance(info, dict) else {}
+        title = str(info.get("title") or "").strip()
+        if not title:
+            return False
+        if title.startswith(f"[{label}]"):
+            return True
+        title = re.sub(r"^\[[^\]]+\]\s*", "", title)
+        return session_api(srv, "PATCH", f"/api/session/{session_id}", {"title": f"[{label}] {title}"}) is not None
+
+    def archive_session(self, session_id: str) -> bool:
+        """Сессия закрытой задачи/влитого MR — в архив opencode (из списка страницы уходит, не удаляется)."""
+        from orchestrator.services.engines.opencode_server import session_api
+
+        if not session_id.startswith("ses_"):
+            return False
+        return session_api(self._srv(), "PATCH", f"/api/session/{session_id}", {"archived": True}) is not None
+
     def export_session(self, session_id: str, cwd: str) -> dict:
         if not session_id:
             return {}

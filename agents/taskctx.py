@@ -258,7 +258,34 @@ def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
         return
     ctx.ledger.set_state(ekey(eng, key), sid)
     _remember_size(ctx, sid, eng)
+    label_session(ctx, key, sid, eng)
     eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md"))
+
+
+def session_label(key: str) -> str:
+    """Ключ сессии → метка в заголовке: ADAS-N; mr-adas-software-navigation-navigation-430 → navigation!430; треды — чат."""
+    k = _tk(key)
+    if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", k):
+        return k
+    m = re.match(r"mr-(.+)-(\d+)$", k)
+    if m:
+        return f"{m.group(1).split('-')[-1]}!{m.group(2)}"
+    if k.startswith(("thread-", "glthread-", "dm-")):
+        return "чат"
+    return ""
+
+
+def label_session(ctx, key: str, sid: str, eng=None) -> None:
+    """Префикс заголовка сессии по задаче/MR — один раз на сессию (заголовок появляется после первого хода)."""
+    eng = _eng(ctx, eng)
+    label = session_label(key)
+    if not label or getattr(ctx, "dry_run", False) or not hasattr(eng, "label_session"):
+        return
+    mark = f"session.labeled.{sid}"
+    if ctx.ledger.get_state(mark, ""):
+        return
+    if eng.label_session(sid, label):
+        ctx.ledger.set_state(mark, label)
 
 
 def _remember_size(ctx, sid: str, eng) -> None:

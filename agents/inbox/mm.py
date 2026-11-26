@@ -141,10 +141,13 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
     )
     if sid and not ctx.dry_run:
         _remember_size(ctx, sid, ctx.services.opencode)  # размер контекста — для ротации следующим сообщением
+        from ..taskctx import label_session
+
         if skey != thread_key(msg):
             sessions.thread_fork(ctx, root, of=skey, sid=sid)  # основную сессию задачи не трогаем
         else:
             ctx.ledger.set_state(skey, sid)
+        label_session(ctx, skey, sid, ctx.services.opencode)  # [ADAS-N] / [чат] в заголовке (страница сессий)
     text = (final or "").strip()
     if not text and sid and not ctx.dry_run:
         # 22.11 (ревью сессий ADAS-55322): ход прервался («Tool execution interrupted») — повтор слал тот же промпт,

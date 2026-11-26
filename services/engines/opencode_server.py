@@ -170,12 +170,53 @@ def _stop(d: dict) -> None:
                 time.sleep(0.1)
 
 
+PASSWORD_FILE = os.path.join(ORC_XDG, "opencode-server.password")
+
+
+def _password() -> str:
+    """Пароль сервера — постоянный (файл 600 в каталоге конфига оркестратора): веб-страница сессий демона (Caddy
+    orc-web) подставляет его сама; раньше пароль менялся при каждом старте serve."""
+    try:
+        with open(PASSWORD_FILE, encoding="utf-8") as f:
+            pw = f.read().strip()
+        if pw:
+            return pw
+    except OSError:
+        pass
+    pw = secrets.token_urlsafe(24)
+    os.makedirs(os.path.dirname(PASSWORD_FILE), exist_ok=True)
+    fd = os.open(PASSWORD_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(pw)
+    return pw
+
+
+def session_api(srv: dict | None, method: str, path: str, body: dict | None = None):
+    """Вызов HTTP API сервера opencode (сессии: заголовок, архив) → ответ или None (сервера нет / ошибка)."""
+    import base64
+    import urllib.request
+
+    if not srv:
+        return None
+    auth = base64.b64encode(f"opencode:{srv['password']}".encode()).decode()
+    req = urllib.request.Request(
+        srv["url"] + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+        headers={"Authorization": f"Basic {auth}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            raw = r.read()
+        return json.loads(raw) if raw else {}
+    except Exception:  # noqa: BLE001 — оформление сессии вторично
+        return None
+
+
 def _start(binary: str, env: dict, port: int, log=None) -> dict:
     if _port_open(port):
         # порт занят чужим (старый serve не умер, второй процесс поднял свой) — иначе в состояние лёг бы наш pid и
         # пароль при чужом сервере: каждый ход «requires a password» → --standalone (ревью 26.11)
         raise RuntimeError(f"порт {port} уже занят — не мой opencode serve")
-    password = secrets.token_urlsafe(24)
+    password = _password()
     env = {**env, "OPENCODE_SERVER_PASSWORD": password}
     env.pop("PWD", None)
     os.makedirs(os.path.dirname(_LOG), exist_ok=True)
