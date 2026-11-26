@@ -46,7 +46,8 @@ def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str, timeout: int | N
         stream_path=os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.jsonl"),
         **kw,
     )
-    return (data if isinstance(data, dict) else None), (new or sid)
+    # пустой {} — тоже «не разобран» (_extract_json даёт {}): иначе «итог сейчас» у вызывающих не срабатывал (ревью 26.11)
+    return (data if isinstance(data, dict) and data else None), (new or sid)
 
 
 def called_tool(stream_path: str, name: str) -> bool:

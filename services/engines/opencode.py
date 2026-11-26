@@ -153,9 +153,15 @@ class OpencodeService:
         import contextlib
         import time as _time
 
-        t0 = _time.time()
+        # 26.11 (ревью): тексты прошлого хода в этом потоке — не ответ этого (таймаут ниже их не перезаписывал, и
+        # run_json брал «последний разборный» JSON чужого MR)
+        _LAST.texts = []
+        tq = t0 = _time.time()
         try:
             with model_turn(), (opencode_server.active() if srv else contextlib.nullcontext()):
+                t0 = _time.time()  # ход — после захвата слота: ожидание слота отдельно (wait), не «долгий ход»
+                if t0 - tq > 300 and self.log:
+                    self.log.info(f"opencode run: ждал слот модели {round(t0 - tq)} с")
                 r = subprocess.run(
                     cmd,
                     cwd=cwd,
@@ -173,7 +179,8 @@ class OpencodeService:
                     self.log.warn(f"opencode run: таймаут — ход {sid_t[:14]}… на сервере {'прерван' if ok else 'НЕ прерван'}")
             elif self.log:
                 self.log.warn("opencode run: таймаут")
-            return "", ""
+            self._record(agent, t0, tq, ok=False, rc="timeout")
+            return "", sid_t  # сессия есть: вызывающий может попросить «итог сейчас» по собранному
         except FileNotFoundError:
             if self.log:
                 self.log.warn(f"opencode не найден: {_bin()}")
@@ -188,10 +195,10 @@ class OpencodeService:
         _LAST.texts = _all_texts(r.stdout)
         USAGE.update(usage(r.stdout))
         text = _final_text(r.stdout)
-        _LAST.turn = {"dur": round(_time.time() - t0, 1), "agent": agent or "", "ok": bool(text), "rc": r.returncode}
-        if not getattr(_LAST, "in_json", False):
-            record_turn(**_LAST.turn)
-        if not text and srv and _SERVER_DOWN.search((r.stdout or "") + (r.stderr or "")):
+        down = not text and srv and _SERVER_DOWN.search((r.stdout or "") + (r.stderr or ""))
+        unknown = not text and "Unknown tool 'orc" in (r.stdout or "") and not getattr(_LAST, "retried", False)
+        self._record(agent, t0, tq, ok=bool(text), rc=r.returncode, retry=bool(down or unknown))
+        if down:
             # сервер не отвечает / не знает каталог — его в сторону и тот же ход по-старому, на своём сервере
             opencode_server.mark_bad(self.log)
             server, self.server = getattr(self, "server", False), False
@@ -200,7 +207,7 @@ class OpencodeService:
                                 stream_path=stream_path, fork=fork)
             finally:
                 self.server = server
-        if not text and "Unknown tool 'orc" in (r.stdout or "") and not getattr(_LAST, "retried", False):
+        if unknown:
             # 22.11 (ревью сессий lmb!151): первый вызов MCP — «Unknown tool» (серверы ещё подключались), ход умер
             # без ответа, и оркестратор слал тот же промпт заново с нуля; продолжаем ту же сессию
             sid0 = _session_id(r.stdout)
@@ -220,6 +227,20 @@ class OpencodeService:
                 self.log.warn(f"opencode run: нет ответа (rc={r.returncode}): {(r.stderr or '')[:300]}")
             return "", _session_id(r.stdout)
         return text, _session_id(r.stdout)
+
+    def _record(self, agent, t0: float, tq: float, *, ok: bool, rc, retry: bool = False) -> None:
+        """Учёт хода (model_turns.jsonl): dur — сам ход, wait — ожидание слота; retry — попытка, за которой повтор
+        (не считать её отдельным сбоем). В run_json — запись там (с json_ok)."""
+        import time as _time
+
+        _LAST.turn = {"dur": round(_time.time() - t0, 1), "wait": round(t0 - tq, 1), "agent": agent or "", "ok": ok,
+                      "rc": rc}
+        if retry:
+            _LAST.turn["retry"] = True
+        if not getattr(_LAST, "in_json", False) or retry:
+            record_turn(**_LAST.turn)
+            if retry:
+                _LAST.turn = {}
 
     def ask(self, prompt: str, *, model=None, timeout: int | None = None) -> str:
         """Чистая трансформация (без рабочего дерева/правок) — triage/decide/judge."""
@@ -431,7 +452,9 @@ def record_turn(**kw) -> None:
     """Строка о ходе модели (длительность, есть ли итог, разобран ли JSON) — здоровье модели в дайджесте."""
     import time as _time
 
-    if os.environ.get("ORC_TURN_LOG", "1") == "0":  # тесты не пишут в боевую статистику
+    # пишет только cli (демон, ручной run) — ORC_TURN_LOG=1; тесты и скрипты по умолчанию нет (26.11: 96 записей
+    # тестовых прогонов в обход tests/__init__ попали в «модель за сутки»)
+    if os.environ.get("ORC_TURN_LOG", "0") != "1":
         return
     try:
         with open(_turns_log(), "a", encoding="utf-8") as f:
@@ -499,16 +522,22 @@ def _extract_json(text: str):
     """Достать JSON из ответа модели (возможен ```json, текст вокруг, оборванная скобка в конце).
     strict=False: модель пишет переносы строк прямо внутри строк (описание тикета) — принимаем."""
     s = (text or "").strip()
-    if "```" in s:
-        import re
-
-        m = re.search(r"```(?:json)?\s*(.+?)```", s, re.DOTALL)
-        if m:
-            s = m.group(1).strip()
-    try:
+    try:  # весь ответ — JSON (в строках бывает ``` с кодом: блок ``` из середины строки — не JSON)
         return json.loads(s, strict=False)
     except (json.JSONDecodeError, ValueError):
         pass
+    if "```" in s:
+        import re
+
+        # 26.11 (ревью): первый блок ```cpp из рассуждения или из строки reply давал {} — блоки с конца, json — первыми
+        blocks = re.findall(r"```([\w-]*)\s*(.+?)```", s, re.DOTALL)
+        for lang, body in sorted(reversed(blocks), key=lambda b: b[0] not in ("json", "")):
+            try:
+                v = json.loads(body.strip(), strict=False)
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if isinstance(v, (dict, list)):
+                return v
     # Рассуждение перед JSON бывает со своими скобками (`x{true}`, `{}` в коде) — первая `{`
     # тогда не начало ответа. Берём ПОСЛЕДНИЙ цельный объект верхнего уровня (raw_decode с
     # каждой `{`; разобранный перескакиваем, чтобы не взять вложенный).

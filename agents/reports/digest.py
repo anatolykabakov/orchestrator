@@ -585,7 +585,7 @@ def model_health(ctx, hours: int = 24) -> list[str]:
                     r = _json.loads(ln)
                 except ValueError:
                     continue
-                if r.get("at", 0) >= since:
+                if r.get("at", 0) >= since and not r.get("retry"):  # попытка с повтором — не отдельный ход
                     turns.append(r)
     except OSError:
         pass
@@ -600,6 +600,10 @@ def model_health(ctx, hours: int = 24) -> list[str]:
             f"  ходов {len(turns)}: без итога {no_text} ({no_text * 100 // len(turns)}%), "
             f"JSON не разобран {bad_js} из {len(js)}; ход в среднем {sum(durs) / len(durs) / 60:.1f} мин, "
             f"p90 {p90 / 60:.1f} мин, самый долгий {durs[-1] / 60:.0f} мин"
+            + (f"; таймаутов {sum(1 for r in turns if r.get('rc') == 'timeout')}"
+               if any(r.get("rc") == "timeout" for r in turns) else "")
+            + (f"; ожидание слота в среднем {sum(r.get('wait', 0) for r in turns) / len(turns) / 60:.1f} мин"
+               if any(r.get("wait") for r in turns) else "")
         )
     try:
         rows = ctx.ledger._q("SELECT action, status FROM audit WHERE at > ?", (since,))

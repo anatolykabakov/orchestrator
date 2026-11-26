@@ -231,3 +231,46 @@ class TestSessionBackend(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReviewEngineFixes(unittest.TestCase):
+    """Ревью 26.11: п.3 (JSON прошлого хода после таймаута), п.4 (``` с кодом), п.11 (итог сейчас), п.63 (wait)."""
+
+    def test_json_with_code_blocks(self):
+        from orchestrator.services.engines.opencode import _extract_json
+
+        whole = '{"items":[{"n":1,"verdict":"answer","reply":"Так: ```cpp\nfoo();\n``` готово"}]}'
+        self.assertEqual(_extract_json(whole)["items"][0]["n"], 1)
+        mixed = 'Смотрю ```cpp\nint x{1};\n``` и итог:\n```json\n{"items": [{"n": 2}]}\n```'
+        self.assertEqual(_extract_json(mixed), {"items": [{"n": 2}]})
+        prefixed = 'Итог: {"items": [{"n": 3, "reply": "```py\nx\n```"}]}'
+        self.assertEqual(_extract_json(prefixed)["items"][0]["n"], 3)
+
+    def test_timeout_does_not_reuse_previous_turn(self):
+        from orchestrator.services.engines import opencode as O
+
+        svc = O.OpencodeService.__new__(O.OpencodeService)
+        svc.log, svc.timeout, svc.server = None, 10, False
+        svc._model = lambda m=None: "m"
+        ok = SimpleNamespace(
+            returncode=0, stderr="",
+            stdout=json.dumps({"type": "text", "sessionID": "ses_a", "part": {"text": '{"items": [{"n": 1, "mr": "A"}]}'}}),
+        )
+        with mock.patch.object(O.subprocess, "run", return_value=ok), mock.patch.object(O, "record_turn"):
+            self.assertEqual(svc.run_json("p", cwd="/tmp")[0]["items"][0]["mr"], "A")
+        boom = subprocess.TimeoutExpired("opencode", 10, output=json.dumps({"type": "step", "sessionID": "ses_b"}))
+        with mock.patch.object(O.subprocess, "run", side_effect=boom), mock.patch.object(O, "record_turn") as rec:
+            data, sid = svc.run_json("p", cwd="/tmp")
+        self.assertEqual(data, {})
+        self.assertEqual(sid, "ses_b")  # сессия есть — можно попросить итог по собранному
+        self.assertEqual(rec.call_args.kwargs.get("rc"), "timeout")
+        self.assertIn("wait", rec.call_args.kwargs)
+
+    def test_empty_answer_is_not_parsed(self):
+        from orchestrator.agents import work
+
+        eng = SimpleNamespace(run_json=lambda *a, **k: ({}, "ses_x"))
+        ctx = SimpleNamespace(dry_run=False, run_id="r", ledger=SimpleNamespace(path="/tmp/l.sqlite3"),
+                              settings=Settings({}))
+        with mock.patch.object(work, "workspace", return_value="/tmp"):
+            self.assertEqual(work.turn(ctx, eng, "p", "ses_x", "orc-dev", "t"), (None, "ses_x"))

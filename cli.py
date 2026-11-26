@@ -207,6 +207,7 @@ def cmd_trace(args):
 
 
 def main(argv=None):
+    os.environ.setdefault("ORC_TURN_LOG", "1")  # учёт ходов модели (var/model_turns.jsonl) — только из cli
     p = argparse.ArgumentParser(prog="orc", description="оркестратор агента-программиста (MVP)")
     p.add_argument("--state", help="каталог состояния (деф. <pkg>/var)")
     p.add_argument(

@@ -362,7 +362,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     # Триаж только читает: промпт «ничего не правь», грязный клон откатывается, ручные чекауты сторожит guard
     agent = DEV if ctx.settings.get("gitlab_comments.one_role", True) else READER
     data, sid = _turn(ctx, prompt, sid=sid, agent=agent, tag="triage", eng=eng)
-    if not isinstance(data.get("items"), list) and sid and not ctx.dry_run:
+    if data and not isinstance(data.get("items"), list) and sid and not ctx.dry_run:  # пустой — уже просили в _turn
         # ответ есть, но без items (битый JSON → взят вложенный пункт): без этого все треды молча уходили человеку
         ctx.log.info(f"триаж {mr['id']}: в ответе нет items — прошу итог по собранному в той же сессии")
         again, sid = work.turn(ctx, eng or ctx.services.opencode, prompts.text("task.finish_now"), sid, agent,
