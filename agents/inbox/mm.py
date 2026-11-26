@@ -107,13 +107,27 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     root = root_of(msg)
     skey = (tgt or {}).get("skey") or thread_key(msg)
+    from ..taskctx import _remember_size, _size
+
+    limit = int(ctx.settings.get("session.rotate_tokens", 130_000) or 0)
+
+    def big(sid: str) -> bool:  # 26.11 (ревью сессий): ходы чата начинались с 206–255 тыс. токенов — у предела окна
+        sz = _size(ctx, sid) if sid else {}
+        return bool(limit and (sz.get("ctx", 0) >= limit or sz.get("compacted")))
+
     if skey != thread_key(msg):
         fork = sessions.thread_fork(ctx, root)
         own = fork.get("of") == skey and fork.get("sid")  # форк этого треда от этой сессии уже есть — продолжаем
+        if own and big(own):
+            ctx.log.info(f"chat: форк треда {root[:8]} разросся — новый форк от сессии {skey}")
+            own = ""
         resume = own or (ctx.ledger.get_state(skey, "") or "")
         fork_flag, cwd = bool(resume) and (not own or ctx.dry_run), workspace(ctx)
     else:
         resume = ctx.ledger.get_state(skey, "") or ""
+        if big(resume):
+            ctx.log.info(f"chat: сессия треда {root[:8]} разрослась — начинаю новую")
+            resume = ""
         fork_flag = bool(resume) and ctx.dry_run  # dry — форк: живая сессия не меняется
         cwd = os.path.expanduser(ctx.settings.get("chat.root", "~") or "~")
     # orc-chat: bash по белому списку, без правок и push — не дефолтный агент с полным bash (ревью кода, S2)
@@ -126,6 +140,7 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
         **({"fork": True} if fork_flag else {}),
     )
     if sid and not ctx.dry_run:
+        _remember_size(ctx, sid, ctx.services.opencode)  # размер контекста — для ротации следующим сообщением
         if skey != thread_key(msg):
             sessions.thread_fork(ctx, root, of=skey, sid=sid)  # основную сессию задачи не трогаем
         else:
