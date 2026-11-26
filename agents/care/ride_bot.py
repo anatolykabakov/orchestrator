@@ -26,11 +26,11 @@ import datetime as dt
 import re
 import time
 
-from ...core import ForEach, Produce, registry
-from ...core.context import mr_short
-from ...services import units
-from .. import prompts
-from ..inbox import queue
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core.context import mr_short
+from orchestrator.services import units
+from orchestrator.agents import prompts
+from orchestrator.agents.inbox import queue
 
 RIDE_KIND = "ride.merge"
 _TITLE = re.compile(r"Сборка на накат\s*\((\d{4}\.\d{1,2}\.\d)\)")
@@ -40,7 +40,7 @@ BUILD_MIN = 20  # сборка adcu + тесты на слиянии (~8 мин)
 
 def parse(text: str) -> dict | None:
     """Пост бота → {version, branch, deadline: "HH:MM" | ""}; не пост наката — None."""
-    from ..inbox.ride_pin import branch_of
+    from orchestrator.agents.inbox.ride_pin import branch_of
 
     m = _TITLE.search(text or "")
     if not m:
@@ -164,12 +164,12 @@ def poll(ctx, _p):
 
 @registry.agent("ride_bot.one")
 def one(ctx, post: dict) -> dict:
-    from ...core import autonomy
+    from orchestrator.core import autonomy
 
     left = minutes_left(post["ts"], post["deadline"])
     cands = candidates(ctx, post["version"])
     try:  # мои готовые работы сверх помеченных — тем же путём, одним коммитом в ветку наката
-        from . import ride_works
+        from orchestrator.agents.care import ride_works
 
         all_ws = ride_works.works(ctx, master_conanfile(ctx), include_blocked=True)
         ws = {k: w for k, w in all_ws.items() if not w.get("blocked")}
@@ -249,7 +249,7 @@ def _combined(ctx, post: dict, c: dict) -> bool:
     """Пакеты работы, уже пинованные в ветке наката другими (не как в master), — совместить (care/ride_combine):
     их коммит + коммиты моего MR, своя сборка. Готово — подставить её в работу и разрешить заменить их пин; нет —
     работа ждёт (пост смотрится каждый тик), совмещение идёт заданием и продвигается здесь же."""
-    from . import ride_combine as RC
+    from orchestrator.agents.care import ride_combine as RC
 
     w = c.get("work") or {}
     if not w.get("pkgs"):
@@ -361,7 +361,7 @@ def ride_text(
 
 @queue.handler(RIDE_KIND)
 def run_merge(ctx, p: dict) -> dict:
-    from ..inbox.ride_pin import ride_work
+    from orchestrator.agents.inbox.ride_pin import ride_work
 
     post, mr, key = p["post"], p["mr"], p["key"]
     left = minutes_left(post["ts"], post["deadline"])
@@ -376,7 +376,7 @@ def run_merge(ctx, p: dict) -> dict:
     if minutes_left(post["ts"], post["deadline"]) >= 2 * BUILD_MIN:  # разрешение + сборка — успеваем
 
         def resolve(path: str, files: list[str]) -> None:
-            from ..taskctx import ride_conflict_turn
+            from orchestrator.agents.taskctx import ride_conflict_turn
 
             ride_conflict_turn(ctx, key, path, files, post["branch"], "ride-conflict")
 

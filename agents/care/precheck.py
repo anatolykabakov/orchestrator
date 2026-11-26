@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import re
 
-from ...core import ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Limit, Produce, registry
 
 _HUNK_FILE = re.compile(r"^\+\+\+ (\S+)$", re.M)
 
@@ -98,7 +98,7 @@ def rules(diff: str, mr: dict) -> list[str]:
 
 @registry.agent("precheck.select")
 def select(ctx, _p):
-    from . import wake
+    from orchestrator.agents.care import wake
 
     gl = ctx.services.gitlab
     if wake.gate(ctx, "precheck") is None:  # новый head / MR — событие watch; без них — не ходим в GitLab
@@ -162,7 +162,7 @@ def describe(ctx, ref: str) -> str:
             ticket = f"{key.group(0)}: {t.get('summary', '')}\n{(t.get('description') or '')[:3000]}"
         except Exception:  # noqa: BLE001
             ticket = key.group(0)
-    from .. import prompts
+    from orchestrator.agents import prompts
 
     text = (
         ctx.services.opencode.ask(
@@ -196,8 +196,8 @@ def describe(ctx, ref: str) -> str:
 def _head_event(ctx, mr: dict) -> None:
     """Новый head моего MR: коммиты не от демона (человек или CI-робот пушил в ветку) — в журнал карточки работы
     (16.11: линт-коммит CI Robot в !2830 откатил fusa — заметили только на ревью)."""
-    from ...services import units
-    from .. import work
+    from orchestrator.services import units
+    from orchestrator.agents import work
 
     try:
         foreign = work.foreign_recent(ctx, mr, window_s=6 * 3600)

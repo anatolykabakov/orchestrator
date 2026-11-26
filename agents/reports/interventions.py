@@ -14,9 +14,9 @@ import os
 import time
 import urllib.parse as up
 
-from ...core import Produce, registry
-from .. import prompts
-from ..taskctx import READER, engine, workspace
+from orchestrator.core import Produce, registry
+from orchestrator.agents import prompts
+from orchestrator.agents.taskctx import READER, engine, workspace
 
 DAYS = 7
 
@@ -27,7 +27,7 @@ def _since() -> float:
 
 def my_commits(ctx) -> list[str]:
     """Коммиты в моих открытых MR за неделю, которых демон не пушил: «MR: sha заголовок»."""
-    from ..work import foreign_commits
+    from orchestrator.agents.work import foreign_commits
 
     gl = ctx.services.gitlab
     if getattr(gl, "cli", None) is None:
@@ -47,8 +47,8 @@ def my_commits(ctx) -> list[str]:
 
 def my_comments(ctx) -> list[str]:
     """Мои комментарии в моих тикетах за неделю без подписи ИИ."""
-    from ...services import identity
-    from ...services.disclosure import role_of
+    from orchestrator.services import identity
+    from orchestrator.services.disclosure import role_of
 
     jira = ctx.services.jira
     if jira is None or not hasattr(jira, "search") or not hasattr(jira, "comments_full"):

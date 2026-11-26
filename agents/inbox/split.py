@@ -15,8 +15,8 @@ import fnmatch
 import subprocess
 
 from orchestrator.services.vcs.repo import build_ok, git_authurl, git_net, last_build_log, push_branch, stage_all
-from .. import work
-from ..taskctx import session_key
+from orchestrator.agents import work
+from orchestrator.agents.taskctx import session_key
 
 SPLIT = "split"
 

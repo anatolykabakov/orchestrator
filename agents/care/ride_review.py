@@ -15,10 +15,10 @@ import os
 import re
 import time
 
-from ...core import ForEach, Produce, registry
-from ...services import units
-from .. import prompts, work
-from ..inbox import queue
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.services import units
+from orchestrator.agents import prompts, work
+from orchestrator.agents.inbox import queue
 
 KIND = "ride.review"
 _RIDE = re.compile(r"test/\d{4}\.\d+\.\d+")  # ветка наката test/Г.НН.Д (не test/USS-fusa-…, test/radar-…)
@@ -27,7 +27,7 @@ _RIDE = re.compile(r"test/\d{4}\.\d+\.\d+")  # ветка наката test/Г.�
 def ride_versions(ctx, bag: str, sha: str = "") -> list[str] | None:
     """Версии наката, в сборке которых записан бег: ветки test/Г.НН.Д, содержащие коммит сборки.
     sha — коммит прошивки из каталога; пусто — из паспорта бега (params.json). None — сборку не определить."""
-    from ...services import facts
+    from orchestrator.services import facts
 
     gl = ctx.services.gitlab
     if not sha:
@@ -59,7 +59,7 @@ def riders(ctx, version: str) -> dict[str, dict]:
     """Мои открытые MR, которые попали в накат version любым путём (18.11: LMB !182 и adas-spec !159 запинил в
     test/2026.47.3 Иван): пакет — сборка MR (`@atom/mr-N`) в conanfile или conan.lock ветки наката; adcu — голова
     MR в ветке. → {тикет: {"mrs": [MR], "desc": заголовок}}."""
-    from .ride_bot import ride_project
+    from orchestrator.agents.care.ride_bot import ride_project
 
     gl = ctx.services.gitlab
     branch = f"test/{version}"
@@ -147,8 +147,8 @@ def _save(ctx, unit: str, bag: str, rec: dict) -> None:
 def run(ctx, p: dict) -> dict:
     from orchestrator.services.bags.smoke import smoke
     from orchestrator.services.bags.read import env_root
-    from ..taskctx import READER, engine
-    from . import open_items, task_review
+    from orchestrator.agents.taskctx import READER, engine
+    from orchestrator.agents.care import open_items, task_review
 
     unit, bag, version = p["unit"], p["bag"], p["version"]
     card = units.get(ctx.ledger, unit, "ride") or {}
@@ -334,7 +334,7 @@ _RNC_FILE = "addon/atom/etc/node_run_config.json"  # инженерный про
 def _rnc(bag: str) -> dict:
     """node_run_config бега (последний снимок из params.json) — {} если бег/мета не скачаны."""
     from orchestrator.services.bags.read import env_root
-    from ...services.bags import BagStore
+    from orchestrator.services.bags import BagStore
 
     try:
         p = BagStore(env_root()).params(bag)
@@ -355,7 +355,7 @@ def _off(ctx, unit: str, bag: str, version: str, key: str, summary: str) -> dict
     """Заезд задачу не проверяет — выключено конфигом. Мне — одна строка с действием (раз на ключ), открытый пункт;
     следующие беги с тем же выключенным ключом — без хода модели (_still_off). 21.11 ADAS-54976: «rc»=false во всех
     профилях atom_addon — разбор ушёл «без вывода», хотя причина была найдена."""
-    from . import open_items
+    from orchestrator.agents.care import open_items
 
     what = f"«{key}»" if key else "нода задачи"
     action = (
@@ -386,7 +386,7 @@ def select(ctx, _p):
     (один запрос к GitLab на коммит, бег не качаем)."""
     import datetime as dt
 
-    from ...services.bags import DEFAULT_API, catalog
+    from orchestrator.services.bags import DEFAULT_API, catalog
 
     today = dt.date.today()
     days = int(ctx.settings.get("ride_review.days", 2))
@@ -424,7 +424,7 @@ def one(ctx, item: dict):
 @registry.agent("ride_review.announce")
 def announce(ctx, results):
     """Новые беги наката → одним сообщением в тред наката AW этой версии (~adas-aw): имя, машина, длительность."""
-    from . import aw_ride
+    from orchestrator.agents.care import aw_ride
 
     by_version: dict[str, list[dict]] = {}
     for r in results or []:

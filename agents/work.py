@@ -25,11 +25,11 @@ import re
 from contextlib import ExitStack
 
 
-from ..core.errors import SkipItem
+from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import git_authurl, push_branch, repo_lock, stage_all
 from orchestrator.services.vcs.repo import INFRA_PREFIX, discard, dry_patch, land_check, save_patch
-from . import prompts
-from .taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace
+from orchestrator.agents import prompts
+from orchestrator.agents.taskctx import DEV, READER, lockdir, mark_seen, repo_dir, session_key, tracedir, workspace
 from orchestrator.services.vcs.repo import git_out as _git
 
 
@@ -172,7 +172,7 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
 def repairer(ctx, eng, box: dict, repo: str, tag: str, project: str, path: str = ""):
     """→ repair(why) для land: ход кодера в сессии box["sid"] с хвостом лога красной сборки; box["sid"] обновляется."""
     from orchestrator.services.vcs.repo import last_build_log, last_build_log_path
-    from . import prompts
+    from orchestrator.agents import prompts
 
     def repair(why: str) -> bool:
         if not box.get("sid"):
@@ -334,7 +334,7 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
             wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
             if wt is None:
                 return {}, {n: "нет чекаута ветки MR" for n in ns}, "", False, sid, False
-        from .taskctx import protected_check, protected_snapshot
+        from orchestrator.agents.taskctx import protected_check, protected_snapshot
 
         guard = protected_snapshot(ctx) if wt is not None else None
         data, sid = turn(

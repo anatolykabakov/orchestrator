@@ -28,12 +28,12 @@ import re
 import time
 from contextlib import ExitStack
 
-from ...core import Filter, ForEach, Limit, Produce, registry
-from ...core.errors import SkipItem
+from orchestrator.core import Filter, ForEach, Limit, Produce, registry
+from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import RepoBusy, ensure_repo, repo_lock
 from orchestrator.services.vcs.repo import discard
-from .. import prompts, work
-from ..taskctx import (
+from orchestrator.agents import prompts, work
+from orchestrator.agents.taskctx import (
     DEV,
     handoff_note,
     READER,
@@ -51,9 +51,9 @@ from ..taskctx import (
     tracedir,
     workspace,
 )
-from . import bg_watch, core
-from . import hold as holds
-from . import split as splitter
+from orchestrator.agents.inbox import bg_watch, core
+from orchestrator.agents.inbox import hold as holds
+from orchestrator.agents.inbox import split as splitter
 
 FIX = "fix"
 SPLIT = splitter.SPLIT  # вынести часть MR в отдельный MR (просьба ревьюера «резать»)
@@ -168,7 +168,7 @@ def _clean(text: str) -> str:
 def _say(author: str, text: str) -> str:
     """«автор: реплика» без подписи ассистента «🤖 … AI-generated» (аудит сессий 21.11: подпись в каждой реплике);
     реплика ассистента — «ассистент»."""
-    from ...services.disclosure import is_ai, plain
+    from orchestrator.services.disclosure import is_ai, plain
 
     return f"{'ассистент' if is_ai(text or '') else author}: {plain(_clean(text))}"
 
@@ -265,7 +265,7 @@ def _policy(ctx, mr, t, v: dict) -> dict:
     """Вердикт триажа треда → общая политика (inbox/act: мой MR, рамки автономии core/autonomy). Чья просьба —
     по последней реплике треда (я / другие). Таблица по умолчанию вердикты не меняет (правка в моём MR и ответ —
     сами); «ask» в рамках — тред уходит ко мне с причиной, «off» — пропуск. Ревьюер-ассистент — тоже я."""
-    from . import act
+    from orchestrator.agents.inbox import act
 
     if v["verdict"] not in (FIX, ANSWER, SPLIT):
         return v
@@ -332,7 +332,7 @@ def _desc_for_triage(ctx, mr, sid: str) -> str:
     с обрезкой (аудит сессий 21.11: 23 тыс. знаков описания на тред в 338 знаков, 59% промпта — повтор)."""
     import hashlib
 
-    from ...services.disclosure import plain
+    from orchestrator.services.disclosure import plain
 
     import difflib
 
@@ -474,7 +474,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
 @registry.agent("gitlab_comments.select")
 def select_my_mrs(ctx, _p):
     """Полный обход моих MR раз в 2 ч; между ними — только MR с новыми репликами (watch: mr.note / mr.new)."""
-    from ..care import wake
+    from orchestrator.agents.care import wake
 
     gl = ctx.services.gitlab
     if getattr(gl, "targets", None):  # явный --mr
@@ -491,7 +491,7 @@ def select_my_mrs(ctx, _p):
 
 def _wake_again(ctx, mr) -> None:
     """Работа по MR осталась на следующий прогон — разбудить gitlab-comments по нему (agents/care/wake)."""
-    from ..care import wake
+    from orchestrator.agents.care import wake
 
     wake.poke(ctx, "gitlab-comments", mr.get("id", ""))
 
@@ -567,7 +567,7 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
 def gitlab_comments_one(ctx, mr):
     """Треды MR, ждущие меня → триаж → правка → описание → ответы. Вся цепочка — под локом сессии задачи:
     между её ходами в ту же сессию не вклинится ход другой джобы (архитектура c)."""
-    from ...core.slots import session_chain
+    from orchestrator.core.slots import session_chain
 
     with session_chain(session_key(mr), lockdir(ctx)):
         return _gitlab_comments_one(ctx, mr)
@@ -595,7 +595,7 @@ def _gitlab_comments_one(ctx, mr):
             verdicts, sid = cached, sid0
             ctx.log.info(f"{mr['id']}: триаж из прошлой попытки (новых реплик нет) — сразу к правке")
         else:
-            from ..taskctx import protected_check, protected_snapshot
+            from orchestrator.agents.taskctx import protected_check, protected_snapshot
 
             guard = protected_snapshot(ctx)
             verdicts, sid = triage_turn(ctx, mr, threads, repo, sid0, eng)
@@ -839,7 +839,7 @@ def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
     """Правки по треду в других моих MR: каждая — в очередь work своего MR (рамка fix_my_mr, сессия того MR), итог
     «Сделал» придёт в этот тред. Что не правка (ревьюеры, мерж, пин после релиза) или MR не нашёлся — одной строкой
     ко мне. → (ответ в тред, '' | почему всё ко мне)."""
-    from . import act, sessions
+    from orchestrator.agents.inbox import act, sessions
 
     _, index = sessions.catalog(ctx)
     me = t.get("last_voice") in ("me", "ai:review")
@@ -980,7 +980,7 @@ def _chat(ctx, item, stack):
     skey, task_chat = core.session_for(
         req, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}")
     )
-    from ...core.slots import session_busy, session_chain
+    from orchestrator.core.slots import session_busy, session_chain
 
     busy = task_chat and session_busy(skey, lockdir(ctx))
     if busy:  # в сессии задачи идёт цепочка (задача — часами): ход в форке — видит историю, не вклинивается
@@ -1079,8 +1079,8 @@ def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
     """Блок действий в ответе (inbox/mm.actions) через реестр возможностей (agents/capabilities, вход gl): сейчас это
     fix — правка в этом моём MR (очередь work — сборка, push), итог ответом в этот тред GitLab. Действия без
     исполнителя для треда MR не выполняем — остаётся текст. Несколько одинаковых — одним заданием."""
-    from .. import capabilities as caps
-    from .mm import actions
+    from orchestrator.agents import capabilities as caps
+    from orchestrator.agents.inbox.mm import actions
 
     text, acts, _ = actions(answer)
     lead = text + "\n\n" if text else ""
@@ -1101,7 +1101,7 @@ def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
 
 def fix_in_thread(ctx, c) -> dict:
     """Возможность fix из треда MR: задание work, итог — ответом в этот тред."""
-    from . import act
+    from orchestrator.agents.inbox import act
 
     act.queue_work(
         ctx,

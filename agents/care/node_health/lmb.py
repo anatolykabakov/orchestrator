@@ -21,7 +21,7 @@ import statistics
 import subprocess
 import sys
 
-from .core import GAP_MS, Node, _episodes, _span_s, _windows, node
+from orchestrator.agents.care.node_health.core import GAP_MS, Node, _episodes, _span_s, _windows, node
 
 LMB_PROJECT = "adas/software/calibration-and-mapping/local_map_builder"
 TOPICS = ["objects/VisionLaneMarkList", "LocalMapBuilder/VisionLaneMarkList"]
@@ -448,7 +448,7 @@ class Lmb(Node):
 
     def load(self, ctx, bag: str, motion: dict):
         from orchestrator.services.bags.read import env_root
-        from ....services.bags import BagStore
+        from orchestrator.services.bags import BagStore
 
         clone = _clone(ctx)
         crl = _tools(clone)
@@ -502,7 +502,7 @@ class Lmb(Node):
         if not sha:
             return ""
         try:
-            from ....services import facts
+            from orchestrator.services import facts
 
             return facts.pins(ctx.services.gitlab, sha).get("local_map_builder", "")
         except Exception:  # noqa: BLE001 — версия для отчёта необязательна

@@ -17,7 +17,7 @@ import os
 import subprocess
 import sys
 
-from ...core import Produce, registry
+from orchestrator.core import Produce, registry
 
 PREFERRED = ("ChassisCommand", "LinuxStats", "ACCPlannerState")
 PACKAGES = ("protobuf", "numpy", "pyyaml", "mattermostdriver", "jira", "python-gitlab")
@@ -88,7 +88,7 @@ def _bag_frame() -> tuple[bool, str]:
 
 @registry.agent("selfcheck.run")
 def run(ctx, _v):
-    from .netcheck import probe
+    from orchestrator.agents.infra.netcheck import probe
 
     net = probe()
     checks = {

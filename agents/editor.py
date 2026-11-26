@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from . import prompts
+from orchestrator.agents import prompts
 
 # что обязано сохраниться дословно (локальные пути /workspace, /home, var/traces — можно убрать)
 _KEEP = [
@@ -68,7 +68,7 @@ def make(settings, engine):
     def polish(text: str, where: str) -> str:
         if where not in where_ok or not (min_chars <= len(text) <= max_chars):
             return text
-        from ..core import slots
+        from orchestrator.core import slots
 
         try:
             with slots.priority(True):  # короткий ход — второй слот, не ждёт тяжёлых

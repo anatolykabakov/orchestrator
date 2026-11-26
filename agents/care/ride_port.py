@@ -12,7 +12,7 @@ import os
 import re
 import tempfile
 
-from ...services import units
+from orchestrator.services import units
 from orchestrator.services.vcs.repo import git as _git
 
 RIDE_BRANCH = re.compile(r"^orc/ride-(?P<version>\d{4}\.\d+\.\d+)-(?P<unit>[A-Z][A-Z0-9]+-\d+)$")
@@ -34,7 +34,7 @@ def source_of(ctx, mr: dict | None) -> dict | None:
 def port(ctx, ride_mr: dict, before: str, after: str) -> str:
     """Коммиты исходного MR before..after → в ветку MR наката. → '' (перенесено) | причина отказа."""
     from orchestrator.services.vcs.repo import ensure_repo, git_authurl, git_net, push_branch, repo_lock
-    from ..taskctx import lockdir
+    from orchestrator.agents.taskctx import lockdir
 
     if not before or not after or before == after:
         return "нечего переносить"

@@ -19,11 +19,11 @@ from __future__ import annotations
 
 import os
 
-from ...core.slots import session_busy, session_chain
-from ...services import units
-from .. import prompts
-from ..taskctx import READER, engine, lockdir, workspace
-from . import act, core, sessions
+from orchestrator.core.slots import session_busy, session_chain
+from orchestrator.services import units
+from orchestrator.agents import prompts
+from orchestrator.agents.taskctx import READER, engine, lockdir, workspace
+from orchestrator.agents.inbox import act, core, sessions
 
 
 def mode(ctx) -> str:
@@ -102,7 +102,7 @@ def session_turn(ctx, eng, tgt: dict, prompt_fn, tag: str):
 
 def handle(ctx, msg, query: str, thread: str) -> dict:
     """Помогу ли → сессия → решение в ней → исполнитель. Сбой разбора — исключение (повтор, потом пометка)."""
-    from .mm import _send, queue_task, root_of
+    from orchestrator.agents.inbox.mm import _send, queue_task, root_of
 
     posts = [] if msg.get("dm") else thread_posts(ctx, msg)  # личка: «не ответил» уже проверил опрос
     if posts and answered(
@@ -187,7 +187,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         run_id=ctx.run_id,
     )
     if v != "ignore":  # тред по моей работе — дальше слежу за ним (inbox/follow)
-        from . import follow
+        from orchestrator.agents.inbox import follow
 
         follow.follow(ctx, root, units.unit(mr, ticket), msg.get("channel_id", ""))
     units.event(
@@ -207,7 +207,7 @@ def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
     """Ревью с явными правками по нескольким моим MR: каждая — правка в своём MR по рамке fix_my_mr (сессия этого
     MR, очередь work); что не правка (мерж, ревьюеры, решения) или MR не нашёлся — одной строкой ко мне.
     Автору — какие правки взял. → итоговый вердикт для журнала."""
-    from .mm import _send
+    from orchestrator.agents.inbox.mm import _send
 
     taken, left = [], [d["human"]] if d.get("human") else []
     for n, f in enumerate(d["fixes"], 1):

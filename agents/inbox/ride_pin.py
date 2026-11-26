@@ -155,8 +155,8 @@ def pin(ctx, branch: str, refs: list[str], ref: str) -> dict:
     """Пины в ветку: граф до правки → правка conanfile → граф (+ зависимые пины, один раунд) → коммит → push.
     → {"ok": True, "sha", "done": [...]} или {"refused": причина}."""
     from orchestrator.services.vcs.repo import repo_lock
-    from .. import work
-    from ..taskctx import lockdir
+    from orchestrator.agents import work
+    from orchestrator.agents.taskctx import lockdir
 
     git = ctx.services.git
     if not git:
@@ -238,7 +238,7 @@ def facts(ctx, branch: str) -> str:
     """Факты о накатной ветке: fetch в клоне демона (под repo_lock), log/show по refs, открытые MR из GitLab.
     Не получилось (нет ветки, сеть) — пусто: чат ответит без блока."""
     from orchestrator.services.vcs.repo import daemon_path, git_authurl, git_net, repo_lock
-    from ..taskctx import lockdir
+    from orchestrator.agents.taskctx import lockdir
 
     base = daemon_path(ctx.settings, PROJECT)
     if not os.path.isdir(base):
@@ -346,8 +346,8 @@ def update(ctx, branch: str, ref: str) -> dict:
     пины ветки, лок перегенерировать (он же проверка графа); конфликт в коде — отказ. Push без force (слияние
     поверх ветки). → {"ok", "sha", "commits", "kept"} | {"refused"} | {"dry"}."""
     from orchestrator.services.vcs.repo import repo_lock
-    from .. import work
-    from ..taskctx import lockdir
+    from orchestrator.agents import work
+    from orchestrator.agents.taskctx import lockdir
 
     git = ctx.services.git
     if not git:
@@ -458,7 +458,7 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
     `ADAS-N: … (MR…)` в своей ветке `orc/ride-<версия>-<тикет>` — в ветку наката сами не пушим (18.11), MR в неё
     открывает ride_bot. → {"ok", "source", "sha", "nodes", "pins", "resolved", "mrs", "combined"} | {"refused"} | {"dry"}."""
     from orchestrator.services.vcs.repo import build_ok, git_authurl, git_net, lock_dep, repo_lock
-    from ..taskctx import lockdir
+    from orchestrator.agents.taskctx import lockdir
 
     git = ctx.services.git
     if not git:

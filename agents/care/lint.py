@@ -5,15 +5,15 @@ from __future__ import annotations
 import os
 import subprocess
 
-from ...core.errors import SkipItem
+from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.clang_format import CXX as _CXX, formatter  # noqa: F401
-from .. import work
+from orchestrator.agents import work
 
 
 def _lint_fix(ctx, mr) -> list[str]:
     """Под repo_lock, как остальные шаги (ревью кода, M8): worktree add и fetch в базовом клоне .orc/<репа>
     вне лока гонялись с checkout/clean соседних джоб за index.lock и ref-lock."""
-    from ..taskctx import lockdir
+    from orchestrator.agents.taskctx import lockdir
     from orchestrator.services.vcs.repo import repo_lock
 
     with repo_lock(lockdir(ctx), mr["project"]):

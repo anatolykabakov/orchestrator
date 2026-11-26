@@ -17,11 +17,11 @@ import ssl
 import urllib.error
 import urllib.request
 
-from ...core import Produce, registry
+from orchestrator.core import Produce, registry
 
 
 def _targets():
-    from ...services import identity
+    from orchestrator.services import identity
 
     return (("GitLab", identity.gitlab_url() + "/api/v4/version"), ("Jira", identity.jira_url() + "/status"))
 

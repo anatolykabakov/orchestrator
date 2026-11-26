@@ -24,7 +24,7 @@ import glob
 import json
 import os
 
-from .core import GAP_MS, Node, node  # noqa: F401
+from orchestrator.agents.care.node_health.core import GAP_MS, Node, node  # noqa: F401
 
 CFG_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "..", "config", "node_health")
 STALE_MS = 2000
@@ -299,6 +299,6 @@ def load_functions() -> list[FunctionNode]:
 
 
 for _fn in load_functions():
-    from .core import NODES
+    from orchestrator.agents.care.node_health.core import NODES
 
     NODES[_fn.name] = _fn

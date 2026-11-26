@@ -18,9 +18,9 @@ import os
 import re
 import time
 
-from ...services import units
-from .. import prompts
-from ..taskctx import READER, parent_ticket, session_key, workspace
+from orchestrator.services import units
+from orchestrator.agents import prompts
+from orchestrator.agents.taskctx import READER, parent_ticket, session_key, workspace
 
 _MR_URL = re.compile(r"https?://[^\s)\]]+?/((?:[\w.-]+/)+[\w.-]+)/-/merge_requests/(\d+)")
 _MR_FULL = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]+)!(\d+)\b")
@@ -205,7 +205,7 @@ def resolve(ctx, msg: dict, posts: list[dict], index: dict, bind: bool = True) -
     key = match(index, msg.get("text", ""))
     if key:
         return key
-    from ...services.disclosure import is_ai
+    from orchestrator.services.disclosure import is_ai
 
     # реплики ассистента (сводки, списки задач) — не про то, о чём тред: в них ссылки на всё подряд
     for p in reversed([p for p in posts if p.get("post_id") != msg.get("post_id") and not is_ai(p.get("text", ""))]):

@@ -24,11 +24,11 @@ import re
 import subprocess
 import time
 
-from ...core import ForEach, Limit, Produce, registry
-from ...core.errors import SkipItem
-from ...services import identity
-from .. import prompts, work
-from ..taskctx import READER, engine
+from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core.errors import SkipItem
+from orchestrator.services import identity
+from orchestrator.agents import prompts, work
+from orchestrator.agents.taskctx import READER, engine
 
 _ROOT = paths.ROOT
 SKILLS = os.path.join(_ROOT, "config", "skills")
@@ -135,7 +135,7 @@ def _hours(ctx) -> float:
 
 def repo_runbooks(ctx, key: str) -> list[str]:
     """Рунбуки реп, которые задача трогала (MR по ключу тикета), из существующих скиллов runbook-<репа>."""
-    from .ticket_mrs import all_mrs
+    from orchestrator.agents.care.ticket_mrs import all_mrs
 
     try:
         mrs = all_mrs(ctx, key)

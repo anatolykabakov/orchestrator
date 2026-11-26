@@ -14,7 +14,7 @@ import json
 import os
 import time
 
-from ....core import registry
+from orchestrator.core import registry
 
 BUILD = "сборка "  # метка бэгов не из наката (группа по коммиту прошивки)
 GAP_MS = 250  # разрыв во времени между плохими кадрами больше этого рвёт окно (нет кадров на входе)
@@ -256,8 +256,8 @@ def select(ctx, _p):
     import datetime as dt
 
     from orchestrator.services.bags import fitness as bag_fitness
-    from ....services.bags import DEFAULT_API, catalog
-    from ..ride_review import ride_versions
+    from orchestrator.services.bags import DEFAULT_API, catalog
+    from orchestrator.agents.care.ride_review import ride_versions
 
     today = dt.date.today()
     rows = catalog(DEFAULT_API, today - dt.timedelta(days=int(ctx.settings.get("node_health.days", 2))), today, limit=500)
@@ -441,7 +441,7 @@ def _vlabel(v: str) -> str:
 
 def summary(by_node: dict[str, list[dict]]) -> str:
     """Корень треда дня: строка на ноду — бегов за день, 🔴/🟢, какие требования, какие версии."""
-    from ....runtime import notify
+    from orchestrator.runtime import notify
 
     lines = [f"📈 **Здоровье · {notify.day_label()}** (по записи, весь бег; в ответах — беги с новыми 🔴)"]
     for n in sorted(by_node, key=lambda x: (x != "lmb", x)):
@@ -465,7 +465,7 @@ def report(ctx, results):
     """Новые замеры → один тред в день на все ноды и версии (24.11: тред на функцию × коммит — 20 за ночь; затем
     на группу × версию — всё равно по 3–5 в день). Корень — строка на ноду за день (правится), ответ — только бег с
     новым нарушением."""
-    from ....runtime import notify
+    from orchestrator.runtime import notify
 
     new = [r for r in results or [] if r and r.get("reqs") is not None]
     ctx.log.info(f"node_health: измерено {len(new)}")

@@ -26,8 +26,8 @@ import hashlib
 import re
 import time
 
-from ...core import ForEach, Produce, registry
-from ...services import units
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.services import units
 
 ME, DAEMON, OTHERS = "я", "демон", "другие"
 INBOX = "inbox"  # пункты без работы (упоминания, лички)
@@ -172,7 +172,7 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
     """needs плана задачи / текст команды → пререквизиты (ждём других, blocks): MR (влит / выпущен), пакет,
     заезд, ответ; ничего не распознано — manual (закрывается командой @qwen «дождались»).
     «Ничего блокирующего нет» — пререквизитов нет; у задачи-анализа (план type=analysis) нет пина и заезда с фиксом."""
-    from ...services.facts import packages
+    from orchestrator.services.facts import packages
 
     text = " ".join((needs or "").split())
     if not text or _NOTHING.match(text):
@@ -194,7 +194,7 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan") -> list[dict]:
     release = bool(_RELEASE.search(text))
     built = []
     if not analysis:  # пакет из моего открытого MR задачи: ждём не мержа и тега, а его сборки (care/dep_pin)
-        from .dep_pin import task_packages
+        from orchestrator.agents.care.dep_pin import task_packages
 
         try:
             built = task_packages(ctx, unit, text)
@@ -283,9 +283,9 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
     потом — мне. Всё зелёное → чек-лист заезда, свежие беги (bag_gate) и пункт «заезд». Задача на любой ступени
     (в т.ч. начатая до текущей схемы) догоняет схему сама — MR не закрывается и не пересоздаётся."""
     from orchestrator.services.aw import migration as aw_migration
-    from .. import prompts
-    from ..inbox import aw
-    from . import bag_gate, ride_bot, ride_checklist
+    from orchestrator.agents import prompts
+    from orchestrator.agents.inbox import aw
+    from orchestrator.agents.care import bag_gate, ride_bot, ride_checklist
 
     gl = ctx.services.gitlab
     mrs = [m for m in gl.mrs_for_ticket(unit, repo=aw_migration.PROJECT) if m.get("mine") is True]
@@ -404,7 +404,7 @@ def _clean_ride(ctx, unit: str, node: str, res: dict) -> None:
 def _aw_legacy_rm(ctx, unit: str, node: str) -> str:
     """N чистых заездов → рецепт aw.legacy_rm в сессию задачи; легаси-ноды (фабрики `<ключ>_legacy`) нет — закрыт."""
     from orchestrator.services.aw import migration as aw_migration
-    from .. import prompts
+    from orchestrator.agents import prompts
 
     gl = ctx.services.gitlab
     mrs = [m for m in gl.mrs_for_ticket(unit, repo=aw_migration.PROJECT) if m.get("mine") is True]
@@ -444,7 +444,7 @@ def _aw_legacy_rm(ctx, unit: str, node: str) -> str:
 
 def _queue_stage(ctx, unit: str, tag: str, request: str) -> None:
     """Следующая ступень формулы — в сессию задачи (task.resume, итог — в тикет и мне)."""
-    from ..inbox import queue
+    from orchestrator.agents.inbox import queue
 
     queue.enqueue(ctx, RESUME_KIND, f"{unit}@{tag}", {"ticket": unit, "request": request, "source": "auto"})
 
@@ -463,7 +463,7 @@ def check_one(ctx, unit: str, p: dict) -> str:
         t, ref = "ride_round", old.group(1)
     try:
         if t == "ride_round":  # накат прошёл: бот уже объявил следующий или пост версии старше суток
-            from . import ride_bot
+            from orchestrator.agents.care import ride_bot
 
             post = ride_bot.latest_post(ctx, max_age_h=20)
             if not post or post.get("version") != ref:
@@ -480,11 +480,11 @@ def check_one(ctx, unit: str, p: dict) -> str:
             tags = gl.tags_containing(_mr(ref)[0], st.get("merge_sha", "")) if st.get("merge_sha") else []
             return f"выпущен: {sorted(tags)[0]}" if tags else ""
         if t == "manual":  # «ждём мержа и тега …rc…» из needs, записанный до пункта build (dep_pin)
-            from . import dep_pin
+            from orchestrator.agents.care import dep_pin
 
             return dep_pin.built_dependency(ctx, unit, p.get("what", ""))
         if t == "build":  # ref — «пакет@проект»: сборка MR пакета по этой задаче или выпущенный stable
-            from . import dep_pin
+            from orchestrator.agents.care import dep_pin
 
             name, _, project = ref.partition("@")
             mr = dep_pin.source_mr(ctx, unit, project)
@@ -504,15 +504,15 @@ def check_one(ctx, unit: str, p: dict) -> str:
             # заезд — бег, снятый на сборке с фиксом (коммит прошивки бега), а не «фикс есть в ветке заезда»
             import datetime as dt
 
-            from ...services.bags import DEFAULT_API, catalog
-            from ...services.facts import ride_with_fix
+            from orchestrator.services.bags import DEFAULT_API, catalog
+            from orchestrator.services.facts import ride_with_fix
 
             today = dt.date.today()
             since = today - dt.timedelta(days=int(ctx.settings.get("prereqs.ride_days", 14)))
             bag = ride_with_fix(gl, ref, catalog(DEFAULT_API, since, today, limit=300))
             return f"заезд со сборкой с фиксом: {bag}" if bag else ""
         if t == "answer":
-            from ...services.disclosure import role_of
+            from orchestrator.services.disclosure import role_of
 
             cs = jira.comments_full(unit) if hasattr(jira, "comments_full") else []
             who = (p.get("who") or "").lower()
@@ -649,7 +649,7 @@ def check(ctx, item: dict) -> dict:
 
 def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
     """Закрыты все блокирующие пункты задачи — продолжение задачи в очередь (тот же task_one)."""
-    from ..inbox import queue
+    from orchestrator.agents.inbox import queue
 
     if unit == INBOX or unit.startswith("mr:") or any(p.get("blocks") for p in open_list(ctx.ledger, unit)):
         if done:
@@ -672,8 +672,8 @@ def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
 def _run_daemon(ctx, unit: str) -> int:
     """Шаги «демон» с заданием — сам ставит задачу в работу (рамки autonomy.self_steps); попытка — раз в сутки,
     не больше 2: не вышло — пункт переходит ко мне."""
-    from ...core import autonomy
-    from ..inbox import queue
+    from orchestrator.core import autonomy
+    from orchestrator.agents.inbox import queue
 
     if unit == INBOX or unit.startswith("mr:") or not autonomy.does(ctx, "self_steps", owner=False):
         return 0

@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import datetime as dt
 
-from ...services import units
-from ..inbox import queue
+from orchestrator.services import units
+from orchestrator.agents.inbox import queue
 
 BAG_KIND = "bags.gate"
 HARNESS: set[str] = set()  # ноды, для которых офлайн-сравнение уже прогнано автоматически (пока — ни одной)
@@ -121,8 +121,8 @@ def queue_gate(ctx, key: str, node: str, mr: dict | None = None) -> int | None:
 def run(ctx, p: dict) -> dict:
     from orchestrator.services.aw import migration as aw_migration
     from orchestrator.services.bags.read import env_root
-    from ...services.bags import DEFAULT_API, BagStore, catalog
-    from . import ride_bot, ride_checklist
+    from orchestrator.services.bags import DEFAULT_API, BagStore, catalog
+    from orchestrator.agents.care import ride_bot, ride_checklist
 
     key, node = p["key"], p["node"]
     cl = units.get(ctx.ledger, key, "ride_checklist") or {}

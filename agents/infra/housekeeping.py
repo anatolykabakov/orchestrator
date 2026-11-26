@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import time
 
-from ...core import Produce, registry
+from orchestrator.core import Produce, registry
 
 TRACES_DAYS = 14
 RUNS_DAYS = 30

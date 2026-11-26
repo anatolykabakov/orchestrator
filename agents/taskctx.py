@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from orchestrator.services.vcs.repo import checkout_path
-from . import prompts
+from orchestrator.agents import prompts
 
 # ссылка на MR: 'group/proj!iid' или gitlab-URL /merge_requests/<iid>
 _MR_REF = re.compile(r"[\w./-]+![0-9]+")
@@ -174,7 +174,7 @@ def needs_rotation(ctx, key: str, eng=None) -> bool:
 def rotate(ctx, key: str, sid: str, eng, size: dict) -> str:
     """Передача дел: короткий ход в старой сессии → «=== handoff ===» в units (handoff), старая сессия — под
     <key>#prev (подключиться руками), ключ задачи очищен → '' (холодный старт с брифом и передачей дел)."""
-    from ..services import units
+    from orchestrator.services import units
 
     why = f"контекст {size.get('ctx', 0)} ток." + (", было сжатие" if size.get("compacted") else "")
     ctx.log.info(f"сессия {key} ({sid[:14]}…): {why} — ротация с передачей дел")
@@ -238,7 +238,7 @@ def facts_now(ctx, key: str) -> str:
 def handoff_note(ctx, key: str) -> str:
     """Передача дел от прошлой сессии задачи — блоком в старт новой (ротация); '' если не было. К тексту модели —
     факты, посчитанные кодом сейчас (они важнее текста: текст писался до ротации и мог устареть)."""
-    from ..services import units
+    from orchestrator.services import units
 
     h = units.get(ctx.ledger, _tk(key), "handoff") or {}
     if not h.get("text"):
@@ -390,7 +390,7 @@ def open_task_session(
     ctx.ledger.audit("session.bootstrap", key, "ok", sid, run_id=ctx.run_id)
     m = re.search(r"===\s*context\s*===\s*(.+)", final or "", re.S)
     if m:
-        from ..services import units
+        from orchestrator.services import units
 
         u = _tk(key)
         units.put(
@@ -416,7 +416,7 @@ def work_pending(ctx, mr: dict) -> str:
     """По MR идёт или ждёт работа (цепочка сессии задачи занята; в очереди work — элемент её тикета или этого MR)
     → что именно; '' — свободен. Ревью и тяжёлые сборки на head, который вот-вот сменится, — впустую (ревью 26.11:
     adcu!2949 — ревью за 5 мин до пуша задачи и лишний ход ответов «уже сделано»; ~7 сборок TDA4 за неделю)."""
-    from ..core.slots import session_busy
+    from orchestrator.core.slots import session_busy
 
     skey = session_key(mr)
     if session_busy(skey, lockdir(ctx)):
@@ -470,7 +470,7 @@ def protected_snapshot(ctx) -> dict:
 
 def protected_check(ctx, before: dict, what: str, allow: str = "") -> None:
     """Сравнить со снимком до хода кодера: тронул чужое — ❗ и SkipItem (не пушим, не отвечаем «поправил»)."""
-    from ..core.errors import SkipItem
+    from orchestrator.core.errors import SkipItem
 
     after = protected_snapshot(ctx)
     own = os.path.realpath(allow) if allow else ""

@@ -20,15 +20,15 @@ from __future__ import annotations
 import re
 import time
 
-from ...core import ForEach, Limit, Produce, registry
-from ...core.errors import SkipItem
-from ...services import identity
-from ...services.disclosure import role_of
-from .. import prompts, work
-from ..taskctx import READER, engine, lockdir, open_task_session, save_session, session_key
-from . import act, core
-from .core import ANSWER, HUMAN, IGNORE, WORK
-from ..care.ticket_mrs import my_tickets
+from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core.errors import SkipItem
+from orchestrator.services import identity
+from orchestrator.services.disclosure import role_of
+from orchestrator.agents import prompts, work
+from orchestrator.agents.taskctx import READER, engine, lockdir, open_task_session, save_session, session_key
+from orchestrator.agents.inbox import act, core
+from orchestrator.agents.inbox.core import ANSWER, HUMAN, IGNORE, WORK
+from orchestrator.agents.care.ticket_mrs import my_tickets
 
 _ROBOT = re.compile(r"GitLab Robot|gitlab-integration|mentioned this issue in", re.I)
 _SERVICE = re.compile(r"orc-backlog", re.I)
@@ -69,7 +69,7 @@ def poll(ctx, _params):
     if jira is None or not hasattr(jira, "comments_full"):
         ctx.log.info("jira_comments: Jira недоступна — пропуск")
         return []
-    from ..care import wake
+    from orchestrator.agents.care import wake
 
     g = wake.gate(ctx, "jira-comments")  # полный обход раз в 2 ч; между ними — тикеты, обновлённые с прошлого
     if g is None:
@@ -103,7 +103,7 @@ def _render(comments) -> str:
 def _new_bag_passports(ctx, comments) -> str:
     """Бэги из новых комментариев (заезд-эксперимент, новые данные к анализу) → паспорта сборки фактом в триаж:
     версии из git_info на момент записи, а не из подписи в комментарии (ADAS-54813)."""
-    from ..bag_facts import BAG as _BAG, passports as _bag_passports, prefetch as _prefetch_bags
+    from orchestrator.agents.bag_facts import BAG as _BAG, passports as _bag_passports, prefetch as _prefetch_bags
 
     text = " ".join(c.get("body") or "" for c in comments)
     if not _BAG.search(text):
@@ -147,7 +147,7 @@ def _decide(ctx, v: dict, c: dict, by_mr: dict) -> dict:
 @registry.agent("jira_comments.handle_one")
 def handle_one(ctx, item):
     """Под локом сессии задачи: триаж комментариев не вклинивается в чужую цепочку ходов (аудит ponytail)."""
-    from ...core.slots import session_chain
+    from orchestrator.core.slots import session_chain
 
     with session_chain(session_key(ticket=item["key"]), lockdir(ctx)):
         return _handle_one(ctx, item)

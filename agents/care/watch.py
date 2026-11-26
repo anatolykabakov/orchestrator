@@ -17,8 +17,8 @@ import re
 import json
 import time
 
-from ...core import Produce, events, registry
-from ...services import units
+from orchestrator.core import Produce, events, registry
+from orchestrator.services import units
 
 MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
 _TRANSIENT_MERGE = {"checking", "unchecked", "preparing", "approvals_syncing"}  # GitLab пересчитывает — не событие
@@ -322,7 +322,7 @@ events_pipeline = registry.pipeline("events", [Produce(lambda ctx: None), dispat
 # --- обработчики ---------------------------------------------------------------------------------------------
 @events.on("mr.head")
 def pins_on_head(ctx, ev) -> str:
-    from .scenarios import check
+    from orchestrator.agents.care.scenarios import check
 
     mr = ev["payload"].get("mr") or {}
     if not mr.get("sha") or ctx.ledger.done("scenario.pins", f"{mr['id']}@{mr['sha']}"):
@@ -353,7 +353,7 @@ WAKE = {  # событие → какие джобы будить (мой MR / M
 @events.on("ticket.new")
 def wake_jobs(ctx, ev) -> str:
     """Событие → джобы, которым есть что делать: MR — по его id, задача — по тикету (agents/care/wake)."""
-    from . import wake
+    from orchestrator.agents.care import wake
 
     mr = (ev.get("payload") or {}).get("mr") or {}
     unit = ev.get("unit") or ""
@@ -371,7 +371,7 @@ def wake_jobs(ctx, ev) -> str:
 @events.on("mr.merged")
 def resume_waiting(ctx, ev) -> str:
     """MR влит → пререквизиты «мерж» с этим MR закрыты (у всех задач); всё выполнено — продолжение задачи."""
-    from . import open_items as OI
+    from orchestrator.agents.care import open_items as OI
 
     mid = (ev["payload"].get("mr") or {}).get("id") or ev["key"].split(":", 1)[-1]
     resumed = 0
@@ -388,7 +388,7 @@ def resume_waiting(ctx, ev) -> str:
 def resume_on_bump(ctx, ev) -> str:
     """Поднят пин пакета в MR задачи → пререквизит «пакет» закрыт; всё выполнено — продолжение задачи.
     ADAS-52713: пин adas-spec подняли до mr-159, детектор input_status в !182 ждал именно его."""
-    from . import open_items as OI
+    from orchestrator.agents.care import open_items as OI
 
     key = ev.get("unit") or ""
     if not key or key.startswith("mr:"):
@@ -409,7 +409,7 @@ def resume_on_build(ctx, ev) -> str:
     """Пайплайн MR задачи прошёл → её пререквизиты «сборка пакета» (build, и manual «ждём мержа и тега» про этот пакет)
     проверяются сразу, не через полчаса open-items; всё выполнено — продолжение задачи (пин на сборку — care/dep_pin).
     26.11 ADAS-55566: rc!1 опубликовал сборку, задача ждала команды."""
-    from . import open_items as OI
+    from orchestrator.agents.care import open_items as OI
 
     unit = ev.get("unit") or ""
     if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", unit):
@@ -428,7 +428,7 @@ def resume_on_build(ctx, ev) -> str:
 @events.on("mr.merge_status")
 @events.on("mr.merged")
 def refresh_close(ctx, ev) -> str:
-    from . import close_plan
+    from orchestrator.agents.care import close_plan
 
     unit = ev.get("unit") or ""
     if not unit or unit.startswith("mr:"):

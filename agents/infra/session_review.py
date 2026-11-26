@@ -25,8 +25,8 @@ import re
 import sys
 import time
 
-from ...core import ForEach, Produce, registry
-from . import session_audit as audit
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.agents.infra import session_audit as audit
 
 REPORTS = os.path.join(paths.ROOT, "var", "reports", "session-review")
 DEFAULTS = {
@@ -280,9 +280,9 @@ def render_md(name: str, sid: str, review: dict, dig: str) -> str:
 
 def review(ctx, sid: str, name: str, export: dict | None = None, dry: bool = False) -> dict:
     """Одна сессия → {summary, outcome, findings, digest, path}. dry — только дайджест, без хода ревьюера."""
-    from ..taskctx import engine
+    from orchestrator.agents.taskctx import engine
 
-    from .. import prompts
+    from orchestrator.agents import prompts
 
     exp = export if export is not None else audit._export(ctx, sid)
     msgs = exp.get("messages") or []
@@ -413,7 +413,7 @@ def _detail(r: dict) -> str:
 @registry.agent("session_review.report")
 def report(ctx, results):
     """Тред дня «🧐 Ревью сессий · ДД.ММ»: корень — сессии дня (правится), замечания по каждой — ответами."""
-    from .session_audit import label
+    from orchestrator.agents.infra.session_audit import label
 
     res = [r for r in results or [] if r]
     ctx.log.info(f"session_review: сессий {len(res)}, замечаний {sum(r['findings'] for r in res)}")
@@ -421,7 +421,7 @@ def report(ctx, results):
     mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
     if not hot or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
         return {"reviewed": len(res)}
-    from ...runtime import notify
+    from orchestrator.runtime import notify
 
     # 24.11: корень на каждый прогон (4 за сутки) → один тред в день, корень — список сессий дня
     k = f"session_review.day.{notify.today()}"
@@ -485,7 +485,7 @@ session_review_week = registry.pipeline("session_review_week", [Produce(lambda c
 
 
 def main(argv=None):
-    from ...bootstrap import build_environment
+    from orchestrator.bootstrap import build_environment
 
     args = list(sys.argv[1:] if argv is None else argv)
     state = os.path.join(paths.ROOT, "var")

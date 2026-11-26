@@ -21,9 +21,9 @@ import re
 import tempfile
 import time
 
-from ...core import ForEach, Produce, registry
-from .. import prompts, work
-from ..inbox import queue
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.agents import prompts, work
+from orchestrator.agents.inbox import queue
 from orchestrator.services.vcs.repo import git as _git
 
 APPWARE = "adas/software/appware"
@@ -47,7 +47,7 @@ def _channel(ctx) -> str:
 
 
 def minutes_left(ctx, post: dict) -> float:
-    from .ride_bot import minutes_left as adcu_left
+    from orchestrator.agents.care.ride_bot import minutes_left as adcu_left
 
     return adcu_left(post["ts"], post["deadline"]) - float(ctx.settings.get("aw_ride.lead_min", 60))
 
@@ -59,7 +59,7 @@ def _at(p: dict) -> str:
 
 def _say(ctx, text: str, root: str = "") -> str:
     """Пост / ответ в ~adas-aw (с пометкой ассистента) → id поста."""
-    from ...services.disclosure import mark
+    from orchestrator.services.disclosure import mark
 
     mm = ctx.services.mattermost
     if ctx.dry_run:
@@ -120,7 +120,7 @@ def gate(ctx, mr_id: str) -> tuple[dict | None, str]:
 
 def abi(ctx, mr: dict) -> str:
     """Публичные заголовки appware в MR: правка не ломает пакеты, собранные против master? '' — совместимо."""
-    from ..taskctx import READER, engine
+    from orchestrator.agents.taskctx import READER, engine
 
     gl = ctx.services.gitlab
     ch = gl.cli.json("GET", f"/api/v4/projects/{gl._enc(APPWARE)}/merge_requests/{mr['iid']}/changes") or {}
@@ -137,7 +137,7 @@ def abi(ctx, mr: dict) -> str:
 
 
 def _adcu() -> str:
-    from .ride_bot import ride_project
+    from orchestrator.agents.care.ride_bot import ride_project
 
     return ride_project()
 
@@ -145,7 +145,7 @@ def _adcu() -> str:
 # --- джоба: пост, сбор ссылок, продвижение ---------------------------------------------------------------------------
 @registry.agent("aw_ride.select")
 def select(ctx, _p):
-    from .ride_bot import latest_post
+    from orchestrator.agents.care.ride_bot import latest_post
 
     if not ctx.settings.get("aw_ride.enabled", True):
         return []
@@ -180,7 +180,7 @@ def one(ctx, post: dict) -> dict:
 
 
 def _collect(ctx, st: dict, left: float) -> None:
-    from ...services.disclosure import is_ai
+    from orchestrator.services.disclosure import is_ai
 
     mm = ctx.services.mattermost
     for p in mm.thread(st["post_id"]) if st.get("post_id") else []:
@@ -259,7 +259,7 @@ def build_branch(ctx, branch: str, items: list[dict], key: str) -> dict:
     """Ветка appware от master: по сквош-коммиту на MR, конфликт — модель, не вышло — MR выпадает; сборка и тесты.
     → {"ok", "sha", "dropped": {mr_id: причина}} | {"why", "dropped"}."""
     from orchestrator.services.vcs.repo import build_ok, ensure_repo, git_authurl, git_net, repo_lock
-    from ..taskctx import lockdir
+    from orchestrator.agents.taskctx import lockdir
 
     gl = ctx.services.gitlab
     dropped: dict[str, str] = {}
@@ -336,7 +336,7 @@ def _squash(ctx, wt: str, mr: dict, ref: str, key: str) -> str:
 
 
 def _resolve(ctx, wt: str, files: list[str], key: str) -> None:
-    from ..taskctx import ride_conflict_turn
+    from orchestrator.agents.taskctx import ride_conflict_turn
 
     ride_conflict_turn(ctx, key, wt, files, "orc/aw-ride", "aw-ride-conflict")
 
@@ -417,7 +417,7 @@ def master_dev_ref(ctx, sha: str) -> str:
 
 def _queue_adcu(ctx, v: str, st: dict, ref: str) -> None:
     """MR в накатную ветку adcu: пин appware (если выпущен) и каждая AW-правка adcu — путём care/ride_bot."""
-    from . import ride_bot
+    from orchestrator.agents.care import ride_bot
 
     post = st["post"]
     reply_to = {"channel": _channel(ctx), "root": st.get("post_id", "")}

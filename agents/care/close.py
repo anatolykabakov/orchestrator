@@ -15,11 +15,11 @@ from __future__ import annotations
 
 import re
 
-from ...services import units
-from ...core import ForEach, Produce, registry
-from .. import prompts
-from . import task_review
-from .ticket_mrs import all_mrs, my_tickets
+from orchestrator.services import units
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.agents import prompts
+from orchestrator.agents.care import task_review
+from orchestrator.agents.care.ticket_mrs import all_mrs, my_tickets
 
 _DONE_STATES = ("merged",)
 _OPEN_STATES = ("opened", "locked")
@@ -138,7 +138,7 @@ def select(ctx, _p):
 @registry.agent("jira_close.one")
 def aw_blockers(ctx, key: str) -> list[str]:
     """Открытые пункты AW-миграции задачи (гейт ADAS-52330, разбор заезда по чек-листу) — закрывать рано."""
-    from . import open_items
+    from orchestrator.agents.care import open_items
 
     return [
         p["what"]
@@ -188,7 +188,7 @@ def one(ctx, key: str):
     if aw_open:  # AW-миграция: не закрываем, пока гейт ADAS-52330 красный или заезд не разобран
         ctx.log.info(f"jira_close {key}: всё смержено, но открыто: {'; '.join(aw_open)}")
         return {"ticket": key, "ready": True, "aw_open": aw_open}
-    from ...core import autonomy
+    from orchestrator.core import autonomy
 
     # набор MR известен (план демона) или сверен с тикетом (чистое ревью задачи) — закрываем по рамке close_ticket
     if (

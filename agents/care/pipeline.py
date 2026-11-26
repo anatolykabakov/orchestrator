@@ -17,17 +17,17 @@ from __future__ import annotations
 
 import fnmatch
 
-from ...core import ForEach, Limit, Produce
-from ...core import registry
-from ...core.errors import SkipItem
+from orchestrator.core import ForEach, Limit, Produce
+from orchestrator.core import registry
+from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import build_ok, precommit_fix, repo_lock
 from orchestrator.services.vcs.repo import discard, touched_locks
 from orchestrator.services.gitlab_api.live import trace_errors
-from . import bump_deps as BD
-from .. import prompts, work
-from .lint import _lint_fix  # noqa: F401 — реэкспорт
-from .merge import _TRIED, _rebase  # noqa: F401 — реэкспорт
-from ..taskctx import (
+from orchestrator.agents.care import bump_deps as BD
+from orchestrator.agents import prompts, work
+from orchestrator.agents.care.lint import _lint_fix  # noqa: F401 — реэкспорт
+from orchestrator.agents.care.merge import _TRIED, _rebase  # noqa: F401 — реэкспорт
+from orchestrator.agents.taskctx import (
     engine,
     coder_turn,
     lockdir,
@@ -116,7 +116,7 @@ def _rebase_needed(ctx, gl, mr) -> str:
         # ребейз ~25 мин CI без шанса на зелёный. Все красные джобы красные и у других MR — ребейз не поможет
         failed = ci.get("failed") or []
         if failed and not ci.get("net"):
-            from .scenarios import failing_elsewhere
+            from orchestrator.agents.care.scenarios import failing_elsewhere
 
             need = int(ctx.settings.get("scenarios.common_min", 2))
             try:
@@ -143,7 +143,7 @@ def _do_rebase(ctx, gl, mr, why):
     конфликт в lockfile — локально, механическое слияние; конфликт в коде — merge target в ветку,
     конфликты разрешает модель (автор MR), затем build-gate; не вышло — к человеку."""
     ctx.log.info(f"{mr['id']}: ребейз — {why}")
-    from ...core.slots import session_chain
+    from orchestrator.core.slots import session_chain
 
     # порядок локов везде «сессия → репа» (как в gitlab-comments и task): иначе взаимная блокировка
     # (аудит ponytail 15.11: fix-pipeline держал репу и ждал сессию, gitlab-comments — наоборот)
@@ -181,7 +181,7 @@ def _need_play(ctx, gl, mr):
         return []
     jobs = _to_play(ctx, mr)
     if jobs and not ctx.dry_run:
-        from ..taskctx import work_pending
+        from orchestrator.agents.taskctx import work_pending
 
         busy = work_pending(ctx, mr)
         if busy:  # head вот-вот сменится — сборка TDA4 (~20 мин) впустую; нажмём на новом head
@@ -227,7 +227,7 @@ def _need_retry(ctx, gl, mr):
 
 
 def _do_retry(ctx, gl, mr, job):
-    from ...core import autonomy
+    from orchestrator.core import autonomy
 
     if not autonomy.does(ctx, "retry_ci", owner=False):
         _human(ctx, mr, f"упала «{job['name']}» — перезапуск по рамкам автономии решаешь ты")
@@ -264,7 +264,7 @@ def _do_ci(ctx, gl, mr, ci):
     ]
     if lock_failed:
         return _lock_update(ctx, gl, mr, lock_failed)
-    from .scenarios import common_failure
+    from orchestrator.agents.care.scenarios import common_failure
 
     # сетевой сбой в джобе (pypi/apt/registry) — перезапуск, даже если у других MR то же самое: сеть общая
     common = "" if ci.get("net") else common_failure(ctx, gl, mr, ci.get("failed") or [])
@@ -314,7 +314,7 @@ def _do_ci(ctx, gl, mr, ci):
         _note(ctx, mr, "lint-fix", f"{mr['id']}: {', '.join(changed)}" if changed else mr["id"])
         ctx.report(mr, f"lint-fix (clang-format, pre-commit): {len(changed)} файл(ов), push")
         return _done(mr, "lint-fix", pushed=not ctx.dry_run, files=changed)
-    from ...core.slots import session_chain
+    from orchestrator.core.slots import session_chain
 
     # код → кодер; конфликт с target не блокирует. Порядок локов «сессия → репа» (см. _do_rebase)
     with session_chain(session_key(mr), lockdir(ctx)), repo_lock(lockdir(ctx), mr["project"]):
@@ -351,7 +351,7 @@ def _lock_update(ctx, gl, mr, lock_failed):
 def _do_subdrift(ctx, gl, mr, paths):
     """Указатель подмодуля в MR откатил бот CI (lint-коммит) — вернуть кодом и запушить (agents/care/subdrift)."""
     from orchestrator.services.vcs.repo import checkout_path
-    from . import subdrift
+    from orchestrator.agents.care import subdrift
 
     if not ctx.dry_run:  # на этот head — один раз, чем бы ни кончилось
         ctx.ledger.mark("subdrift", f"{mr['id']}@{mr.get('sha', '')}")
@@ -380,7 +380,7 @@ def _do_subdrift(ctx, gl, mr, paths):
 
 
 def _need_subdrift(ctx, gl, mr):
-    from . import subdrift
+    from orchestrator.agents.care import subdrift
 
     key = f"{mr['id']}@{mr.get('sha', '')}"
     # на этот head уже проверяли (сделали или чисто) — без /changes (полный дифф) каждый отбор (ревью 26.11)
@@ -404,7 +404,7 @@ STEPS = (
 
 def _held(ctx, mr) -> bool:
     """MR на паузе (inbox/hold: «пока ничего не правьте») — CI не чиним и не ребейзим."""
-    from ..inbox import hold
+    from orchestrator.agents.inbox import hold
 
     h = hold.active(ctx, mr)
     if h:
@@ -421,8 +421,8 @@ def select_mrs(ctx, _params):
         mrs = gl.open_mrs(projects or None)
     else:
         # полный обход раз в час (target ушёл вперёд — событием не видно); между ними — MR с событием CI / мержа
-        from . import wake
-        from ..inbox.gitlab import _by_id
+        from orchestrator.agents.care import wake
+        from orchestrator.agents.inbox.gitlab import _by_id
 
         g = wake.gate(ctx, "fix-pipeline")
         if g is None:
@@ -460,7 +460,7 @@ def fix_pipeline_one(ctx, mr):
 
 def _code_fix(ctx, mr, actions):
     """Починка CI ходом кодера в сессии задачи — под локом сессии (архитектура c)."""
-    from ...core.slots import session_chain
+    from orchestrator.core.slots import session_chain
 
     with session_chain(session_key(mr), lockdir(ctx)):
         return _code_fix_locked(ctx, mr, actions)

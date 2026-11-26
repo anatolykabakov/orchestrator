@@ -21,8 +21,8 @@ import re
 import tempfile
 import time
 
-from ...services import units
-from ..inbox import queue
+from orchestrator.services import units
+from orchestrator.agents.inbox import queue
 from orchestrator.services.vcs.repo import git as _git
 
 KIND = "ride.combine"
@@ -32,7 +32,7 @@ PUBLISH = ("publish", "cpp_publish")
 
 def plan(ride_cf: str, master_cf: str, work: dict) -> list[dict]:
     """Пакеты работы, которые в ветке наката уже пинованы другим: [{pkg, their, ours, mr}]."""
-    from ..inbox.ride_pin import _name, pinned
+    from orchestrator.agents.inbox.ride_pin import _name, pinned
 
     ride, master = pinned(ride_cf), pinned(master_cf)
     out = []
@@ -72,7 +72,7 @@ def queue_combine(ctx, unit: str, post: dict, item: dict) -> int | None:
 def run_combine(ctx, p: dict) -> dict:
     """Их коммит + cherry-pick коммитов моего MR → временная ветка пакета → push (пайплайн соберёт @atom/temp)."""
     from orchestrator.services.vcs.repo import ensure_repo, git_authurl, git_net, push_branch, repo_lock
-    from ..taskctx import lockdir
+    from orchestrator.agents.taskctx import lockdir
 
     unit, post, item = p["unit"], p["post"], p["item"]
     k = ckey(post["version"], item)

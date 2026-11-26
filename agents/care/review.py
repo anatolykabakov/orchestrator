@@ -24,12 +24,12 @@ import json
 import os
 import re
 
-from ...core import ForEach, Produce, registry
-from ...core.errors import SkipItem
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import ensure_repo, repo_lock
 from orchestrator.services.engines.opencode import _extract_json
-from .. import prompts
-from ..taskctx import READER, engine, lockdir
+from orchestrator.agents import prompts
+from orchestrator.agents.taskctx import READER, engine, lockdir
 from orchestrator.services.vcs.repo import git as _git
 
 CLOSERS = ("resolved", "clarified", "withdraw")
@@ -116,8 +116,8 @@ def _task(ctx, gl, mr) -> str:
     """Задача MR (ключ в ветке/заголовке): описание тикета, для моей задачи — план демона, другие MR задачи.
     Ревью сверяет MR с задачей: описание MR пишет автор, «не сделал X» оттуда не видно (21.11: соответствие
     задаче проверял отдельный task-review в обход MR — без следа в тредах)."""
-    from ...services import units
-    from ..taskctx import parent_ticket
+    from orchestrator.services import units
+    from orchestrator.agents.taskctx import parent_ticket
 
     key = parent_ticket(mr)
     jira = getattr(ctx.services, "jira", None)
@@ -136,7 +136,7 @@ def _task(ctx, gl, mr) -> str:
     ]
     plan = units.get(ctx.ledger, key, "plan") or {}
     if mr.get("mine") and plan.get("steps"):
-        from ..task import plan_text
+        from orchestrator.agents.task import plan_text
 
         parts.append("## План задачи (по репам)\n" + plan_text(plan["steps"])[:2500])
     try:
@@ -540,9 +540,9 @@ def select_queue(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
     queue = getattr(gl, "review_queue", gl.open_mrs)  # прод: MR где я ревьюер; fake: все
-    from ..inbox import hold
-    from ..inbox.gitlab import _by_id
-    from . import wake
+    from orchestrator.agents.inbox import hold
+    from orchestrator.agents.inbox.gitlab import _by_id
+    from orchestrator.agents.care import wake
 
     if getattr(gl, "targets", None):
         found = queue(projects or None)
@@ -564,7 +564,7 @@ _BUDGET: dict[str, list[int]] = {}  # run_id → [ревью ходом моде
 def _again(ctx, mr) -> None:
     """Ревью MR не состоялось/отложено — следующим прогоном (не ждать полного обхода очереди). Не больше 3 раз на
     head: 25.11 adcu!2970 после мержа (ветки нет) — 16 прогонов подряд с «couldn't find remote ref» (ревью 26.11)."""
-    from . import wake
+    from orchestrator.agents.care import wake
 
     key = f"review.again.{mr.get('id', '')}@{str(mr.get('sha', ''))[:12]}"
     n = int(ctx.ledger.get_state(key, "0") or 0)
@@ -646,7 +646,7 @@ def fingerprint(wt: str, target: str) -> str:
 
 def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     """Ревью в чекауте демона (под repo_lock)."""
-    from ..taskctx import work_pending
+    from orchestrator.agents.taskctx import work_pending
 
     busy = work_pending(ctx, mr) if not ctx.dry_run else ""
     if busy:

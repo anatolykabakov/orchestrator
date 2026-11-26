@@ -17,8 +17,8 @@ import json
 import re
 import time
 
-from ...core import Produce, registry
-from .. import prompts
+from orchestrator.core import Produce, registry
+from orchestrator.agents import prompts
 
 STATE = "backlog."
 VERIFY_PER_RUN = 3  # проверок по коду за прогон — каждая ход модели
@@ -182,7 +182,7 @@ def merge_orc(ctx) -> int:
 
 def _verify_orc(ctx, tid: str, t: dict) -> None:
     """Ход модели в коде оркестратора: тема — правда ли сейчас (предпосылки с path:line)."""
-    from ..taskctx import READER
+    from orchestrator.agents.taskctx import READER
 
     final, _ = ctx.services.opencode.run(
         prompts.render("backlog.verify", title=t["title"], where=t.get("where") or "—",

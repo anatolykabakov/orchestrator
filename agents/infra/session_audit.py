@@ -18,7 +18,7 @@ import re
 import sys
 import time
 
-from ...core import ForEach, Produce, registry
+from orchestrator.core import ForEach, Produce, registry
 
 DEFAULTS = {
     "total_chars": 250_000,  # больше — «перегружено» (qwen ~128k токенов ≈ 400 тыс. знаков с ответами)
@@ -236,7 +236,7 @@ def _sessions(ctx, days: float) -> dict[str, str]:
 
 def _export(ctx, sid: str) -> dict:
     from orchestrator.services.engines.opencode import OpencodeService
-    from ..taskctx import workspace
+    from orchestrator.agents.taskctx import workspace
 
     eng = getattr(ctx.services, "opencode", None)
     eng = eng if hasattr(eng, "export_session") else OpencodeService()

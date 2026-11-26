@@ -16,7 +16,7 @@ import time
 def _ctx():
     from types import SimpleNamespace
 
-    from ....bootstrap import build_environment
+    from orchestrator.bootstrap import build_environment
 
     env = build_environment("/workspace/atom/orchestrator/var", quiet=True, live=True)
     return SimpleNamespace(ledger=env.ledger, dry_run=True, services=env.services, settings=env.settings,
@@ -59,7 +59,7 @@ def series(bag: str, names: list[str]) -> None:
 
 
 def run(fn: str, bags: list[str]) -> None:
-    from . import NODES, core
+    from orchestrator.agents.care.node_health import NODES, core
 
     nd = NODES[fn]
     ctx = _ctx()

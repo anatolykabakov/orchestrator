@@ -23,7 +23,7 @@
 Запись в git — через agents/work.py. Импорт пакета регистрирует пайплайны (имена прежние — джобы их знают).
 """
 
-from . import (  # noqa: F401 — регистрация в реестре
+from orchestrator.agents.care import (  # noqa: F401 — регистрация в реестре
     analysis_review,
     aw_ride,
     bag_gate,

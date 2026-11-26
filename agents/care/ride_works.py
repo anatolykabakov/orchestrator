@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from ...services import units
+from orchestrator.services import units
 
 _KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 
@@ -19,7 +19,7 @@ _KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 def works(ctx, conanfile: str, include_blocked: bool = False) -> dict[str, dict]:
     """Мои готовые MR по работам: {тикет: {"adcu": MR|None, "pkgs": [{mr, refs}], "title"}}."""
     from orchestrator.services.aw.migration import PROJECT
-    from ..inbox import ride_pin
+    from orchestrator.agents.inbox import ride_pin
 
     gl = ctx.services.gitlab
     names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
@@ -64,7 +64,7 @@ def refs_of(w: dict) -> list[str]:
 
 def clashes(ws: dict[str, dict]) -> dict[str, list[str]]:
     """Один пакет в нескольких работах (LMB !182 в ADAS-52713 и !150 в ADAS-52774): в ветке один пин → {пакет: [тикеты]}."""
-    from ..inbox import ride_pin
+    from orchestrator.agents.inbox import ride_pin
 
     by: dict[str, set] = {}
     for key, w in ws.items():

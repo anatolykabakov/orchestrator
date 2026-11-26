@@ -24,13 +24,13 @@ import json
 import os
 import re
 
-from ...core.errors import SkipItem
+from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import lock_update
 from orchestrator.services.vcs.repo import discard
 from orchestrator.services.conan.bump import drop_from_lock, is_forward, pins, replace_pin, split_ref, version_key
-from ...core.context import mr_short as _short
-from .. import work
-from ..taskctx import parent_ticket
+from orchestrator.core.context import mr_short as _short
+from orchestrator.agents import work
+from orchestrator.agents.taskctx import parent_ticket
 
 CONANFILES = ("conan/conanfile.py", "conanfile.py")
 _RUN_CACHE: dict[str, list[dict]] = {}
@@ -747,8 +747,8 @@ def _land_bump(ctx, mr, wt, bumps: list[dict], what: str) -> str:
             + (f"@{b['new_chan']}" if b.get("new_chan") else "")
             + f" ({b['why']}, из {_short(b['producer'])}), push",
         )
-    from ...core import events
-    from ...services import units
+    from orchestrator.core import events
+    from orchestrator.services import units
 
     events.emit(
         ctx,

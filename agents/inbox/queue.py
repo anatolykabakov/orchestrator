@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import json
 
-from ...core import ForEach, Produce, registry
-from ...core.errors import SkipItem
-from . import core
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core.errors import SkipItem
+from orchestrator.agents.inbox import core
 
 HANDLERS: dict = {}
 

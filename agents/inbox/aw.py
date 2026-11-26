@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import re
 
-from ...services import identity, units
+from orchestrator.services import identity, units
 from orchestrator.services.aw import migration as aw_migration
-from .. import prompts
+from orchestrator.agents import prompts
 
 
 def _names(arg: str) -> list[str]:
@@ -116,7 +116,7 @@ def _task_of(ctx, name: str) -> str:
 def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "") -> dict:
     """«aw_migrate»: задача миграции в работу — ступень 1 формулы (контракт-тест); гейты — пункты open_items.
     Дали эпик «AW-миграция: X» — в работу берётся не он, а задача под ним (aw_task): эпик — контейнер (ADAS-52330)."""
-    from ..care import open_items
+    from orchestrator.agents.care import open_items
 
     found = re.search(r"[A-Z][A-Z0-9]+-\d+", arg or "")
     key = found.group(0) if found else ""
@@ -189,8 +189,8 @@ def take_ride_check(ctx, msg, arg: str, tgt: dict, send) -> dict:
     """«ride_check»: бэг заезда против чек-листа задачи — есть ли топики раздела «записать» (по индексу архива,
     без скачивания); ручные пункты «проверить» — мне открытыми пунктами."""
     from orchestrator.services.bags.read import env_root
-    from ...services.bags import BagStore
-    from ..care import open_items, ride_checklist
+    from orchestrator.services.bags import BagStore
+    from orchestrator.agents.care import open_items, ride_checklist
 
     found = re.search(r"[A-Z][A-Z0-9]+-\d+", arg or "")
     key = found.group(0) if found else tgt.get("ticket", "")

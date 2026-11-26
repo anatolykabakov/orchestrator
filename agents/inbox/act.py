@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import re
 
-from ...core.slots import session_chain
-from ...services import units
-from .. import prompts, work
-from ..taskctx import engine, lockdir, open_task_session, save_session
-from . import core, queue
+from orchestrator.core.slots import session_chain
+from orchestrator.services import units
+from orchestrator.agents import prompts, work
+from orchestrator.agents.taskctx import engine, lockdir, open_task_session, save_session
+from orchestrator.agents.inbox import core, queue
 
 VERDICTS = ("answer", "fix", "fixes", "read", "task", "ticket", "human", "ignore")
 
@@ -52,7 +52,7 @@ CAPABILITY = {"answer": "answer", "read": "background", "fix": "fix", "task": "d
 
 
 def _row(verdict: str) -> str:
-    from .. import capabilities as caps
+    from orchestrator.agents import capabilities as caps
 
     return caps.get(CAPABILITY[verdict]).autonomy
 
@@ -61,7 +61,7 @@ def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work:
     """Решение → разрешённое: проверки кодом (мой MR, мой тикет, одна задача на тикет) + рамки автономии
     (core/autonomy: auto / notify — сделать, notify ещё и строкой мне; ask — к тебе; off — ничего).
     Пустой ответ/задание, запрещённое — human с причиной."""
-    from ...core import autonomy
+    from orchestrator.core import autonomy
 
     d = dict(d)
     v = d["verdict"]
@@ -262,7 +262,7 @@ def _reply(ctx, to: dict, d: dict, mr: dict | None, sha: str) -> None:
         _draft_to_owner(ctx, to, draft, mr)
         return
     if "jira" in to:
-        from .jira import _answer
+        from orchestrator.agents.inbox.jira import _answer
 
         j = to["jira"]
         _answer(ctx, j["key"], j, done_text(d, mr, sha, jira_link))
@@ -277,14 +277,14 @@ def _reply(ctx, to: dict, d: dict, mr: dict | None, sha: str) -> None:
             detail=text[:60],
         )
     else:
-        from .mm import _send
+        from orchestrator.agents.inbox.mm import _send
 
         _send(ctx, to["mm"], done_text(d, mr, sha, md_link))
 
 
 def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
     if "jira" in to:
-        from .jira import _human
+        from orchestrator.agents.inbox.jira import _human
 
         j = to["jira"]
         _human(ctx, j["key"], j, {"why": why or task})
@@ -312,7 +312,7 @@ def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
                 detail=text[:80],
             )
         elif "mm" in to:
-            from .mm import _send
+            from orchestrator.agents.inbox.mm import _send
 
             _send(ctx, to["mm"], text)
     except Exception as e:  # noqa: BLE001 — строка мне уже ушла
@@ -327,7 +327,7 @@ def run_work(ctx, p) -> dict:
     (очередь повторит). Под локом цепочки сессии (порядок «сессия → репа»)."""
     mr, ticket, skey, items = p.get("mr"), p.get("ticket", ""), p["skey"], p["items"]
     # замечание к MR наката — правка в исходном MR задачи, перенос коммитом в ветку MR наката (care/ride_port)
-    from ..care import ride_port
+    from orchestrator.agents.care import ride_port
 
     ride_mr, src = None, ride_port.source_of(ctx, mr)
     if src:
@@ -415,7 +415,7 @@ def run_work(ctx, p) -> dict:
             run_id=ctx.run_id,
         )
     if answered_jira:  # одна строка мне на тикет — со ссылками на комментарии (как у триажа jira_comments)
-        from .jira import _url
+        from orchestrator.agents.inbox.jira import _url
 
         key = answered_jira[0]["key"]
         links = ", ".join(

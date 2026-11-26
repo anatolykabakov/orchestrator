@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..taskctx import session_key
+from orchestrator.agents.taskctx import session_key
 
 ANSWER, WORK, HUMAN, IGNORE = "answer", "work", "human", "ignore"
 

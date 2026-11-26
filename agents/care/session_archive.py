@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from ...core import Produce, registry
+from orchestrator.core import Produce, registry
 
 PREFIX = "opencode.session."
 ARCHIVE = "opencode.session.archive."

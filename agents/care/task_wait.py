@@ -10,8 +10,8 @@ from __future__ import annotations
 import re
 import time
 
-from ...services import units
-from ..inbox import queue
+from orchestrator.services import units
+from orchestrator.agents.inbox import queue
 
 RESUME_KIND = "task.resume"
 _MR = re.compile(r"\b([\w.-]+(?:/[\w.-]+)+)!(\d+)\b")
@@ -25,7 +25,7 @@ def refs(text: str) -> list[str]:
 def remember(ctx, key: str, needs: str) -> list[str]:
     """Конец задачи: needs плана → текст «ждём» (карточка) и пререквизиты (care/open_items: мерж, выпуск, пакет, заезд,
     ответ…) — их проверяет джоба open-items и продолжает задачу, когда всё выполнено. needs нет — ожидание снимается."""
-    from . import open_items
+    from orchestrator.agents.care import open_items
 
     if ctx.dry_run:
         return []
@@ -39,7 +39,7 @@ def remember(ctx, key: str, needs: str) -> list[str]:
 
 @queue.handler(RESUME_KIND)
 def resume(ctx, payload) -> dict:
-    from ..task import task_one
+    from orchestrator.agents.task import task_one
 
     return task_one(
         ctx, {"id": payload["ticket"], "request": payload.get("request", ""), "source": payload.get("source", "")}

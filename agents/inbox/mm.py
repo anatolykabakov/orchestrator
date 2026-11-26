@@ -23,14 +23,14 @@ import json
 import os
 import re
 
-from ...core import ForEach, Limit, Produce, registry
-from ...core.errors import SkipItem
-from ...services import identity, units
-from .. import prompts
-from ..taskctx import READER, resolve_ticket, session_key
+from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core.errors import SkipItem
+from orchestrator.services import identity, units
+from orchestrator.agents import prompts
+from orchestrator.agents.taskctx import READER, resolve_ticket, session_key
 
 CHAT_AGENT = "orc-chat"  # deploy/opencode-agents.json: чтение + MCP, bash по белому списку
-from . import core, queue
+from orchestrator.agents.inbox import core, queue
 
 WORK_KIND = "mm.chat"
 
@@ -55,7 +55,7 @@ def poll(ctx, _params):
     # бывают с «@qwen» в подсказке команды — это не мои запросы: без фильтра чат отвечал бы сам себе
     msgs = [m for m in msgs if not _from_daemon(m.get("text") or "")]
     fresh = [m for m in msgs if not core.seen(ctx, "chat", m["post_id"])]
-    from . import mention
+    from orchestrator.agents.inbox import mention
 
     others = mention.poll(ctx)  # упоминания меня другими — после моих @qwen (у тех приоритет)
     ctx.log.info(
@@ -70,7 +70,7 @@ _DAEMON_POST = re.compile(r"^\s*(\*\*[\w .-]+\*\*|СТАТУС ·|📣|📋|🧵
 
 
 def _from_daemon(text: str) -> bool:
-    from ...services.disclosure import is_ai
+    from orchestrator.services.disclosure import is_ai
 
     return bool(_DAEMON_POST.match(text)) or is_ai(text)
 
@@ -101,13 +101,13 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
     """Свободный ход → текст ответа (как есть, без отправки). С целью (MR / задача из inbox/sessions) — ход в
     ФОРКЕ её сессии: видит историю работы, а основная сессия остаётся для действий (чат её не засоряет). Форк —
     свой у треда: следующие сообщения треда продолжают его (беседа не теряется). Без цели — сессия треда."""
-    from . import sessions
-    from ..taskctx import workspace
+    from orchestrator.agents.inbox import sessions
+    from orchestrator.agents.taskctx import workspace
 
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     root = root_of(msg)
     skey = (tgt or {}).get("skey") or thread_key(msg)
-    from ..taskctx import _remember_size, _size
+    from orchestrator.agents.taskctx import _remember_size, _size
 
     limit = int(ctx.settings.get("session.rotate_tokens", 130_000) or 0)
 
@@ -222,7 +222,7 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
     Действия — последний блок ```json {"actions": [{"ticket": …}, {"do": "KEY"|"new"}, {"background": …}]}```
     в конце ответа: текст остаётся текстом (длинный markdown в JSON-строке qwen ломает), JSON — только короткие
     действия. Несколько в одном ходе — составные просьбы («заведи и сделай»)."""
-    from .. import capabilities as caps
+    from orchestrator.agents import capabilities as caps
 
     keys = caps.names("mm")
     for m in reversed(list(_ACT_BLOCK.finditer(text))):
@@ -251,7 +251,7 @@ def _run_actions(ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | 
     """Действия по порядку через реестр возможностей (agents/capabilities: проверки — в коде, рамки автономии), потом текст в
     тред. «do: new» — ключ тикета, заведённого этим же блоком. Сбой до первого сделанного — исключение (повтор хода
     через chat_attempts); после — ошибка в тред, сделанное не повторяется."""
-    from .. import capabilities as caps
+    from orchestrator.agents import capabilities as caps
 
     out = {"post": msg["post_id"], "actions": []}
     new = ""
@@ -314,7 +314,7 @@ def _channel_block(ctx, msg, mm) -> str:
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"chat: лента канала не прочитана ({type(e).__name__})")
         return ""
-    from ...services.disclosure import is_ai
+    from orchestrator.services.disclosure import is_ai
 
     posts = [p for p in posts if p["at"] < at and p.get("root_id", p["post_id"]) == p["post_id"]]
     lines = [
@@ -340,7 +340,7 @@ def _thread_block(ctx, msg) -> str:
     except Exception as e:  # noqa: BLE001 — без треда ответ всё равно возможен
         ctx.log.info(f"chat: тред {root} не прочитан ({type(e).__name__})")
         return ""
-    from ...services.disclosure import is_ai
+    from orchestrator.services.disclosure import is_ai
 
     cap = int(ctx.settings.get("chat.thread_chars", 8000))
     lines = []
@@ -361,7 +361,7 @@ HISTORY_Q = re.compile(
 
 def _card(ctx, tgt: dict, ticket: str) -> str:
     """Карточка работы от кода (units.render: контекст, открытые пункты, события, треды) — вместо истории сессии."""
-    from ...services import units
+    from orchestrator.services import units
 
     u = ticket or units.unit(tgt.get("mr"))
     lines = units.render(ctx.ledger, u) if u else []
@@ -381,10 +381,10 @@ def answer(ctx, msg, query: str) -> dict:
         }
     fast = FAST_CMD.match(query)
     if fast:  # «мои задачи / мои MR / что ждёт меня» — фактами из кода за секунды, без хода модели
-        from ...services import facts
+        from orchestrator.services import facts
 
         if re.search(r"(?i)висит", fast.group(1)):  # открытые пункты всех работ (care/open_items)
-            from ..care.open_items import lines as open_lines
+            from orchestrator.agents.care.open_items import lines as open_lines
 
             text = "\n".join(["Висит (дн. · чей ход · что):"] + (open_lines(ctx.ledger, 30) or ["ничего"]))
         else:
@@ -405,18 +405,18 @@ def answer(ctx, msg, query: str) -> dict:
         }
     rej = REJECT_LESSONS_CMD.match(query)
     if rej:  # «отклони уроки ADAS-N» / «отклони урок ADAS-N 2» — вето на автоподтверждение уроков
-        from ..care.lessons import reject
+        from orchestrator.agents.care.lessons import reject
 
         n = int(rej.group(2)) if rej.group(2) else None
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, reject(ctx, rej.group(1).upper(), n))}
     lessons = LESSONS_CMD.match(query)
     if lessons:  # «прими уроки ADAS-N» — дописать предложения джобы lessons в скиллы
-        from ..care.lessons import accept
+        from orchestrator.agents.care.lessons import accept
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, accept(ctx, lessons.group(1).upper()))}
     to_review = REVIEW_CMD.match(query)
     if to_review:  # «в ревью ADAS-N» — ответ на вопрос analysis_review: решает код, не модель
-        from ..care.analysis_review import review_by_command
+        from orchestrator.agents.care.analysis_review import review_by_command
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, review_by_command(ctx, to_review.group(1).upper()))}
     held = PAUSE_CMD.match(query) or RESUME_CMD.match(query)
@@ -426,10 +426,10 @@ def answer(ctx, msg, query: str) -> dict:
         return {"post": msg["post_id"], **_take_hold(ctx, msg, f"{ref} {why}".strip(), {}, held.re is PAUSE_CMD)}
     close = CLOSE_CMD.match(query)
     if close:  # «закрой ADAS-N» — ответ на вопрос jira_close «закрыть?»: решает код, не модель
-        from ..care.close import close_by_command
+        from orchestrator.agents.care.close import close_by_command
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, close_by_command(ctx, close.group(1).upper()))}
-    from .. import capabilities as caps
+    from orchestrator.agents import capabilities as caps
 
     tgt = _target(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу
     ticket = resolve_ticket(ctx, query) or tgt.get("ticket", "")  # тикет → подсказать контекст задачи
@@ -448,7 +448,7 @@ def answer(ctx, msg, query: str) -> dict:
     text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if history else None))
     if broken:
         ctx.log.warn(f"chat {msg['post_id']}: блок действий не разобран (битый JSON) — только текст")
-    from . import act
+    from orchestrator.agents.inbox import act
 
     text = act.with_label(text, tgt.get("label", "") if tgt.get("key") else "")  # ответ из сессии работы — с меткой
     if acts:  # модель просит действий оркестратора: тикет / задача в работу / правка / фон — по порядку
@@ -479,7 +479,7 @@ def _ride_facts(ctx, msg, query: str) -> str:
     коммиты против master в обе стороны, пины против master и прошлого наката, открытые MR в ветку. 17.11:
     «саммари ветки против мастера» модель сравнила с точкой ответвления (19 коммитов master не заметила) и
     сказала «парковки нет», не увидев открытый MR парковки в ветку."""
-    from . import ride_pin
+    from orchestrator.agents.inbox import ride_pin
 
     branch = ride_pin.branch_of(query)
     if not branch and root_of(msg) != msg["post_id"]:
@@ -563,7 +563,7 @@ def _target(ctx, msg, query: str) -> dict:
     """Сессия для @qwen: ссылка в сообщении/треде → привязка треда → ход по каталогу (chat.route, по умолч. вкл).
     → {key, skey, mr, ticket, label, where, warm}. Холодная сессия задачи (ещё не открыта) — ход в треде с
     подсказкой «связано с …»: восстановление контекста — минуты, чат так долго не ждёт."""
-    from . import mention, sessions
+    from orchestrator.agents.inbox import mention, sessions
 
     root = root_of(msg)
     try:
@@ -610,8 +610,8 @@ def _target(ctx, msg, query: str) -> dict:
         tgt["where"] = ""
     sessions.remember_thread(ctx, root, text=_query(ctx, msg), session=tgt["key"] or f"thread:{root}")
     if mr or ticket:  # тред по моей работе — слежу за ним (inbox/follow): что пишут без @ — в карточку
-        from ...services import units
-        from . import follow
+        from orchestrator.services import units
+        from orchestrator.agents.inbox import follow
 
         follow.follow(ctx, root, units.unit(mr, ticket), msg.get("channel_id", ""))
     return tgt
@@ -620,8 +620,8 @@ def _target(ctx, msg, query: str) -> dict:
 def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict:
     """«ждём …» — пререквизит задачи разговора (care/open_items: тип по тексту — MR, релиз, пакет, заезд, ответ);
     «дождались …» — закрыть подходящий (или единственный открытый) и, если больше нечего ждать, продолжить задачу."""
-    from ...services import units
-    from ..care import open_items as OI
+    from orchestrator.services import units
+    from orchestrator.agents.care import open_items as OI
 
     unit = new or tgt.get("ticket") or (units.unit(tgt["mr"]) if tgt.get("mr") else "")
     if not unit:
@@ -658,7 +658,7 @@ def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict
 def _fix_mr(ctx, msg, what: str, tgt: dict) -> dict | None:
     """Разговор о задаче, а правка — в MR: MR из текста правки / сообщения («в !182») среди моих MR, иначе
     единственный открытый MR задачи (11:44: «доделай ADAS-52713» → правка в !182 отклонена «не понял, в каком MR»)."""
-    from . import sessions
+    from orchestrator.agents.inbox import sessions
 
     try:
         _, index = sessions.catalog(ctx)
@@ -677,7 +677,7 @@ def _fix_mr(ctx, msg, what: str, tgt: dict) -> dict | None:
 def _take_hold(ctx, msg, what: str, tgt: dict, on: bool) -> dict:
     """«pause» / «resume»: пауза на мой MR — gitlab-comments и fix-pipeline его не трогают, пока не сниму.
     MR — из текста (!N, ссылка) среди моих, иначе MR разговора / единственный MR задачи."""
-    from . import hold
+    from orchestrator.agents.inbox import hold
 
     mr = _fix_mr(ctx, msg, what, {}) if re.search(r"![0-9]+|merge_requests/[0-9]+", what) else None
     mr = mr or tgt.get("mr") or _fix_mr(ctx, msg, what, tgt)
@@ -704,9 +704,9 @@ def _take_hold(ctx, msg, what: str, tgt: dict, on: bool) -> dict:
 
 def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     """«fix»: правка в моём MR этого разговора — очередь work (сборка, push), итог «Сделал: … коммит» в тред."""
-    from . import act
+    from orchestrator.agents.inbox import act
 
-    from . import ride_pin
+    from orchestrator.agents.inbox import ride_pin
 
     ride = ride_pin.branch_of(what, msg.get("text", ""))
     if ride and not re.search(r"![0-9]+|merge_requests/[0-9]+", what):
@@ -733,7 +733,7 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
 def _take_pin(ctx, msg, what: str) -> dict:
     """«pin»: пакеты в накатную ветку adcu (test/* | temp/*) — только conanfile, граф conan до push (ride_pin).
     Ветка — из действия, сообщения или треда («в ветку из поста»)."""
-    from . import ride_pin
+    from orchestrator.agents.inbox import ride_pin
 
     texts = [what, msg.get("text", "")]
     if not ride_pin.branch_of(*texts):
@@ -763,7 +763,7 @@ def _take_pin(ctx, msg, what: str) -> dict:
 
 def _take_ride_update(ctx, msg, what: str) -> dict:
     """«ride_update»: влить master в накатную ветку (ride_pin.update); ветка — из действия, сообщения или треда."""
-    from . import ride_pin
+    from orchestrator.agents.inbox import ride_pin
 
     texts = [what, msg.get("text", "")]
     if not ride_pin.branch_of(*texts):
@@ -788,7 +788,7 @@ WHEN_READY = re.compile(r"когда\s+(?:будет\s+|станет\s+)?гот�
 def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
     """«ride_merge»: мой MR adcu — в ветку накатного бота (care/ride_bot). Пост есть и до дедлайна успеваем —
     задание сейчас; иначе — пометка «катать в ближайший накат», джоба ride-bot докинет на следующий пост."""
-    from ..care import ride_bot
+    from orchestrator.agents.care import ride_bot
 
     mr = _ride_mr(ctx, what or msg.get("text", ""), tgt)
     if not mr:
@@ -830,7 +830,7 @@ def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
 
 def _ride_mr(ctx, text: str, tgt: dict) -> dict | None:
     """Мой открытый MR adcu: !N из текста, MR разговора или единственный MR adcu тикета (fail-closed: mine)."""
-    from . import ride_pin
+    from orchestrator.agents.inbox import ride_pin
 
     gl = ctx.services.gitlab
     m = re.search(r"!(\d+)|merge_requests/(\d+)", text or "")
@@ -937,7 +937,7 @@ def _mr_link(ref: str) -> str:
 
 @queue.handler(DESCRIBE_KIND)
 def run_describe(ctx, msg) -> dict:
-    from ..care.precheck import describe
+    from orchestrator.agents.care.precheck import describe
 
     text = describe(ctx, msg["mr"])
     _reply(ctx, msg, text)
@@ -947,7 +947,7 @@ def run_describe(ctx, msg) -> dict:
 @queue.handler(DIGEST_KIND)
 def run_digest(ctx, msg) -> dict:
     """«@qwen digest»: тот же дайджест, что утром (сбор, статусы задач, текст), — ответом в тред, не в канал."""
-    from ..reports.digest import _collect, compose, narrate
+    from orchestrator.agents.reports.digest import _collect, compose, narrate
 
     text, _ = compose(ctx, narrate(ctx, _collect(ctx)))
     _reply(ctx, msg, text)
@@ -964,7 +964,7 @@ def _request_with_thread(ctx, msg) -> str:
         posts = mm.thread(root) if hasattr(mm, "thread") else []
     except Exception:  # noqa: BLE001
         return query
-    from ...services.disclosure import is_ai
+    from orchestrator.services.disclosure import is_ai
 
     me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""
     t0 = next((p["at"] for p in posts if p["post_id"] == msg["post_id"]), 0)
@@ -1018,7 +1018,7 @@ def _plural(n: int) -> str:
 def run_task(ctx, msg) -> dict:
     """Задание task.run: пайплайн task по тикету (те же код и промпты, что `orc run task --ticket`), итог — в тред:
     коротко — MR по репам, сколько правок, что ждём."""
-    from ..task import task_one
+    from orchestrator.agents.task import task_one
 
     key = msg["ticket"]
     req = msg.get("request") or _request_with_thread(ctx, msg)
@@ -1052,7 +1052,7 @@ def run_task(ctx, msg) -> dict:
 @registry.agent("chat.handle_one")
 def handle_one(ctx, msg):
     if msg.get("from_other"):  # меня упомянул другой — отвечаю, только если явно помогу (inbox/mention)
-        from . import mention
+        from orchestrator.agents.inbox import mention
 
         try:
             ctxt = (
@@ -1151,8 +1151,8 @@ def _ticket_asked(ctx, c) -> str:
 def _register() -> None:
     """Возможности чата. Строки промпта — config/prompts/actions.md (секция = имя возможности, step_<имя> — для
     шагов «до закрытия»); здесь — только рамка, проверка и исполнители."""
-    from .. import capabilities as caps
-    from . import ride_pin
+    from orchestrator.agents import capabilities as caps
+    from orchestrator.agents.inbox import ride_pin
 
     S, mm = caps.Capability, "mm"
     caps.register(
@@ -1210,13 +1210,13 @@ def _register() -> None:
 
 
 def _aw():
-    from . import aw
+    from orchestrator.agents.inbox import aw
 
     return aw
 
 
 def _gitlab():
-    from . import gitlab
+    from orchestrator.agents.inbox import gitlab
 
     return gitlab
 

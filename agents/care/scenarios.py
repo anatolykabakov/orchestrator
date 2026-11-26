@@ -16,8 +16,8 @@ import json
 import subprocess
 import time
 
-from ...core import registry
-from .. import work
+from orchestrator.core import registry
+from orchestrator.agents import work
 
 COMMON_TTL = 30 * 60
 
@@ -133,7 +133,7 @@ def check(ctx, mr: dict) -> dict:
         _done(ctx, mr)
         return {"mr": mr["id"], "rollbacks": 0}
     what = "; ".join(f"{r['path']}: {r['target_sha'][:9]} → {r['mr_sha'][:9]} (старше target)" for r in rolls)
-    from ...core import autonomy
+    from orchestrator.core import autonomy
 
     # явная настройка scenarios.pin_rollback (report / fix) — как раньше; иначе рамки автономии (pin_rollback)
     mode = str(

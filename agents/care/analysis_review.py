@@ -20,12 +20,12 @@ from __future__ import annotations
 import hashlib
 import re
 
-from ...services import units
-from ...core.errors import SkipItem
-from ...services import identity
-from .. import prompts, work
-from ..taskctx import READER, engine
-from . import task_review
+from orchestrator.services import units
+from orchestrator.core.errors import SkipItem
+from orchestrator.services import identity
+from orchestrator.agents import prompts, work
+from orchestrator.agents.taskctx import READER, engine
+from orchestrator.agents.care import task_review
 
 
 def _state(ctx, key: str) -> dict:

@@ -29,9 +29,9 @@ import subprocess
 import time
 from contextlib import ExitStack
 
-from ..core import Filter, ForEach, Limit, Produce, registry
-from ..services import units
-from ..services.disclosure import role_of
+from orchestrator.core import Filter, ForEach, Limit, Produce, registry
+from orchestrator.services import units
+from orchestrator.services.disclosure import role_of
 from orchestrator.services.vcs.repo import (
     discard,
     dry_patch,
@@ -41,12 +41,12 @@ from orchestrator.services.vcs.repo import (
     save_patch,
     stage_all,
 )
-from ..services import identity
+from orchestrator.services import identity
 from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree, repo_lock
-from . import prompts, work
+from orchestrator.agents import prompts, work
 
 _ROOT = paths.ROOT  # корень оркестратора (config/…)
-from .taskctx import (
+from orchestrator.agents.taskctx import (
     handoff_note,
     DEV,
     READER,
@@ -63,11 +63,11 @@ from .taskctx import (
 )
 from orchestrator.services.vcs.repo import git_out as _git
 from orchestrator.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
-from .bag_facts import BAG as _BAG  # noqa: F401 — бэги задачи (agents/bag_facts)
-from .bag_facts import compact_passports  # noqa: F401
-from .bag_facts import passports as _bag_passports
-from .bag_facts import prefetch as _prefetch_bags
-from .task_render import (  # noqa: F401 — тексты задачи для людей (agents/task_render)
+from orchestrator.agents.bag_facts import BAG as _BAG  # noqa: F401 — бэги задачи (agents/bag_facts)
+from orchestrator.agents.bag_facts import compact_passports  # noqa: F401
+from orchestrator.agents.bag_facts import passports as _bag_passports
+from orchestrator.agents.bag_facts import prefetch as _prefetch_bags
+from orchestrator.agents.task_render import (  # noqa: F401 — тексты задачи для людей (agents/task_render)
     step_labels,
     plan_text,
     mr_body,
@@ -489,7 +489,7 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "")
     """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от base_branch (цепочка поверх открытого
     MR) или от дефолтной. new_mr (заголовок) — просят отдельный MR: новая ветка от дефолтной, открытый MR задачи
     не трогаем. MR задачи на ручной паузе — не правим: → (None, "", "hold:<id>"). → (wt, branch, mr_ref)."""
-    from .inbox import hold as holds
+    from orchestrator.agents.inbox import hold as holds
 
     gl = ctx.services.gitlab
     # только МОЙ открытый MR задачи: MR коллеги с тем же ключом — не наша ветка, правка туда не идёт
@@ -680,7 +680,7 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
 
         # пакеты задачи — первыми (локи выше — в общем порядке): 26.11 ревью — adcu (по алфавиту раньше rc) садился
         # до rc и пинился на старую сборку rc или уходил в «инфраструктуру»
-        from ..services.facts import packages
+        from orchestrator.services.facts import packages
 
         pkgs = set(packages().values())
         for repo in sorted(repos, key=lambda r: r not in pkgs):
@@ -784,7 +784,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         red = ""
     if not ctx.dry_run:
         # пакет из соседнего шага задачи: stable ещё не выпущен — пин на сборку его MR, нет сборки — ждём её
-        from .care import dep_pin, open_items
+        from orchestrator.agents.care import dep_pin, open_items
 
         # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
         fresh = {r["repo"] for r in results if r.get("repo") != repo and str(r.get("status", "")).startswith("запушено")}
@@ -1018,7 +1018,7 @@ def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
 def task_one(ctx, ticket):
     """Тикет → анализ и план → правка по шагам → MR → ответ в тикет (под acting-гейтом). Цепочка ходов —
     под локом сессии задачи (архитектура c)."""
-    from ..core.slots import session_chain
+    from orchestrator.core.slots import session_chain
 
     key = (ticket.get("key") or ticket.get("id")) if isinstance(ticket, dict) else str(ticket)
     with session_chain(session_key(ticket=key), lockdir(ctx)):
@@ -1162,7 +1162,7 @@ def _task_one(ctx, ticket):
         ctx.report(key, line, once=f"task:{key}:{'|'.join(done_mrs)}:{'|'.join(failed)}")
     if not ctx.dry_run:  # разобрано на этом состоянии тикета — до новых комментов/статуса не трогаем
         ctx.ledger.mark("task_seen", _seen_key(tk))
-        from .care.task_wait import remember
+        from orchestrator.agents.care.task_wait import remember
 
         remember(ctx, key, plan.get("needs") or "")  # needs с MR → продолжить, когда их вольют (task_wait)
     if plan.get("verdict"):

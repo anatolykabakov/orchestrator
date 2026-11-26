@@ -15,7 +15,7 @@ import json
 import os
 import re
 
-from ..services.runbooks import join_runbooks
+from orchestrator.services.runbooks import join_runbooks
 
 _DIR = os.path.join(paths.ROOT, "config", "prompts")
 _MARK = re.compile(r"^<!-- prompt: ([\w.-]+) -->[ \t]*$", re.M)

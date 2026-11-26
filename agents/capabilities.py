@@ -55,7 +55,7 @@ def register(cap: Capability) -> Capability:
 
 def load() -> None:
     """Модули, которые регистрируют возможности (импорт идемпотентен)."""
-    from .inbox import mm, ride_pin  # noqa: F401
+    from orchestrator.agents.inbox import mm, ride_pin  # noqa: F401
 
 
 def get(name: str) -> Capability | None:
@@ -70,7 +70,7 @@ def names(where: str) -> tuple[str, ...]:
 
 
 def _prompt(section: str) -> str:
-    from . import prompts
+    from orchestrator.agents import prompts
 
     try:
         return prompts.render(f"actions.{section}")
@@ -87,7 +87,7 @@ def hints(where: str = "mm") -> str:
 def can(ctx, name: str, call: Call, where: str = "mm") -> tuple[str, str]:
     """Пройдёт ли действие → (режим, причина): режим auto / notify — сделает; ask / off — нет (причина — рамки);
     "no" — проверка не прошла (причина — почему)."""
-    from ..core import autonomy
+    from orchestrator.core import autonomy
 
     s = get(name)
     if not s or where not in s.runners:
@@ -106,7 +106,7 @@ def run(ctx, name: str, call: Call, where: str = "mm") -> dict:
 
 def table(ctx) -> list[str]:
     """«Что умею и в каких рамках» — для orc_status."""
-    from ..core import autonomy
+    from orchestrator.core import autonomy
 
     load()
     out = []

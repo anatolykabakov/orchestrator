@@ -31,14 +31,14 @@ import os
 import re
 import time
 
-from ...services import units
-from ...services.disclosure import plain, role_of
-from ...core import ForEach, Limit, Produce, registry
-from ...core.errors import SkipItem
-from .. import prompts, work
-from ..inbox import queue
-from ..taskctx import READER, engine, open_task_session, save_session, tracedir
-from .ticket_mrs import all_mrs, my_tickets
+from orchestrator.services import units
+from orchestrator.services.disclosure import plain, role_of
+from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core.errors import SkipItem
+from orchestrator.agents import prompts, work
+from orchestrator.agents.inbox import queue
+from orchestrator.agents.taskctx import READER, engine, open_task_session, save_session, tracedir
+from orchestrator.agents.care.ticket_mrs import all_mrs, my_tickets
 
 WORK_KIND = "task_review.work"
 _LIVE = ("opened", "locked", "merged")
@@ -69,7 +69,7 @@ def select(ctx, _p):
     """Мои незакрытые тикеты с MR, у которых набор MR / head-sha поменялся с прошлого ревью."""
     if not enabled(ctx):
         return []
-    from . import wake
+    from orchestrator.agents.care import wake
 
     g = wake.gate(ctx, "task-review")  # полный обход раз в 2 ч, между ними — тикеты с событиями по их MR
     if g is None:
@@ -82,7 +82,7 @@ def select(ctx, _p):
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"task_review: Jira недоступна ({type(e).__name__}) — пропуск")
         return []
-    from . import analysis_review as AR
+    from orchestrator.agents.care import analysis_review as AR
 
     out = []
     for t in tickets:
@@ -262,7 +262,7 @@ def _agreed(ctx, mrs: list[dict]) -> str:
     """Договорённости ревью MR: описание MR и реплики людей в обсуждениях (не ИИ, не системные). Объём меняют
     там (ADAS-53560: reqs!18 после 51 замечания ушёл в SCD/data-flows/DA.md без чисел — ревьюер задачи
     сверял с исходным тикетом и находил «пробелы», о которых уже договорились)."""
-    from ...services.disclosure import is_ai
+    from orchestrator.services.disclosure import is_ai
 
     gl, parts = ctx.services.gitlab, []
     cap = int(ctx.settings.get("task_review.agreed_chars", 8000))
@@ -342,7 +342,7 @@ def verify(gaps: list, ticket_text: str, open_ids: set) -> list[dict]:
 
 
 def _open_left(ctx, key: str) -> bool:
-    from .open_items import open_list
+    from orchestrator.agents.care.open_items import open_list
 
     return bool(open_list(ctx.ledger, key))
 
@@ -351,7 +351,7 @@ def _blockers(ctx, key: str, mine: list[dict]) -> list[str]:
     """Что мешает считать задачу сделанной, кроме пробелов по тикету: красный CI открытого MR, открытые пункты
     задачи. 22.11 (ревью сессий ADAS-55324): «done, 0 пробелов» при красном CI и невозвращённом указателе
     подмодуля — тикет шёл к закрытию с несделанным."""
-    from .open_items import open_list
+    from orchestrator.agents.care.open_items import open_list
 
     out = [
         f"CI {m['id'].rsplit('/', 1)[-1]}: {(m.get('pipeline') or {}).get('status')}"
@@ -380,7 +380,7 @@ def review_one(ctx, item: dict):
     if item.get("mode") == "followup":
         return followup(ctx, item)
     if item.get("mode") == "analysis":
-        from .analysis_review import review_one as analysis_one
+        from orchestrator.agents.care.analysis_review import review_one as analysis_one
 
         return analysis_one(ctx, item)
     key, mrs = item["key"], item["mrs"]
@@ -494,15 +494,15 @@ def review_one(ctx, item: dict):
 def run_queued(ctx, p) -> dict:
     """Пробелы ревью задачи: ход сессии задачи дописывает в её MR → итог в канал (в тикет не пишем).
     Под локом сессии задачи (порядок «сессия → репа»)."""
-    from ...core.slots import session_chain
-    from ..taskctx import lockdir, session_key
+    from orchestrator.core.slots import session_chain
+    from orchestrator.agents.taskctx import lockdir, session_key
 
     with session_chain(session_key(ticket=p["ticket"]), lockdir(ctx)):
         return _run_queued(ctx, p)
 
 
 def _run_queued(ctx, p) -> dict:
-    from ..inbox import act, core
+    from orchestrator.agents.inbox import act, core
 
     key, mr = p["ticket"], p["mr"]
     works = [(int(n), v) for n, v in p["tasks"]]

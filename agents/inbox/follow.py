@@ -21,11 +21,11 @@ import os
 import re
 import time
 
-from ...core import ForEach, Produce, registry
-from ...services import units
-from .. import prompts
-from ..taskctx import READER, engine, workspace
-from . import core, sessions
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.services import units
+from orchestrator.agents import prompts
+from orchestrator.agents.taskctx import READER, engine, workspace
+from orchestrator.agents.inbox import core, sessions
 
 FOLLOW_TRIES = 3  # подряд неразобранных ответов модели на тред — дальше сообщения пропускаются
 PREFIX = "mm.follow."
@@ -84,7 +84,7 @@ def discover(ctx, index: dict) -> int:
         return 0
     if not ctx.dry_run:
         ctx.ledger.set_state("mm.follow_discover.at", str(time.time()))
-    from .mm import _from_daemon
+    from orchestrator.agents.inbox.mm import _from_daemon
 
     after = (dt.date.today() - dt.timedelta(days=1)).isoformat()
     n = 0
@@ -179,7 +179,7 @@ def _marks(ctx, unit: str, me: str) -> list[str]:
 @registry.agent("mm_follow.check")
 def check(ctx, item: dict) -> dict:
     """Новые сообщения треда → info (в карточку) / ask (как упоминание) / noise."""
-    from ...services.disclosure import is_ai
+    from orchestrator.services.disclosure import is_ai
 
     mm, root, unit = ctx.services.mattermost, item["root"], item["unit"]
     try:
@@ -276,8 +276,8 @@ def check(ctx, item: dict) -> dict:
 
 def _ask(ctx, p: dict, root: str, item: dict) -> None:
     """Вопрос/просьба ко мне без @ — тем же путём, что упоминание (помогу ли → сессия → решение)."""
-    from . import mention
-    from .mm import _thread_block
+    from orchestrator.agents.inbox import mention
+    from orchestrator.agents.inbox.mm import _thread_block
 
     if core.seen(ctx, "chat", p["post_id"]):
         return

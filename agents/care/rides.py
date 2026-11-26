@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from ...core import ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Limit, Produce, registry
 
 
 @registry.agent("rides.select")

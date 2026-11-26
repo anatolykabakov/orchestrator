@@ -9,8 +9,8 @@ import os
 from orchestrator.services.vcs.repo import build_ok, lock_update, precommit_fix
 from orchestrator.services.gitlab_api.live import trace_errors
 from orchestrator.services.vcs.repo import build_configured, discard, last_build_log, touched_locks
-from .. import prompts, work
-from ..taskctx import (
+from orchestrator.agents import prompts, work
+from orchestrator.agents.taskctx import (
     lockdir,
     engine,
     coder_turn,
@@ -97,7 +97,7 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
 def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
     """Сама попытка слияния (см. _merge_resolve): восстановление контекста → разрешение → ремонт — под локом
     сессии задачи (архитектура c)."""
-    from ...core.slots import session_chain
+    from orchestrator.core.slots import session_chain
 
     with session_chain(session_key(mr), lockdir(ctx)):
         return _merge_attempt_locked(ctx, mr, wt, target, tsha)
