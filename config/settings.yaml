@@ -132,6 +132,11 @@ checkouts:
   adas/software/navigation/navigation: ~/atom/navigation
   adas/software/calibration-and-mapping/local_map_builder: ~/atom/local_map_builder
   adas/mw/adcu/adcu_soc_sw: ~/atom/adcu_soc_sw
+# Формат коммита/заголовка MR и ветки задачи по правилам репы ({key}, {title}; ветка — {key}, {topic} из заголовка
+# шага). Нет репы — «{key}: {title}» и orc/{key}.
+repo_style:
+  adas/software/appware: {commit: "[{key}]: {title}", branch: "{key}/{topic}"}
+
 # Build-gate перед пушем фикса (ловит невалидный/невыдуманный код). Команда на репо,
 # запускается в рабочем дереве; пусто = гейта нет. ADAS собирается в docker — впиши свою.
 builds:

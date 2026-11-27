@@ -42,7 +42,18 @@ def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
     return {"id": m["id"], "branch": m.get("branch", ""), "web_url": m.get("web_url", "")}
 
 
-def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = ""):
+def repo_style(ctx, repo: str) -> dict:
+    """Формат коммита/MR и ветки по правилам репы (settings repo_style.<репа>: commit, branch) — appware требует
+    `[ADAS-N]: …` и ветку `ADAS-N/topic` (docs/code-style.md), демон писал всем `ADAS-N: …` и `orc/ADAS-N`."""
+    style = ((getattr(ctx, "settings", None) or {}).get("repo_style", {}) or {}).get(repo) or {}
+    return {"commit": style.get("commit") or "{key}: {title}", "branch": style.get("branch") or "orc/{key}"}
+
+
+def _slug(text: str, n: int = 32) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:n].rstrip("-")
+
+
+def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "", topic: str = ""):
     """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от base_branch (цепочка поверх открытого
     MR) или от дефолтной. new_mr (заголовок) — просят отдельный MR: новая ветка (от base_branch, если план строит
     поверх MR, иначе от дефолтной), открытый MR задачи не трогаем. MR задачи на ручной паузе — не правим: → (None, "", "hold:<id>"). → (wt, branch, mr_ref)."""
@@ -56,7 +67,9 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "")
         for m in (gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else [])
         if m.get("mine", True) and m.get("state", "opened") == "opened"
     ]
-    main_branch = "orc/" + re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-")
+    main_branch = repo_style(ctx, repo)["branch"].format(
+        key=re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-"), topic=_slug(topic) or "change"
+    )
     tail = ("-" + re.sub(r"[^a-z0-9]+", "-", new_mr.lower()).strip("-")[:24]) if new_mr else ""
     branch = (main_branch + tail)[:64].rstrip("-")
 
@@ -143,6 +156,7 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
             repo: _checkout(
                 ctx, key, repo, bases[repo].get("branch", ""),
                 next((s.get("title") or "new" for s in steps if s["repo"] == repo and s.get("new_mr")), ""),
+                topic=next((s.get("title") or s.get("action", "") for s in steps if s["repo"] == repo), ""),
             )
             for repo in repos
         }
@@ -433,15 +447,16 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
     )
     # ключ — один раз: модель часто сама начинает заголовок с «ADAS-N: »
     title = re.sub(rf"^\s*(?:{re.escape(key)}\s*[:\-—]\s*)+", "", title).strip() or title
+    subject = repo_style(ctx, repo)["commit"].format(key=key, title=title)
     how, mr_ref = work.push_branch_mr(
         ctx,
         repo,
         wt,
         branch,
-        f"{key}: {title}",
+        subject,
         ref=f"{repo} ({key})",
         mr_ref=mr_ref,
-        mr_title=f"{key}: {title}",
+        mr_title=subject,
         mr_body=mr_body(key, results, mine, done, base or {}, notes=plan.get("mr_notes", "")),
         seen=session_key(ticket=key),
         target=(base or {}).get("branch", ""),

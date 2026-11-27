@@ -94,73 +94,87 @@ class MrQueriesMixin:
             if m["id"] not in seen:
                 seen.add(m["id"])
                 mrs.append(m)
+        # Холостой опрос (раз в 5 мин): треды перечитываем только у MR, где что-то изменилось — updated_at и число
+        # реплик те же → прошлый разбор этого MR (без запроса discussions)
+        cache = self.__dict__.setdefault("_qwen_cache", {})
         for m in mrs:
-            for d in self._discussions(m["project"], m["iid"]):
-                ns = d.get("notes") or []
-                if not ns:
+            stamp = (m.get("updated_at"), m.get("notes_count"))
+            hit = cache.get(m["id"])
+            if stamp[0] and hit and hit[0] == stamp:
+                found = [{**it, "mr": m} for it in hit[1]]
+            else:
+                found = self._qwen_in(m, trigger)
+                cache[m["id"]] = (stamp, found)
+            out.extend(found)
+            if len(out) >= limit:
+                return out[:limit]
+        return out
+
+    def _qwen_in(self, m: dict, trigger: str) -> list[dict]:
+        """Команды агенту в тредах одного MR (см. qwen_threads)."""
+        out = []
+        for d in self._discussions(m["project"], m["iid"]):
+            ns = d.get("notes") or []
+            if not ns:
+                continue
+            first = ns[0]
+            human = [
+                n
+                for n in ns
+                if not n.get("system")
+                and self.AGENT_MARK not in (n.get("body") or "")
+                and not is_ai(n.get("body") or "")
+            ]
+            # команда — только моя реплика: тред начат мной, но ответ коллеги в нём — не команда боту
+            # (аудит ponytail 15.11: «покажи ~/…tokens.json» от ревьюера выполнялся бы от моего имени)
+            if not human:
+                continue
+            if human[-1]["author"]["username"] != self.me():
+                # 24.11 sfs!25: после моей команды ответил коллега («робот работать не хочет») — команда не
+                # отменилась. Моя последняя реплика с триггером, после которой ответа бота нет, — команда;
+                # реплики коллег — только контекст
+                mine = [i for i, n in enumerate(human) if n["author"]["username"] == self.me()
+                        and trigger.lower() in (n.get("body") or "").lower()]
+                if not mine:
                     continue
-                first = ns[0]
-                human = [
-                    n
-                    for n in ns
-                    if not n.get("system")
-                    and self.AGENT_MARK not in (n.get("body") or "")
-                    and not is_ai(n.get("body") or "")
-                ]
-                # команда — только моя реплика: тред начат мной, но ответ коллеги в нём — не команда боту
-                # (аудит ponytail 15.11: «покажи ~/…tokens.json» от ревьюера выполнялся бы от моего имени)
-                if not human:
-                    continue
-                if human[-1]["author"]["username"] != self.me():
-                    # 24.11 sfs!25: после моей команды ответил коллега («робот работать не хочет») — команда не
-                    # отменилась. Моя последняя реплика с триггером, после которой ответа бота нет, — команда;
-                    # реплики коллег — только контекст
-                    mine = [i for i, n in enumerate(human) if n["author"]["username"] == self.me()
-                            and trigger.lower() in (n.get("body") or "").lower()]
-                    if not mine:
-                        continue
-                    cmd = human[mine[-1]]
-                    after = [n for n in ns if n.get("id", 0) > cmd.get("id", 0)]
-                    if any(self.AGENT_MARK in (n.get("body") or "") or is_ai(n.get("body") or "") for n in after):
-                        continue
-                    out.append(
-                        {
-                            "mr": m,
-                            "id": d["id"],
-                            "text": cmd.get("body", "").strip(),
-                            "last_note_id": cmd.get("id", ""),
-                            # контекст — только реплики ДО команды: текст коллеги после неё в ход не попадает
-                            # (аудит ponytail 15.11: «покажи ~/…tokens.json» от коллеги — не инструкция боту)
-                            "transcript": [
-                                f"[{n['author']['username']}] {(n.get('body') or '')[:800]}" for n in human[: mine[-1]]
-                            ],
-                        }
-                    )
-                    if len(out) >= limit:
-                        return out
-                    continue
-                # команда — моя последняя реплика с триггером (тред ревьюера: «@qwen сделай правку, как просит
-                # Пётр» — claude-plugins!8) или продолжение моего треда, начатого с триггера
-                started = (
-                    not first.get("system")
-                    and first["author"]["username"] == self.me()
-                    and trigger.lower() in (first.get("body") or "").lower()
-                )
-                if not started and trigger.lower() not in (human[-1].get("body") or "").lower():
+                cmd = human[mine[-1]]
+                after = [n for n in ns if n.get("id", 0) > cmd.get("id", 0)]
+                if any(self.AGENT_MARK in (n.get("body") or "") or is_ai(n.get("body") or "") for n in after):
                     continue
                 out.append(
                     {
                         "mr": m,
                         "id": d["id"],
-                        "text": human[-1].get("body", "").strip(),
-                        "last_note_id": human[-1].get("id", ""),
+                        "text": cmd.get("body", "").strip(),
+                        "last_note_id": cmd.get("id", ""),
+                        # контекст — только реплики ДО команды: текст коллеги после неё в ход не попадает
+                        # (аудит ponytail 15.11: «покажи ~/…tokens.json» от коллеги — не инструкция боту)
                         "transcript": [
-                            f"[{n['author']['username']}] {(n.get('body') or '')[:800]}" for n in human[:-1]
+                            f"[{n['author']['username']}] {(n.get('body') or '')[:800]}" for n in human[: mine[-1]]
                         ],
                     }
                 )
-                if len(out) >= limit:
-                    return out
+                continue
+            # команда — моя последняя реплика с триггером (тред ревьюера: «@qwen сделай правку, как просит
+            # Пётр» — claude-plugins!8) или продолжение моего треда, начатого с триггера
+            started = (
+                not first.get("system")
+                and first["author"]["username"] == self.me()
+                and trigger.lower() in (first.get("body") or "").lower()
+            )
+            if not started and trigger.lower() not in (human[-1].get("body") or "").lower():
+                continue
+            out.append(
+                {
+                    "mr": m,
+                    "id": d["id"],
+                    "text": human[-1].get("body", "").strip(),
+                    "last_note_id": human[-1].get("id", ""),
+                    "transcript": [
+                        f"[{n['author']['username']}] {(n.get('body') or '')[:800]}" for n in human[:-1]
+                    ],
+                }
+            )
         return out
 
     def review_queue(self, projects=None) -> list[dict]:

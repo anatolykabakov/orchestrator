@@ -233,7 +233,7 @@ class TestTask(unittest.TestCase):
         gl.create_mr = mock.Mock(return_value="g/lmb!9")
         co = {"g/lmb": ("/lmb", "orc/ADAS-1", ""), "g/soc": ("/soc", "orc/ADAS-1", "")}
         with (
-            patch_task("_checkout", side_effect=lambda c, k, r, b="", n="": co[r]),
+            patch_task("_checkout", side_effect=lambda c, k, r, b="", n="", topic="": co[r]),
             patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
             patch_task("land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True) as push,

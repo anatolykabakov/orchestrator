@@ -35,5 +35,22 @@ class TestQwenThreadsAuthor(unittest.TestCase):
         self.assertEqual([t["text"] for t in got], ["и дифф"])
 
 
+class TestQwenThreadsIdle(unittest.TestCase):
+    """Холостой опрос: треды MR перечитываются, только если MR изменился (updated_at / число реплик)."""
+
+    def test_unchanged_mr_is_not_refetched(self):
+        calls, mr = [], {"project": "g/p", "iid": 1, "id": "g/p!1", "updated_at": "t1", "notes_count": 1}
+        gl = GitlabLive.__new__(GitlabLive)
+        gl.me = lambda: "me"
+        gl.open_mrs = lambda *a, **k: [dict(mr)]
+        gl._discussions = lambda p, i: calls.append(1) or [{"id": "d1", "notes": [_note(1, "me", "@qwen что с CI?")]}]
+        first = gl.qwen_threads("@qwen", 10)
+        self.assertEqual(gl.qwen_threads("@qwen", 10), first)  # тот же MR — прошлый разбор, без запроса
+        self.assertEqual(len(calls), 1)
+        mr.update(updated_at="t2", notes_count=2)  # новая реплика — перечитываем
+        gl.qwen_threads("@qwen", 10)
+        self.assertEqual(len(calls), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

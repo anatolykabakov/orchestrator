@@ -142,6 +142,12 @@
 | `checkout_links.<проект>` | `[]` | Маски путей вне git (игнорируемые), которые симлинкуются из ручного чекаута в клон демона (`depend/*` у adcu) | `services/vcs/repo.py _link_ignored` |
 | `builds.<проект>` | — | Команда build-gate, если нет `config/verify/<group__proj>.sh` (скрипт приоритетнее) | `services/vcs/repo.py build_ok` |
 
+### `repo_style` — формат коммита и ветки по правилам репы
+
+`repo_style.<репа>: {commit, branch}` — шаблоны для задач (`agents/task/land.py`): `commit` — заголовок коммита и MR
+(`{key}`, `{title}`), `branch` — ветка задачи (`{key}`, `{topic}` — заголовок первого шага, латиницей; кириллица → `change`).
+Репы нет в списке — `{key}: {title}` и `orc/{key}`. appware: `[{key}]: {title}`, `{key}/{topic}` (его docs/code-style.md).
+
 ### `fix_pipeline`
 
 | Ключ | Деф. | Смысл | Читает |
