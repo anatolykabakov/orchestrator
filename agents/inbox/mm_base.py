@@ -68,7 +68,9 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
     skey = (tgt or {}).get("skey") or thread_key(msg)
     from orchestrator.agents.taskctx import _remember_size, _size
 
-    limit = int(ctx.settings.get("session.rotate_tokens", 130_000) or 0)
+    from orchestrator.agents.taskctx import ROTATE_TOKENS
+
+    limit = int(ctx.settings.get("session.rotate_tokens", ROTATE_TOKENS) or 0)
 
     def big(sid: str) -> bool:  # 26.11 (ревью сессий): ходы чата начинались с 206–255 тыс. токенов — у предела окна
         sz = _size(ctx, sid) if sid else {}

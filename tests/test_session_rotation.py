@@ -48,11 +48,13 @@ class TestRotation(unittest.TestCase):
         self.led.set_state(self.key, "ses_old")
 
     def test_small_session_is_kept(self):
-        self.led.set_state("session.ctx.ses_old", json.dumps({"ctx": 40_000}))
-        self.assertEqual(T.task_session(self.ctx, self.key, Eng()), "ses_old")
+        # 27.11: порог — 80% окна (210 тыс.), 150 тыс. (бывшая «большая») — ещё рабочая сессия
+        for size in (40_000, 150_000):
+            self.led.set_state("session.ctx.ses_old", json.dumps({"ctx": size}))
+            self.assertEqual(T.task_session(self.ctx, self.key, Eng()), "ses_old")
 
     def test_big_or_compacted_session_rotates_with_handoff(self):
-        self.led.set_state("session.ctx.ses_old", json.dumps({"ctx": 150_000}))
+        self.led.set_state("session.ctx.ses_old", json.dumps({"ctx": 210_000}))
         eng = Eng()
         self.assertEqual(T.task_session(self.ctx, self.key, eng), "")
         self.assertEqual(eng.runs[0][1]["resume"], "ses_old")  # передачу дел пишет старая сессия
