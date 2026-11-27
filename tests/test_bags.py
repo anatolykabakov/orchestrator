@@ -322,7 +322,7 @@ class TestPassport(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest import mock
-        from orchestrator.services import bags as B
+        from orchestrator.services.bags import build as B  # passport зовёт build_info своего модуля
 
         root = Path(tempfile.mkdtemp())
         (root / "BAG_X").mkdir()
