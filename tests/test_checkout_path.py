@@ -48,7 +48,7 @@ class TestGitNet(unittest.TestCase):
 
     def _run(self, *results):
         from unittest import mock
-        from orchestrator.services.vcs import repo as R
+        from orchestrator.services.vcs import net as R  # git_net зовёт _run своего модуля
 
         calls = []
 

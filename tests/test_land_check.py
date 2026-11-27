@@ -70,7 +70,7 @@ class LockByCiTest(unittest.TestCase):
         from unittest import mock
 
         from orchestrator.core.settings import Settings
-        from orchestrator.services.vcs import repo as R
+        from orchestrator.services.vcs import build_gate as R  # подменяем там, где зовут
 
         wt = self._wt()
 
@@ -119,7 +119,7 @@ class BuildInfraTest(unittest.TestCase):
     def _run(self, outputs):
         from unittest import mock
 
-        from orchestrator.services.vcs import repo as R
+        from orchestrator.services.vcs import build_gate as R  # подменяем там, где зовут
 
         calls = []
 
@@ -146,7 +146,7 @@ class BuildInfraTest(unittest.TestCase):
     def test_infra_persisting_reported_as_infra_not_red(self):
         from unittest import mock
 
-        from orchestrator.services.vcs import repo as R
+        from orchestrator.services.vcs import build_gate as R  # подменяем там, где зовут
 
         wt = tempfile.mkdtemp(prefix="land_")
         _git(wt, "init", "-q")
@@ -256,7 +256,7 @@ class DefaultConanVerifyTest(unittest.TestCase):
         return wt
 
     def test_choice_order(self):
-        from orchestrator.services.vcs import repo as R
+        from orchestrator.services.vcs import build_gate as R  # подменяем там, где зовут
 
         cmd, origin = R.verify_cmd({}, "g/new", self._wt(self.WITH_TESTS))
         self.assertTrue(cmd.endswith("_conan.sh"))
@@ -280,7 +280,7 @@ class DefaultConanVerifyTest(unittest.TestCase):
     def test_build_ok_runs_default(self):
         from unittest import mock
 
-        from orchestrator.services.vcs import repo as R
+        from orchestrator.services.vcs import build_gate as R  # подменяем там, где зовут
 
         calls = []
 
