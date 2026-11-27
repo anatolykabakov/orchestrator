@@ -589,7 +589,18 @@ def _build_check(a):
     project = m.group(1).split("gitlab.int.e-kama.com/")[-1]
     quiet = type("Q", (), {"info": lambda *x, **k: None, "warn": lambda *x, **k: None})()
     if build_ok(identity.settings(), project, path, quiet, require=True):
-        return f"{project}: сборка и тесты зелёные"
+        # verify репы может печатать итог корпуса (LMB: A/B против master, гейты) — модели нужны эти цифры
+        # (27.11 lmb!195: «A/B по 48 кейсам против master» — модель не могла их получить)
+        text = last_build_log(project)
+        i = text.find("=== A/B")
+        i = i if i >= 0 else text.find("=== гейты")
+        extra = ""
+        if i >= 0:
+            extra = text[i:]
+            if len(extra) > 6000:
+                extra = extra[:6000] + f"\n… обрезано — полный лог: {last_build_log_path(project)}"
+            extra = "\n\n" + extra
+        return f"{project}: сборка и тесты зелёные{extra}"
     text = last_build_log(project)
     # 26.11 (ревью сессий 25.11, 55515): выдержка 12 тыс. знаков, потом тот же лог grep/read ещё раз. Сначала —
     # список упавших тестов, выдержка — до 5 тыс. (ошибки компиляции идут первыми), остальное — в полном логе
@@ -721,7 +732,9 @@ TOOLS = {
         ["path"],
         "Собрать и прогнать тесты системой репы (тот же verify, что гейт перед push) в клоне демона path "
         "(…/.orc/<репа>) с твоей правкой: зелёная или что упало + путь к полному логу. Долго (минуты) — "
-        "только после правки, чтобы проверить её; ничего не коммитит.",
+        "только после правки, чтобы проверить её; ничего не коммитит. local_map_builder: ещё корпус как CI "
+        "dataset_check (гейты) и A/B против текущего master (run_dataset --compare, в ответе) — так и снимай A/B; "
+        "первый прогон на новом sha master дольше (разово собирает master).",
         _build_check,
     ),
     "git_read": (

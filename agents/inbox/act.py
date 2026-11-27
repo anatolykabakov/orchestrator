@@ -471,6 +471,10 @@ def run_work(ctx, p) -> dict:
         if n in done and (not mr or pushed or clean):
             d = {**done[n], "summary": f"{done[n]['summary'].rstrip('.')} (в коде ничего не менял)"} if clean else done[n]
             _reply(ctx, it["to"], d, mr, "" if clean else sha)
+            if done[n].get("left"):  # сделано частично: несделанное — и владельцу
+                link = thread_link(ctx, it["to"]["mm"]) if "mm" in it["to"] else (mr or {}).get("web_url", "")
+                core.to_human(ctx, "просьба", link, f"{it['task'][:100]} — не сделано: {done[n]['left'][:300]}",
+                              once=f"act-partial:{n}:{it['task'][:40]}")
             if mr and pushed and sha:
                 remember_ci(ctx, mr, sha, it["to"])
             if "jira" in it["to"]:

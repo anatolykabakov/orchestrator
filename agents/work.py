@@ -87,7 +87,10 @@ def called_tool(stream_path: str, name: str) -> bool:
 
 
 def parse_report(data: dict) -> tuple[dict, dict]:
-    """{addressed: [{n, summary, result}], skipped: [{n, reason}]} → ({n: {summary, result}}, {n: reason})."""
+    """{addressed: [{n, summary, result}], skipped: [{n, reason}], partial: [{n, summary, result, left}]} →
+    ({n: {summary, result[, left]}}, {n: reason}). partial — пункт из независимых частей, сделана законченная часть:
+    правка сажается, в summary — «Не сделано: <left>» (27.11 lmb!195: тесты готовы, A/B заблокирован — в skipped,
+    и демон откатил всё)."""
     done, skipped = {}, {}
     for it in (data or {}).get("addressed") or []:
         try:
@@ -106,6 +109,19 @@ def parse_report(data: dict) -> tuple[dict, dict]:
     # «Поправил», а файлы остались в ветке), а пропуск с причиной
     for n in set(done) & set(skipped):
         done.pop(n)
+    for it in (data or {}).get("partial") or []:
+        try:
+            n = int(str(it.get("n", "")).lstrip("#"))
+        except ValueError:
+            continue
+        summary, left = str(it.get("summary") or "").strip(), str(it.get("left") or "").strip()
+        if not summary or n in done or n in skipped:
+            continue
+        done[n] = {
+            "summary": f"{summary.rstrip('.')}. Не сделано: {left}" if left else summary,
+            "result": str(it.get("result") or "").strip(),
+            "left": left,
+        }
     return done, skipped
 
 
@@ -149,9 +165,14 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
         if want_fix:
             ctx.log.info(f"{mr['id']}: кодер отчитался о сделанном, файлы не изменены")
         return None, ""
-    if not want_fix:  # правил, но ничего не addressed — не пушим непрошеное
-        ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")
-        discard(wt.path, "HEAD")
+    if not want_fix:  # правил, но ничего не addressed — не пушим непрошеное; правку — патчем в трассы, не в никуда
+        dest = drop_red(
+            wt.path,
+            os.path.join(tracedir(ctx), f"oc-unasked-{str(mr['id']).rsplit('!', 1)[-1]}-{ctx.run_id}.patch"),
+            dirty=lambda: git.dirty(wt.path),
+            undo=lambda: discard(wt.path, "HEAD"),
+        )
+        ctx.log.info(f"{mr['id']}: правки без addressed — откатываю" + (f" (патч {dest})" if dest else ""))
         return False, ""
     check = lambda: land_check(ctx.settings, mr["project"], wt.path, ctx.log)  # noqa: E731
     why = repair_once(ctx, check(), repair, check, mr["id"], dirty=lambda: git.dirty(wt.path))

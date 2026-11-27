@@ -175,6 +175,7 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
             _LAST_TIMEOUT[project] = limit
             return False
         if r.returncode == 0:
+            _save_build_log(project, r)  # итог корпуса LMB (A/B, гейты) печатается и в зелёной — build_check покажет
             if log:  # 26.11: зелёный не писался — ревью сессий видело «сборка…» без итога и решало «гейта не было»
                 log.info(f"build-gate {project}: зелёный")
             return True
@@ -268,7 +269,7 @@ def red_reason(text: str, limit: int = 3) -> str:
 
 
 def last_build_log(project: str) -> str:
-    """Текст последнего красного лога сборки репы в этом процессе ('' — не было)."""
+    """Текст последнего лога сборки репы в этом процессе ('' — не было)."""
     path = _LAST_LOG.get(project, "")
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -278,7 +279,7 @@ def last_build_log(project: str) -> str:
 
 
 def last_build_log_path(project: str) -> str:
-    """Путь к последнему красному логу сборки репы ('' — не было) — модели в ход починки: читает сама."""
+    """Путь к последнему логу сборки репы ('' — не было) — модели в ход починки: читает сама."""
     return _LAST_LOG.get(project, "")
 
 
