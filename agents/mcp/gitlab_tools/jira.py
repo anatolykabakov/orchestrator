@@ -8,6 +8,9 @@ from orchestrator.agents.mcp.gitlab_tools import common as C
 from orchestrator.agents.mcp.gitlab_tools.common import _STR
 
 
+JIRA_DESC_CAP, JIRA_LAST_COMMENTS, JIRA_COMMENT_CAP = 4000, 8, 1500
+
+
 def _jira_search(a):
     rows = C._jira().search(a["jql"], int(a.get("limit", 20)))
     return (

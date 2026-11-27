@@ -107,3 +107,16 @@ class AgentPermissions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class McpJiraIssue(unittest.TestCase):
+    """28.11: после нарезки orcgitlab jira_issue падал NameError JIRA_DESC_CAP (константы, заданные кортежем, не
+    перенеслись) — модель в треде писала «jira_issue падает с внутренней ошибкой»."""
+
+    def test_issue_with_comments_and_long_description(self):
+        it = {"key": "ADAS-1", "summary": "s", "status": "Backlog", "assignee": "me", "description": "x" * 9000,
+              "comments": [{"at": "2026-11-28T00:00:00", "author": f"u{i}", "body": "b"} for i in range(12)]}
+        with mock.patch.object(GC, "_jira", return_value=mock.Mock(issue=lambda key: it)):
+            out = M.TOOLS["jira_issue"][3]({"key": "ADAS-1"})
+        self.assertIn("ADAS-1", out)
+        self.assertIn("ранних комментариев 4 не показано", out)
