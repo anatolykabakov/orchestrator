@@ -20,6 +20,7 @@ from orchestrator.services import identity  # noqa: E402
 from orchestrator import paths  # noqa: E402
 from orchestrator.services.mcp.server import serve
 from orchestrator.services.units import when as _when  # noqa: E402
+from orchestrator.services.vcs.repo import git as run_git
 
 
 _GL = None
@@ -379,9 +380,9 @@ def _git_read(a):
     ):
         return "ERROR: tag — только список: tag -l '<шаблон>' [--sort=-v:refname] | --contains <rev> | --points-at <rev>"
     _refresh_remote(path)
-    r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
+    r = run_git(path, "--no-pager", *args, timeout=60)
     if r.returncode and _MISSING_REV.search(r.stderr or "") and _fetch_missing(path, args):
-        r = subprocess.run(["git", "-C", path, "--no-pager", *args], capture_output=True, text=True, timeout=60)
+        r = run_git(path, "--no-pager", *args, timeout=60)
     out = (r.stdout or "") + (f"\n[stderr] {r.stderr[-500:]}" if r.returncode else "") or "(пусто)"
     cap = int(a.get("max_chars") or GIT_READ_CAP)
     if len(out) > cap:  # 21.11 ADAS-55323: один git_read — 59 тыс. знаков в контекст локальной модели
@@ -419,7 +420,7 @@ def _refresh_remote(path: str) -> None:
     # (.orc/*) — под тем же flock, что джобы: fetch не лезет посреди чужого checkout/rebase, занято — читаем что есть
     cmd = ["git", "-C", path, "fetch", "-q", "--tags", "origin"]
     if os.sep + ".orc" + os.sep in path + os.sep:
-        url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
+        url = run_git(path, "remote", "get-url", "origin").stdout
         m = __import__("re").search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url)
         locks = os.path.join(paths.ROOT, "var", "locks")
         try:
@@ -444,7 +445,7 @@ def _fetch_missing(path: str, args: list[str]) -> bool:
 
     from orchestrator.services.vcs.repo import git_authurl
 
-    url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
+    url = run_git(path, "remote", "get-url", "origin").stdout
     m = re.search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url)
     if not m:
         return False
@@ -452,7 +453,7 @@ def _fetch_missing(path: str, args: list[str]) -> bool:
     shas = []
     for tok in args[1:]:
         for h in re.findall(r"(?<![\w/])([0-9a-f]{7,40})(?![\w])", tok):
-            if subprocess.run(["git", "-C", path, "cat-file", "-e", h + "^{commit}"], capture_output=True).returncode:
+            if run_git(path, "cat-file", "-e", h + "^{commit}").returncode:
                 try:
                     c = gl.cli.json("GET", f"/api/v4/projects/{gl._enc(project)}/repository/commits/{h}")
                     shas.append(c["id"])
@@ -461,9 +462,7 @@ def _fetch_missing(path: str, args: list[str]) -> bool:
     if not shas:
         return False
     remote = git_authurl(gl, project) or "origin"
-    r = subprocess.run(
-        ["git", "-C", path, "fetch", "-q", "--no-tags", remote, *shas], capture_output=True, text=True, timeout=300
-    )
+    r = run_git(path, "fetch", "-q", "--no-tags", remote, *shas, timeout=300)
     return r.returncode == 0
 
 
@@ -583,7 +582,7 @@ def _build_check(a):
     path = os.path.realpath(os.path.expanduser(a.get("path", "")))
     if "/.orc/" not in path + "/" or not os.path.isdir(os.path.join(path, ".git")):
         return "path — клон демона с правкой (…/.orc/<репа>), как в задании; ручные чекауты не собираю"
-    url = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
+    url = run_git(path, "remote", "get-url", "origin").stdout
     m = re.search(r"[:/]((?:[\w.-]+/)+[\w.-]+?)(?:\.git)?\s*$", url.strip())
     if not m:
         return f"не понял репу по origin {url.strip()!r}"

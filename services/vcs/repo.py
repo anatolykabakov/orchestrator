@@ -29,13 +29,26 @@ def _safe(**extra) -> dict:
 _ENV = _safe(GIT_TERMINAL_PROMPT="0")  # не висеть на запросе кредов (headless); без паролей демона
 
 
-def git(path: str, *args: str, env=None) -> subprocess.CompletedProcess:
-    """`git -C path …` без сети и таймаута — локальные команды по чекауту (одна функция вместо 8 копий _git)."""
-    return subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, env=env)
+def git(path: str, *args: str, env=None, timeout=None) -> subprocess.CompletedProcess:
+    """`git -C path …` — одна функция на все локальные команды по чекауту (27.11, ревью: было 5 хелперов и 42 прямых
+    subprocess.run(["git", …])). Сеть с повтором без прокси — git_net; таймаут — как у subprocess (TimeoutExpired)."""
+    return subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, env=env, timeout=timeout)
+
+
+run_git = git  # имя для модулей со своей внутренней git() (precommit_fix, ride_pin) — без рекурсии
 
 
 def git_out(path: str, *args: str) -> str:
     return git(path, *args).stdout
+
+
+def git_ok(path: str, *args: str, timeout: int = 30) -> str:
+    """Вывод git без хвостовых пробелов; ошибка, таймаут или нет git — ''."""
+    try:
+        r = git(path, *args, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def _run(args: list[str], timeout: int = 900) -> subprocess.CompletedProcess:
@@ -304,7 +317,7 @@ def precommit_fix(wt: str, files: list[str] | None = None, log=None, amend: bool
         return
 
     def git(*a):
-        return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True).stdout
+        return run_git(wt, *a).stdout
 
     if files is None:
         files = [ln[3:].split(" -> ")[-1] for ln in git("status", "--porcelain").splitlines()]
@@ -773,8 +786,8 @@ def build_configured(settings, project: str, wt: str = "") -> bool:
 def save_patch(wt: str, dest: str) -> None:
     """Правка (с новыми файлами) → патч в dest; чекаут не трогается."""
     stage_all(wt)
-    patch = subprocess.run(["git", "-C", wt, "diff", "--cached"], capture_output=True, text=True).stdout
-    subprocess.run(["git", "-C", wt, "reset", "-q"], capture_output=True)
+    patch = run_git(wt, "diff", "--cached").stdout
+    run_git(wt, "reset", "-q")
     with open(dest, "w", encoding="utf-8") as f:
         f.write(patch)
 
@@ -782,7 +795,7 @@ def save_patch(wt: str, dest: str) -> None:
 def dry_patch(wt: str, dest: str) -> None:
     """dry: правка → патч в dest, чекаут откатан."""
     stage_all(wt)
-    patch = subprocess.run(["git", "-C", wt, "diff", "--cached"], capture_output=True, text=True).stdout
+    patch = run_git(wt, "diff", "--cached").stdout
     with open(dest, "w", encoding="utf-8") as f:
         f.write(patch)
     discard(wt, "HEAD")

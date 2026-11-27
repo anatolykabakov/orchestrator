@@ -15,14 +15,15 @@ from __future__ import annotations
 
 import argparse
 import os
-import subprocess
 import sys
 import time
 from urllib.parse import quote
 
 
 def _git(*a, env=None):
-    return subprocess.run(["git", *a], capture_output=True, text=True, env=env)
+    from orchestrator.services.vcs.repo import git
+
+    return git(".", *a, env=env)  # рабочее дерево MR — cwd скрипта verify
 
 
 def snapshot_sha() -> str:

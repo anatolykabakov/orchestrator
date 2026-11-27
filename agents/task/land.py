@@ -3,7 +3,6 @@
 from __future__ import annotations
 import os
 import re
-import subprocess
 import time
 from contextlib import ExitStack
 from orchestrator.services import units
@@ -23,6 +22,7 @@ from orchestrator.services.vcs.repo import git_out as _git
 from orchestrator.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
 from orchestrator.agents.task.render import step_labels, mr_body
 from orchestrator.agents.task.plan import _turn  # noqa: F401
+from orchestrator.services.vcs.repo import git as run_git
 
 
 def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
@@ -121,7 +121,7 @@ def _apply_saved(steps: list[dict], co: dict) -> dict[str, str]:
         if len(patches) != 1 or not next(iter(patches)) or not wt or _git(wt, "status", "--porcelain").strip():
             continue
         patch = next(iter(patches))
-        r = subprocess.run(["git", "-C", wt, "apply", "--index", patch], capture_output=True, text=True)
+        r = run_git(wt, "apply", "--index", patch)
         if r.returncode == 0:
             applied[repo] = patch
         else:
@@ -320,13 +320,9 @@ def aw_gate_local(ctx, key: str, repo: str, wt: str) -> str:
         return ""
     try:
         stage_all(wt)
-        tree = subprocess.run(["git", "-C", wt, "write-tree"], capture_output=True, text=True).stdout.strip()
-        snap = subprocess.run(
-            ["git", "-C", wt, "commit-tree", tree, "-p", "HEAD", "-m", "aw gate snapshot"],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        subprocess.run(["git", "-C", wt, "reset", "-q"], capture_output=True)
+        tree = run_git(wt, "write-tree").stdout.strip()
+        snap = run_git(wt, "commit-tree", tree, "-p", "HEAD", "-m", "aw gate snapshot").stdout.strip()
+        run_git(wt, "reset", "-q")
         src = aw_migration.Src(wt, snap)
         pas = aw_migration.passport(src, card["node"]) if snap else None
         items = aw_migration.formula_gate(src, pas, card) if pas else []

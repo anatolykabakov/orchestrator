@@ -17,6 +17,7 @@ import datetime as dt
 
 from orchestrator.services import units
 from orchestrator.agents.inbox import queue
+from orchestrator.services.vcs.repo import git as run_git
 
 BAG_KIND = "bags.gate"
 HARNESS: set[str] = set()  # ноды, для которых офлайн-сравнение уже прогнано автоматически (пока — ни одной)
@@ -35,14 +36,9 @@ def replay_flags(mr: str = "") -> list[str]:
     ref = "origin/master"
     if mr.strip("!").isdigit():
         n = mr.strip("!")
-        subprocess.run(
-            ["git", "-C", base, "fetch", "-q", "origin", f"+refs/merge-requests/{n}/head:refs/orc-aw/replay-{n}"],
-            capture_output=True,
-        )
+        run_git(base, "fetch", "-q", "origin", f"+refs/merge-requests/{n}/head:refs/orc-aw/replay-{n}")
         ref = f"refs/orc-aw/replay-{n}"
-    out = subprocess.run(
-        ["git", "-C", base, "show", f"{ref}:config/node_run_config.json"], capture_output=True, text=True
-    ).stdout
+    out = run_git(base, "show", f"{ref}:config/node_run_config.json").stdout
     try:
         return node_flags(json.loads(out))
     except ValueError:

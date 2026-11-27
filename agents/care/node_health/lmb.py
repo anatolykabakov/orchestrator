@@ -18,10 +18,10 @@ import glob
 import json
 import os
 import statistics
-import subprocess
 import sys
 
 from orchestrator.agents.care.node_health.core import GAP_MS, Node, _episodes, _span_s, _windows, node
+from orchestrator.services.vcs.repo import git as run_git
 
 LMB_PROJECT = "adas/software/calibration-and-mapping/local_map_builder"
 TOPICS = ["objects/VisionLaneMarkList", "LocalMapBuilder/VisionLaneMarkList"]
@@ -78,7 +78,7 @@ def _tools(clone: str):
 
 
 def _git_show(clone: str, path: str) -> str:
-    r = subprocess.run(["git", "-C", clone, "show", f"origin/master:{path}"], capture_output=True, text=True)
+    r = run_git(clone, "show", f"origin/master:{path}")
     return r.stdout if r.returncode == 0 else ""
 
 

@@ -29,6 +29,7 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from orchestrator.services.vcs.repo import git as run_git
 
 DEFAULT_API = "https://bag-navigator-api.adas.e-kama.com"
 USER_AGENT = "orchestrator/bags"
@@ -646,9 +647,7 @@ def build_info(store: "BagStore", bag: str, repo: str = "") -> str:
     if pick and repo and Path(repo, ".git").exists():
         import subprocess
 
-        g = lambda *a: subprocess.run(
-            ["git", "-C", repo, *a], capture_output=True, text=True
-        ).stdout.strip()  # noqa: E731
+        g = lambda *a: run_git(repo, *a).stdout.strip()  # noqa: E731
         info = g("show", "-s", "--format=%cI %s", pick[1])
         if info:
             br = [b.strip() for b in g("branch", "-r", "--contains", pick[1]).splitlines()][:4]

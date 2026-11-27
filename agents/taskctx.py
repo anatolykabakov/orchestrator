@@ -11,12 +11,12 @@ from orchestrator import paths
 import json
 import os
 import re
-import subprocess
 import tempfile
 import time
 
 from orchestrator.services.vcs.repo import checkout_path
 from orchestrator.agents import prompts
+from orchestrator.services.vcs.repo import git as run_git
 
 # ссылка на MR: 'group/proj!iid' или gitlab-URL /merge_requests/<iid>
 _MR_REF = re.compile(r"[\w./-]+![0-9]+")
@@ -199,12 +199,7 @@ def rotate(ctx, key: str, sid: str, eng, size: dict) -> str:
     return ""
 
 
-def _git_out(path: str, *args: str) -> str:
-    try:
-        r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return r.stdout.strip() if r.returncode == 0 else ""
+from orchestrator.services.vcs.repo import git_ok as _git_out  # noqa: E402 — вывод git, '' при ошибке
 
 
 def facts_now(ctx, key: str) -> str:
@@ -318,9 +313,7 @@ def delta_note(ctx, key: str, mr: dict) -> str:
     from orchestrator.services.vcs.repo import daemon_path
 
     path0 = daemon_path(ctx.settings, mr.get("project", "")) if mr.get("project") else ""
-    if path0 and subprocess.run(
-        ["git", "-C", path0, "merge-base", "--is-ancestor", sha, seen], capture_output=True
-    ).returncode == 0:
+    if path0 and run_git(path0, "merge-base", "--is-ancestor", sha, seen).returncode == 0:
         # 23.11 (ревью сессий ADAS-55267): задание из очереди несло head на момент постановки, сессия уже знает
         # свой более новый пуш — «коммиты не от тебя (e3802f49..de4e61d2)» с перевёрнутым диапазоном
         return ""
@@ -456,7 +449,7 @@ def work_pending(ctx, mr: dict) -> str:
 
 
 def _has_changes(path: str) -> bool:
-    r = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True)
+    r = run_git(path, "status", "--porcelain")
     return bool(r.stdout.strip())
 
 
@@ -475,12 +468,7 @@ def protected_snapshot(ctx) -> dict:
         path = os.path.join(ws, d)
         if d.startswith(".") or not os.path.isdir(os.path.join(path, ".git")):
             continue
-        r = subprocess.run(
-            ["git", "-C", path, "status", "--porcelain", "--ignore-submodules=all"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        r = run_git(path, "status", "--porcelain", "--ignore-submodules=all", timeout=60)
         if os.path.realpath(path) == _ORC_ROOT:
             # сам оркестратор правят и люди (разработка идёт параллельно с ходами демона) — ложное срабатывание
             # сорвало слияние adcu!2841 после 40 мин хода. Сторожим то, что демон потом ИСПОЛНЯЕТ: verify/lock
@@ -537,7 +525,7 @@ def coder_turn(ctx, prompt: str, *, key: str, sid: str, repo_path: str, tag: str
         **({"fork": True} if ctx.dry_run and sid else {}),
     )
     sid = new or sid
-    head = subprocess.run(["git", "-C", repo_path, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    head = run_git(repo_path, "rev-parse", "HEAD").stdout.strip()
     nudged = f"nudge.{key}.{head[:12]}"
     if sid and not _has_changes(repo_path) and _refusal(final):
         ctx.log.info(f"{tag}: ход без правок с обоснованным отказом — без толчка")

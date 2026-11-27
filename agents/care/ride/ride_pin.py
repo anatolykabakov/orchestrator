@@ -14,6 +14,7 @@ import re
 import subprocess
 import tempfile
 from orchestrator.services.vcs.repo import git as _git
+from orchestrator.services.vcs.repo import git as run_git
 
 PROJECT = "adas/mw/adcu/adcu_soc_sw"
 CONANFILE = "conan/conanfile.py"
@@ -247,7 +248,7 @@ def facts(ctx, branch: str) -> str:
     remote = git_authurl(gl, PROJECT) or "origin"
 
     def git(*a) -> str:
-        return subprocess.run(["git", "-C", base, *a], capture_output=True, text=True).stdout
+        return run_git(base, *a).stdout
 
     ls = git_net(["git", "-C", base, "ls-remote", remote, "refs/heads/test/*"], log=ctx.log, what="ls-remote")
     rides = [x.split("refs/heads/", 1)[1] for x in (ls.stdout or "").split() if x.startswith("refs/heads/")]
@@ -283,9 +284,7 @@ def facts(ctx, branch: str) -> str:
         mb = git("merge-base", "refs/orc-ride/ride", mr).strip()
         if not mb:
             return False
-        r = subprocess.run(
-            ["git", "-C", base, "merge-tree", mb, "refs/orc-ride/ride", mr], capture_output=True, text=True
-        )
+        r = run_git(base, "merge-tree", mb, "refs/orc-ride/ride", mr)
         return "<<<<<<<" in r.stdout or "Cannot merge binary" in r.stderr  # conan.lock в .gitattributes — binary
 
     mrs = []

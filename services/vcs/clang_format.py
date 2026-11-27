@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+from orchestrator.services.vcs.repo import git as run_git
 
 CXX = (".cpp", ".hpp", ".h", ".cc", ".cxx", ".hh")
 
@@ -94,7 +95,7 @@ def format_changed(wt: str, log=None) -> list[str]:
     файлы. Нет пина — ничего не делаем (у репы нет clang-format в CI); нет бинаря — пишем в лог."""
     if not os.path.isfile(os.path.join(wt, ".pre-commit-config.yaml")):
         return []
-    out = subprocess.run(["git", "-C", wt, "status", "--porcelain"], capture_output=True, text=True).stdout
+    out = run_git(wt, "status", "--porcelain").stdout
     files = [ln[3:].split(" -> ")[-1] for ln in out.splitlines()]
     files = [f for f in files if f.endswith(CXX) and os.path.isfile(os.path.join(wt, f))]
     if not files:

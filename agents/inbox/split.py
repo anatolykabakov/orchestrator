@@ -17,12 +17,13 @@ import subprocess
 from orchestrator.services.vcs.repo import build_ok, git_authurl, git_net, last_build_log, push_branch, stage_all
 from orchestrator.agents import work
 from orchestrator.agents.taskctx import session_key
+from orchestrator.services.vcs.repo import git as run_git
 
 SPLIT = "split"
 
 
 def _g(wt: str, *a: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", wt, *a], capture_output=True, text=True)
+    return run_git(wt, *a)
 
 
 def _out(wt: str, *a: str) -> str:

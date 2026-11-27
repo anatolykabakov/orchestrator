@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
+from orchestrator.services.vcs.repo import git as run_git
 
 PROJECT = "adas/mw/adcu/adcu_soc_sw"
 APP = "app/common/src/TDA4VH/A72/atom_app"
@@ -48,7 +48,7 @@ class Src:
         self.base, self.ref = base, ref
 
     def _git(self, *a) -> str:
-        return subprocess.run(["git", "-C", self.base, *a], capture_output=True, text=True).stdout
+        return run_git(self.base, *a).stdout
 
     def show(self, path: str) -> str:
         return self._git("show", f"{self.ref}:{path}")
@@ -92,7 +92,7 @@ def fetch(ctx, ref: str = "master") -> Src | None:
         with repo_lock(lockdir, PROJECT, wait=False):
             r = git_net(["git", "-C", base, "fetch", "-q", remote, f"+{src}:{local}"], log=ctx.log, what=f"fetch {ref}")
     except RepoBusy:
-        have = subprocess.run(["git", "-C", base, "rev-parse", "-q", "--verify", local], capture_output=True)
+        have = run_git(base, "rev-parse", "-q", "--verify", local)
         return Src(base, local) if have.returncode == 0 else None
     return Src(base, local) if r.returncode == 0 else None
 
@@ -325,7 +325,7 @@ def proto_types(topics: list[str], proto: str) -> dict[str, str]:
 
 def vehicle_api() -> str:
     """vehicle_api.proto из клона демона adas-spec (не ручной чекаут)."""
-    r = subprocess.run(["git", "-C", _SPEC, "show", f"HEAD:{_VEHICLE_API}"], capture_output=True, text=True)
+    r = run_git(_SPEC, "show", f"HEAD:{_VEHICLE_API}")
     return r.stdout if r.returncode == 0 else ""
 
 

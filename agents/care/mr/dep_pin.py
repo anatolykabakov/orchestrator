@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 from dataclasses import dataclass
 
 from orchestrator.services.conan.bump import pins, replace_pin, split_ref
 from orchestrator.services.facts import packages
+from orchestrator.services.vcs.repo import git as run_git
 
 CONANFILES = ("conan/conanfile.py", "conanfile.py")
 
@@ -43,7 +43,7 @@ def _released(gl, project: str, ver: str, names) -> bool:
 
 
 def _head_text(wt: str, rel: str) -> str:
-    r = subprocess.run(["git", "-C", wt, "show", f"HEAD:{rel}"], capture_output=True, text=True)
+    r = run_git(wt, "show", f"HEAD:{rel}")
     return r.stdout if r.returncode == 0 else ""
 
 

@@ -9,6 +9,7 @@ from orchestrator.services import units
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import handoff_note, READER, repo_dir, resumed, session_key, workspace
 from orchestrator.services.bags.passports import BAG as _BAG  # noqa: F401 — бэги задачи (services/bags/passports)
+from orchestrator.services.vcs.repo import git as run_git
 
 
 _ROOT = paths.ROOT  # корень оркестратора (config/…)
@@ -164,9 +165,7 @@ def _where(ctx, project: str) -> str:
     """« (ветка X @ sha)» чекаута — факт на старт хода плана, чтобы модель не выясняла его git'ом."""
     path = _plan_path(ctx, project)
     try:
-        out = subprocess.run(
-            ["git", "-C", path, "log", "-1", "--format=%h %D"], capture_output=True, text=True, timeout=10
-        ).stdout.strip()
+        out = run_git(path, "log", "-1", "--format=%h %D", timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
     if not out:

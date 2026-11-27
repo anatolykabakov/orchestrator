@@ -21,7 +21,6 @@ from orchestrator import paths
 import json
 import os
 import re
-import subprocess
 import time
 
 from orchestrator.core import ForEach, Limit, Produce, registry
@@ -29,6 +28,7 @@ from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import READER, engine
+from orchestrator.services.vcs.repo import git as run_git
 
 _ROOT = paths.ROOT
 SKILLS = os.path.join(_ROOT, "config", "skills")
@@ -276,12 +276,10 @@ def reject(ctx, key: str, n: int | None = None) -> str:
 def _commit(files: list[str], msg: str) -> str:
     """git commit только этих файлов (pathspec: проиндексированное другое не захватит). → короткий sha или ''."""
     rel = [os.path.relpath(f, _ROOT) for f in files]
-    r = subprocess.run(["git", "-C", _ROOT, "commit", "-q", "-m", msg, "--", *rel], capture_output=True, text=True)
+    r = run_git(_ROOT, "commit", "-q", "-m", msg, "--", *rel)
     if r.returncode != 0:
         return ""
-    return subprocess.run(
-        ["git", "-C", _ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True
-    ).stdout.strip()
+    return run_git(_ROOT, "rev-parse", "--short", "HEAD").stdout.strip()
 
 
 @registry.agent("lessons.report")

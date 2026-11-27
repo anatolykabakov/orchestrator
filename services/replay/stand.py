@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from orchestrator.services.bags import BagError, BagStore
 from orchestrator.services.replay.common import RUNS, SRC, STANDS, _alive, _store  # noqa: F401
+from orchestrator.services.vcs.repo import git as run_git
 
 
 # --- стенды ------------------------------------------------------------------------------------
@@ -128,21 +129,15 @@ def _replay_ref(spec: str) -> tuple[str, str]:
         if not branch:
             raise BagError(f"{spec}: MR adas/replay{ref} не найден")
     if re.fullmatch(r"[0-9a-f]{7,40}", branch):
-        sha = subprocess.run(
-            ["git", "-C", str(SRC), "rev-parse", branch], capture_output=True, text=True
-        ).stdout.strip()
+        sha = run_git(str(SRC), "rev-parse", branch).stdout.strip()
     else:
         # 27.11 (ревью): в свою ссылку, не в общий FETCH_HEAD (демон и cli читали sha друг друга); fetch не прошёл —
         # ошибка, а не тихий откат на HEAD клона (B собирался на replay от 15.11, разница списывалась на MR)
         mine = f"refs/orc-replay/{re.sub(r'[^A-Za-z0-9._/-]', '-', branch)}"
-        f = subprocess.run(
-            ["git", "-C", str(SRC), "fetch", "-q", "origin", f"+refs/heads/{branch}:{mine}"],
-            capture_output=True,
-            text=True,
-        )
+        f = run_git(str(SRC), "fetch", "-q", "origin", f"+refs/heads/{branch}:{mine}")
         if f.returncode != 0:
             raise BagError(f"{spec}: fetch adas/replay {branch} не прошёл — {(f.stderr or '').strip()[-160:]}")
-        sha = subprocess.run(["git", "-C", str(SRC), "rev-parse", mine], capture_output=True, text=True).stdout.strip()
+        sha = run_git(str(SRC), "rev-parse", mine).stdout.strip()
     if not sha:
         raise BagError(f"{spec}: версию replay не нашёл")
     return f"{label}@{sha[:8]}", sha
@@ -191,10 +186,8 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
         if (
             not d.exists()
         ):  # рабочая копия нужной версии replay; build_with.sh из неё же и существующий --out переиспользует
-            subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
-            w = subprocess.run(
-                ["git", "-C", str(SRC), "worktree", "add", "-q", "--detach", str(d), src], capture_output=True, text=True
-            )
+            run_git(str(SRC), "worktree", "prune")
+            w = run_git(str(SRC), "worktree", "add", "-q", "--detach", str(d), src)
             if w.returncode != 0:
                 return f"стенд {sid}: не создал рабочую копию replay {rlabel}: {w.stderr[-300:]}"
         args = ["bash", str(d / "scripts/build_with.sh"), "--out", str(d)]
@@ -308,7 +301,7 @@ def prune(days: float = 7.0, dry: bool = False) -> str:
         freed += size(d)
         gone.append(sid)
         if not dry:
-            subprocess.run(["git", "-C", str(SRC), "worktree", "remove", "--force", str(d)], capture_output=True)
+            run_git(str(SRC), "worktree", "remove", "--force", str(d))
             shutil.rmtree(d, ignore_errors=True)
             for ext in (".json", ".log", ".building", ".run.lock", ".build.lock", ".py.log", ".py.building"):
                 (STANDS / f"{sid}{ext}").unlink(missing_ok=True)
@@ -318,7 +311,7 @@ def prune(days: float = 7.0, dry: bool = False) -> str:
             if not dry:
                 lk.unlink(missing_ok=True)
     if not dry:
-        subprocess.run(["git", "-C", str(SRC), "worktree", "prune"], capture_output=True)
+        run_git(str(SRC), "worktree", "prune")
     return (
         f"{'удалю' if dry else 'удалено'} {len(gone)} (стендов и прогонов старше {days:g} дн.), "
         f"{freed / 2**30:.1f} ГБ" + (f": {', '.join(gone[:20])}" if gone else "")

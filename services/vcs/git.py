@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from orchestrator.services.vcs.repo import ensure_repo, git_authurl, git_net, stage_all
+from orchestrator.services.vcs.repo import git as run_git
 from orchestrator.services.identity import git_author
 
 
@@ -47,7 +48,7 @@ def _merge_lockfile(repo: str, path: str, patterns) -> bool:
         return False
     stages = []
     for n in (2, 1, 3):  # ours (target), base, theirs (коммит ветки)
-        r = _run(["git", "-C", repo, "show", f":{n}:{path}"])
+        r = run_git(repo, "show", f":{n}:{path}", timeout=600)
         if r.returncode != 0:
             return False
         stages.append(r.stdout)
@@ -72,6 +73,8 @@ def _merge_lockfile(repo: str, path: str, patterns) -> bool:
     return True
 
 
+
+
 def _run(args, cwd=None, timeout=600):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
@@ -84,7 +87,7 @@ class GitService:
         self.root = os.path.realpath(os.path.expanduser(root))
 
     def _git(self, wt, *args, timeout=600):
-        return _run(["git", "-C", wt, *args], timeout=timeout)
+        return run_git(wt, *args, timeout=timeout)
 
     def rev_parse(self, wt, ref) -> str:
         return self._git(wt, "rev-parse", ref).stdout.strip()
@@ -103,7 +106,7 @@ class GitService:
         # 27.11 (ревью): worktree, оставшийся после падения демона, держит ветку wbranch вычеканной — fetch в неё
         # отказывал навсегда («git fetch упал» каждый прогон). Сначала убрать его и мёртвые записи worktree.
         shutil.rmtree(path, ignore_errors=True)
-        _run(["git", "-C", base, "worktree", "prune"])
+        run_git(base, "worktree", "prune", timeout=600)
         fetch = git_net(
             [
                 "git",
@@ -122,7 +125,7 @@ class GitService:
                 self.log.info(f"git fetch {project} упал: {(fetch.stderr or '')[:160]}")
             return None
         os.makedirs(self.root, exist_ok=True)
-        add = _run(["git", "-C", base, "worktree", "add", "--quiet", "--force", path, wbranch])
+        add = run_git(base, "worktree", "add", "--quiet", "--force", path, wbranch, timeout=600)
         if add.returncode != 0:
             if self.log:
                 self.log.info(f"git worktree add упал: {(add.stderr or '')[:160]}")
@@ -340,7 +343,7 @@ class GitService:
         r = git_net(["git", "-C", sub, "fetch", "-q", remote, branch or sha], log=self.log, what=f"fetch {project}")
         if r.returncode != 0:
             return False
-        return _run(["git", "-C", sub, "checkout", "-q", "-f", sha]).returncode == 0
+        return run_git(sub, "checkout", "-q", "-f", sha, timeout=600).returncode == 0
 
     def set_submodule(self, wt: "Worktree", path: str, project: str, branch: str, sha: str) -> bool:
         """Ссылка на сабмодуль path → sha (голова ветки branch проекта project), в индекс явно:
