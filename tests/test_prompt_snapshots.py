@@ -17,6 +17,7 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
 from orchestrator.tests._task_patch import patch_task
+from orchestrator.tests._mm_patch import patch_mm
 
 SNAP = os.path.join(os.path.dirname(__file__), "snapshots")
 T0 = 1794470400.0  # 12.11.2026 — фиксированное время для детерминированных промптов
@@ -269,7 +270,7 @@ class TestInboxTicketPrompts(Snap):
             dry_run=True,
             run_id="r1",
         )
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(
                 ctx,
                 {

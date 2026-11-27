@@ -20,4 +20,10 @@ class patch_in:  # noqa: N801 — как mock.patch.object
     def __exit__(self, *exc):
         for p in reversed(self._patches):
             p.stop()
+        self._patches = []
         return False
+
+    start = __enter__  # как у mock.patch: p.start() / p.stop()
+
+    def stop(self):
+        self.__exit__()

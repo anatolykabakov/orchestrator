@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.agents.inbox import mm as MM
+from orchestrator.tests._mm_patch import patch_mm
 from orchestrator.agents.inbox import queue as Q
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -74,7 +75,7 @@ class TestMmQueue(unittest.TestCase):
 
     def test_question_answered_now(self):
         oc = Oc()
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(oc), {**self.MSG, "text": "@qwen что такое EKF?"})
         self.assertEqual(len(oc.prompts), 1)
         self.assertEqual(self.replies, [("r0", "итог анализа")])
@@ -89,7 +90,7 @@ class TestMmQueue(unittest.TestCase):
                 "раскачка 0.4° на 1.5 Гц",
             ]
         )
-        with mock.patch.object(MM, "resolve_ticket", return_value="ADAS-1"):
+        with patch_mm("resolve_ticket", return_value="ADAS-1"):
             out = MM.handle_one(self.ctx(oc), self.MSG)
             self.assertTrue(out["queued"])
             self.assertEqual(
@@ -107,7 +108,7 @@ class TestMmQueue(unittest.TestCase):
         """Без блока действий — обычный ответ (в том числе текст, похожий на прежние маркеры)."""
         for text in ("Смотри: В ФОН: это не мне", "В ФОН: разобрать"):
             self.replies.clear()
-            with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            with patch_mm("resolve_ticket", return_value=""):
                 MM.handle_one(self.ctx(Oc([text])), {**self.MSG, "post_id": text[:5]})
             self.assertEqual(self.replies, [("r0", text)])
         self.assertEqual(self.ledger.work_items(), [])
@@ -115,7 +116,7 @@ class TestMmQueue(unittest.TestCase):
     def test_failure_retried_then_failed_to_human(self):
         oc = Oc(['```json\n{"actions": [{"background": "разобрать беги"}]}\n```'])
         ctx = self.ctx(oc)
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(ctx, self.MSG)
             oc.fail = 5
             Q.work_queue(self.ctx(oc), None)
@@ -143,7 +144,7 @@ class TestMmQueue(unittest.TestCase):
 
     def test_dry_does_not_queue(self):
         oc = Oc(['```json\n{"actions": [{"background": "разобрать беги"}]}\n```'])
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(oc, dry=True), self.MSG)
         self.assertEqual(self.ledger.work_items(), [])
         self.assertFalse(self.ledger.done("chat", "p1"))
@@ -217,7 +218,7 @@ class TestTicketFromThread(unittest.TestCase):
             mock.patch.object(MM.identity, "login", return_value="me"),
             mock.patch.object(MM.identity, "jira_url", return_value="https://jira"),
         ):
-            with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            with patch_mm("resolve_ticket", return_value=""):
                 out = MM.handle_one(ctx, self.MSG)
         key = out["ticket"]
         t = self.jira.tickets[-1]
@@ -240,7 +241,7 @@ class TestTicketFromThread(unittest.TestCase):
         with (
             mock.patch.object(MM.identity, "login", return_value="me"),
             mock.patch.object(MM.identity, "jira_url", return_value="https://jira"),
-            mock.patch.object(MM, "resolve_ticket", return_value=""),
+            patch_mm("resolve_ticket", return_value=""),
             mock.patch.object(self.jira, "search", return_value=[{"summary": "Поля DaDebug"}], create=True),
         ):
             return MM.handle_one(ctx, self.MSG)
@@ -283,7 +284,7 @@ class TestTicketFromThread(unittest.TestCase):
 
     def test_dry_only_draft(self):
         ctx = self.ctx({"summary": "Гейт", "description": "d"}, dry=True)
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             out = MM.handle_one(ctx, self.MSG)
         self.assertEqual(out["draft"], "Гейт")
         self.assertEqual(len(self.jira.tickets), self.n0)
@@ -300,7 +301,7 @@ class TestTicketFromThread(unittest.TestCase):
         with (
             mock.patch.object(MM.identity, "login", return_value="me"),
             mock.patch.object(MM.identity, "jira_url", return_value="https://jira"),
-            mock.patch.object(MM, "resolve_ticket", return_value=""),
+            patch_mm("resolve_ticket", return_value=""),
         ):
             MM.handle_one(ctx, self.MSG)
         self.assertEqual(self.jira.tickets[-1]["extra"], {"customfield_10111": "1455"})
@@ -310,7 +311,7 @@ class TestTicketFromThread(unittest.TestCase):
         for _ in range(2):
             with (
                 self.assertRaises(RuntimeError),
-                mock.patch.object(MM, "resolve_ticket", return_value=""),
+                patch_mm("resolve_ticket", return_value=""),
                 mock.patch.object(MM.identity, "login", return_value="me"),
             ):
                 MM.handle_one(
@@ -324,7 +325,7 @@ class TestTicketFromThread(unittest.TestCase):
         """Пересказ не разобран — сбой через inbox.chat_attempts: сразу в тред, повтор, потом пометка
         (раньше SkipItem — молча, ход модели раз в минуту бесконечно)."""
         for _ in range(3):
-            with self.assertRaises(RuntimeError), mock.patch.object(MM, "resolve_ticket", return_value=""):
+            with self.assertRaises(RuntimeError), patch_mm("resolve_ticket", return_value=""):
                 MM.handle_one(self.ctx({"oops": 1}), self.MSG)
         self.assertEqual(len(self.jira.tickets), self.n0)
         self.assertTrue(self.ledger.done("chat", "p1"))
@@ -379,7 +380,7 @@ class TestTaskFromChat(unittest.TestCase):
     }
 
     def test_queued_then_task_runs_and_links_mrs(self):
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             out = MM.handle_one(self.ctx(), self.MSG)
         self.assertTrue(out["queued"])
         self.assertTrue(self.replies[0][1].startswith("взял: ADAS-54775 — Поля DaDebug"))
@@ -400,7 +401,7 @@ class TestTaskFromChat(unittest.TestCase):
     def test_model_text_no_double_ack(self):
         """27.11 тред ADAS-55590: модель ответила «Взял в работу…» + do — в тред одно сообщение, без кодового «взял»."""
         out = 'Взял в работу ADAS-54775: поля DaDebug.\n```json\n{"actions": [{"do": "ADAS-54775"}]}\n```'
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             res = MM.handle_one(self.ctx(out=out), self.MSG)
         self.assertTrue(res["queued"])
         self.assertEqual([t for _, t in self.replies if "ADAS-54775" in t].__len__(), 1)
@@ -410,7 +411,7 @@ class TestTaskFromChat(unittest.TestCase):
         """27.11 (ревью): тред привязан к тикету (метка «по ADAS-N»), модель ответила без ключа — кодовое «взял» уходит."""
         out = 'Сейчас посмотрю.\n```json\n{"actions": [{"do": "ADAS-54775"}]}\n```'
         tgt = {"key": "task:ADAS-54775", "label": "ADAS-54775", "ticket": "ADAS-54775"}
-        with mock.patch.object(MM, "resolve_ticket", return_value=""), mock.patch.object(MM, "_target", return_value=tgt):
+        with patch_mm("resolve_ticket", return_value=""), patch_mm("_target", return_value=tgt):
             res = MM.handle_one(self.ctx(out=out), self.MSG)
         self.assertTrue(res["queued"])
         self.assertTrue(any(t.startswith("взял: ADAS-54775") for _, t in self.replies), self.replies)
@@ -418,13 +419,13 @@ class TestTaskFromChat(unittest.TestCase):
     def test_key_match_by_word(self):
         """ADAS-547751 в ответе — не ADAS-54775: «взял» уходит."""
         out = 'Похоже на ADAS-547751.\n```json\n{"actions": [{"do": "ADAS-54775"}]}\n```'
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(out=out), self.MSG)
         self.assertTrue(any(t.startswith("взял: ADAS-54775") for _, t in self.replies), self.replies)
 
     def test_deferred_step_needs_in_reply(self):
         """Шаг отложен до зависимости (нет тега) — в тред «ждём: …» рядом с MR других шагов."""
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(), self.MSG)
         res = {**self.RESULT, "needs": "тег adas-spec с !155"}
         with (
@@ -452,19 +453,19 @@ class TestTaskFromChat(unittest.TestCase):
             '```json\n{"actions": [{"do": "эту"}]}\n```',
         ):
             self.replies.clear()
-            with mock.patch.object(MM, "resolve_ticket", return_value=""):
+            with patch_mm("resolve_ticket", return_value=""):
                 MM.handle_one(self.ctx(out), {**self.MSG, "post_id": out})
             self.assertTrue(self.replies[0][1].startswith("не беру"), self.replies)
         self.assertEqual(self.ledger.work_items(), [])
 
     def test_same_ticket_not_doubled(self):
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(), self.MSG)
             MM.handle_one(self.ctx(), {**self.MSG, "post_id": "p2"})
         self.assertEqual(len(self.ledger.work_items("queued")), 1)
         self.assertIn("уже в работе", self.replies[-1][1])
 
     def test_dry_nothing(self):
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(dry=True), self.MSG)
         self.assertEqual((self.ledger.work_items(), self.replies), ([], []))

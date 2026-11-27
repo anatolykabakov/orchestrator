@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from orchestrator.agents.care.tickets import task_review as TR
 from orchestrator.agents.task import _stale_blocks
 from orchestrator.core.ledger import Ledger
+from orchestrator.tests._mm_patch import patch_mm
 
 
 class StaleBlocks(unittest.TestCase):
@@ -56,7 +57,7 @@ class BackgroundIsReadOnly(unittest.TestCase):
 
         sent = []
         ctx = SimpleNamespace(dry_run=False)
-        with mock.patch.object(MM, "_send", lambda c, m, t: sent.append(t)), \
+        with patch_mm("_send", lambda c, m, t: sent.append(t)), \
                 mock.patch.object(MM.core, "mark", lambda *a, **k: None), \
                 mock.patch.object(MM.queue, "enqueue", side_effect=AssertionError("не должно в очередь")):
             r = MM._take_work(ctx, {"post_id": "p1"}, "Починить джобу node-health и перезапусти демон")
@@ -69,7 +70,7 @@ class BackgroundIsReadOnly(unittest.TestCase):
         from orchestrator.agents.inbox import mm as MM
 
         ctx = SimpleNamespace(dry_run=False, ledger=SimpleNamespace(audit=lambda *a, **k: None), run_id="r")
-        with mock.patch.object(MM, "_send", lambda *a: None), mock.patch.object(MM.core, "mark", lambda *a, **k: None), \
+        with patch_mm("_send", lambda *a: None), mock.patch.object(MM.core, "mark", lambda *a, **k: None), \
                 mock.patch.object(MM.queue, "enqueue", return_value=7) as q:
             r = MM._take_work(ctx, {"post_id": "p2"}, "разбери беги наката за два дня")
         self.assertEqual(r["queued"], 7)

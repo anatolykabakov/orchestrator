@@ -10,6 +10,7 @@ from unittest import mock
 from orchestrator.agents import capabilities as caps
 from orchestrator.agents.inbox import hold
 from orchestrator.agents.inbox import mm as MM
+from orchestrator.tests._mm_patch import patch_mm
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -41,8 +42,8 @@ class TestHoldChat(unittest.TestCase):
     def setUp(self):
         self.ctx, self.sent = _ctx(), []
         for p in (
-            mock.patch.object(MM, "_send", lambda ctx, msg, text: self.sent.append(text)),
-            mock.patch.object(MM, "_reply", lambda ctx, msg, text: self.sent.append(text) or len(text)),
+            patch_mm("_send", lambda ctx, msg, text: self.sent.append(text)),
+            patch_mm("_reply", lambda ctx, msg, text: self.sent.append(text) or len(text)),
             mock.patch.object(MM.core, "mark", lambda *a: None),
         ):
             p.start()
@@ -74,7 +75,7 @@ class TestHoldChat(unittest.TestCase):
         self.assertTrue(self.sent[-1].startswith("не понял, какой мой MR"))
 
     def test_fast_commands_skip_model(self):
-        with mock.patch.object(MM, "_turn", side_effect=AssertionError("ход модели не нужен")):
+        with patch_mm("_turn", side_effect=AssertionError("ход модели не нужен")):
             MM.answer(self.ctx, MSG, "пауза !376 — план Б")
             self.assertEqual(hold.active(self.ctx, MINE)["why"], "план Б")
             MM.answer(self.ctx, MSG, "сними паузу с !376")

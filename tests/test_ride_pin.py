@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from orchestrator.agents.inbox import mm as MM
+from orchestrator.tests._mm_patch import patch_mm
 from orchestrator.agents.care.ride import ride_pin as RP
 from orchestrator.core import autonomy
 
@@ -81,7 +82,7 @@ class TestChat(unittest.TestCase):
         self.ctx.services.mattermost.thread = lambda root: [{"text": "Накатываем ветку test/2026.47.2 на машину"}]
         self.msg = {"post_id": "p1", "root_id": "r1", "channel_id": "c", "text": ""}
         self.patches = [
-            mock.patch.object(MM, "_send", lambda ctx, msg, text: self.sent.append(text)),
+            patch_mm("_send", lambda ctx, msg, text: self.sent.append(text)),
             mock.patch.object(MM.core, "mark", lambda *a: None),
         ]
         for p in self.patches:

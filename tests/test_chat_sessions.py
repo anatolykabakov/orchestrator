@@ -12,6 +12,7 @@ from unittest import mock
 from orchestrator.agents.inbox import act, core
 from orchestrator.agents.inbox import mention as MN
 from orchestrator.agents.inbox import mm as MM
+from orchestrator.tests._mm_patch import patch_mm
 from orchestrator.agents.inbox import sessions as S
 from orchestrator.core import slots
 from orchestrator.core.context import Context, Logger
@@ -257,7 +258,7 @@ class TestQwenInSession(_Base):
     MSG = {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen что с !2830, почему CI красный?"}
 
     def run_q(self, oc, msg=None):
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             return MM.handle_one(self.ctx(oc), msg or self.MSG)
 
     def test_warm_mr_session_forked_per_thread(self):
@@ -573,7 +574,7 @@ class TestFollow(_Base):
 
     def test_qwen_answer_starts_following(self):
         self.ledger.set_state("opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830", "s_mr")
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(
                 self.ctx(_Oc()), {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen что с !2830?"}
             )
@@ -602,7 +603,7 @@ class TestAutonomy(_Base):
 
     def test_qwen_action_refused_by_table(self):
         oc = _Oc(text='```json\n{"actions": [{"fix": "что-то"}]}\n```')
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(
                 self.ctx(oc, settings={"autonomy": {"fix_my_mr": {"owner": "ask"}}}),
                 {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen в !33 поправь"},
@@ -633,7 +634,7 @@ class TestGitlabCommentsPolicy(_Base):
 class TestSessionLabel(_Base):
     def test_qwen_answer_labeled_with_work(self):
         self.ledger.set_state("opencode.session.mr-adas-mw-adcu-adcu_soc_sw-2830", "s_mr")
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(
                 self.ctx(_Oc(text="CI красный: smoke")),
                 {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "@qwen что с !2830?"},
@@ -642,7 +643,7 @@ class TestSessionLabel(_Base):
 
     def test_no_label_without_work_session(self):
         oc = _Oc(text="просто ответ", route={"session": ""})
-        with mock.patch.object(MM, "resolve_ticket", return_value=""):
+        with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(oc), {"post_id": "p2", "root_id": "p2", "channel_id": "c1", "text": "@qwen привет"})
         self.assertEqual(self.sent[-1][1], "просто ответ")
 
