@@ -1,0 +1,136 @@
+"""Где запрос из Mattermost: одно сообщение демона в треде (по мотивам Ack в atom-orchestra, kit/chat/status.py).
+
+28.11 (тред adas-aw): на одну просьбу демон писал четыре сообщения — каждый отказ действия («не делаю…»,
+«не беру…») и ответ модели отдельно, у долгой работы ещё «Взял…» и потом «Сделал…». Теперь:
+- begin — 👀 на запросе (видно, что взят, ещё до ответа);
+- пока идёт ход, строки действий (_send: отказы, «взял правку», ошибки) не публикуются — копятся (note);
+- finish — ответ модели и строки действий ОДНИМ новым сообщением (уведомление приходит), 👀 → ✅ / ❌;
+- ход поставил работу в очередь (queue.enqueue → pending) — его ответ («Взял в работу: …») запоминается, 👀 остаётся;
+  итог работы (act / run_queued / mm_work) — тот же finish: ЭТО ЖЕ сообщение правится на результат, 👀 → ✅ / ❌.
+Удалять посты наша учётка в Mattermost не может (403) — поэтому без заглушки «Смотрю…» (в orchestra её удаляет
+бот-аккаунт) и итог долгой работы — правкой «Взял…», а не новым постом. Реакции и правка — любезность: сбой
+пишется в лог и запрос не роняет. Состояние — в ledger (chat.ack.<post>), чтобы его нашла очередь work.
+"""
+
+from __future__ import annotations
+
+ACK = "chat.ack."
+EYES, DONE, FAIL = "eyes", "white_check_mark", "x"
+_TURN: dict[str, dict] = {}  # post_id → {"notes": [...], "pending": bool} — ход идёт в этом процессе
+
+
+def _pid(msg: dict) -> str:
+    return (msg or {}).get("post_id", "") or ""
+
+
+def _mm(ctx):
+    return getattr(ctx.services, "mattermost", None)
+
+
+def _courtesy(ctx, what: str, fn):
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 — реакция/заглушка не роняют запрос
+        ctx.log.warn(f"chat status: {what} — {type(e).__name__}: {str(e)[:120]}")
+        return None
+
+
+def _state(ctx, pid: str) -> dict:
+    try:
+        return ctx.ledger.get_json(ACK + pid, None) or {}
+    except Exception:  # noqa: BLE001 — фейковый ledger в тестах
+        return {}
+
+
+def _save(ctx, pid: str, st: dict) -> None:
+    import json
+
+    if hasattr(ctx.ledger, "set_state"):
+        ctx.ledger.set_state(ACK + pid, json.dumps(st) if st else "")
+
+
+def _post(ctx, msg: dict, text: str) -> str:
+    """Сообщение в тред запроса (шлюз эффекта: dry → лог) → id поста ('' — не узнали)."""
+    mm = _mm(ctx)
+    pid = ctx.effect(
+        "reply mattermost",
+        _pid(msg),
+        lambda: mm.reply(msg["channel_id"], text, root_id=msg.get("root_id") or None),
+        audit="mm.reply",
+        detail=text[:80],
+    )
+    return pid if isinstance(pid, str) else ""
+
+
+def begin(ctx, msg: dict) -> None:
+    """Запрос взят: 👀. Строки действий хода — в общий ответ (note)."""
+    pid = _pid(msg)
+    if not pid:
+        return
+    _TURN[pid] = {"notes": [], "pending": False}
+    mm = _mm(ctx)
+    if ctx.dry_run or mm is None or not hasattr(mm, "react") or _state(ctx, pid).get("eyes"):
+        return
+    _courtesy(ctx, f"👀 на {pid}", lambda: mm.react(pid, EYES))
+    _save(ctx, pid, {**_state(ctx, pid), "eyes": True})
+
+
+def note(ctx, msg: dict, text: str) -> bool:
+    """Строка действия во время хода — в общий ответ, не отдельным сообщением. False — хода нет (шлём сразу)."""
+    t = _TURN.get(_pid(msg))
+    if t is None:
+        return False
+    t["notes"].append(text.strip())
+    return True
+
+
+def pending(payload: dict) -> None:
+    """Ход поставил работу в очередь (queue.enqueue): итог придёт позже — заглушка станет «Взял в работу»."""
+    for pid in _posts_of(payload):
+        if pid in _TURN:
+            _TURN[pid]["pending"] = True
+
+
+def _posts_of(payload: dict) -> set[str]:
+    out = {payload.get("post_id", "")} if isinstance(payload, dict) else set()
+    for it in (payload or {}).get("items") or []:
+        out.add((((it or {}).get("to") or {}).get("mm") or {}).get("post_id", ""))
+    return {p for p in out if p}
+
+
+def finish(ctx, msg: dict, text: str, ok: bool = True) -> int:
+    """Итог хода/работы одним сообщением. → длина ответа.
+    Ход поставил работу — ответ хода новым сообщением («Взял в работу…»), запомнен, 👀 остаётся.
+    Итог работы, когда «Взял…» есть, — правка его на результат; иначе — новое сообщение; 👀 → ✅ / ❌."""
+    pid = _pid(msg)
+    turn = _TURN.pop(pid, None)
+    notes = [n for n in (turn or {}).get("notes", []) if n]
+    body = "\n\n".join(x for x in [(text or "").strip(), "\n".join(notes)] if x) or "(пустой ответ — переспроси)"
+    body = body[: ctx.settings.get("chat.max_reply_chars", 8000)]
+    st = _state(ctx, pid) if pid else {}
+    mm = _mm(ctx)
+    if turn and turn["pending"]:
+        new = _post(ctx, msg, body)
+        if new and not ctx.dry_run:
+            _save(ctx, pid, {**st, "ack": new})
+        return len(body)
+    edited = False
+    if st.get("ack") and not ctx.dry_run and hasattr(mm, "edit"):
+        edited = bool(_courtesy(ctx, "«взял» → итог", lambda: mm.edit(st["ack"], body) or True))
+    if not edited:
+        _post(ctx, msg, body)
+    if st and not ctx.dry_run:
+        if st.get("eyes") and hasattr(mm, "react"):
+            _courtesy(ctx, "итог-реакция", lambda: mm.react(pid, DONE if ok else FAIL))
+            _courtesy(ctx, "снять 👀", lambda: mm.unreact(pid, EYES))
+        _save(ctx, pid, {})
+    return len(body)
+
+
+def drop(msg: dict) -> None:
+    """Ход сорвался и повторится: копленное не публикуем, заглушка и 👀 остаются (как в orchestra)."""
+    _TURN.pop(_pid(msg), None)
+
+
+def active(msg: dict) -> bool:
+    return _pid(msg) in _TURN

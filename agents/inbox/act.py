@@ -277,9 +277,9 @@ def _reply(ctx, to: dict, d: dict, mr: dict | None, sha: str) -> None:
             detail=text[:60],
         )
     else:
-        from orchestrator.agents.inbox.mm import _send
+        from orchestrator.agents.inbox import status
 
-        _send(ctx, to["mm"], done_text(d, mr, sha, md_link))
+        status.finish(ctx, to["mm"], done_text(d, mr, sha, md_link))  # «Взял в работу» снят, итог — новым, ✅
 
 
 def _say(ctx, to: dict, text: str) -> None:
@@ -391,9 +391,9 @@ def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
                 detail=text[:80],
             )
         elif "mm" in to:
-            from orchestrator.agents.inbox.mm import _send
+            from orchestrator.agents.inbox import status
 
-            _send(ctx, to["mm"], text)
+            status.finish(ctx, to["mm"], text, ok=False)  # «Взял в работу» снят, «Не получилось» — новым, ❌
     except Exception as e:  # noqa: BLE001 — строка мне уже ушла
         ctx.log.warn(f"act: в исходный тред не написал ({type(e).__name__}: {e})"[:200])
     core.mark(ctx, "act_fail", f"{tag}:{task[:40]}")

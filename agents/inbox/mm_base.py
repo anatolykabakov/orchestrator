@@ -132,7 +132,12 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
 
 
 def _send(ctx, msg, text: str) -> None:
-    """Ответ в тред Mattermost — через шлюз эффекта (dry → лог, live → отправка → audit mm.reply)."""
+    """Ответ в тред Mattermost — через шлюз эффекта (dry → лог, live → отправка → audit mm.reply). Во время хода
+    по запросу (inbox/status) строка не публикуется, а уходит в общий ответ хода — одно сообщение на запрос."""
+    from orchestrator.agents.inbox import status
+
+    if status.note(ctx, msg, text):
+        return
     ctx.effect(
         "reply mattermost",
         msg["post_id"],
@@ -145,6 +150,7 @@ def _send(ctx, msg, text: str) -> None:
 
 
 def _reply(ctx, msg, text: str) -> int:
-    text = text[: ctx.settings.get("chat.max_reply_chars", 8000)]
-    _send(ctx, msg, text)
-    return len(text)
+    """Итог по запросу — одно сообщение (inbox/status.finish: заглушка снята, копленные строки хода — в нём же)."""
+    from orchestrator.agents.inbox import status
+
+    return status.finish(ctx, msg, text)

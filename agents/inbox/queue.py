@@ -34,9 +34,29 @@ def enqueue(ctx, kind: str, key: str, payload: dict) -> int | None:
         ctx.log.info(f"[dry] would queue work {kind} {key}")
         return None
     wid = ctx.ledger.work_enqueue(kind, key, json.dumps(payload, ensure_ascii=False))
+    from orchestrator.agents.inbox import status
+
+    status.pending(payload)  # ход по запросу поставил работу: заглушка станет «Взял в работу», итог — потом
     if wid:  # повторная постановка (уже в очереди) — не событие: 114 из 227 записей work.queued были dup (ревью 26.11)
         ctx.ledger.audit("work.queued", f"{kind} {key}", "ok", str(wid), run_id=ctx.run_id)
     return wid
+
+
+def _settle_failed(ctx, row, why: str) -> None:
+    """Работа сдалась: в треде запроса «Взял в работу» не висит с 👀 — итог «не получилось» и ❌."""
+    from orchestrator.agents.inbox import status
+
+    try:
+        payload = json.loads(row.get("payload") or "{}")
+    except ValueError:
+        return
+    for it in (payload.get("items") or [{"to": {"mm": payload}}] if "post_id" in payload else payload.get("items") or []):
+        to = ((it or {}).get("to") or {}).get("mm")
+        if to and to.get("post_id") and to.get("channel_id"):
+            try:
+                status.finish(ctx, to, f"Не получилось: {why}", ok=False)
+            except Exception:  # noqa: BLE001 — человеку уходит отчёт и так
+                pass
 
 
 @registry.agent("work.take")
@@ -106,6 +126,7 @@ def run_one(ctx, row):
             ctx.log.warn(f"work#{row['id']} {row['kind']}: {why} — повторю")
         else:
             ctx.ledger.work_finish(row["id"], "failed", why)
+            _settle_failed(ctx, row, why)
             ctx.report(
                 f"work#{row['id']}",
                 f"❗ к тебе: фоновая работа {row['kind']} {row['key']} не вышла — {why}",

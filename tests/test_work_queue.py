@@ -3,6 +3,7 @@
 
 import os
 import tempfile
+import re
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -252,10 +253,11 @@ class TestTicketFromThread(unittest.TestCase):
         key = out["actions"][0]["ticket"]["ticket"]
         rows = self.ledger.work_items("queued")
         self.assertEqual([(r["kind"], r["key"]) for r in rows], [(MM.TASK_KIND, f"{key}#p1")])
-        texts = [t for _, t in self.replies]
-        self.assertIn(f"Завёл задачу [{key}]", texts[0])
-        self.assertIn("взял:", texts[1])
-        self.assertEqual(texts[2], "Заведу и возьму.")  # текст без блока — после действий
+        # 28.11: одно сообщение на запрос — текст модели, под ним строки действий (inbox/status)
+        self.assertEqual(len(self.replies), 1, self.replies)
+        text = self.replies[0][1]
+        self.assertTrue(text.startswith("Заведу и возьму."), text)
+        self.assertLess(text.index(f"Завёл задачу [{key}]"), text.index("взял:"))
         self.assertTrue(self.ledger.done("chat", "p1"))
 
     def test_text_and_background(self):
@@ -264,7 +266,9 @@ class TestTicketFromThread(unittest.TestCase):
         )
         self.assertTrue(out["actions"][0]["background"]["queued"])
         self.assertEqual([r["kind"] for r in self.ledger.work_items("queued")], [MM.WORK_KIND])
-        self.assertEqual(self.replies[-1][1], "Тикет назначен на Даниила, беги разберу.")
+        self.assertEqual(len(self.replies), 1, self.replies)  # 28.11: текст и «взял» — одним сообщением
+        self.assertTrue(self.replies[0][1].startswith("Тикет назначен на Даниила, беги разберу."))
+        self.assertIn("взял: разбор бегов", self.replies[0][1])
 
     def test_do_new_without_ticket_refused(self):
         self._live('```json\n{"actions": [{"do": "new"}]}\n```')
@@ -318,7 +322,8 @@ class TestTicketFromThread(unittest.TestCase):
                     self.ctx({"summary": "s", "description": "d"}, settings={"inbox": {"chat_attempts": 2}}), msg
                 )
         self.assertTrue(self.ledger.done("chat", "p2"))
-        self.assertIn("— попробую ещё раз", self.replies[-2][1])  # первый сбой — сразу в тред
+        # 28.11: промежуточный сбой молчит (👀 и «Смотрю…» остаются), в тред — один итог
+        self.assertFalse(any("попробую ещё раз" in t for _, t in self.replies), self.replies)
         self.assertIn("не получилось (2 попытки)", self.replies[-1][1])
 
     def test_unparsed_retried_then_capped(self):
@@ -329,9 +334,8 @@ class TestTicketFromThread(unittest.TestCase):
                 MM.handle_one(self.ctx({"oops": 1}), self.MSG)
         self.assertEqual(len(self.jira.tickets), self.n0)
         self.assertTrue(self.ledger.done("chat", "p1"))
-        self.assertEqual(len(self.replies), 2)
-        self.assertIn("попробую ещё раз", self.replies[0][1])
-        self.assertIn("3 попытки", self.replies[1][1])
+        self.assertEqual(len(self.replies), 1, self.replies)  # 28.11: промежуточные сбои молчат, итог — один
+        self.assertIn("3 попытки", self.replies[0][1])
 
 
 class TestTaskFromChat(unittest.TestCase):
@@ -405,7 +409,7 @@ class TestTaskFromChat(unittest.TestCase):
             res = MM.handle_one(self.ctx(out=out), self.MSG)
         self.assertTrue(res["queued"])
         self.assertEqual([t for _, t in self.replies if "ADAS-54775" in t].__len__(), 1)
-        self.assertFalse(any(t.startswith("взял:") for _, t in self.replies))
+        self.assertFalse(any(re.search(r"(?m)^взял:", t) for _, t in self.replies))
 
     def test_label_does_not_hide_ack(self):
         """27.11 (ревью): тред привязан к тикету (метка «по ADAS-N»), модель ответила без ключа — кодовое «взял» уходит."""
@@ -414,14 +418,14 @@ class TestTaskFromChat(unittest.TestCase):
         with patch_mm("resolve_ticket", return_value=""), patch_mm("_target", return_value=tgt):
             res = MM.handle_one(self.ctx(out=out), self.MSG)
         self.assertTrue(res["queued"])
-        self.assertTrue(any(t.startswith("взял: ADAS-54775") for _, t in self.replies), self.replies)
+        self.assertTrue(any(re.search(r"(?m)^взял: ADAS-54775", t) for _, t in self.replies), self.replies)
 
     def test_key_match_by_word(self):
         """ADAS-547751 в ответе — не ADAS-54775: «взял» уходит."""
         out = 'Похоже на ADAS-547751.\n```json\n{"actions": [{"do": "ADAS-54775"}]}\n```'
         with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(self.ctx(out=out), self.MSG)
-        self.assertTrue(any(t.startswith("взял: ADAS-54775") for _, t in self.replies), self.replies)
+        self.assertTrue(any(re.search(r"(?m)^взял: ADAS-54775", t) for _, t in self.replies), self.replies)
 
     def test_deferred_step_needs_in_reply(self):
         """Шаг отложен до зависимости (нет тега) — в тред «ждём: …» рядом с MR других шагов."""

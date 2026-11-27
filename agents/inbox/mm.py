@@ -308,13 +308,20 @@ def handle_one(ctx, msg):
     query = _query(ctx, msg)
     if not query:
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
+    from orchestrator.agents.inbox import status
+
+    status.begin(ctx, msg)  # 👀 и «Смотрю…»; строки действий хода — в один ответ (inbox/status)
     try:
         out = answer(ctx, msg, query)
     except SkipItem:
+        status.drop(msg)
         raise
     except Exception as e:  # noqa: BLE001 — сообщение не теряем, но и не крутим ход модели каждую минуту
+        status.drop(msg)
         _give_up_after(ctx, msg, query, e)
         raise
+    if status.active(msg):  # ход без итогового текста (одни действия) — их строки одним сообщением
+        out["chars"] = status.finish(ctx, msg, "")
     if "chars" in out:
         core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
         ctx.ledger.audit(
@@ -336,14 +343,11 @@ def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
     ctx.ledger.set_state(key, str(n))
     limit = int(ctx.settings.get("inbox.chat_attempts", 3))
     why = f"{type(err).__name__}: {str(err)[:300]}"
-    text = ""
-    if n >= limit:
+    if n >= limit:  # промежуточные сбои молчат (заглушка «Смотрю…» и 👀 остаются), итог — один ответ и ❌
         core.mark(ctx, "chat", msg["post_id"])
-        text = f"не получилось ({n} попытки): {why}"
-    elif n == 1:
-        text = f"не получилось: {why} — попробую ещё раз"
-    if text:  # отчёты джобы chat в канал не идут (notify.skip_jobs) — пишем в тот же тред
-        _send(ctx, msg, text)
+        from orchestrator.agents.inbox import status
+
+        status.finish(ctx, msg, f"не получилось ({n} попытки): {why}", ok=False)
 
 
 

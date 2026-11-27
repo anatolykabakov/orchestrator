@@ -175,8 +175,21 @@ class MattermostLive:
         from orchestrator.services.disclosure import mark
 
         text = mm_links(mark(text, role, where="mm"))
-        self._c().create_post(channel_id, text, root_id=root_id or None)
+        p = self._c().create_post(channel_id, text, root_id=root_id or None)
         self.posted.append({"channel": channel_id, "chars": len(text), "root": root_id})
+        return getattr(p, "id", "") or (p.get("id", "") if isinstance(p, dict) else "")
+
+    def edit(self, post_id: str, text: str, role: str = "chat") -> None:
+        """Правка своего ответа (заглушка «Смотрю…» → «Взял в работу: …») — с той же пометкой ИИ, что у reply."""
+        from orchestrator.services.disclosure import mark
+
+        self._c().update_post(post_id, mm_links(mark(text, role, where="mm")))
+
+    def react(self, post_id: str, emoji: str) -> None:
+        self._c().add_reaction(self.me().id, post_id, emoji)
+
+    def unreact(self, post_id: str, emoji: str) -> None:
+        self._c().remove_reaction(self.me().id, post_id, emoji)
 
     # --- чтение (упоминания меня другими) -------------------------------
     def poll_mentions_of_me(self, limit: int = 20, max_age_s: int = 6 * 3600) -> list[dict]:
