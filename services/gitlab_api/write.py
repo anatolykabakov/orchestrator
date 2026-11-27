@@ -49,6 +49,33 @@ class WriteMixin:
         self.replies.append({"mr": mr_id, "thread": thread_id, "text": text})
         return _note_id(r)
 
+    def edit_note(self, mr_id: str, note_id: str, text: str, role: str = "chat"):
+        """Правка своей ноты в MR (ответ «взял в работу» → итог): та же пометка ИИ, что у reply_thread; AGENT_MARK —
+        в тексте вызывающего (по нему qwen_threads отличает реплики бота от команд)."""
+        proj, iid = self._parts(mr_id)
+        self.cli.json(
+            "PUT",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes/{note_id}",
+            body={"body": mark(text, role)},
+        )
+
+    def react_note(self, mr_id: str, note_id: str, emoji: str):
+        proj, iid = self._parts(mr_id)
+        self.cli.json(
+            "POST",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes/{note_id}/award_emoji",
+            body={"name": emoji},
+        )
+
+    def unreact_note(self, mr_id: str, note_id: str, emoji: str):
+        """Снять свою реакцию: id награды — из списка (своя — по моему логину)."""
+        proj, iid = self._parts(mr_id)
+        base = f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes/{note_id}/award_emoji"
+        me = self.me()
+        for a in self.cli.json("GET", base) or []:
+            if a.get("name") == emoji and (a.get("user") or {}).get("username") == me:
+                self.cli.json("DELETE", f"{base}/{a['id']}")
+
     def resolve_thread(self, mr_id: str, thread_id: str):
         proj, iid = self._parts(mr_id)
         self.cli.json(

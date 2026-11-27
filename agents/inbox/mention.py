@@ -121,6 +121,9 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         ctx.ledger.audit("chat.mention", msg["post_id"], "skip", str(route.get("why") or "")[:80], run_id=ctx.run_id)
         core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
         return {"post": msg["post_id"], "mention": "skip"}
+    from orchestrator.agents.inbox import status
+
+    status.begin(ctx, msg)  # помогу — 👀; строки ниже (_send) — одним сообщением в конце (inbox/status)
     key = sessions.resolve(ctx, msg, posts, index) or str(route.get("session") or "").strip()
     tgt = sessions.target(index, key, msg)
     mr, ticket = tgt["mr"], tgt["ticket"]
@@ -199,6 +202,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         ctx.services.mattermost.permalink(msg["post_id"]) if hasattr(ctx.services.mattermost, "permalink") else "",
         dry=ctx.dry_run,
     )
+    status.finish(ctx, msg, "", quiet=True)  # одно сообщение: ответ / «взял»; нечего — молча (👀 до итога работы)
     core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
     return {"post": msg["post_id"], "mention": v, "session": tgt["skey"]}
 

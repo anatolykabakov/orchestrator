@@ -79,5 +79,55 @@ class TestChatStatus(unittest.TestCase):
         self.assertEqual(self.mm.reactions, {("u1", "x")})
 
 
+class FakeGL:
+    AGENT_MARK = "<!--qwen-agent-->"
+
+    def __init__(self):
+        self.notes, self.awards, self.n = {}, set(), 0
+
+    def reply_thread(self, mr_id, thread, text, role="chat"):
+        self.n += 1
+        self.notes[str(self.n)] = text
+        return str(self.n)
+
+    def edit_note(self, mr_id, note_id, text, role="chat"):
+        self.notes[note_id] = text
+
+    def react_note(self, mr_id, note_id, emoji):
+        self.awards.add((note_id, emoji))
+
+    def unreact_note(self, mr_id, note_id, emoji):
+        self.awards.discard((note_id, emoji))
+
+
+class TestGitlabAndMention(TestChatStatus):
+    def test_gl_fix_reply_becomes_result_and_keeps_agent_mark(self):
+        gl = FakeGL()
+        self.ctx.services.gitlab = gl
+        status.begin_gl(self.ctx, "g/p!1", "t1", 77)
+        self.assertIn(("77", "eyes"), gl.awards)
+        status.pending({"items": [{"to": {"gl": {"mr": "g/p!1", "thread": "t1"}}}]})
+        status.finish_gl(self.ctx, "g/p!1", "t1", "Взял правку")
+        status.finish_gl(self.ctx, "g/p!1", "t1", "Сделал: abc123")
+        self.assertEqual(gl.n, 1)  # одна нота: «взял» поправлена на итог
+        self.assertEqual(gl.notes["1"], "Сделал: abc123\n\n<!--qwen-agent-->")  # метка бота на месте
+        self.assertEqual(gl.awards, {("77", "white_check_mark")})
+
+    def test_mention_queued_work_is_silent_until_result(self):
+        status.begin(self.ctx, self.MSG)
+        status.pending({"items": [{"to": {"mm": self.MSG}}]})
+        self.assertEqual(status.finish(self.ctx, self.MSG, "", quiet=True), 0)
+        self.assertEqual(self.mm.posts, {})
+        self.assertIn(("u1", "eyes"), self.mm.reactions)  # работа идёт
+        status.finish(self.ctx, self.MSG, "Сделал: X")
+        self.assertEqual(list(self.mm.posts.values()), ["Сделал: X"])
+        self.assertEqual(self.mm.reactions, {("u1", "white_check_mark")})
+
+    def test_mention_handed_to_owner_drops_eyes(self):
+        status.begin(self.ctx, self.MSG)
+        status.finish(self.ctx, self.MSG, "", quiet=True)
+        self.assertEqual((self.mm.posts, self.mm.reactions), ({}, set()))
+
+
 if __name__ == "__main__":
     unittest.main()

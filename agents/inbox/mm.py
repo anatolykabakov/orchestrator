@@ -286,7 +286,13 @@ def handle_one(ctx, msg):
                 if msg.get("dm") and msg.get("context")
                 else _thread_block(ctx, msg)
             )  # личка: её последние сообщения
-            return mention.handle(ctx, msg, msg["text"].strip(), ctxt)
+            try:
+                return mention.handle(ctx, msg, msg["text"].strip(), ctxt)
+            except BaseException:
+                from orchestrator.agents.inbox import status
+
+                status.drop(msg)  # копленное не публикуем: повтор / пометка решат ниже
+                raise
         except sessions.GitlabDown as e:
             # 27.11 (ревью): сеть лежит ~09–13 каждый день — не попытка; иначе через 3 мин пост помечался без ответа и ❗
             raise SkipItem(f"{msg['post_id']}: {e}") from e

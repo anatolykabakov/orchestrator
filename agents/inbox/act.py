@@ -267,15 +267,10 @@ def _reply(ctx, to: dict, d: dict, mr: dict | None, sha: str) -> None:
         j = to["jira"]
         _answer(ctx, j["key"], j, done_text(d, mr, sha, jira_link))
     elif "gl" in to:
-        gl, g = ctx.services.gitlab, to["gl"]
-        text = done_text(d, mr, sha, md_link)
-        ctx.effect(
-            "gitlab_chat reply",
-            f"{g['mr']}#{g['thread']}",
-            lambda: gl.reply_thread(g["mr"], g["thread"], text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"),
-            audit="gitlab_chat.reply",
-            detail=text[:60],
-        )
+        from orchestrator.agents.inbox import status
+
+        g = to["gl"]  # «взял правку» в треде MR правится на итог, 👀 → ✅ (inbox/status)
+        status.finish_gl(ctx, g["mr"], g["thread"], done_text(d, mr, sha, md_link))
     else:
         from orchestrator.agents.inbox import status
 
@@ -381,15 +376,10 @@ def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
     text = f"Не получилось: {task[:120].rstrip('.')} — {why[:200]}. Передал Анатолию."
     try:
         if "gl" in to:
-            g = to["gl"]
-            ctx.effect(
-                "gitlab_chat reply",
-                f"{g['mr']}#{g['thread']}",
-                lambda: ctx.services.gitlab.reply_thread(g["mr"], g["thread"], text),
-                audit="act.fail",
-                audit_target=g["mr"],
-                detail=text[:80],
-            )
+            from orchestrator.agents.inbox import status
+
+            g = to["gl"]  # «взял» → «Не получилось», 👀 → ❌
+            status.finish_gl(ctx, g["mr"], g["thread"], text, ok=False)
         elif "mm" in to:
             from orchestrator.agents.inbox import status
 

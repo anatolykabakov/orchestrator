@@ -61,6 +61,9 @@ def _chat(ctx, item, stack):
     query = item["text"].replace(trigger, "").strip()
     if not query:
         raise SkipItem(f"{mr['id']}#{item['id']}: пустой запрос")
+    from orchestrator.agents.inbox import status
+
+    status.begin_gl(ctx, mr["id"], item["id"], item.get("last_note_id"))  # 👀 на команде (inbox/status)
     ticket = parent_ticket(mr)
     skey, task_chat = core.session_for(
         ticket, mr, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}")
@@ -141,19 +144,14 @@ def _chat(ctx, item, stack):
     if watched:
         answer = re.sub(r"(?im)^.*(пингани|пинговни|напомни|переспроси)[^\n]*$", "", answer).strip()
         answer += f"\n\n_Слежу за {', '.join(watched)}: когда закончится — вернусь в этот тред сам._"
+        status.watch_gl(mr["id"], item["id"])  # итог придёт позже — этот ответ станет «взял», 👀 остаётся
     if task_chat:
         pass  # форк — основную сессию задачи не трогаем (контекст, восстановленный open_task_session, в ней уже)
     elif sid and not ctx.dry_run:
         ctx.ledger.set_state(skey, sid)
-    out = answer + "\n\n" + getattr(gl, "AGENT_MARK", "")  # подпись: qwen_threads отличит свои реплики
     where = f"{mr['id']}#{item['id']}"
-    ctx.effect(
-        "gitlab_chat reply",
-        where,
-        lambda: gl.reply_thread(mr["id"], item["id"], out, role="chat"),
-        audit="gitlab_chat.reply",
-        detail=query[:60],
-    )
+    # одна нота с AGENT_MARK (qwen_threads отличит свои реплики); правка в MR — «взял», итог потом правит её; 👀 → ✅
+    status.finish_gl(ctx, mr["id"], item["id"], answer)
     if ctx.dry_run:
         ctx.ledger.audit("gitlab_chat.reply", where, "dry", query[:60], run_id=ctx.run_id)
     core.mark(ctx, "glc", _chat_key(item))
