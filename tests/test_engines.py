@@ -128,7 +128,7 @@ class TestGitRead(unittest.TestCase):
         )
 
     def _call(self, repo, args):
-        from orchestrator.services.mcp import gitlab as m
+        from orchestrator.agents.mcp import gitlab as m
 
         with mock.patch.dict(os.environ, {"ORC_WORKSPACE": self.ws}):
             return m._git_read({"repo": repo, "args": args})

@@ -7,9 +7,9 @@ import sys
 import unittest
 from unittest import mock
 
-from orchestrator.services.mcp import cheatsheet as mcp_cheatsheet
-from orchestrator.services.mcp import gitlab as M
-from orchestrator.services.mcp import server as S
+from orchestrator.agents.mcp import cheatsheet as mcp_cheatsheet
+from orchestrator.agents.mcp import gitlab as M
+from orchestrator.agents.mcp import server as S
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -71,7 +71,7 @@ class Cheatsheet(unittest.TestCase):
     def test_file_matches_tools(self):
         with open(os.path.join(ROOT, "config", "opencode", "mcp_cheatsheet.md"), encoding="utf-8") as f:
             self.assertEqual(f.read(), mcp_cheatsheet.render(),
-                             "обнови: python3 -m orchestrator.services.mcp.cheatsheet > config/opencode/mcp_cheatsheet.md")
+                             "обнови: python3 -m orchestrator.agents.mcp.cheatsheet > config/opencode/mcp_cheatsheet.md")
 
     def test_in_opencode_instructions(self):
         with open(os.path.join(ROOT, "deploy", "opencode-agents.json"), encoding="utf-8") as f:

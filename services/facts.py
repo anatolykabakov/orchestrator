@@ -386,12 +386,6 @@ def my_mrs(gl) -> str:
     return "\n".join(out)
 
 
-def my_tasks(led=None) -> str:
-    from orchestrator.services.mcp.orc_state import status
-
-    return status("", led)
-
-
 def ci_jobs(gl, mr: str) -> str:
     """Стадии и джобы head-пайплайна MR: статус, длительность, ссылка (раньше — только агрегат)."""
     m = gl.get_mr(mr) or {}

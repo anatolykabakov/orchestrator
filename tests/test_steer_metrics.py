@@ -45,7 +45,7 @@ class TestTools(unittest.TestCase):
         import os
 
         spec = importlib.util.spec_from_file_location(
-            "mcp_bags_t", os.path.join(os.path.dirname(__file__), "..", "services", "mcp", "bags.py")
+            "mcp_bags_t", os.path.join(os.path.dirname(__file__), "..", "agents", "mcp", "bags.py")
         )
         m = importlib.util.module_from_spec(spec)
         try:

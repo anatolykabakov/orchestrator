@@ -351,7 +351,7 @@ class TestFormulas(unittest.TestCase):
         self.assertIn("❗ в B больше", worse)
 
     def test_mcp_over_parsing(self):
-        from orchestrator.services.mcp import bags as M
+        from orchestrator.agents.mcp import bags as M
 
         self.assertEqual(M._over({"over": "0,3"}), 0.3)
         self.assertIsNone(M._over({"over": ""}))

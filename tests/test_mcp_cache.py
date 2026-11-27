@@ -4,8 +4,8 @@ import sys
 import unittest
 from unittest import mock
 
-from orchestrator.services.mcp import gitlab as M
-from orchestrator.services.mcp import server as S
+from orchestrator.agents.mcp import gitlab as M
+from orchestrator.agents.mcp import server as S
 
 
 class McpCache(unittest.TestCase):

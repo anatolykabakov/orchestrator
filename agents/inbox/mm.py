@@ -387,12 +387,12 @@ def answer(ctx, msg, query: str) -> dict:
             from orchestrator.agents.care.tickets.open_items import lines as open_lines
 
             text = "\n".join(["Висит (дн. · чей ход · что):"] + (open_lines(ctx.ledger, 30) or ["ничего"]))
+        elif re.search(r"(?i)mr|мр", fast.group(1)):
+            text = facts.my_mrs(ctx.services.gitlab)
         else:
-            text = (
-                facts.my_mrs(ctx.services.gitlab)
-                if re.search(r"(?i)mr|мр", fast.group(1))
-                else facts.my_tasks(ctx.ledger)
-            )
+            from orchestrator.agents.mcp.orc_state import status as orc_status
+
+            text = orc_status("", ctx.ledger)
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
     desc = DESCRIBE_CMD.match(query)
     if desc:  # «опиши <MR>» — черновик описания моего MR (ход модели — в очереди work)

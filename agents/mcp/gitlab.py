@@ -5,7 +5,7 @@ opencode нативно читает/грепает только локальн�
 достать: статус/трейс CI, дифф/мета MR и — главное — чтение кода ЗАВИСИМОСТИ в ПРАВИЛЬНОЙ
 версии (gitlab_file/gitlab_grep по точному ref), а не dev-чекаута соседней репы.
 
-Запуск (регистрируется в opencode): python3 orchestrator/services/mcp/gitlab.py
+Запуск (регистрируется в opencode): python3 orchestrator/agents/mcp/gitlab.py
 Протокол: JSON-RPC 2.0, newline-delimited (initialize / tools/list / tools/call).
 """
 
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортир�
 
 from orchestrator.services import identity  # noqa: E402
 from orchestrator import paths  # noqa: E402
-from orchestrator.services.mcp.server import serve
+from orchestrator.agents.mcp.server import serve
 from orchestrator.services.units import when as _when  # noqa: E402
 from orchestrator.services.vcs.repo import git as run_git
 
@@ -539,7 +539,7 @@ def _orc_ctx():
     общих с демоном). Лог молчит — stdout занят протоколом MCP."""
     from types import SimpleNamespace
 
-    from orchestrator.services.mcp.orc_state import ledger_path
+    from orchestrator.agents.mcp.orc_state import ledger_path
 
     quiet = SimpleNamespace(info=lambda *a, **k: None, warn=lambda *a, **k: None, debug=lambda *a, **k: None)
     return SimpleNamespace(
@@ -824,14 +824,14 @@ TOOLS = {
         "work и последние действия демона по тикету. Без ticket: мои тикеты одной строкой каждый, вопросы, "
         "ждущие команды владельца (закрой / в ревью / прими уроки), последние сбои джоб. Отвечая на «что по "
         "задаче / что ждёт меня / что сделал демон», бери это, а не память.",
-        lambda a: __import__("orchestrator.services.mcp.orc_state", fromlist=["status"]).status(a.get("ticket") or ""),
+        lambda a: __import__("orchestrator.agents.mcp.orc_state", fromlist=["status"]).status(a.get("ticket") or ""),
     ),
     "orc_queue": (
         {},
         [],
         "Чем занят демон: задания work (идут и в очереди), джобы, которые идут сейчас, и последний прогон "
         "каждой джобы со статусом.",
-        lambda a: __import__("orchestrator.services.mcp.orc_state", fromlist=["queue"]).queue(),
+        lambda a: __import__("orchestrator.agents.mcp.orc_state", fromlist=["queue"]).queue(),
     ),
     "ride_branch": (
         {"branch": _STR},
@@ -868,7 +868,7 @@ TOOLS = {
 
 
 def _tool_list(tools=None):
-    from orchestrator.services.mcp.server import tool_list
+    from orchestrator.agents.mcp.server import tool_list
 
     return tool_list(TOOLS if tools is None else tools)
 

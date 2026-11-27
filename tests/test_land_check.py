@@ -178,7 +178,7 @@ class GitReadTagTest(unittest.TestCase):
     def test_tag_list_only(self):
         from unittest import mock
 
-        from orchestrator.services.mcp import gitlab as M
+        from orchestrator.agents.mcp import gitlab as M
 
         ws = tempfile.mkdtemp()
         repo = os.path.join(ws, "r")

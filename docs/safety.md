@@ -46,7 +46,7 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 только если в ней с момента fetch ничего не появилось (иначе отказ «ветку двигали?», к человеку).
 Конфликт в коде решается не ребейзом, а `merge` target в ветку — чужая история не переписывается.
 `task` пушит новую ветку обычным `git push` (`agents/work.py push_branch_mr` → `services/vcs/repo.py push_branch`). Голого `--force` в коде нет;
-MCP `git_read` запрещает `--force` и флаги записи (`services/mcp/gitlab.py _git_read`).
+MCP `git_read` запрещает `--force` и флаги записи (`agents/mcp/gitlab.py _git_read`).
 
 **Lock-файлы — только скрипт или CI.** `services/vcs/repo.py touched_locks` — изменённые `*.lock` в рабочем
 дереве после хода кодера. `agents/work.py land` (gitlab_comments, jira_comments) и `fix_pipeline._code_fix` при непустом списке откатывают
@@ -94,7 +94,7 @@ GitLab вернул состояние апрувов, я ещё не апрув
 
 ## Известные пробелы
 
-- MCP-тул `create_mr` (`services/mcp/gitlab.py _create_mr`) создаёт MR напрямую, вне `ctx.acting`. Агентам
+- MCP-тул `create_mr` (`agents/mcp/gitlab.py _create_mr`) создаёт MR напрямую, вне `ctx.acting`. Агентам
   пайплайнов (`orc-reader`, `orc-dev`) он выключен (`deploy/opencode-agents.json`: `orcgitlab_create_mr: false`);
   остаётся только чату — MR по прямой просьбе пользователя.
 - `build_ok` вызывается и в dry (чтобы показать «сборка зелёная/красная»); при `ORC_ADCU_VERIFY=ci`

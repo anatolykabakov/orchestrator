@@ -5,7 +5,7 @@
 Читаются скачанные — read / grep / stats по полям proto (services/bags/read.py). Время: «10:30:37.9»
 (UTC, день бэга), «+195» (секунды от первого сообщения) или epoch.
 
-Запуск (регистрируется в opencode): python3 orchestrator/services/mcp/bags.py
+Запуск (регистрируется в opencode): python3 orchestrator/agents/mcp/bags.py
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортир�
 
 from orchestrator.services.bags import read as bagread  # noqa: E402
 from orchestrator.services.bags import BagStore, passport
-from orchestrator.services.mcp.server import serve  # noqa: E402
+from orchestrator.agents.mcp.server import serve  # noqa: E402
 
 ROOT = bagread.env_root()
 MAX_FETCH_MB = int(os.environ.get("ORC_BAGS_MAX_FETCH_MB", "4096"))

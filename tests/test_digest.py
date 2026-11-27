@@ -331,7 +331,7 @@ class TestEvents(unittest.TestCase):
 
 class TestMcpTools(unittest.TestCase):
     def test_mr_discussions_groups_threads(self):
-        from orchestrator.services.mcp import gitlab as m
+        from orchestrator.agents.mcp import gitlab as m
 
         m._GL = EvGitlab()
         try:
