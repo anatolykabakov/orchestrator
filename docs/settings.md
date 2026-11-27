@@ -75,7 +75,8 @@
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
 | `loop.max_concurrency` | `4` | Сколько фоновых джоб демона идёт одновременно (каждая — свой поток `job:<имя>`); джобы из `priority_jobs` в лимит не входят; идущая джоба повторно не стартует | `runtime/loop.py Scheduler.launch` |
-| `loop.model_slots` | `1` | Сколько ходов модели (opencode/Claude Code) идёт одновременно на весь процесс — семафор вокруг хода | `core/slots.py`, `bootstrap.py` |
+| `loop.model_slots` | `1` | Сколько ходов модели (opencode/Claude Code) идёт одновременно на весь процесс — семафор вокруг хода (в settings.yaml — 2: у сервера qwen 2 слота) | `core/slots.py`, `bootstrap.py` |
+| `loop.model_slots_background` | все | Из них — фоновым джобам (в settings.yaml — 1); остальные слоты только приоритетным (чат не ждёт тяжёлых ходов) | `bootstrap.py`, `core/slots.py` |
 | `loop.priority_jobs` | `[chat, gitlab-chat]` | Джобы с приоритетом на слот модели: ждущий фоновый ход уступает ждущему ходу чата (идущий ход не прерывается) | `runtime/loop.py`, `core/slots.py` |
 
 ### `digest`
@@ -154,6 +155,51 @@
 |---|---|---|---|
 | `notify.channel` | — | Канал «что сделал» (id; `self` — ЛС себе; пусто — не слать) | `runtime/runner.py _notify`, `agents/infra/netcheck.py`, `services/identity.py notify_channel` (сторож) |
 | `notify.skip_jobs` | `[]` | Джобы без уведомления (чаты, дайджест) | `runtime/runner.py _notify` |
+| `notify.threads` | `true` | Отчёты по уровням: рутина — в лог, работа — тредом на тикет/MR, ❗/✅ — в канал со ссылкой на тред; `false` — всё строками в канал | `runtime/runner.py`, `runtime/notify.py` |
+
+### `opencode` — сервер и усилие модели
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `opencode.server` | `true` | Ходы через постоянный `opencode serve` демона (свой каталог данных `~/.local/share/orc`), а не сервер на каждый ход | `bootstrap.py`, `services/engines/opencode_server.py` |
+| `opencode.server_port` | `49480` | Порт этого сервера (127.0.0.1; пароль — `~/.config/orc/opencode-server.password`) | `bootstrap.py` |
+| `opencode.effort.<агент или вид хода>` | `default: xhigh` | reasoning_effort по агенту/виду хода (`triage: medium` — A/B 26.11, `docs/eval/effort_ab.md`); варианты — в `opencode.json` | `bootstrap.py`, `services/engines/opencode.py` |
+
+### `event_jobs` — джобы по событиям
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `event_jobs.<джоба>` | — | Раз во сколько минут полный обход джобы; между обходами — только MR/тикеты, по которым было событие watch (`wake.gate`) | `agents/care/events/wake.py` |
+
+### `editor` — редактор перед публикацией
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `editor.enabled` | `true` | Всё, что бот пишет в GitLab/Jira, проходит ход «перепиши для человека» (ссылки, код, path:line, !N, sha, числа — дословно, иначе публикуется исходник) | `agents/editor.py` |
+| `editor.where` | `[gitlab, jira]` | Куда применять | `agents/editor.py` |
+| `editor.min_chars` / `editor.max_chars` | `160` / `6000` | Короче или длиннее — не трогать | `agents/editor.py` |
+| `editor.timeout_s` | `300` | Потолок хода редактора; сбой/таймаут — публикуется исходный текст | `agents/editor.py` |
+
+### `jira_close` — закрытие задач
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `jira_close.status` | `Готово` | Статус или переход для закрытия (из In Review — Done without release → Готово) | `agents/care/tickets/close.py` |
+| `jira_close.auto` | `true` | Задачи демона закрывать без вопроса | `agents/care/tickets/close.py` |
+| `jira_close.hint` | `true` | К вопросу «закрыть?» — подсказка модели, не видно ли по описанию работы без MR | `agents/care/tickets/close.py` |
+| `jira_close.review_status` | `In Review` | «@qwen в ревью ADAS-N» — задача на анализ с полными выводами | `agents/care/tickets/analysis_review.py` |
+| `jira_close.tickets_cache_s` | `300` | Кэш «мои тикеты», общий для jira-comments, ревью, закрытия, дайджеста | `agents/care/tickets/ticket_mrs.py` |
+| `jira_close.mrs_cache_s` | `600` | Кэш «тикет → MR» (поиск MR у GitLab с лимитом, иначе 429) | `agents/care/tickets/ticket_mrs.py` |
+
+### `task_review`, `lessons` — ревью задачи и уроки
+
+| Ключ | Деф. | Смысл | Читает |
+|---|---|---|---|
+| `task_review.enabled` | `true` | Ревью задачи на наборе её MR (пробелы против тикета) перед закрытием | `agents/care/tickets/task_review.py` |
+| `task_review.max_per_run` | `2` | Тикетов за прогон | `agents/care/tickets/task_review.py` |
+| `task_review.max_diff_chars` | `150000` | Потолок диффа MR в ход ревью | `agents/care/tickets/task_review.py` |
+| `task_review.max_autofix` | `1` | Автоправок по пробелам ревью на тикет; дальше — только «❗ к тебе» | `agents/care/tickets/task_review.py` |
+| `lessons.auto_accept_h` | `24` | Окно на вето («отклони уроки ADAS-N»); дальше уроки идут в SKILL.md коммитом сами | `agents/care/tickets/lessons.py`, `agents/reports/digest.py` |
 
 ## Ключи, которых нет в `settings.yaml`, но код их читает
 
