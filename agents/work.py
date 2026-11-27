@@ -109,6 +109,35 @@ def parse_report(data: dict) -> tuple[dict, dict]:
     return done, skipped
 
 
+def repair_once(ctx, why: str, repair, check, ref: str, dirty=None) -> str:
+    """Красная сборка → один ход починки той же сессией (repair(why); False — не правил) → land_check заново.
+    Общая часть посадки правки (work.land и task/land._land: 20.11 SteadyNow, ADAS-52713 — упали тесты, которые кодер
+    сам же дописал; это чинится, а не к человеку). check() — land_check вызывающего; dirty() — правка в дереве
+    осталась (иначе проверять нечего). → итоговая причина ('' — зелёная)."""
+    if not (why.startswith("сборка красная") and repair is not None):
+        return why
+    ctx.log.info(f"{ref}: {why[:160]} — ход починки")
+    if repair(why) is False or (dirty is not None and not dirty()):
+        return why
+    again = check()
+    ctx.log.info(f"{ref}: после починки — {'зелёная' if not again else again[:160]}")
+    return again if not again else f"{again} (после хода починки)"
+
+
+def drop_red(path: str, dest: str, dirty, undo, save=None) -> str:
+    """Красная правка: патч в трассы (dirty() — есть что сохранять) и откат дерева (undo()) → путь патча или ''.
+    Правка не теряется (ADAS-52713: navigation красная, дифф пропал)."""
+    saved = ""
+    if dest and dirty():
+        try:
+            (save or save_patch)(path, dest)
+            saved = dest
+        except Exception:  # noqa: BLE001 — патч вспомогательный, откат важнее
+            pass
+    undo()
+    return saved
+
+
 def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=None):
     """Правка модели в чекауте → сборка → коммит+push (live) | патч в traces и откат (dry).
     repair(why) → bool — ход кодера на красную сборку (одна попытка, та же сессия): 20.11 перевод детектора LMB
@@ -124,12 +153,8 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
         ctx.log.info(f"{mr['id']}: правки без addressed — откатываю")
         discard(wt.path, "HEAD")
         return False, ""
-    why = land_check(ctx.settings, mr["project"], wt.path, ctx.log)
-    if why.startswith("сборка красная") and repair is not None:
-        ctx.log.info(f"{mr['id']}: {why[:160]} — ход кодера на починку")
-        if repair(why) and git.dirty(wt.path):
-            why = land_check(ctx.settings, mr["project"], wt.path, ctx.log)
-            ctx.log.info(f"{mr['id']}: после починки — {'зелёная' if not why else why[:160]}")
+    check = lambda: land_check(ctx.settings, mr["project"], wt.path, ctx.log)  # noqa: E731
+    why = repair_once(ctx, check(), repair, check, mr["id"], dirty=lambda: git.dirty(wt.path))
     if why.startswith("кодер правил lock"):
         ctx.log.info(f"{mr['id']}: {why}, к человеку")
         return False, ""
@@ -139,22 +164,21 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
         ctx.log.info(f"[dry] правка → {dest}; сборка {'КРАСНАЯ' if why else 'зелёная'}; откатил")
         return False, ("" if why else "<sha>")
     if why:
+        dest = drop_red(
+            wt.path,
+            os.path.join(tracedir(ctx), f"oc-red-{str(mr['id']).rsplit('!', 1)[-1]}-{ctx.run_id}.patch"),
+            dirty=lambda: git.dirty(wt.path),
+            undo=lambda: discard(wt.path, "HEAD"),
+        )
         if why.startswith(INFRA_PREFIX):
             # 25.11 (ревью сессий ADAS-52774): окружение сборки упало и после повторов — правка модели цела, её
             # не чинят и не теряют: патч в трассы, мне — что повторить
-            dest = os.path.join(tracedir(ctx), f"oc-infra-{str(mr['id']).rsplit('!', 1)[-1]}-{ctx.run_id}.patch")
-            try:
-                save_patch(wt.path, dest)
-            except Exception:  # noqa: BLE001 — патч вспомогательный, откат важнее
-                dest = ""
             ctx.report(
                 mr["id"],
-                f"❗ к тебе: {mr['id']} — {why[:240]}; правка не запушена"
-                + (f", патч: {dest}" if dest else ""),
+                f"❗ к тебе: {mr['id']} — {why[:240]}; правка не запушена" + (f", патч: {dest}" if dest else ""),
                 once=f"infra:{mr['id']}:{why[:60]}",
             )
-        ctx.log.info(f"{mr['id']}: {why} — НЕ пушу, откатываю, к человеку")
-        discard(wt.path, "HEAD")
+        ctx.log.info(f"{mr['id']}: {why} — НЕ пушу, откатил (патч: {dest or 'нет'}), к человеку")
         return False, ""
     files = commit(ctx, wt, message)
     if not files:  # dirty, а коммитить нечего (только сабмодуль/исключённый путь) — не «Поправил в <старый sha>»

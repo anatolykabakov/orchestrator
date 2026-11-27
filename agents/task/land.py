@@ -412,21 +412,15 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
                 ctx.log.info(
                     f"task {key} / {repo}: гейт до push всё ещё красный ({left[:200]}) — пушу, рецепт поставит гейт"
                 )
-    if why.startswith("сборка красная") and fix is not None:
-        # один ход починки: ADAS-52713 — упали тесты, которые кодер сам же дописал; это чинится, а не к человеку
-        ctx.log.info(f"task {key} / {repo}: {why} — ход починки")
-        fix(repo, wt, why)
-        again = land_check(ctx.settings, repo, wt, ctx.log)
-        why = again if not again else f"{again} (после хода починки)"
+    why = work.repair_once(
+        ctx, why, (lambda w: fix(repo, wt, w)) if fix else None, lambda: land_check(ctx.settings, repo, wt, ctx.log),
+        f"task {key} / {repo}",
+    )
     if why:
-        # правка не теряется: патч — в трассы до отката (ADAS-52713: navigation красная, дифф пропал)
-        dest = red
-        if dest and _git(wt, "status", "--porcelain").strip():  # после хода починки — свежая правка
-            try:
-                save_patch(wt, dest)
-            except Exception:  # noqa: BLE001 — патч вспомогательный, откат важнее
-                pass
-        _discard(wt)
+        fresh = work.drop_red(
+            wt, red, dirty=lambda: bool(_git(wt, "status", "--porcelain").strip()), undo=lambda: _discard(wt), save=save_patch
+        )
+        dest = fresh or red  # свежего (после починки) нет — патч, снятый до сборки
         if INFRA.search(why):
             infra(ctx, key, f"{repo}: {why}")
         why = why if "не пушу" in why else f"{why} — не пушу"
