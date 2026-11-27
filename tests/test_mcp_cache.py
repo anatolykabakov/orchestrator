@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from orchestrator.agents.mcp import gitlab as M
+from orchestrator.agents.mcp.gitlab_tools import common as GC  # клиенты MCP живут здесь
 from orchestrator.agents.mcp import server as S
 
 
@@ -40,7 +41,7 @@ class McpCache(unittest.TestCase):
             self.assertEqual({s["type"] for s in props[k]["anyOf"]}, {"integer", "string"})
         got = []
         fake = mock.Mock(file=lambda *a, **kw: got.append((a, kw)) or "ok")
-        with mock.patch.object(M, "_gl", return_value=fake):
+        with mock.patch.object(GC, "_gl", return_value=fake):
             M._gitlab_file({"project": "g/p", "path": "a.cpp", "start": 262, "end": 292, "max_chars": 4000})
         self.assertEqual(got, [(("g/p", "a.cpp", "HEAD", 262, 292), {"max_chars": 4000})])
 

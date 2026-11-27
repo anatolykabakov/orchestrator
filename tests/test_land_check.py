@@ -189,7 +189,7 @@ class GitReadTagTest(unittest.TestCase):
         _git(repo, "add", "-A")
         _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
         _git(repo, "tag", "v2.14.1")
-        with mock.patch.dict(os.environ, {"ORC_WORKSPACE": ws}), mock.patch.object(M, "_refresh_remote"):
+        with mock.patch.dict(os.environ, {"ORC_WORKSPACE": ws}), mock.patch("orchestrator.agents.mcp.gitlab_tools.git._refresh_remote"):
             self.assertIn("v2.14.1", M._git_read({"repo": "r", "args": "tag -l 'v2.*'"}))
             self.assertTrue(M._git_read({"repo": "r", "args": "tag v9"}).startswith("ERROR"))
             self.assertTrue(M._git_read({"repo": "r", "args": "tag -d v2.14.1"}).startswith("ERROR"))

@@ -9,6 +9,7 @@ from unittest import mock
 
 from orchestrator.agents.mcp import cheatsheet as mcp_cheatsheet
 from orchestrator.agents.mcp import gitlab as M
+from orchestrator.agents.mcp.gitlab_tools import common as GC  # клиенты MCP живут здесь
 from orchestrator.agents.mcp import server as S
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,7 +39,7 @@ class McpNarrow(unittest.TestCase):
     def test_big_mr_diff_without_path_lists_files_and_fitting_ones(self):
         ch = [{"old_path": f"src/f{i}.cpp", "new_path": f"src/f{i}.cpp", "diff": "+x\n" * n}
               for i, n in ((1, 100), (2, 3000), (3, 50))]
-        with mock.patch.object(M, "_gl", return_value=mock.Mock(changes=lambda mr: ch)):
+        with mock.patch.object(GC, "_gl", return_value=mock.Mock(changes=lambda mr: ch)):
             out = M._mr_diff({"mr": "g/p!1"})
             one = M._mr_diff({"mr": "g/p!1", "path": "f2"})
         self.assertIn("файлы (3)", out)
@@ -50,7 +51,7 @@ class McpNarrow(unittest.TestCase):
 
     def test_grep_is_capped_by_chars(self):
         hits = [("a.cpp", i, "x" * 300) for i in range(100)]
-        with mock.patch.object(M, "_gl", return_value=mock.Mock(grep=lambda *a: hits)):
+        with mock.patch.object(GC, "_gl", return_value=mock.Mock(grep=lambda *a: hits)):
             out = M._gitlab_grep({"project": "g/p", "query": "x"})
         self.assertLess(len(out), M.GREP_CHARS + 200)
         self.assertIn("ещё", out)

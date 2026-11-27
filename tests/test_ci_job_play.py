@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 from orchestrator.agents.mcp import gitlab as M
+from orchestrator.agents.mcp.gitlab_tools import common as GC  # клиенты MCP живут здесь
 
 
 class GL:
@@ -26,17 +27,17 @@ class GL:
 class TestCiJobPlay(unittest.TestCase):
     def test_plays_manual_job_in_my_mr(self):
         gl = GL()
-        with mock.patch.object(M, "_gl", return_value=gl):
+        with mock.patch.object(GC, "_gl", return_value=gl):
             out = M._ci_job_play({"mr": "a/b!1", "job": "conan-lock-update"})
         self.assertEqual(gl.played, [1])
         self.assertIn("запущена ручная джоба conan-lock-update", out)
 
     def test_refuses_foreign_mr_and_non_manual(self):
         gl = GL(mine=False)
-        with mock.patch.object(M, "_gl", return_value=gl):
+        with mock.patch.object(GC, "_gl", return_value=gl):
             self.assertIn("не мой MR", M._ci_job_play({"mr": "a/b!1", "job": "conan-lock-update"}))
         gl = GL()
-        with mock.patch.object(M, "_gl", return_value=gl):
+        with mock.patch.object(GC, "_gl", return_value=gl):
             self.assertIn("не найдена", M._ci_job_play({"mr": "a/b!1", "job": "build"}))
         self.assertEqual(gl.played, [])
 

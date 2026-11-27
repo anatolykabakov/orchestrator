@@ -333,11 +333,13 @@ class TestMcpTools(unittest.TestCase):
     def test_mr_discussions_groups_threads(self):
         from orchestrator.agents.mcp import gitlab as m
 
-        m._GL = EvGitlab()
+        from orchestrator.agents.mcp.gitlab_tools import common as GC
+
+        GC._GL = EvGitlab()
         try:
             out = m._mr_discussions({"mr": "g/lmb!150"})
         finally:
-            m._GL = None
+            GC._GL = None
         self.assertIn("### тред t a.cpp:3 — открыт", out)
         self.assertIn("nik: согласен", out)
         self.assertIn("агент: Поправил", out)
