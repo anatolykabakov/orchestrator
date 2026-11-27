@@ -88,6 +88,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
         from unittest import mock
 
         from orchestrator.agents.inbox import gitlab as G
+        from orchestrator.agents.inbox import gitlab_chat as GC
 
         mr = {"id": "g/p!7", "project": "g/p", "branch": "f", "mine": False, "title": "x"}
         old = {"mr": mr, "id": "t1", "last_note_id": "n1", "text": "@qwen старое"}
@@ -96,7 +97,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
         ctx.ledger.mark("glc", "g/p!7#t1#n1")  # отвечено до переезда
         fresh = G.chat_poll(ctx, None)
         self.assertEqual([t["id"] for t in fresh], ["t2"])
-        with mock.patch.object(G, "ensure_repo", return_value=""), mock.patch.object(G, "repo_lock"):
+        with mock.patch.object(GC, "ensure_repo", return_value=""), mock.patch.object(GC, "repo_lock"):
             G.chat_one(ctx, fresh[0])
         self.assertEqual(replies, [("g/p!7", "t2", "chat")])
         self.assertTrue(ctx.ledger.done("glc", "g/p!7#t2#n5"))
@@ -107,6 +108,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
         from unittest import mock
 
         from orchestrator.agents.inbox import gitlab as G
+        from orchestrator.agents.inbox import gitlab_chat as GC
         from orchestrator.services.replay import tool as R
 
         mr = {"id": "g/p!7", "project": "g/p", "branch": "f", "mine": False, "title": "x"}
@@ -126,7 +128,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
             replies.append((mr_id, tid, role)), texts.append(text))
         ctx.services.gitlab.get_mr = lambda mr_id: {"sha": "5dca2b53a15d00", "state": "opened"}
         with mock.patch.object(R, "bg_state", side_effect=lambda i: state[i]), \
-                mock.patch.object(G, "ensure_repo", return_value=""), mock.patch.object(G, "repo_lock"):
+                mock.patch.object(GC, "ensure_repo", return_value=""), mock.patch.object(GC, "repo_lock"):
             G.chat_one(ctx, G.chat_poll(ctx, None)[0])
             self.assertIn("вернусь в этот тред сам", texts[-1])
             self.assertNotIn("пинговни", texts[-1])

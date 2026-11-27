@@ -172,7 +172,7 @@ class TestJiraCommentsPrompts(Snap):
 
 class TestGitlabChatPrompts(Snap):
     def test_task_chat(self):
-        from orchestrator.agents.inbox import gitlab as GCH
+        from orchestrator.agents.inbox import gitlab_chat as GCH
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "traces"))

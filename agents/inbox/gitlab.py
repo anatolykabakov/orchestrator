@@ -26,11 +26,10 @@ import json
 import os
 import re
 import time
-from contextlib import ExitStack
 
 from orchestrator.core import Filter, ForEach, Limit, Produce, registry
 from orchestrator.core.errors import SkipItem
-from orchestrator.services.vcs.repo import RepoBusy, ensure_repo, repo_lock
+from orchestrator.services.vcs.repo import repo_lock
 from orchestrator.services.vcs.repo import discard
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import (
@@ -40,7 +39,6 @@ from orchestrator.agents.taskctx import (
     engine,
     delta_note,
     lockdir,
-    open_task_session,
     parent_ticket,
     repo_dir,
     repo_dir_for,
@@ -51,22 +49,34 @@ from orchestrator.agents.taskctx import (
     tracedir,
     workspace,
 )
-from orchestrator.agents.inbox import bg_watch, core
+from orchestrator.agents.inbox import core
 from orchestrator.agents.inbox import hold as holds
 from orchestrator.agents.inbox import split as splitter
 
 FIX = "fix"
+
+
 SPLIT = splitter.SPLIT  # вынести часть MR в отдельный MR (просьба ревьюера «резать»)
+
+
 ELSEWHERE = "elsewhere"  # замечание в этом MR, правки — в других моих MR (кросс-репо, navigation!418 → lmb!182)
+
+
 ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
+
+
 
 
 def _origin(mr, tid):
     return f"{mr['id']}#{tid}"
 
 
+
+
 def _seen_key(mr, t):
     return f"{mr['id']}#{t['id']}#{t.get('last_note_id', '')}"
+
+
 
 
 def _actionable(ctx, mr):
@@ -87,10 +97,14 @@ def _actionable(ctx, mr):
     return out
 
 
+
+
 _ACK = re.compile(
     r"(?i)^\W*(ок|ok|okay|lgtm|👍|✅|спасибо|thanks|thank you|thx|согласен|agreed|принято|понял|понятно|хорошо|"
     r"отлично|норм|супер|great|good|done|approve[d]?|апрув|resolved|решено)\b"
 )
+
+
 
 
 def _acknowledgement(t, me) -> bool:
@@ -101,6 +115,8 @@ def _acknowledgement(t, me) -> bool:
     if not body or last.get("author") == me or "?" in body or len(body) > 120:
         return False
     return bool(_ACK.match(body)) and not re.search(r"(?i)\b(но|but|however|только|please|пожалуйста|надо|нужно)\b", body)
+
+
 
 
 def _qwen_command(ctx, t, me) -> bool:
@@ -120,6 +136,8 @@ def _qwen_command(ctx, t, me) -> bool:
     return author == me and trig in str(body or "").lower()
 
 
+
+
 _COMMAND = re.compile(
     r"(?<![\w-])@?qwen\b|\?\s*$|^\s*(сделай|поправь|исправь|добавь|убери|удали|проверь|ответь|посмотри|перенеси|"
     r"переделай|верни|обнови|допиши|глянь|разберись)",
@@ -127,9 +145,13 @@ _COMMAND = re.compile(
 )
 
 
+
+
 def _to_bot(text: str) -> bool:
     """Реплика владельца — команда/вопрос боту (а не ответ ревьюеру)."""
     return bool(_COMMAND.search(text or ""))
+
+
 
 
 def _answered(t, me) -> bool:
@@ -152,8 +174,12 @@ def _answered(t, me) -> bool:
     return v.startswith("ai:") and v != "ai:review"
 
 
+
+
 def _reply(gl, mr, tid, text):
     return gl.reply_thread(mr["id"], tid, text, role="fix_comments")  # подпись и тег роли — mark()
+
+
 
 
 def _mark(ctx, mr, t):
@@ -161,8 +187,12 @@ def _mark(ctx, mr, t):
     core.mark(ctx, "fc_handled", _origin(mr, t["id"]))
 
 
+
+
 def _clean(text: str) -> str:
     return re.sub(r"\s*<!--.*?-->", "", text or "", flags=re.S).strip()  # служебные маркеры ботов
+
+
 
 
 def _say(author: str, text: str) -> str:
@@ -173,7 +203,11 @@ def _say(author: str, text: str) -> str:
     return f"{'ассистент' if is_ai(text or '') else author}: {plain(_clean(text))}"
 
 
+
+
 SNIPPET_LINES, SNIPPETS_CAP = 12, 12000
+
+
 
 
 def _snippet(root: str, path: str, line: int) -> str:
@@ -186,6 +220,8 @@ def _snippet(root: str, path: str, line: int) -> str:
         return ""
     a, b = max(1, line - SNIPPET_LINES), min(len(lines), line + SNIPPET_LINES)
     return "\n".join(f"      {i}{'>' if i == line else ':'} {lines[i - 1][:200]}" for i in range(a, b + 1))
+
+
 
 
 def render_threads(threads, root: str = "") -> str:
@@ -202,6 +238,8 @@ def render_threads(threads, root: str = "") -> str:
     return "\n".join(out)
 
 
+
+
 def _drop_desc_mentions(reply: str) -> str:
     """Фразы модели про описание MR («Описание привожу в соответствие») — вон: о правке описания
     пишет оркестратор, и только если она прошла."""
@@ -209,9 +247,17 @@ def _drop_desc_mentions(reply: str) -> str:
     return " ".join(x for x in parts if not re.search(r"описани[еяю]", x, re.I)).strip()
 
 
+
+
 _SUB = re.compile(r"(?:сабмодул|подмодул|submodule|gitlink)\w*\s+`?([\w./-]+)", re.I)
+
+
 _SUB_MOVE = re.compile(r"перевест|поднят|подним|сдвин|вернут|обнов|переключ|bump|move", re.I)
+
+
 _CODE_FILE = re.compile(r"\.(?:cpp|cc|hpp|hh|h|c|py|cmake|txt|json|ya?ml|cfg|proto|md|sh)\b")
+
+
 
 
 def _git_op(task: str) -> str:
@@ -227,6 +273,8 @@ def _git_op(task: str) -> str:
         return ""
     path, sha = sub.group(1).rstrip(".,:;`"), shas[-1]
     return f"git: сабмодуль {path} → {sha[:9]} (fetch+checkout в нём, add, commit — правкой кода не сделать)"
+
+
 
 
 def _norm(item: dict) -> dict:
@@ -261,6 +309,8 @@ def _norm(item: dict) -> dict:
     return {"verdict": verdict, **out}
 
 
+
+
 def _policy(ctx, mr, t, v: dict) -> dict:
     """Вердикт триажа треда → общая политика (inbox/act: мой MR, рамки автономии core/autonomy). Чья просьба —
     по последней реплике треда (я / другие). Таблица по умолчанию вердикты не меняет (правка в моём MR и ответ —
@@ -281,16 +331,24 @@ def _policy(ctx, mr, t, v: dict) -> dict:
     return {**v, "verdict": verdict, "why": d.get("why", "") if verdict == HUMAN else ""}
 
 
+
+
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
     data, sid = work.turn(ctx, eng, prompt, sid, agent, tag, finish_now=True)
     return (data if data is not None else {}), sid
 
 
+
+
 VERDICT_TTL = 24 * 3600  # решение триажа по треду живёт сутки (тред не менялся)
+
+
 
 
 def _verdict_key(mr, t) -> str:
     return f"fc.verdict.{_seen_key(mr, t)}"  # тред + его последняя реплика: новая реплика — новый триаж
+
+
 
 
 def _cached_verdicts(ctx, mr, threads):
@@ -307,6 +365,8 @@ def _cached_verdicts(ctx, mr, threads):
     return out
 
 
+
+
 def _store_verdicts(ctx, mr, threads, verdicts) -> None:
     if ctx.dry_run:
         return
@@ -314,10 +374,16 @@ def _store_verdicts(ctx, mr, threads, verdicts) -> None:
         ctx.ledger.set_state(_verdict_key(mr, t), json.dumps({"at": time.time(), "v": v}, ensure_ascii=False))
 
 
+
+
 DESC_CAP = 4000
 
 
+
+
 _DESC_PENDING: dict[str, tuple[str, str]] = {}
+
+
 
 
 def _desc_sent(ctx, sid_before: str, sid_after: str) -> None:
@@ -325,6 +391,8 @@ def _desc_sent(ctx, sid_before: str, sid_after: str) -> None:
     if got and sid_after and not ctx.dry_run:
         ctx.ledger.set_state(f"fc.desc_sent.{sid_after}", got[0])
         ctx.ledger.set_state(f"fc.desc_text.{sid_after}", got[1])
+
+
 
 
 def _desc_for_triage(ctx, mr, sid: str) -> str:
@@ -356,6 +424,8 @@ def _desc_for_triage(ctx, mr, sid: str) -> str:
         if body and len(body) < len(text) // 2:
             return f"(описание MR изменилось с прошлого хода этой сессии — изменения, «-» убрано, «+» добавлено):\n{body}"
     return text if len(text) <= DESC_CAP else text[:DESC_CAP] + f"\n… (описание обрезано: {len(text)} знаков; целиком — mr_info)"
+
+
 
 
 def triage_turn(ctx, mr, threads, repo, sid, eng=None):
@@ -406,6 +476,8 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     return [by_n.get(n, empty) for n in range(1, len(threads) + 1)], sid
 
 
+
+
 def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
     eng = eng or ctx.services.opencode
     """Ход 2 (та же сессия): правки по fix → ({n: summary} addressed, {n: reason} skipped, sid)."""
@@ -429,6 +501,8 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
 
     done, skipped = work.parse_report(data)
     return {n: d["summary"] for n, d in done.items()}, skipped, sid
+
+
 
 
 def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (), eng=None) -> bool:
@@ -471,6 +545,8 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     )
 
 
+
+
 @registry.agent("gitlab_comments.select")
 def select_my_mrs(ctx, _p):
     """Полный обход моих MR раз в 2 ч; между ними — только MR с новыми репликами (watch: mr.note / mr.new)."""
@@ -489,11 +565,15 @@ def select_my_mrs(ctx, _p):
     return _by_id(ctx, gl, keys)
 
 
+
+
 def _wake_again(ctx, mr) -> None:
     """Работа по MR осталась на следующий прогон — разбудить gitlab-comments по нему (agents/care/wake)."""
     from orchestrator.agents.care.events import wake
 
     wake.poke(ctx, "gitlab-comments", mr.get("id", ""))
+
+
 
 
 def _by_id(ctx, gl, keys) -> list[dict]:
@@ -507,6 +587,8 @@ def _by_id(ctx, gl, keys) -> list[dict]:
     return out
 
 
+
+
 def _who(t, mr=None, note_id="") -> str:
     """«автор (path:line)»; с MR и id ноты — ссылкой на ноту (Mattermost: [текст](url#note_id))."""
     where = f" ({t['path']}:{t.get('line') or 0})" if t.get("path") else ""
@@ -516,10 +598,14 @@ def _who(t, mr=None, note_id="") -> str:
     return f"[{text}]({url}#note_{nid})" if url and nid else text
 
 
+
+
 def _thread_link(mr, t) -> str:
     """«[тред](url#note_…)» — ссылка на последнюю реплику треда; без web_url — «тред»."""
     nid, url = t.get("last_note_id", ""), (mr or {}).get("web_url", "")
     return f"[тред]({url}#note_{nid})" if url and nid else "тред"
+
+
 
 
 def _short(text: str, n: int = 160) -> str:
@@ -527,8 +613,12 @@ def _short(text: str, n: int = 160) -> str:
     return one[:n] + ("…" if len(one) > n else "")
 
 
+
+
 def _pending_key(mr) -> str:
     return f"fc.pending.{mr['id']}"
+
+
 
 
 def _flush_pending(ctx, mr, threads) -> list[dict]:
@@ -563,6 +653,8 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
     return rest
 
 
+
+
 @registry.agent("gitlab_comments.one_mr")
 def gitlab_comments_one(ctx, mr):
     """Треды MR, ждущие меня → триаж → правка → описание → ответы. Вся цепочка — под локом сессии задачи:
@@ -575,6 +667,8 @@ def gitlab_comments_one(ctx, mr):
         raise SkipItem(f"{mr['id']}: сессия задачи занята — разберу после неё")
     with session_chain(session_key(mr), lockdir(ctx)):
         return _gitlab_comments_one(ctx, mr)
+
+
 
 
 def _gitlab_comments_one(ctx, mr):
@@ -822,6 +916,8 @@ def _gitlab_comments_one(ctx, mr):
     }
 
 
+
+
 def _hold(ctx, mr, t, v) -> dict:
     """Ревьюер/я попросили пока не править: пауза на MR (inbox/hold), тред паузы — мне строкой, остальные треды не
     трогаем и не помечаем — после снятия паузы их разберёт следующий прогон."""
@@ -837,6 +933,8 @@ def _hold(ctx, mr, t, v) -> dict:
     )
     _mark(ctx, mr, t)
     return {"mr": mr["id"], "fixed": 0, "answered": 0, "human": 1, "skipped": 0, "pushed": False, "replied": 0}
+
+
 
 
 def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
@@ -889,6 +987,8 @@ def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
     return reply, ""
 
 
+
+
 def _commit_msg(threads, addressed) -> str:
     """Сообщение коммита правок: заголовок + пункт на тред (где, кто — что сделано). Пункт целиком (до 600
     симв.), перенос по 72: обрезка на 100 давала «процесс, о которо…» — по истории не понять, что поменялось."""
@@ -911,7 +1011,11 @@ def _commit_msg(threads, addressed) -> str:
     return head + ("\n\n" + "\n".join(lines) if lines else "")
 
 
+
+
 _land = work.land  # посадка правки — общая (agents/work.py)
+
+
 
 
 @registry.agent("gitlab_comments.report")
@@ -923,6 +1027,8 @@ def report(ctx, results):
         f"человеку={s['human']} пропуск={s['skipped']}"
     )
     return {"mrs": len(results), **s, "details": results}
+
+
 
 
 gitlab_comments = registry.pipeline(
@@ -941,204 +1047,14 @@ gitlab_comments = registry.pipeline(
 )
 
 
-# ---------------------------------------------------------------------------
-# «@qwen …» в тредах моих MR — свободный ход (бывший agents/gitlab_chat.py)
-# ---------------------------------------------------------------------------
-
-
-def _chat_key(item) -> str:
-    return f"{item['mr']['id']}#{item['id']}#{item['last_note_id']}"  # дедуп glc — прежний
-
-
-@registry.agent("gitlab_chat.poll")
-def chat_poll(ctx, _params):
-    gl = ctx.services.gitlab
-    if not hasattr(gl, "qwen_threads"):
-        ctx.log.info("gitlab_chat: gitlab недоступен — пропуск")
-        return []
-    trigger = ctx.settings.get("chat.trigger", "@qwen")
-    found = gl.qwen_threads(trigger, limit=ctx.settings.get("gitlab_chat.poll_limit", 10))
-    fresh = [m for m in found if not core.seen(ctx, "glc", _chat_key(m))]
-    # фон, запущенный прошлыми ходами (стенд, A/B): упал — ответ в тред тут же; готов — продолжение хода
-    cont = bg_watch.due(ctx, trigger, seen=lambda k: core.seen(ctx, "glc", k))
-    if cont:
-        ctx.log.info(f"gitlab_chat: фон готов — продолжаю в {len(cont)} тредах")
-    ctx.log.info(f"gitlab_chat: {len(found)} с «{trigger}», {len(fresh)} новых")
-    return cont + fresh  # продолжения первыми: их ждут дольше
-
-
-@registry.agent("gitlab_chat.handle_one")
-def chat_one(ctx, item):
-    with ExitStack() as stack:  # repo_lock чекаута MR — до конца ответа
-        return _chat(ctx, item, stack)
-
-
-def _chat(ctx, item, stack):
-    gl = ctx.services.gitlab
-    mr = item["mr"]
-    trigger = ctx.settings.get("chat.trigger", "@qwen")
-    query = item["text"].replace(trigger, "").strip()
-    if not query:
-        raise SkipItem(f"{mr['id']}#{item['id']}: пустой запрос")
-    ticket = parent_ticket(mr)
-    skey, task_chat = core.session_for(
-        ticket, mr, "opencode.session.glthread-" + re.sub(r"\W+", "-", f"{mr['id']}-{item['id']}")
-    )
-    from orchestrator.core.slots import session_busy, session_chain
-
-    busy = task_chat and session_busy(skey, lockdir(ctx))
-    if busy:  # в сессии задачи идёт цепочка (задача — часами): ход в форке — видит историю, не вклинивается
-        resume, prefix, wt, agent = ctx.ledger.get_state(skey, "") or "", "", workspace(ctx), READER
-    elif task_chat:  # мой MR задачи → сессия задачи, под её локом (не вклиниваться в чужую цепочку ходов)
-        stack.enter_context(session_chain(skey, lockdir(ctx)))
-        resume, prefix = open_task_session(ctx, skey, ticket, mr, "glchat-ctx")
-        wt, agent = workspace(ctx), READER
-    else:
-        resume, prefix, agent = (
-            ctx.ledger.get_state(skey, "") or "",
-            "",
-            "orc-chat",
-        )  # не дефолтный агент с полным bash (S2)
-        # чекаут демона общий с fix-*/ревью (джобы параллельны): ensure_repo переключает ветку —
-        # не посреди чужой сборки. Занят — не ждём (сборка до часа), ответим следующим тиком
-        try:
-            stack.enter_context(repo_lock(lockdir(ctx), mr["project"], wait=False))
-        except RepoBusy as e:
-            raise SkipItem(f"{mr['id']}#{item['id']}: {e} — отвечу следующим тиком") from e
-        wt = ensure_repo(ctx.settings, gl, mr["project"], mr.get("branch", ""), ctx.log) or os.path.expanduser("~")
-    transcript = item.get("transcript") or []
-    prompt = prompts.render(
-        "chat.mr",
-        context=prefix,
-        readonly=prompts.text("chat.readonly") + "\n" if task_chat else "",
-        mr=mr["id"],
-        url=mr.get("web_url", ""),
-        ticket=f" — задача {ticket}" if ticket else "",
-        history=prompts.block(prompts.render("chat.history", lines="\n\n".join(transcript[-8:]))) if transcript else "",
-        query=query,
-    )
-    try:
-        final, sid = ctx.services.opencode.run(
-            prompt,
-            cwd=wt,
-            resume=resume,
-            agent=agent,
-            stream_path=os.path.join(tracedir(ctx), f"oc-glchat-{ctx.run_id}.jsonl"),
-            # сессия задачи — всегда форк: ответ в треде видит историю работы, основную (для действий) не засоряет
-            **({"fork": True} if (ctx.dry_run or task_chat) and resume else {}),
-        )
-    except Exception as e:  # noqa: BLE001 — команда не потеряна: glc не помечен, тик повторит
-        ctx.ledger.audit(
-            "gitlab_chat.error",
-            f"{mr['id']}#{item['id']}",
-            "error",
-            f"{type(e).__name__}: {e}"[:150],
-            run_id=ctx.run_id,
-        )
-        raise
-    answer = (final or "").strip()
-    if not answer:  # модель не ответила: повтор следующим тиком, после 3 попыток — честно об этом в тред
-        akey = f"glc.attempts.{_chat_key(item)}"
-        n = int(ctx.ledger.get_state(akey, "0") or 0) + 1
-        if not ctx.dry_run:
-            ctx.ledger.set_state(akey, str(n))
-        if n < int(ctx.settings.get("inbox.chat_attempts", 3)):
-            raise RuntimeError(f"модель не ответила (попытка {n}) — повторю")
-        answer = f"не получилось ответить: модель не ответила {n} раза подряд — переспроси позже"
-    if "<tool_call" in answer or "<|" in answer:  # утечка chat-шаблона qwen — это не ответ
-        ctx.log.warn(f"{mr['id']}: шаблонный артефакт вместо ответа")
-        answer = "(модель сбойнула формат ответа — переспроси, я на месте)"
-    answer = answer[: ctx.settings.get("gitlab_chat.max_reply_chars", 8000)]
-    answer = _chat_actions(ctx, mr, item, skey, ticket, answer)  # «fix» — правка в этом MR через очередь work
-    watched = bg_watch.remember(ctx, item, query, answer)  # стенд/A/B ещё идёт — демон вернётся в тред сам
-    if watched and item.get("bg"):  # промежуточный шаг (фон → новый фон): в тред не пишем, ждём итога
-        if sid and not ctx.dry_run and not task_chat:
-            ctx.ledger.set_state(skey, sid)
-        ctx.log.info(f"gitlab_chat: {mr['id']}#{item['id']} — продолжение запустило {', '.join(watched)}, жду итога")
-        core.mark(ctx, "glc", _chat_key(item))
-        return {"mr": mr["id"], "thread": item["id"], "silent": watched}
-    if watched:
-        answer = re.sub(r"(?im)^.*(пингани|пинговни|напомни|переспроси)[^\n]*$", "", answer).strip()
-        answer += f"\n\n_Слежу за {', '.join(watched)}: когда закончится — вернусь в этот тред сам._"
-    if task_chat:
-        pass  # форк — основную сессию задачи не трогаем (контекст, восстановленный open_task_session, в ней уже)
-    elif sid and not ctx.dry_run:
-        ctx.ledger.set_state(skey, sid)
-    out = answer + "\n\n" + getattr(gl, "AGENT_MARK", "")  # подпись: qwen_threads отличит свои реплики
-    where = f"{mr['id']}#{item['id']}"
-    ctx.effect(
-        "gitlab_chat reply",
-        where,
-        lambda: gl.reply_thread(mr["id"], item["id"], out, role="chat"),
-        audit="gitlab_chat.reply",
-        detail=query[:60],
-    )
-    if ctx.dry_run:
-        ctx.ledger.audit("gitlab_chat.reply", where, "dry", query[:60], run_id=ctx.run_id)
-    core.mark(ctx, "glc", _chat_key(item))
-    return {"mr": mr["id"], "thread": item["id"], "chars": len(answer)}
-
-
-def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
-    """Блок действий в ответе (inbox/mm.actions) через реестр возможностей (agents/capabilities, вход gl): сейчас это
-    fix — правка в этом моём MR (очередь work — сборка, push), итог ответом в этот тред GitLab. Действия без
-    исполнителя для треда MR не выполняем — остаётся текст. Несколько одинаковых — одним заданием."""
-    from orchestrator.agents import capabilities as caps
-    from orchestrator.agents.inbox.mm import actions
-
-    text, acts, _ = actions(answer)
-    lead = text + "\n\n" if text else ""
-    args: dict[str, list[str]] = {}
-    for a in acts:
-        ((k, v),) = a.items()
-        if k in caps.names("gl"):
-            args.setdefault(k, []).append(v)
-    if not args:
-        return text or answer
-    notes = []
-    for k, vs in args.items():
-        call = caps.Call(arg="; ".join(vs), owner=True, mr=mr, item=item, skey=skey, ticket=ticket)
-        mode, why = caps.can(ctx, k, call, "gl")
-        notes.append(caps.run(ctx, k, call, "gl").get("note", "") if mode in ("auto", "notify") else why)
-    return lead + "\n".join(n for n in notes if n)
-
-
-def fix_in_thread(ctx, c) -> dict:
-    """Возможность fix из треда MR: задание work, итог — ответом в этот тред."""
-    from orchestrator.agents.inbox import act
-
-    act.queue_work(
-        ctx,
-        f"gl:{_chat_key(c.item)}",
-        [{"n": 1, "task": c.arg, "to": act.to_gl(c.mr["id"], c.item["id"])}],
-        skey=c.skey,
-        ticket=c.ticket,
-        mr=c.mr,
-    )
-    return {"note": "взял правку — коммит пришлю ответом в этот тред"}
-
-
-def check_fix(ctx, c) -> str:
-    """Правка — только в моём MR (fail-closed: mine должен быть True)."""
-    if c.mr is not None and c.mr.get("mine") is not True:
-        return "правку в чужом MR не беру — это решает автор"
-    return ""
-
-
-@registry.agent("gitlab_chat.report")
-def chat_report(ctx, results):
-    results = [r for r in results if r]
-    ctx.log.info(f"gitlab_chat готово: ответов={len(results)}")
-    return {"handled": len(results), "details": results}
-
-
-gitlab_chat = registry.pipeline(
-    "gitlab_chat",
-    [
-        Produce(lambda ctx: None),
-        chat_poll,
-        Limit(lambda ctx: ctx.settings.get("gitlab_chat.max_per_run", 2)),
-        ForEach(chat_one, on_error="collect"),
-        chat_report,
-    ],
+from orchestrator.agents.inbox.gitlab_chat import (  # noqa: E402,F401 — реэкспорт и регистрация пайплайна gitlab_chat
+    _chat,
+    _chat_actions,
+    _chat_key,
+    chat_one,
+    chat_poll,
+    chat_report,
+    check_fix,
+    fix_in_thread,
+    gitlab_chat,
 )
