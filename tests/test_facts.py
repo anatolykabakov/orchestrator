@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 from orchestrator.services import facts as F
+from orchestrator.services.facts import build as FB, work as FW  # подменяем там, где зовут
 
 
 class Cli:
@@ -66,7 +67,7 @@ class TestFacts(unittest.TestCase):
             "navigation": "adas/software/navigation/navigation",
             "local_map_builder": "adas/software/calibration-and-mapping/local_map_builder",
         }
-        with mock.patch.object(F, "packages", return_value=pk):
+        with mock.patch.object(FB, "packages", return_value=pk):
             out = F.where_fix(g, "ADAS-1")
         self.assertIn("первый тег с фиксом v0.15.0", out)
         self.assertIn("navigation 0.14.1@atom/stable — фикс НЕТ", out)  # 0.14.1 < 0.15.0
@@ -132,7 +133,7 @@ class TestIncrement(unittest.TestCase):
             "/api/v4/projects/adas%2Fsoftware%2Fnavigation%2Fnavigation": {"web_url": "https://gl/nav"},
         }
         g = G(routes)
-        with mock.patch.object(F, "packages", return_value={"navigation": "adas/software/navigation/navigation"}):
+        with mock.patch.object(FW, "packages", return_value={"navigation": "adas/software/navigation/navigation"}):
             out = F.increment(g, "old", "new")
         self.assertIn("navigation: 0.14.0@atom/stable → 0.15.0@atom/stable", out)
         self.assertIn("[!413](https://gl/nav/-/merge_requests/413) ADAS-1: fix lanes", out)
@@ -165,7 +166,7 @@ class TestStage3(unittest.TestCase):
         g = G({"state=merged": rows})
         g.me = lambda: "me"
         g.tags_containing = lambda p, s: []
-        with mock.patch.object(F, "packages", return_value={"navigation": "adas/software/navigation/navigation"}):
+        with mock.patch.object(FW, "packages", return_value={"navigation": "adas/software/navigation/navigation"}):
             out = "\n".join(F.untagged_merges(g))
         self.assertIn("тега с ним нет: пакет navigation не выпущен", out)
 
@@ -191,14 +192,14 @@ class TestRideWithFix(unittest.TestCase):
     def test_package_fix_needs_bag_with_fixed_pin(self):
         gl = self._gl("g/lmb")
         pins = {"c_old": {"local_map_builder": "0.4.14@atom/stable"}, "c_new": {"local_map_builder": "0.4.15@atom/stable"}}
-        with mock.patch.object(F, "packages", return_value={"local_map_builder": "g/lmb"}), \
-                mock.patch.object(F, "pins", side_effect=lambda g, c: pins.get(c, {})):
+        with mock.patch.object(FB, "packages", return_value={"local_map_builder": "g/lmb"}), \
+                mock.patch.object(FB, "pins", side_effect=lambda g, c: pins.get(c, {})):
             self.assertIn("BAG_NEW", F.ride_with_fix(gl, "ADAS-1", self.ROWS))
             self.assertEqual(F.ride_with_fix(gl, "ADAS-1", self.ROWS[:1]), "")  # только бег без фикса
 
     def test_firmware_fix_by_ancestry(self):
         gl = self._gl(F.ADCU)
-        with mock.patch.object(F, "packages", return_value={}), \
-                mock.patch.object(F, "_contains", side_effect=lambda g, p, fix, pin: "да" if "c_new" in pin else "нет"):
+        with mock.patch.object(FB, "packages", return_value={}), \
+                mock.patch.object(FB, "_contains", side_effect=lambda g, p, fix, pin: "да" if "c_new" in pin else "нет"):
             self.assertIn("BAG_NEW", F.ride_with_fix(gl, "ADAS-1", self.ROWS))
             self.assertEqual(F.ride_with_fix(gl, "ADAS-1", self.ROWS[:1]), "")
