@@ -22,6 +22,7 @@ from orchestrator.core import registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import build_ok, precommit_fix, repo_lock
 from orchestrator.services.vcs.repo import discard, touched_locks
+from orchestrator.services.vcs.repo import git as run_git
 from orchestrator.services.gitlab_api.live import trace_errors
 from orchestrator.agents.care.mr import bump_deps as BD
 from orchestrator.agents import prompts, work
@@ -40,11 +41,28 @@ from orchestrator.agents.taskctx import (
 
 
 def _fix_msg(diagnosis: str) -> str:
-    """Сообщение коммита из строки cause: диагноза (без AI-атрибуции)."""
+    """Сообщение коммита из строки cause: диагноза (без AI-атрибуции): заголовок до 72 знаков по границе слова, причина
+    целиком — в теле (27.11 lmb!195: «fix: включение … при незакр» — обрезано посреди слова, причины не видно)."""
     for ln in (diagnosis or "").splitlines():
         if ln.strip().lower().startswith("cause:"):
-            return "fix: " + ln.split(":", 1)[1].strip()[:70]
+            cause = ln.split(":", 1)[1].strip()
+            head = cause if len(cause) <= 67 else cause[:67].rsplit(" ", 1)[0].rstrip(",;:—-") + "…"
+            return f"fix: {head}" + (f"\n\n{cause}" if head != cause else "")
     return "fix: resolve red CI"
+
+
+def reverted_own(mr_diff: str, fix_diff: str) -> list[str]:
+    """Строки, которые правка CI удаляет, хотя их добавил сам MR, — починка откатом того, о чём MR (27.11 lmb!195:
+    fix-pipeline выключил cap_span_to_observation, ради которого MR и был, и написал об этом только в CHANGELOG)."""
+
+    def body(diff: str, sign: str) -> set[str]:
+        return {
+            ln[1:].strip()
+            for ln in (diff or "").splitlines()
+            if ln.startswith(sign) and not ln.startswith(sign * 3) and len(ln[1:].strip()) >= 4
+        }
+
+    return sorted(body(mr_diff, "+") & body(fix_diff, "-"))
 
 
 def _note(ctx, mr, kind, text):
@@ -516,6 +534,19 @@ def _code_fix_locked(ctx, mr, actions):
         ctx.log.warn(f"{mr['id']}: кодер не дал правок — {final[:160]}")
         _human(ctx, mr, "CI красный, кодер не дал правок")
     precommit_fix(wt.path, files, ctx.log, amend=True)  # стиль репы, не блокирует
+    try:
+        undone = reverted_own(gl.diff(mr["id"]) if hasattr(gl, "diff") else "", run_git(wt.path, "diff", "HEAD~1", "HEAD").stdout)
+    except Exception:  # noqa: BLE001 — проверка вспомогательная
+        undone = []
+    if undone:  # чинит CI, откатывая сам MR, — решать человеку, не пушим
+        failed = (job or {}).get("name") or "CI"
+        discard(wt.path, wt.remote_sha)
+        _human(
+            ctx,
+            mr,
+            f"{failed} красный; кодер чинит откатом части самого MR ({'; '.join(x[:60] for x in undone[:3])}) — не пушу, "
+            f"решать тебе. Диагноз: {_first_line(diagnosis)}",
+        )
     if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log):
         _human(ctx, mr, "CI красный, правка кодера не собирается — не пушу")
 

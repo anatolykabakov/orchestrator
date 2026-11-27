@@ -282,6 +282,85 @@ def _reply(ctx, to: dict, d: dict, mr: dict | None, sha: str) -> None:
         _send(ctx, to["mm"], done_text(d, mr, sha, md_link))
 
 
+def _say(ctx, to: dict, text: str) -> None:
+    """Текст по адресу просьбы (тикет / тред MR / тред MM) — тем же путём, что «Сделал: …»."""
+    if "jira" in to:
+        from orchestrator.agents.inbox.jira import _answer
+
+        _answer(ctx, to["jira"]["key"], to["jira"], text)
+    elif "gl" in to:
+        gl, g = ctx.services.gitlab, to["gl"]
+        ctx.effect(
+            "gitlab_chat reply",
+            f"{g['mr']}#{g['thread']}",
+            lambda: gl.reply_thread(g["mr"], g["thread"], text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"),
+            audit="gitlab_chat.reply",
+            detail=text[:60],
+        )
+    else:
+        from orchestrator.agents.inbox.mm_base import _send
+
+        _send(ctx, to["mm"], text)
+
+
+CI_FOLLOW = "ci.follow."  # MR → {sha, to, at, told}: просившему — итог CI по запушенной правке
+_CI_RUNNING = {"running", "pending", "created", "preparing", "scheduled", "waiting_for_resource", "none", ""}
+
+
+def remember_ci(ctx, mr: dict, sha: str, to: dict) -> None:
+    """Правку по просьбе запушили — просивший узнает, чем кончился CI (27.11 lmb!195: «жду dataset_check» — и
+    тишина: корпус упал, Даниил не узнал)."""
+    import json
+    import time
+
+    if mr and sha and to and not ctx.dry_run and hasattr(ctx.ledger, "set_state"):
+        ctx.ledger.set_state(CI_FOLLOW + mr["id"], json.dumps({"sha": sha, "to": to, "at": time.time(), "told": ""}))
+
+
+def _ci_followup(ctx, ev) -> str:
+    """mr.pipeline: CI MR, по которому просивший ждёт итога, закончился → ответ в его тред: зелёный / что упало.
+    Красный — один раз на коммит, ожидание остаётся (после починки придёт «зелёный»); зелёный — ожидание снято."""
+    import json
+    import time
+
+    mr = (ev.get("payload") or {}).get("mr") or {}
+    key = CI_FOLLOW + mr.get("id", "")
+    f = ctx.ledger.get_json(key, None) if mr.get("id") else None
+    if not f:
+        return ""
+    if time.time() - float(f.get("at") or 0) > 3 * 86400:  # давно — не напоминаем
+        ctx.ledger.del_state(key)
+        return ""
+    gl = ctx.services.gitlab
+    ci = gl.ci(mr["id"]) if hasattr(gl, "ci") else {}
+    status, failed = ci.get("status", ""), ci.get("failed") or []
+    if status in _CI_RUNNING:
+        return ""
+    if status == "manual" and not failed and hasattr(gl, "jobs"):  # manual — ещё идут джобы DAG? ждём
+        if any(j.get("status") in _CI_RUNNING for j in gl.jobs(mr["id"])):
+            return ""
+    head = (mr.get("sha") or f["sha"])[:9]
+    link = f"{mr['web_url']}/pipelines" if mr.get("web_url") else ""
+    ours = "" if head.startswith(f["sha"][:9]) else f" (ветка ушла дальше моей правки `{f['sha'][:9]}`)"
+    if failed or status in ("failed", "canceled"):
+        if f.get("told") == head:
+            return ""
+        what = ", ".join(failed) or status
+        text = (f"CI на `{head}`{ours} красный: {what}" + (f" — [пайплайн]({link})" if link else "")
+                + ". Разбираюсь; сам флаги и тесты из запроса не откатываю — если чинить нечем, скажу.")
+        if not ctx.dry_run:
+            _say(ctx, f["to"], text)
+            ctx.ledger.set_state(key, json.dumps({**f, "told": head}))
+        return f"CI красный — сказал просившему ({what})"
+    if status in ("success", "manual", "skipped"):
+        text = f"CI на `{head}`{ours} зелёный" + (f" — [пайплайн]({link})" if link else "") + "."
+        if not ctx.dry_run:
+            _say(ctx, f["to"], text)
+            ctx.ledger.del_state(key)
+        return "CI зелёный — сказал просившему"
+    return ""
+
+
 def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
     if "jira" in to:
         from orchestrator.agents.inbox.jira import _human
@@ -392,6 +471,8 @@ def run_work(ctx, p) -> dict:
         if n in done and (not mr or pushed or clean):
             d = {**done[n], "summary": f"{done[n]['summary'].rstrip('.')} (в коде ничего не менял)"} if clean else done[n]
             _reply(ctx, it["to"], d, mr, "" if clean else sha)
+            if mr and pushed and sha:
+                remember_ci(ctx, mr, sha, it["to"])
             if "jira" in it["to"]:
                 answered_jira.append(it["to"]["jira"])
             units.event(
@@ -423,3 +504,8 @@ def run_work(ctx, p) -> dict:
         )
         ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {links}")
     return out
+
+
+from orchestrator.core import events as _events  # noqa: E402
+
+_events.on("mr.pipeline")(_ci_followup)
