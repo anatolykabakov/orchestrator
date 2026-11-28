@@ -155,8 +155,13 @@ class MattermostLive:
         else:
             cid = target
         text = mm_links(text)
-        c.create_post(cid, text)
+        p = c.create_post(cid, text)
         self.posted.append({"channel": cid, "chars": len(text)})
+        return getattr(p, "id", "") or (p.get("id", "") if isinstance(p, dict) else "")
+
+    def delete(self, post_id: str) -> None:
+        """Удалить свой пост (28.11: устаревшие ссылки входа NetBird от сторожа — 57 штук за полдня в канале)."""
+        self._c().delete_post(post_id)
 
     def post_thread(self, target: str, text: str, root_id: str | None = None) -> str:
         """Пост в канал (root_id — ответом в тред) → id поста: отчёты по единицам работы (runtime/notify)."""

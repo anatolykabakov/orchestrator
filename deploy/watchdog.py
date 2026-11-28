@@ -31,18 +31,30 @@ def _sh(*cmd) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=120)
 
 
-def _post(text: str) -> bool:
+def _post(text: str) -> str:
+    """Строка в канал → id поста ('' — не ушло; True-подобно, если ушло, а id не узнали)."""
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # ~/atom — пакет orchestrator
     try:
         from orchestrator.services.integrations.mattermost import MattermostLive
 
         from orchestrator.services.identity import notify_channel
 
-        MattermostLive().post(CHANNEL or notify_channel(), f"**watchdog**\n• {text}")
-        return True
+        return MattermostLive().post(CHANNEL or notify_channel(), f"**watchdog**\n• {text}") or "?"
     except Exception as e:  # noqa: BLE001 — нет сети: повторим на следующем запуске
         print(f"watchdog: в канал не ушло ({type(e).__name__}: {e})", file=sys.stderr)
-        return False
+        return ""
+
+
+def _drop(post_id: str) -> None:
+    """Удалить свой прошлый пост (устаревшая ссылка входа). Не вышло — не страшно, пост просто останется."""
+    if not post_id or post_id == "?":
+        return
+    try:
+        from orchestrator.services.integrations.mattermost import MattermostLive
+
+        MattermostLive().delete(post_id)
+    except Exception as e:  # noqa: BLE001
+        print(f"watchdog: старый пост {post_id} не удалён ({type(e).__name__}: {e})", file=sys.stderr)
 
 
 NB_LOG = pathlib.Path.home() / ".cache" / "orc-netbird-up.log"
@@ -57,17 +69,23 @@ def _netbird(st: dict, now: str) -> None:
     d = netbird.login()
     if d["connected"]:
         if st.get("nb_down"):
+            _drop(st.get("nb_post", ""))  # ссылка входа больше не нужна
             _post(f"NetBird подключён ({now})")
-        st.update(nb_down=False, nb_link="")
+        st.update(nb_down=False, nb_link="", nb_post="")
         return
     st["nb_down"] = True
     link = d.get("link", "")
     if link and link != st.get("nb_link"):
-        if _post(
+        # 28.11: ссылка новая на каждый запуск входа (раз в 10 мин, пока не войдёшь) — 57 постов за полдня. Новый
+        # пост (чтобы пришло уведомление), прошлый — удалить: в канале одна живая ссылка
+        pid = _post(
             f"❗ NetBird требует входа ({now}) — открой ссылку и войди: {link}\n"
-            "Демон ходит в GitLab/Jira через VPN: пока не войдёшь, джобы падают по таймаутам."
-        ):
-            st["nb_link"] = link
+            "Демон ходит в GitLab/Jira через VPN: пока не войдёшь, джобы падают по таймаутам.\n"
+            + netbird.FINISH_HINT
+        )
+        if pid:
+            _drop(st.get("nb_post", ""))
+            st.update(nb_link=link, nb_post=pid)
     elif not link and not st.get("nb_link"):
         _post(
             f"❗ NetBird не подключён ({now}), ссылку на вход получить не удалось: "
@@ -99,7 +117,7 @@ def main() -> int:
             if ok
             else f"❗ демон остановлен и не поднимается: {(r.stderr or r.stdout).strip()[:200]}"
         )
-        st["down_reported"] = _post(msg) or st.get("down_reported", False)
+        st["down_reported"] = bool(_post(msg)) or st.get("down_reported", False)
         STATE.parent.mkdir(parents=True, exist_ok=True)
         STATE.write_text(json.dumps(st))
         return 0 if ok else 1
@@ -108,9 +126,11 @@ def main() -> int:
     last = _sh("docker", "logs", "--since", f"{SILENT_MIN}m", NAME)
     silent = not (last.stdout.strip() or last.stderr.strip())
     if silent and not st.get("silent_reported"):
-        st["silent_reported"] = _post(
-            f"❗ демон молчит больше {SILENT_MIN} мин ({now}): контейнер запущен, "
-            "лога нет — посмотри `docker logs orchestrator`"
+        st["silent_reported"] = bool(
+            _post(
+                f"❗ демон молчит больше {SILENT_MIN} мин ({now}): контейнер запущен, "
+                "лога нет — посмотри `docker logs orchestrator`"
+            )
         )
     elif not silent and st.get("silent_reported"):
         _post(f"демон снова пишет лог ({now})")
