@@ -169,7 +169,7 @@
 |---|---|---|---|
 | `opencode.server` | `true` | Ходы через постоянный `opencode serve` демона (свой каталог данных `~/.local/share/orc`), а не сервер на каждый ход | `bootstrap.py`, `services/engines/opencode_server.py` |
 | `opencode.server_port` | `49480` | Порт этого сервера (127.0.0.1; пароль — `~/.config/orc/opencode-server.password`) | `bootstrap.py` |
-| `opencode.effort.<агент или вид хода>` | `default: xhigh` | reasoning_effort по агенту/виду хода (`triage: medium` — A/B 26.11, `docs/eval/effort_ab.md`); варианты — в `opencode.json` | `bootstrap.py`, `services/engines/opencode.py` |
+| `opencode.effort.<агент или вид хода>` | `default: xhigh` | reasoning_effort по агенту/виду хода (`triage: medium` — A/B 26.11, `docs/eval/effort_ab.md`; `orc-reader`/`orc-chat: medium` — агенты без правки кода, 28.11); варианты — в `opencode.json` | `bootstrap.py`, `services/engines/opencode.py` |
 
 ### `event_jobs` — джобы по событиям
 

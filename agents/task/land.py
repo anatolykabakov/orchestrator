@@ -98,22 +98,6 @@ def _discard(wt):
     discard(wt, "HEAD")
 
 
-def merge_report(first: dict, again: dict) -> dict:
-    """Отчёт хода «собери и почини» поверх отчёта правки (27.11 appware!385: он заменял отчёт целиком — в описание MR
-    ушли «после первой красной сборки исправлен баг теста» и «описание подготовлено в прошлом ответе»). summary шага —
-    из хода правки (что изменено в коде); из починки — шаги, которых там не было, и пропуски; mr_notes и
-    jira_comment — из правки, если она их дала."""
-    if not (again.get("addressed") or again.get("skipped")):
-        return first
-    done, gone = _pick(first, "addressed", "summary"), _pick(again, "skipped", "reason")
-    done.update({n: s for n, s in _pick(again, "addressed", "summary").items() if not done.get(n)})
-    gone.update({n: r for n, r in _pick(first, "skipped", "reason").items() if n not in done})
-    out = {**again, **{k: first[k] for k in ("mr_notes", "jira_comment") if str(first.get(k) or "").strip()}}
-    out["addressed"] = [{"n": n, "summary": s} for n, s in sorted(done.items()) if n not in gone]
-    out["skipped"] = [{"n": n, "reason": r} for n, r in sorted(gone.items())]
-    return out
-
-
 def _pick(data: dict, key: str, field: str) -> dict[int, str]:
     out = {}
     for it in data.get(key) or []:
@@ -218,24 +202,10 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                 tag="implement",
                 eng=eng,
             )
-        # 25.11 (ревью сессий ADAS-55515): dev сказал «Готово» без единой сборки — следующий ход целиком ушёл на две
-        # ошибки компиляции. Правка есть, build_check не звали — сборка в этом же ходе, пока контекст правки горячий.
-        # Правку из сохранённого патча собирает _land — модель для неё не зовём.
-        changed = [
-            r for r in repos if r not in applied and co[r][0] and _git(co[r][0], "status", "--porcelain").strip()
-        ]
-        streams = [os.path.join(tracedir(ctx), f"oc-implement{t}-{ctx.run_id}.jsonl") for t in ("", "-finish")]
-        if changed and not ctx.dry_run and not any(work.called_tool(p, "build_check") for p in streams):
-            ctx.log.info(f"task {key}: правка в {', '.join(changed)} без build_check — ход «собери и почини»")
-            again, sid = _turn(
-                ctx,
-                prompts.render("task.build_first", repos=", ".join(repo_dir(ctx, co[r][0]) for r in changed)),
-                sid=sid,
-                agent=DEV,
-                tag="buildfirst",
-                eng=eng,
-            )
-            data = merge_report(data, again)
+        # 28.11 (ревью сессий 25–27.11, 7 из 21): правка без build_check — оркестратор больше не тратит отдельный ход
+        # модели «ты ни разу не вызвал build_check» (ход-упрёк, после которого модель всё равно собирала). Сборку
+        # делает сам _land (land_check → стиль → сборка и тесты); зелёная — модель не зовём, красная — один ход
+        # «почини» (fix_red) с упавшими тестами и выдержкой лога, той же сессией.
         addressed, skipped = _pick(data, "addressed", "summary"), _pick(data, "skipped", "reason")
         for n, st in enumerate(steps, 1):
             if st["repo"] in applied:

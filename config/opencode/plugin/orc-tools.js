@@ -18,6 +18,7 @@
 // 6. (25.11, ревью сессий ADAS-55514/55322: по 10–11 отказов shell за сессию, git tag — 6 попыток разной записью)
 //    «Permission denied: shell» дополняется заменой для отклонённой команды и коротким белым списком:
 //    «не пробуй» в instructions.md не работало — модель не связывала отказ с правилом.
+//    28.11: подсказка не доходила вовсе (отказ — Permission.BlockedError внутри Tool.Error) — см. execute.after.
 // Отладка: ORC_PLUGIN_DEBUG=<файл> — пишет, что пришло в хуки.
 import fs from "node:fs"
 
@@ -102,7 +103,6 @@ function repeatRead(r) {
 
 // Отказ shell по белому списку → чем заменить именно эту команду.
 const SHELL_SUBST = [
-  [/(^|[;&|]\s*)git\s+tag\b/, "git tag → tools.orcgitlab.git_read({repo, args: \"tag -l 'v2.*' --sort=-v:refname\"}) или git describe --tags"],
   [/(^|[;&|]\s*)git\s+-C\b/, "git -C <клон> → cd <клон> && git …, или tools.orcgitlab.git_read({repo, args})"],
   [/(^|[;&|]\s*)git\s+(fetch|checkout|switch|reset|commit|push|pull|stash|clean|tag\s+\w)/, "запись в git — не твоя: правки делай edit/write, коммит и push делает оркестратор"],
   [/(^|[;&|]\s*)(sed|awk)\b/, "sed/awk → диапазон файла: read {path, offset, limit}; фильтр строк: rg/grep + cut/sort"],
@@ -115,7 +115,8 @@ const SHELL_SUBST = [
   [/\b(for|while)\b.*\bdo\b/, "циклы в shell запрещены — одна команда на вызов, перечень — rg -l / git ls-files"],
 ]
 const SHELL_OK =
-  "Разрешено (только чтение): cd <каталог> && git log|show|diff|status|blame|grep|ls-files|ls-tree|cat-file|merge-base|rev-parse|describe|rev-list|branch; " +
+  "Разрешено (только чтение): cd <каталог> && git log|show|diff|status|blame|ls-files|ls-tree|cat-file|merge-base|rev-parse|describe|rev-list|branch|" +
+  "tag -l/--contains|submodule status|for-each-ref; " +
   "rg, grep (без -r), ls, cat, head, tail, wc, sort, uniq, cut, tr, nl, stat, file, tree, du, diff, cmp, comm, jq, column, echo, which, realpath; пайп в head/tail/grep/wc."
 function shellRefusal(cmd) {
   const subst = SHELL_SUBST.filter(([re]) => re.test(cmd)).map(([, t]) => "• " + t)
@@ -238,12 +239,20 @@ export default {
       debug({ tool: r && r.tool, status: r && r.status, result: r && r.result })
       if (r && r.status === "error" && (r.tool === "shell" || r.tool === "bash")) {
         const msg = String((r.error && (r.error.message || r.error)) || "")
-        if (/permission denied|rejected|not allowed/i.test(msg) && !msg.includes("[отклонено белым списком")) {
-          const text = msg + shellRefusal(String((r.input && r.input.command) || ""))
+        // 28.11: отказ приходит как Tool.Error «Unable to execute command: …» с вложенным Permission.BlockedError,
+        // а модель видела только «Permission denied: shell» — подсказка не дошла ни разу (0 из 160 отказов за 3 дня).
+        // Текст модели строится из вложенной ошибки, поэтому её убираем, а подсказку пишем в message того же объекта
+        // (заменить объект нельзя — harness его бросает дальше: «yield* W.error»). Проверено живым ходом.
+        const blocked =
+          (r.error && r.error.error && r.error.error._tag === "Permission.BlockedError") ||
+          /permission denied|rejected|not allowed/i.test(msg)
+        if (blocked && !msg.includes("[отклонено белым списком")) {
+          const text = "Permission denied: shell" + shellRefusal(String((r.input && r.input.command) || ""))
           try {
             r.error.message = text
+            delete r.error.error
           } catch (e) {
-            r.error = new Error(text)
+            debug({ refusalError: String(e) })
           }
         }
         return

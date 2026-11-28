@@ -19,9 +19,7 @@ work отвечает только за механику —
 
 from __future__ import annotations
 
-import json
 import os
-import re
 from contextlib import ExitStack
 
 
@@ -59,31 +57,6 @@ def turn(ctx, eng, prompt: str, sid: str, agent: str, tag: str, timeout: int | N
     if finish_now and data is None and sid and not ctx.dry_run:
         return finish(ctx, eng, sid, agent, tag)
     return data, sid
-
-
-def called_tool(stream_path: str, name: str) -> bool:
-    """Вызывала ли модель в ходе инструмент name: напрямую (orcgitlab_<name>) или из execute (tools.….<name>(…)).
-    Поток хода — JSON-строки opencode run (type tool_use, part.tool, part.state.input)."""
-    try:
-        with open(stream_path, encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
-    except OSError:
-        return False
-    call = re.compile(rf"\.{re.escape(name)}\s*\(")
-    for line in lines:
-        if '"tool_use"' not in line or name not in line:
-            continue
-        try:
-            part = (json.loads(line) or {}).get("part") or {}
-        except ValueError:
-            continue
-        tool = str(part.get("tool") or "")
-        if tool.endswith(name):
-            return True
-        code = str(((part.get("state") or {}).get("input") or {}).get("code") or "")
-        if call.search(code):
-            return True
-    return False
 
 
 def parse_report(data: dict) -> tuple[dict, dict]:

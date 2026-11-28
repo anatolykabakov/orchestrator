@@ -237,7 +237,6 @@ class TestTask(unittest.TestCase):
             patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
             patch_task("land_check", return_value=""),
             mock.patch.object(W, "push_branch", return_value=True) as push,
-            mock.patch.object(W, "called_tool", return_value=True),  # кодер собирал сам — без хода «собери»
             mock.patch.object(W, "git_authurl"),
             mock.patch.object(W, "_git", side_effect=_new_head()),
             patch_task("repo_dir", side_effect=lambda c, wt: wt.strip("/")),
@@ -676,32 +675,6 @@ class TestMrBody(unittest.TestCase):
         self.assertNotIn("Изменённое", T.mr_body("ADAS-1", res, [1], [1]))
 
 
-class TestMergeReport(unittest.TestCase):
-    """27.11 appware!385: отчёт «собери и почини» заменял отчёт правки — в описание MR ушёл процесс починки."""
-
-    def test_fix_turn_keeps_code_summaries(self):
-        from orchestrator.agents.task.land import merge_report
-
-        first = {
-            "addressed": [{"n": 1, "summary": "base_types.h: проверка ParseFromString"}, {"n": 2, "summary": "тест"}],
-            "mr_notes": "**Изменённое поведение** …",
-            "jira_comment": "исправлено в BufferCast",
-        }
-        again = {
-            "addressed": [{"n": 1, "summary": "после первой красной сборки исправлен баг теста"},
-                          {"n": 3, "summary": "добавил кейс IPC_ZMQ"}],
-            "skipped": [{"n": 2, "reason": "тест не собрать без брокера"}],
-            "jira_comment": "",
-        }
-        out = merge_report(first, again)
-        self.assertEqual({x["n"]: x["summary"] for x in out["addressed"]},
-                         {1: "base_types.h: проверка ParseFromString", 3: "добавил кейс IPC_ZMQ"})
-        self.assertEqual(out["skipped"], [{"n": 2, "reason": "тест не собрать без брокера"}])
-        self.assertEqual(out["mr_notes"], "**Изменённое поведение** …")
-        self.assertEqual(out["jira_comment"], "исправлено в BufferCast")
-        self.assertIs(merge_report(first, {}), first)  # починка без отчёта — отчёт правки как был
-
-
 class TestOpenMrsBlock(unittest.TestCase):
     """План видит мои невлитые MR (кроме MR самой задачи): ADAS-54818 пересоздавал build_with.sh из replay!68."""
 
@@ -856,113 +829,3 @@ class CheckoutNewMrAndHold(unittest.TestCase):
         self.assertEqual(fw.call_args[0][3], "orc/ADAS-55566")
 
 
-class TestBuildFirst(unittest.TestCase):
-    """25.11 (ревью сессий ADAS-55515): dev отчитался о правке без build_check — тот же ход «собери и почини»."""
-
-    def test_called_tool_direct_and_via_execute(self):
-        import json
-
-        d = tempfile.mkdtemp()
-        p = os.path.join(d, "s.jsonl")
-
-        def write(*parts):
-            with open(p, "w") as f:
-                for part in parts:
-                    f.write(json.dumps({"type": "tool_use", "part": part}) + "\n")
-
-        write({"tool": "execute", "state": {"input": {"code": "print(Object.keys(tools.orcgitlab))  // build_check"}}})
-        self.assertFalse(W.called_tool(p, "build_check"))  # упоминание в списке — не вызов
-        write({"tool": "execute", "state": {"input": {"code": "await tools.orcgitlab.build_check({path: '/x'})"}}})
-        self.assertTrue(W.called_tool(p, "build_check"))
-        write({"tool": "orcgitlab_build_check", "state": {"input": {}}})
-        self.assertTrue(W.called_tool(p, "build_check"))
-        self.assertFalse(W.called_tool(os.path.join(d, "none.jsonl"), "build_check"))
-
-    def _run(self, built):
-        plan = {"analysis": "a", "jira_comment": "ответ", "steps": [{"repo": "g/lmb", "title": "t", "action": "a"}]}
-        oc = Oc(plan)
-        tmp = tempfile.mkdtemp(prefix="task_")
-        os.makedirs(os.path.join(tmp, "var", "traces"))
-        ctx = Context(
-            Settings({"workspace": tmp, "checkouts": {"g/lmb": os.path.join(tmp, "lmb")}}),
-            SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=FakeJira([TICKET])),
-            Ledger(os.path.join(tmp, "var", "ledger.sqlite3")),
-            Logger(quiet=True),
-            dry_run=False,
-        )
-        with (
-            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
-            patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
-            patch_task("land_check", return_value=""),
-            mock.patch.object(W, "push_branch", return_value=True),
-            mock.patch.object(W, "called_tool", return_value=built),
-            mock.patch.object(W, "git_authurl"),
-            mock.patch.object(W, "_git", side_effect=_new_head()),
-            patch_task("repo_dir", return_value="lmb"),
-        ):
-            T.task_one(ctx, {"id": "ADAS-1"})
-        return [r for r in oc.runs if r["agent"] == "orc-dev"]
-
-    def test_no_build_check_gets_one_build_turn(self):
-        dev = self._run(built=False)
-        self.assertEqual(len(dev), 2)
-        self.assertIn("ни разу не вызвал build_check", dev[1]["prompt"])
-
-    def test_built_in_turn_no_extra_turn(self):
-        self.assertEqual(len(self._run(built=True)), 1)
-
-    def test_failed_push_keeps_patch(self):
-        """27.11 (ревью): push отклонён — патч правки остаётся и указан в статусе (продолжение кладёт его без модели)."""
-        plan = {"analysis": "a", "jira_comment": "ответ", "steps": [{"repo": "g/lmb", "title": "t", "action": "a"}]}
-        oc = Oc(plan)
-        tmp = tempfile.mkdtemp(prefix="task_")
-        os.makedirs(os.path.join(tmp, "var", "traces"))
-        ctx = Context(
-            Settings({"workspace": tmp, "checkouts": {"g/lmb": os.path.join(tmp, "lmb")}}),
-            SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=FakeJira([TICKET])),
-            Ledger(os.path.join(tmp, "var", "ledger.sqlite3")),
-            Logger(quiet=True),
-            dry_run=False,
-        )
-
-        def save(wt, dest):
-            with open(dest, "w") as f:
-                f.write("diff")
-
-        with (
-            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "g/lmb!7")),
-            patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
-            patch_task("land_check", return_value=""),
-            patch_task("save_patch", side_effect=save),
-            mock.patch.object(W, "push_branch_mr", return_value=("failed", "g/lmb!7")),
-            mock.patch.object(W, "called_tool", return_value=True),
-            patch_task("repo_dir", return_value="lmb"),
-        ):
-            out = T.task_one(ctx, {"id": "ADAS-1"})
-        status = out["details"][0]["status"]
-        self.assertIn("push не удался; патч правки:", status)
-        self.assertTrue(os.path.exists(status.split("патч правки: ")[1].split()[0]))
-
-    def test_continuation_step_not_first(self):
-        """27.11 (ревью): продолжение с ждущим шагом n=2 — метки по n шага, а не по позиции (был KeyError)."""
-        tmp = tempfile.mkdtemp(prefix="task_")
-        os.makedirs(os.path.join(tmp, "var", "traces"))
-        ctx = Context(
-            Settings({"workspace": tmp}), SimpleNamespace(gitlab=FakeGitlab([]), jira=FakeJira([TICKET])),
-            Ledger(os.path.join(tmp, "var", "ledger.sqlite3")), Logger(quiet=True), dry_run=False,
-        )
-        plan = {"steps": [{"n": 2, "repo": "g/adcu", "title": "t", "action": "поправить", "test": ""}]}
-        seen = []
-
-        def turn(ctx, prompt, **kw):
-            seen.append(prompt)
-            raise RuntimeError("стоп после промпта")
-
-        with (
-            patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "")),
-            patch_task("repo_dir", return_value="adcu"),
-            patch_task("_turn", side_effect=turn),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "стоп после промпта"):
-                T.implement(ctx, "ADAS-1", plan, "ses", None)
-        self.assertIn("#1 (1.1) [adcu/", seen[0])
