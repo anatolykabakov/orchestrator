@@ -109,6 +109,20 @@ def _port_open(port: int) -> bool:
         return False
 
 
+def _responds(port: int, timeout: float = 5) -> bool:
+    """Сервер отвечает по HTTP — любым кодом (401 без пароля, 404 — тоже ответ). Нет ответа / таймаут — лёг."""
+    import urllib.error
+    import urllib.request
+
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=timeout).read(1)
+        return True
+    except urllib.error.HTTPError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 _PROCS: dict[int, subprocess.Popen] = {}  # свои serve: poll() прибирает зомби (демон — PID 1 без init)
 
 
@@ -148,7 +162,8 @@ def _is_serve(pid: int, port) -> bool:
     if pid in _PROCS:
         return True
     try:
-        cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            cmd = f.read().split(b"\0")
     except OSError:
         return False
     return b"serve" in cmd and str(port).encode() in cmd
@@ -297,6 +312,12 @@ def mark_bad(srv: dict | None = None, log=None) -> None:
         d = _read()
         if srv and d.get("password") != srv.get("password"):
             return  # уже другой сервер — его не трогаем
+        # аудит 28.11: «socket hang up» / «fetch failed» бывают разовыми — сервер жив, а killpg убивал ход второго
+        # слота и ручного cli. Отвечает — не трогаем: упавший ход и так повторится standalone
+        if d.get("port") and _responds(int(d["port"])):
+            if log:
+                log.warn("opencode serve: ход упал на связи, но сервер отвечает — не останавливаю")
+            return
         _stop(d)
         try:
             os.remove(_STATE)

@@ -170,8 +170,18 @@ class OpencodeService:
                     text=True,
                     timeout=timeout or self.timeout,
                 )
+        except KeyboardInterrupt:
+            # Ctrl-C в ручном cli убивает клиента, а ход на сервере шёл бы дальше и держал слот модели (аудит 28.11)
+            if srv and resume.startswith("ses_") and not fork:
+                opencode_server.interrupt(_bin(), _env(None), srv, resume)
+            raise
         except subprocess.TimeoutExpired as e:
             sid_t = _session_id(e.output.decode("utf-8", "replace") if isinstance(e.output, bytes) else (e.output or ""))
+            # таймаут до первого JSON-события — id из вывода нет; продолжали известную сессию (не форк) — это она
+            # (аудит 28.11: ход оставался на сервере, а слот освобождался — третий ход на сервер с двумя слотами).
+            # shortcut: новую сессию без события не найти безопасно — все ходы задач в одном cwd, session.active
+            # отдаёт только id, «свою» не отличить от хода соседнего слота
+            sid_t = sid_t or (resume if resume.startswith("ses_") and not fork else "")
             if srv and sid_t:
                 # клиент убит — на сервере ход продолжился бы и занимал модель (23.11: +19,6 тыс. знаков впустую)
                 ok = opencode_server.interrupt(_bin(), _env(None), srv, sid_t)

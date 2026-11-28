@@ -287,12 +287,27 @@ class TestServerResilience(unittest.TestCase):
         state = os.path.join(d, "state.json")
         with open(state, "w") as f:
             json.dump({"pid": os.getpid(), "port": 49480, "password": "new"}, f)
-        with mock.patch.object(S, "_STATE", state), mock.patch.object(S.os, "killpg") as kp:
+        with mock.patch.object(S, "_STATE", state), mock.patch.object(S.os, "killpg") as kp, \
+                mock.patch.object(S, "_responds", return_value=False):
             S.mark_bad({"password": "old"})  # уже другой сервер — не трогаем
             self.assertTrue(os.path.exists(state))
             S.mark_bad({"password": "new"})  # наш, но pid — не opencode serve (этот тест) — не убиваем
         kp.assert_not_called()
         self.assertFalse(os.path.exists(state))
+
+    def test_mark_bad_spares_server_that_still_answers(self):
+        """Аудит 28.11: разовый «socket hang up» — сервер жив, его не гасим (killpg убивал ходы второго слота)."""
+        from orchestrator.services.engines import opencode_server as S
+
+        d = tempfile.mkdtemp()
+        state = os.path.join(d, "state.json")
+        with open(state, "w") as f:
+            json.dump({"pid": os.getpid(), "port": 49480, "password": "new"}, f)
+        with mock.patch.object(S, "_STATE", state), mock.patch.object(S, "_stop") as stop, \
+                mock.patch.object(S, "_responds", return_value=True):
+            S.mark_bad({"password": "new"})
+        stop.assert_not_called()
+        self.assertTrue(os.path.exists(state))
 
     def test_active_turn_blocks_restart(self):
         from orchestrator.services.engines import opencode_server as S
@@ -341,6 +356,28 @@ class TestReviewEngineFixes(unittest.TestCase):
         self.assertEqual(sid, "ses_b")  # сессия есть — можно попросить итог по собранному
         self.assertEqual(rec.call_args.kwargs.get("rc"), "timeout")
         self.assertIn("wait", rec.call_args.kwargs)
+
+    def test_timeout_before_first_event_interrupts_resumed_session(self):
+        """Аудит 28.11: таймаут до первого JSON-события — id в выводе нет; продолжали ses_r — его и прерываем."""
+        from orchestrator.services.engines import opencode as O
+
+        svc = O.OpencodeService.__new__(O.OpencodeService)
+        svc.log, svc.timeout, svc.server = None, 10, False
+        svc._model = lambda m=None: "m"
+        srv = {"url": "http://127.0.0.1:1", "password": "p"}
+        boom = subprocess.TimeoutExpired("opencode", 10, output="")
+        with mock.patch.object(O.subprocess, "run", side_effect=boom), mock.patch.object(O, "record_turn"), \
+                mock.patch.object(svc, "_backend", return_value=(srv, ["--server", srv["url"]], {})), \
+                mock.patch("orchestrator.services.engines.opencode_server.active",
+                           return_value=__import__("contextlib").nullcontext()), \
+                mock.patch("orchestrator.services.engines.opencode_server.interrupt", return_value=True) as intr:
+            _, sid = svc.run("p", cwd="/tmp", resume="ses_r")
+            self.assertEqual(sid, "ses_r")
+            intr.assert_called_once()
+            self.assertEqual(intr.call_args.args[3], "ses_r")
+            intr.reset_mock()
+            svc.run("p", cwd="/tmp", resume="ses_r", fork=True)  # форк — ход в другой сессии, родителя не трогаем
+            intr.assert_not_called()
 
     def test_empty_answer_is_not_parsed(self):
         from orchestrator.agents import work

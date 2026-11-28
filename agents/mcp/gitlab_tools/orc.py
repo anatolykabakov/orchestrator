@@ -44,6 +44,22 @@ def _netbird(a):
     return netbird.render(netbird.check(wait))
 
 
+def _build_locked(project: str, build) -> bool:
+    """Сборка build_check под repo_lock репы, если он свободен: соседняя джоба не начнёт ensure_repo (checkout -f,
+    clean) посреди сборки (аудит 28.11).
+    shortcut: лок занят — собираем как раньше. MCP — отдельный процесс, а ход модели идёт внутри repo_lock своей
+    джобы: «занят своей» (обычный случай) не отличить от «занят соседней», пока в MCP не приходит id хода."""
+    from orchestrator import paths
+    from orchestrator.services.vcs.checkout import RepoBusy
+    from orchestrator.services.vcs.repo import repo_lock
+
+    try:
+        with repo_lock(os.path.join(paths.ROOT, "var", "locks"), project, wait=False):
+            return build()
+    except RepoBusy:
+        return build()
+
+
 def _build_check(a):
     """Сборка и тесты системой репы (тот же verify, что гейт перед push) в клоне демона — в ходе починки модель
     видит свежий результат сама, без отдельного хода (21.11 ADAS-55324: единственный ход ушёл на ошибку
@@ -65,7 +81,10 @@ def _build_check(a):
     quiet = type("Q", (), {"info": lambda *x, **k: None, "warn": lambda *x, **k: None})()
     tests = str(a.get("tests") or "").strip()
     only = f" (только тесты по фильтру {tests!r}; перед push оркестратор прогонит все)" if tests else ""
-    if build_ok(identity.settings(), project, path, quiet, require=True, test_filter=tests):
+    green = _build_locked(
+        project, lambda: build_ok(identity.settings(), project, path, quiet, require=True, test_filter=tests)
+    )
+    if green:
         # verify репы может печатать итог корпуса (LMB: A/B против master, гейты) — модели нужны эти цифры
         # (27.11 lmb!195: «A/B по 48 кейсам против master» — модель не могла их получить)
         text = last_build_log(project)
@@ -98,15 +117,19 @@ def _conan_include(a):
     клона. Только чтение."""
     import json
     import sqlite3
+    from contextlib import closing
 
     home = os.environ.get("CONAN_HOME") or os.path.expanduser("~/.conan2")
     name = str(a.get("name") or "").strip()
+    # пустой path — без лока (realpath("") — cwd процесса MCP, там мог лежать чужой conan.lock; аудит 28.11)
+    path = os.path.realpath(os.path.expanduser(str(a["path"]))) if a.get("path") else ""
+    candidates = (os.path.join(path, "conan", "conan.lock"), os.path.join(path, "conan.lock")) if path else ()
+    lock = next((p for p in candidates if os.path.isfile(p)), "")
     refs: list[str] = []
-    path = os.path.realpath(os.path.expanduser(str(a.get("path") or "")))
-    lock = next((p for p in (os.path.join(path, "conan", "conan.lock"), os.path.join(path, "conan.lock")) if path and os.path.isfile(p)), "")
     if lock:
         try:
-            d = json.load(open(lock, encoding="utf-8"))
+            with open(lock, encoding="utf-8") as f:
+                d = json.load(f)
             refs = [r.split("#", 1)[0] for r in (d.get("requires") or []) + (d.get("build_requires") or [])]
         except (OSError, ValueError):
             refs = []
@@ -116,30 +139,33 @@ def _conan_include(a):
         db = sqlite3.connect(f"file:{home}/p/cache.sqlite3?mode=ro", uri=True)
     except sqlite3.Error as e:
         return f"кеш conan не открыт ({home}/p/cache.sqlite3): {e}"
-    if not refs:  # без лока или пакета в нём нет — последние версии в кеше по имени
-        if not name:
-            return "нужен path (клон с conan.lock) или name (пакет, напр. adas-spec)"
-        refs = [
-            r for (r,) in db.execute(
-                "SELECT reference FROM packages WHERE reference LIKE ? GROUP BY reference ORDER BY MAX(timestamp) DESC LIMIT 5",
-                (f"{name}/%",),
-            )
-        ]
-    out = []
-    for ref in sorted(set(refs)):
-        dirs = []
-        for (rel,) in db.execute("SELECT path FROM packages WHERE reference = ? ORDER BY timestamp DESC", (ref,)):
-            inc = next((d for d in (f"{home}/p/{rel}/p/include", f"{home}/p/{rel}/include") if os.path.isdir(d)), "")
-            if inc and inc not in dirs:
-                dirs.append(inc)
-        if dirs:
-            out.append(f"{ref} → {dirs[0]}" + (f" (ещё сборок: {len(dirs) - 1})" if len(dirs) > 1 else ""))
-        else:
-            out.append(f"{ref} → в кеше нет собранного пакета")
+    with closing(db):
+        if not refs:  # без лока или пакета в нём нет — последние версии в кеше по имени
+            if not name:
+                return "нужен path (клон с conan.lock) или name (пакет, напр. adas-spec)"
+            refs = [
+                r
+                for (r,) in db.execute(
+                    "SELECT reference FROM packages WHERE substr(reference, 1, ?) = ? "
+                    "GROUP BY reference ORDER BY MAX(timestamp) DESC LIMIT 5",
+                    (len(name) + 1, f"{name}/"),
+                )
+            ]
+        out = []
+        for ref in sorted(set(refs)):
+            dirs = []
+            for (rel,) in db.execute("SELECT path FROM packages WHERE reference = ? ORDER BY timestamp DESC", (ref,)):
+                pkg = f"{home}/p/{rel}"
+                inc = next((x for x in (f"{pkg}/p/include", f"{pkg}/include") if os.path.isdir(x)), "")
+                if inc and inc not in dirs:
+                    dirs.append(inc)
+            if dirs:
+                out.append(f"{ref} → {dirs[0]}" + (f" (ещё сборок: {len(dirs) - 1})" if len(dirs) > 1 else ""))
+            else:
+                out.append(f"{ref} → в кеше нет собранного пакета")
     if not out:
         return "ничего не нашлось"
     return f"по {os.path.relpath(lock, path) if lock else 'кешу'}:\n" + "\n".join(out[:60])
-
 
 TOOLS = {
     "netbird": (
