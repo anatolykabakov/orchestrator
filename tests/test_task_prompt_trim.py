@@ -30,6 +30,57 @@ class TestPromptTrim(unittest.TestCase):
         self.assertNotIn("appware!376", out)
         self.assertIn("appware!376", T.open_mrs_block(ctx, "ADAS-55323", "ни одной репы"))
 
+    def test_open_mrs_cap_stops_asking_files_and_key_is_whole_word(self):
+        """28.11: потолок блока — файлы не спрашиваются у отброшенных MR; ADAS-5532 не совпадает с ADAS-55324."""
+        mrs = [{"id": f"adas/mw/adcu/adcu_soc_sw!{i}", "title": "t", "branch": "b", "mine": True} for i in range(40)]
+        mrs.append({"id": "adas/mw/adcu/adcu_soc_sw!99", "title": "ADAS-55324: чужая задача", "branch": "x", "mine": True})
+        asked = []
+
+        def files(mid):
+            asked.append(mid)
+            return [f"src/very/long/path/number_{n}/file_with_long_name.cpp" for n in range(8)]
+
+        gl = SimpleNamespace(open_mrs=lambda: mrs, changed_files=files)
+        ctx = SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=SimpleNamespace(info=lambda *a: None))
+        out = T.open_mrs_block(ctx, "ADAS-5532", "правка в adcu_soc_sw")
+        self.assertIn("… ещё", out)
+        self.assertLess(len(asked), len(mrs))  # у MR за потолком файлы не спрашивали
+        from orchestrator.agents.task import plan as P
+
+        self.assertLess(len(out), P.OPEN_MRS_CAP + 1500)
+        self.assertIn("adcu_soc_sw!99", out)  # ADAS-55324 — чужой MR, в списке остаётся
+
+
+class TestMrBranchNote(unittest.TestCase):
+    def test_busy_repo_is_not_waited_for(self):
+        """28.11: лок репы держит соседняя задача (до 2 ч) — заметка без fetch, план не ждёт."""
+        from unittest import mock
+
+        from orchestrator.agents.task import plan as P
+        from orchestrator.services.vcs.checkout import RepoBusy
+
+        mr = {"id": "g/nav!5", "title": "ADAS-1: x", "branch": "orc/ADAS-1"}
+        ctx = SimpleNamespace(
+            services=SimpleNamespace(gitlab=SimpleNamespace(open_mrs=lambda: [mr])),
+            dry_run=False, log=SimpleNamespace(info=lambda *a: None), settings={},
+        )
+
+        class Busy:
+            def __enter__(self):
+                raise RepoBusy("занято")
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.object(P, "_plan_path", return_value="/w/.orc/nav"), \
+                mock.patch("orchestrator.agents.taskctx.lockdir", return_value="/tmp"), \
+                mock.patch("orchestrator.services.vcs.repo.repo_lock", return_value=Busy()) as lk, \
+                mock.patch("orchestrator.services.vcs.net.git_net") as net:
+            note = P._mr_branch_note(ctx, "ADAS-1", "g/nav")
+        self.assertIn("не подтянута", note)
+        self.assertEqual(lk.call_args.kwargs.get("wait"), False)
+        net.assert_not_called()
+
 
 class TestNudge(unittest.TestCase):
     def test_refusal_is_not_nudged(self):

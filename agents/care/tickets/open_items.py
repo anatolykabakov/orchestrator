@@ -104,6 +104,15 @@ def add(
     return row
 
 
+def _park(ctx, unit: str, pid: str, note: str) -> None:
+    """Пункт, которого не дождаться (MR закрыт без мержа): открытым, ко мне, без перепроверок."""
+    rows = items(ctx.ledger, unit)
+    hit = next((p for p in rows if p["id"] == pid and not p.get("closed_at")), None)
+    if hit:
+        hit.update(owner=ME, dead=True, note=note[:200])
+        _save(ctx, unit, rows)
+
+
 def close(ctx, unit: str, pid: str, note: str) -> dict | None:
     rows = items(ctx.ledger, unit)
     hit = next((p for p in rows if p["id"] == pid and not p.get("closed_at")), None)
@@ -641,20 +650,25 @@ def check(ctx, item: dict) -> dict:
     unit = item["unit"]
     closed, blocking, dead = [], [], []
     for p in open_list(ctx.ledger, unit):
+        if p.get("dead"):  # MR закрыт без мержа — ждёт решения человека, не перепроверяем
+            continue
         note = check_one(ctx, unit, p)
-        if note:
+        if note and note == UNMERGED and p.get("blocks"):
+            _park(ctx, unit, p["id"], note)  # не закрываем: открытый блокирующий пункт держит задачу
+            dead.append(f"{p['what']} ({p['ref']})")
+        elif note:
             close(ctx, unit, p["id"], note)
             closed.append(p)
-            if p.get("blocks") and note == UNMERGED:
-                dead.append(f"{p['what']} ({p['ref']})")
-            elif p.get("blocks"):
+            if p.get("blocks"):
                 blocking.append(f"{p['what']} — {note}")
     run = _run_daemon(ctx, unit)
     _nudge(ctx, unit)
     if dead:
         # 28.11 (ревью сессий 26.11, ADAS-55324 🔴): MR, которого ждала задача, закрыли без мержа — пункт считался
         # выполненным, task.resume шёл дальше по плану поверх несуществующей правки. Ждать нечего, но и продолжать
-        # без решения человека нельзя: пункт закрыт, задача стоит, мне — «к тебе».
+        # без решения человека нельзя: пункт остаётся открытым и блокирующим (owner «я»), задача не продолжается ни
+        # от этого, ни от другого события (ревью 28.11: закрытый пункт пропускал resume по следующему пункту),
+        # мне — «к тебе»; закрыть пункт — моя отметка из чата.
         ctx.report(
             unit,
             f"❗ к тебе: {unit} ждала MR, который закрыли без мержа: {'; '.join(dead)[:300]} — "

@@ -103,9 +103,22 @@ class TestPrereqs(unittest.TestCase):
             TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159")
         self.gl.states["adas/adas-spec!159"] = "closed"
         out = self.run_check()
-        self.assertEqual((out[0]["closed"], out[0]["resumed"]), (1, False))
+        self.assertEqual((out[0]["closed"], out[0]["resumed"]), (0, False))
         self.assertEqual(self.led.work_items("queued"), [])
         self.assertTrue(any("❗ к тебе" in r and "без мержа" in r for r in self.reports))
+
+    def test_unmerged_keeps_task_stopped_when_another_wait_closes_later(self):
+        # ревью 28.11: закрытый «без мержа» пункт не держал задачу — второй дождавшийся пункт ставил task.resume
+        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+            TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159 и adas/appware!387")
+        self.gl.states["adas/adas-spec!159"] = "closed"
+        self.run_check()
+        self.gl.states["adas/appware!387"] = "merged"
+        out = self.run_check()
+        self.assertFalse(out[0]["resumed"])
+        self.assertEqual(self.led.work_items("queued"), [])
+        left = P.open_list(self.led, "ADAS-1")
+        self.assertEqual([(p["ref"], p["owner"]) for p in left], [("adas/adas-spec!159", P.ME)])
 
     def test_release_needs_tag(self):
         P.add(self.ctx, "ADAS-1", "release", "adas/adas-spec!159", "выпуск adas-spec", blocks=True)

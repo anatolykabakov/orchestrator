@@ -120,6 +120,11 @@ def _stale_blocks(bodies: list[str]) -> list[str]:
     return out
 
 
+def _has_key(key: str, text: str) -> bool:
+    """Ключ задачи в заголовке/ветке — целым словом (ревью 28.11: ADAS-5532 подстрокой совпадал с ADAS-55324)."""
+    return bool(re.search(rf"(?<![\w-]){re.escape(key)}(?!\d)", text))
+
+
 def _wiki(s: str) -> str:
     """Моноширинный текст Jira `{{x}}` → `` `x` ``. 28.11 (ревью сессий 27.11, ADAS-53850): в промпте плана
     «{{host_lane}} с явным {{valid}}» ревьюер принял за незаполненные шаблоны, модель — тоже не всегда за код."""
@@ -204,7 +209,7 @@ def _mr_branch_note(ctx, key: str, project: str) -> str:
             m
             for m in mrs or []
             if str(m.get("id", "")).rsplit("!", 1)[0] == project
-            and key in f"{m.get('title', '')} {m.get('branch', '')}"
+            and _has_key(key, f"{m.get('title', '')} {m.get('branch', '')}")
             and m.get("branch")
         ),
         None,
@@ -213,16 +218,23 @@ def _mr_branch_note(ctx, key: str, project: str) -> str:
     if not mr or "/.orc/" not in path + "/" or ctx.dry_run:
         return ""
     from orchestrator.agents.taskctx import lockdir
+    from orchestrator.services.vcs.checkout import RepoBusy
     from orchestrator.services.vcs.net import git_authurl, git_net
     from orchestrator.services.vcs.repo import repo_lock
 
     br = mr["branch"]
     remote = git_authurl(gl, project) or "origin"
     refspec = f"+refs/heads/{br}:refs/remotes/origin/{br}"
-    with repo_lock(lockdir(ctx), project):
-        r = git_net(["git", "-C", path, "fetch", "-q", remote, refspec], log=ctx.log, what=f"fetch {br}")
+    not_fetched = f"; MR задачи {mr['id']} — ветка {br} (в клон не подтянута — код MR: mr_diff / gitlab_file)"
+    try:
+        # без ожидания (ревью 28.11): соседняя задача держит лок всю правку и сборку (до 2 ч) — заметка для удобства,
+        # ради неё план не стоит
+        with repo_lock(lockdir(ctx), project, wait=False):
+            r = git_net(["git", "-C", path, "fetch", "-q", remote, refspec], log=ctx.log, what=f"fetch {br}")
+    except RepoBusy:
+        return not_fetched
     if r.returncode != 0:
-        return f"; MR задачи {mr['id']} — ветка {br} (в клон не подтянута — код MR: mr_diff / gitlab_file)"
+        return not_fetched
     return (
         f"; MR задачи {mr['id']} — ветка {br}, подтянута в клон без checkout: файл — `git show origin/{br}:<путь>`, "
         f"изменения — `git log -p HEAD..origin/{br}` (gitlab_file для неё не нужен)"
@@ -403,7 +415,9 @@ def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:
     except Exception as e:  # noqa: BLE001 — без списка план всё равно строится
         ctx.log.info(f"task {key}: открытые MR не прочитаны ({type(e).__name__})")
         return "(не удалось прочитать)"
-    mrs = [m for m in mrs or [] if m.get("mine", True) and key not in f"{m.get('title', '')} {m.get('branch', '')}"]
+    mrs = [
+        m for m in mrs or [] if m.get("mine", True) and not _has_key(key, f"{m.get('title', '')} {m.get('branch', '')}")
+    ]
     # только репы, о которых задача (имя репы в тексте тикета): 21.11 ADAS-55323 (GNSS в adcu) получил 7,7 тыс.
     # знаков MR appware/adas-spec/replay/navigation/LMB. Ни одна репа не названа — все, как раньше
     # имя репы в тексте — без разницы «-»/«_» (motion-planning ↔ motion_planning: 25.11 ADAS-55322 не совпало, и в
@@ -421,24 +435,23 @@ def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:
             if brief
             else "(нет)"
         )
-    lines = []
-    for m in mrs:
+    # 28.11 (ревью сессий 27.11, ADAS-55590): репы названы, но у их MR длинные списки файлов — блок 4,2 тыс. знаков,
+    # 57% промпта плана. Потолок по объёму; остальные MR — одной строкой, файлы — mr_diff. Файлы спрашиваем только
+    # для MR, что влезают (ревью 28.11: changed_files запрашивался у GitLab и для отброшенных)
+    out, size = [], 0
+    for i, m in enumerate(mrs):
+        if out and size >= OPEN_MRS_CAP:
+            out.append(f"… ещё {len(mrs) - i} MR: {', '.join(x['id'] for x in mrs[i:])} (файлы — mr_diff)")
+            break
         try:
             files = gl.changed_files(m["id"]) if hasattr(gl, "changed_files") else []
         except Exception:  # noqa: BLE001
             files = []
         more = f" (+{len(files) - files_max})" if len(files) > files_max else ""
-        lines.append(
+        line = (
             f"- {m['id']} «{str(m.get('title', ''))[:100]}» (ветка {m.get('branch', '?')} → "
             f"{m.get('target', '?')}): {', '.join(files[:files_max]) or '—'}{more}"
         )
-    # 28.11 (ревью сессий 27.11, ADAS-55590): репы названы, но у их MR длинные списки файлов — блок 4,2 тыс. знаков,
-    # 57% промпта плана. Потолок по объёму; остальные MR — одной строкой, файлы — mr_diff
-    out, size = [], 0
-    for i, line in enumerate(lines):
-        if out and size + len(line) > OPEN_MRS_CAP:
-            out.append(f"… ещё {len(lines) - i} MR: {', '.join(m['id'] for m in mrs[i:])} (файлы — mr_diff)")
-            break
         out.append(line)
         size += len(line)
     return "\n".join(out) or "(нет)"
