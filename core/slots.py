@@ -19,8 +19,40 @@ gitlab-chat) — тяжёлые задачи идут по одной, чат о
 
 from __future__ import annotations
 
+import fcntl
+import os
 import threading
+import time
 from contextlib import contextmanager
+
+# 28.11 (аудит): семафор живёт в памяти процесса — ручной `python3 -m orchestrator.cli run …` в том же контейнере
+# слотов демона не видел, и на сервер с 2 слотами уходило 3+ хода (таймауты, оборванные ходы). Поверх семафора ход
+# держит flock на одном из файлов model-slot-0..N-1 — общий счёт на все процессы; падение процесса снимает flock.
+# Приоритет чата — по-прежнему внутри процесса.
+LOCKDIR: str | None = None  # None — <репа>/var/locks (тесты подменяют)
+
+
+def _lockdir() -> str:
+    if LOCKDIR:
+        return LOCKDIR
+    from orchestrator import paths
+
+    return os.path.join(paths.ROOT, "var", "locks")
+
+
+def _file_slot(n: int):
+    """Свободный файл слота (ждёт, пока освободится) → открытый файл с flock."""
+    d = _lockdir()
+    os.makedirs(d, exist_ok=True)
+    while True:
+        for i in range(n):
+            f = open(os.path.join(d, f"model-slot-{i}.lock"), "w")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return f
+            except OSError:
+                f.close()
+        time.sleep(0.5)
 
 _tls = threading.local()
 
@@ -81,6 +113,12 @@ class ModelSlots:
             self._busy += 1
             if not high:
                 self._bg_busy += 1
+        try:
+            self._held.file = _file_slot(self._n)
+        except BaseException:
+            self._held.depth, self._held.high = 1, high
+            self.release()
+            raise
         self._held.depth = 1
         self._held.high = high
 
@@ -88,6 +126,13 @@ class ModelSlots:
         self._held.depth -= 1
         if self._held.depth:
             return
+        f = getattr(self._held, "file", None)
+        if f is not None:
+            self._held.file = None
+            try:
+                fcntl.flock(f, fcntl.LOCK_UN)
+            finally:
+                f.close()
         with self._cv:
             self._busy -= 1
             if not getattr(self._held, "high", False):

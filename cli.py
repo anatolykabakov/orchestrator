@@ -112,7 +112,9 @@ def cmd_daemon(args):
     stale = env.ledger.close_interrupted()
     if stale:
         env.log.info(f"daemon: {stale} прогон(ов) прошлого процесса помечены interrupted")
-    requeued = env.ledger.work_requeue()  # очередь work: незавершённое прошлым процессом — снова в очередь
+    # очередь work: незавершённое прошлым процессом — снова в очередь; прерванное 3+ раз (или больше попыток работы) —
+    # failed, строки живого ручного cli не трогаем (аудит 28.11)
+    requeued = env.ledger.work_requeue(max(3, int(env.settings.get("inbox.work_attempts", 2)) + 1))
     if requeued:
         env.log.info(f"daemon: очередь work — {requeued} задач(и) прошлого процесса снова queued")
     state = args.state or os.path.join(_HERE, "var")

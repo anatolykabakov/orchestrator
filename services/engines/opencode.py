@@ -38,6 +38,9 @@ _SERVER_DOWN = re.compile(
 _ID_TOKEN = re.compile(r"^(?:[0-9a-f]{6,}|\d+|ses_\w+|[A-Z][A-Z0-9_]*)$")  # id прогона, номер, sid, ключ тикета
 
 
+SESSION_CMD_TIMEOUT_S = 120  # export / delete сессии
+
+
 def turn_kind(stream_path: str) -> str:
     """Тип хода из имени трассы: oc-review-full-20728edf-1.jsonl → review-full, oc-implement-finish-<run> →
     implement-finish; без трассы — пусто. Ключ opencode.effort по типу хода."""
@@ -347,13 +350,19 @@ class OpencodeService:
         # файлами целиком) — посреди UTF-8 символа; декодируем без падения
         _, where, env = self._backend(cwd)
         with tempfile.TemporaryFile() as out:
-            subprocess.run(
-                [_bin(), "session", "export", *where, session_id],
-                cwd=cwd,
-                env=env,
-                stdout=out,
-                stderr=subprocess.DEVNULL,
-            )
+            # тайм-аут (аудит 28.11): вызывается под session_chain / repo_lock — подвисший `opencode serve` держал бы
+            # лок задачи вечно; не успел — «нет данных», как и при любой другой неудаче экспорта
+            try:
+                subprocess.run(
+                    [_bin(), "session", "export", *where, session_id],
+                    cwd=cwd,
+                    env=env,
+                    stdout=out,
+                    stderr=subprocess.DEVNULL,
+                    timeout=SESSION_CMD_TIMEOUT_S,
+                )
+            except subprocess.TimeoutExpired:
+                return {}
             out.seek(0)
             raw = out.read().decode("utf-8", "replace")
         try:
@@ -365,13 +374,17 @@ class OpencodeService:
         """Удалить сессию (одноразовый форк), основную не трогает."""
         if session_id.startswith("ses_"):
             _, where, env = self._backend(cwd)
-            subprocess.run(
-                [_bin(), "session", "delete", *where, session_id],
-                cwd=cwd,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            try:
+                subprocess.run(
+                    [_bin(), "session", "delete", *where, session_id],
+                    cwd=cwd,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=SESSION_CMD_TIMEOUT_S,
+                )
+            except subprocess.TimeoutExpired:
+                pass  # форк останется на сервере — не страшно, лок задачи не держим
 
     def session_exists(self, session_id: str, cwd: str) -> bool:
         """opencode знает эту сессию (резюм `-s` продолжит её, а не создаст новую пустую)."""

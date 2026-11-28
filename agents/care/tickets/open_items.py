@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 import time
 
 from orchestrator.core import ForEach, Produce, registry
@@ -52,11 +53,29 @@ def open_list(led, unit: str, owner: str = "") -> list[dict]:
     return [p for p in items(led, unit) if not p.get("closed_at") and (not owner or p["owner"] == owner)]
 
 
+# Пункты единицы работы — один JSON в state: «прочитать → поправить → записать». Джобы — потоки одного процесса
+# (open_items.check, событие mr.merged, план, отметка из чата): без лока второй писатель затирал закрытие первого
+# (аудит 28.11). RLock — функции зовут друг друга (check → close).
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def wrap(*a, **kw):
+        with _LOCK:
+            return fn(*a, **kw)
+
+    return wrap
+
+
 def _save(ctx, unit: str, rows: list[dict]) -> None:
     keep = [p for p in rows if not p.get("closed_at")] + [p for p in rows if p.get("closed_at")][-30:]
     units.put(ctx.ledger, unit, "open", {"items": keep} if keep else None, dry=ctx.dry_run)
 
 
+@_locked
 def add(
     ctx,
     unit: str,
@@ -104,6 +123,7 @@ def add(
     return row
 
 
+@_locked
 def _park(ctx, unit: str, pid: str, note: str) -> None:
     """Пункт, которого не дождаться (MR закрыт без мержа): открытым, ко мне, без перепроверок."""
     rows = items(ctx.ledger, unit)
@@ -113,6 +133,7 @@ def _park(ctx, unit: str, pid: str, note: str) -> None:
         _save(ctx, unit, rows)
 
 
+@_locked
 def close(ctx, unit: str, pid: str, note: str) -> dict | None:
     rows = items(ctx.ledger, unit)
     hit = next((p for p in rows if p["id"] == pid and not p.get("closed_at")), None)
@@ -702,6 +723,7 @@ def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
     return bool(wid)
 
 
+@_locked
 def _run_daemon(ctx, unit: str) -> int:
     """Шаги «демон» с заданием — сам ставит задачу в работу (рамки autonomy.self_steps); попытка — раз в сутки,
     не больше 2: не вышло — пункт переходит ко мне."""
@@ -765,6 +787,7 @@ def _run_daemon(ctx, unit: str) -> int:
     return n
 
 
+@_locked
 def _nudge(ctx, unit: str) -> None:
     """Висит дольше prereqs.nudge_days — напоминание (другие — один раз, мой ход — и дальше раз в неделю)."""
     days = float(ctx.settings.get("prereqs.nudge_days", 2))

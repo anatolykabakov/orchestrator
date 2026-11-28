@@ -201,6 +201,27 @@ class TestModelSlots(unittest.TestCase):
         with ms.turn(high=False):  # слот свободен
             pass
 
+    def test_slot_held_by_another_process_is_waited_for(self):
+        """Аудит 28.11: ручной cli в том же контейнере — отдельный процесс; слоты общие через файлы slot-локов."""
+        import subprocess
+        import sys
+        import time as _t
+
+        lock = os.path.join(slots._lockdir(), "model-slot-0.lock")
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        holder = subprocess.Popen(
+            [sys.executable, "-c",
+             f"import fcntl,time; f=open({lock!r},'w'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(1.5)"],
+            stdout=subprocess.PIPE, text=True,
+        )
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        ms = slots.ModelSlots(1)
+        t0 = _t.monotonic()
+        with ms.turn(high=True):
+            waited = _t.monotonic() - t0
+        holder.wait()
+        self.assertGreater(waited, 0.8)  # ждал, пока другой процесс не отпустит слот
+
     def test_chat_served_before_waiting_background(self):
         ms = slots.ModelSlots(1)
         order, mu = [], threading.Lock()

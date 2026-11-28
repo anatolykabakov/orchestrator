@@ -17,3 +17,8 @@ atexit.register(shutil.rmtree, _RUN_TMP, True)
 _OC_DATA = os.environ.setdefault("ORC_OPENCODE_DATA", os.path.join(_RUN_TMP, "opencode_data"))
 os.makedirs(os.path.join(_OC_DATA, "opencode"), exist_ok=True)
 open(os.path.join(_OC_DATA, "opencode", "opencode.db"), "a").close()
+
+# файлы слотов модели (core/slots) — не var/locks живого демона: тесты из основного чекаута иначе делили бы с ним слоты
+from orchestrator.core import slots as _slots  # noqa: E402
+
+_slots.LOCKDIR = os.path.join(_RUN_TMP, "slot_locks")

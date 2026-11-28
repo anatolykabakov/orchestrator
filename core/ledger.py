@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 import time
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS work (
     created  REAL,
     updated  REAL,
     detail   TEXT,
+    owner    INTEGER,
     UNIQUE (kind, key)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -69,17 +71,38 @@ CREATE TABLE IF NOT EXISTS events (
 WORK_STATUSES = ("queued", "running", "done", "failed", "interrupted")
 
 
+def _alive_orc(pid) -> bool:
+    """Живой процесс оркестратора (не этот): строка очереди, взятая им, — его работа."""
+    try:
+        pid = int(pid or 0)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return b"orchestrator" in f.read()
+    except OSError:
+        return False
+
+
 class Ledger:
     def __init__(self, path: str = ":memory:", clock=time.time):
         self.path = path
         self._clock = clock
         # один коннект на все потоки джоб (":memory:" иначе у каждого потока своя пустая база) —
         # под замком: транзакция `with self._db` одного потока не должна коммитить/ловить чужую
-        self._db = sqlite3.connect(path, check_same_thread=False)
+        # timeout=30 и WAL (аудит 28.11): демон и ручной cli пишут в один файл — при 5 с по умолчанию и журнале без WAL
+        # длинная запись одного давала «database is locked» другому, прогон оставался running
+        self._db = sqlite3.connect(path, timeout=30, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._lock = threading.RLock()
+        if path != ":memory:":
+            self._db.execute("PRAGMA journal_mode=WAL")
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
+            if "owner" not in {r[1] for r in self._db.execute("PRAGMA table_info(work)")}:
+                self._db.execute("ALTER TABLE work ADD COLUMN owner INTEGER")  # база до 28.11
 
     def _q(self, sql: str, args=()) -> list:
         """Чтение под замком: строки выбираются целиком, курсор наружу не уходит."""
@@ -170,8 +193,8 @@ class Ledger:
             ]
             for r in rows:
                 self._db.execute(
-                    "UPDATE work SET status='running', attempts=attempts+1, updated=? WHERE id=?",
-                    (self._clock(), r["id"]),
+                    "UPDATE work SET status='running', attempts=attempts+1, updated=?, owner=? WHERE id=?",
+                    (self._clock(), os.getpid(), r["id"]),
                 )
                 r["status"], r["attempts"] = "running", r["attempts"] + 1
         return rows
@@ -180,13 +203,22 @@ class Ledger:
         assert status in WORK_STATUSES, status
         self._w("UPDATE work SET status=?, detail=?, updated=? WHERE id=?", (status, detail, self._clock(), wid))
 
-    def work_requeue(self) -> int:
-        """Старт демона: running прошлого процесса — interrupted, interrupted — снова queued. → сколько."""
+    def work_requeue(self, max_attempts: int = 3) -> int:
+        """Старт демона: running прошлого процесса — interrupted, interrupted — снова queued. → сколько.
+        Аудит 28.11: строку, которую сейчас выполняет живой процесс оркестратора (ручной cli в том же контейнере),
+        не трогаем — иначе задача шла дважды; прерванное max_attempts раз — failed, а не снова в очередь: задание,
+        которое роняет сам демон (OOM), иначе роняло его по кругу (restart: always)."""
+        now = self._clock()
         with self._lock, self._db:
-            self._db.execute("UPDATE work SET status='interrupted', updated=? WHERE status='running'", (self._clock(),))
-            cur = self._db.execute(
-                "UPDATE work SET status='queued', updated=? WHERE status='interrupted'", (self._clock(),)
+            for r in self._db.execute("SELECT id, owner FROM work WHERE status='running'").fetchall():
+                if not _alive_orc(r["owner"]):
+                    self._db.execute("UPDATE work SET status='interrupted', updated=? WHERE id=?", (now, r["id"]))
+            self._db.execute(
+                "UPDATE work SET status='failed', updated=?, detail=? WHERE status='interrupted' AND attempts >= ?",
+                (now, f"прервано {max_attempts} раз (демон падал или перезапускался на этой задаче) — не повторяю",
+                 int(max_attempts)),
             )
+            cur = self._db.execute("UPDATE work SET status='queued', updated=? WHERE status='interrupted'", (now,))
             return cur.rowcount
 
     def work_items(self, status: str | None = None, limit: int = 50) -> list[dict]:
