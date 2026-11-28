@@ -33,6 +33,7 @@ ME, DAEMON, OTHERS = "я", "демон", "другие"
 INBOX = "inbox"  # пункты без работы (упоминания, лички)
 PREREQ = ("merge", "release", "package", "build", "review", "approval", "ride", "answer", "manual")
 RESUME_KIND = "task.resume"
+UNMERGED = "закрыт без мержа"  # пункт merge/release: MR закрыли — ждать нечего, но и продолжать задачу нельзя
 _MR = re.compile(r"\b([\w.-]+(?:/[\w.-]+)+)!(\d+)\b")
 _RELEASE = re.compile(r"релиз|выпуск|выпустить|тег|зарелиж|опубликов", re.I)
 # «бэг» сам по себе — не заезд: анализ по записанному бэгу его упоминает (ADAS-52487, 19.11 — «бэг скачан»)
@@ -477,7 +478,7 @@ def check_one(ctx, unit: str, p: dict) -> str:
         if t in ("merge", "release"):
             st = gl.mr_state(*_mr(ref)) or {}
             if st.get("state") == "closed":
-                return "закрыт без мержа"
+                return UNMERGED
             if st.get("state") != "merged":
                 return ""
             if t == "merge":
@@ -638,16 +639,29 @@ def select(ctx, _p):
 @registry.agent("open_items.check")
 def check(ctx, item: dict) -> dict:
     unit = item["unit"]
-    closed, blocking = [], []
+    closed, blocking, dead = [], [], []
     for p in open_list(ctx.ledger, unit):
         note = check_one(ctx, unit, p)
         if note:
             close(ctx, unit, p["id"], note)
             closed.append(p)
-            if p.get("blocks"):
+            if p.get("blocks") and note == UNMERGED:
+                dead.append(f"{p['what']} ({p['ref']})")
+            elif p.get("blocks"):
                 blocking.append(f"{p['what']} — {note}")
     run = _run_daemon(ctx, unit)
     _nudge(ctx, unit)
+    if dead:
+        # 28.11 (ревью сессий 26.11, ADAS-55324 🔴): MR, которого ждала задача, закрыли без мержа — пункт считался
+        # выполненным, task.resume шёл дальше по плану поверх несуществующей правки. Ждать нечего, но и продолжать
+        # без решения человека нельзя: пункт закрыт, задача стоит, мне — «к тебе».
+        ctx.report(
+            unit,
+            f"❗ к тебе: {unit} ждала MR, который закрыли без мержа: {'; '.join(dead)[:300]} — "
+            "продолжение не ставлю; переоткрой MR или скажи, как дальше",
+            once=f"open_items.unmerged:{unit}:{'|'.join(dead)[:120]}",
+        )
+        return {"unit": unit, "closed": len(closed), "started": run, "resumed": False}
     resumed = maybe_resume(ctx, unit, blocking) if blocking else False
     return {"unit": unit, "closed": len(closed), "started": run, "resumed": resumed}
 

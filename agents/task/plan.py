@@ -120,6 +120,12 @@ def _stale_blocks(bodies: list[str]) -> list[str]:
     return out
 
 
+def _wiki(s: str) -> str:
+    """Моноширинный текст Jira `{{x}}` → `` `x` ``. 28.11 (ревью сессий 27.11, ADAS-53850): в промпте плана
+    «{{host_lane}} с явным {{valid}}» ревьюер принял за незаполненные шаблоны, модель — тоже не всегда за код."""
+    return re.sub(r"\{\{([^{}\n]{1,200})\}\}", r"`\1`", s or "")
+
+
 def _comments(tk: dict, limit: int = 15) -> str:
     out = []
     desc = tk.get("description") or ""
@@ -127,7 +133,7 @@ def _comments(tk: dict, limit: int = 15) -> str:
     bodies = _stale_blocks([re.sub(r"\n{3,}", "\n\n", (c.get("body") or "").strip()) for c in cs])
     for c, body in zip(cs, bodies):
         body = _dedupe_blocks(body, desc)
-        out.append(f"--- {c.get('author', '?')}:\n{body[:6000]}")
+        out.append(f"--- {c.get('author', '?')}:\n{_wiki(body[:6000])}")
     return "\n\n".join(out) or "(нет)"
 
 
@@ -184,11 +190,53 @@ def _plan_path(ctx, project: str) -> str:
     return d if os.path.isdir(os.path.join(d, ".git")) else checkout_path(ctx.settings, project)
 
 
+def _mr_branch_note(ctx, key: str, project: str) -> str:
+    """Мой открытый MR задачи в этой репе → его ветка подтянута в клон демона без checkout + как её читать.
+    28.11 (ревью сессий 27.11, ADAS-51624/53850): клон стоял на ветке другой задачи, и модель читала код MR через
+    gitlab_file/gitlab_grep (по 7–11 тыс. знаков). Клон общий — переключать его на время долгого хода нельзя."""
+    gl = getattr(getattr(ctx, "services", None), "gitlab", None)
+    try:
+        mrs = gl.open_mrs() if hasattr(gl, "open_mrs") else []
+    except Exception:  # noqa: BLE001 — без заметки план строится как раньше
+        return ""
+    mr = next(
+        (
+            m
+            for m in mrs or []
+            if str(m.get("id", "")).rsplit("!", 1)[0] == project
+            and key in f"{m.get('title', '')} {m.get('branch', '')}"
+            and m.get("branch")
+        ),
+        None,
+    )
+    path = _plan_path(ctx, project)
+    if not mr or "/.orc/" not in path + "/" or ctx.dry_run:
+        return ""
+    from orchestrator.agents.taskctx import lockdir
+    from orchestrator.services.vcs.net import git_authurl, git_net
+    from orchestrator.services.vcs.repo import repo_lock
+
+    br = mr["branch"]
+    remote = git_authurl(gl, project) or "origin"
+    refspec = f"+refs/heads/{br}:refs/remotes/origin/{br}"
+    with repo_lock(lockdir(ctx), project):
+        r = git_net(["git", "-C", path, "fetch", "-q", remote, refspec], log=ctx.log, what=f"fetch {br}")
+    if r.returncode != 0:
+        return f"; MR задачи {mr['id']} — ветка {br} (в клон не подтянута — код MR: mr_diff / gitlab_file)"
+    return (
+        f"; MR задачи {mr['id']} — ветка {br}, подтянута в клон без checkout: файл — `git show origin/{br}:<путь>`, "
+        f"изменения — `git log -p HEAD..origin/{br}` (gitlab_file для неё не нужен)"
+    )
+
+
 def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     """Ход 1 (orc-reader): подготовка — тип, опорные факты, шаги с done_when.
     → ({type, deliverable, context, analysis, steps, needs, jira_comment}, sid)."""
     checkouts = ctx.settings.get("checkouts", {}) or {}
-    repos = "\n".join(f"- {p} → {repo_dir(ctx, _plan_path(ctx, p))}/{_where(ctx, p)}" for p in checkouts)
+    repos = "\n".join(
+        f"- {p} → {repo_dir(ctx, _plan_path(ctx, p))}/{_where(ctx, p)}{_mr_branch_note(ctx, tk['key'], p)}"
+        for p in checkouts
+    )
     # блок про проезды — только задачам с бэгами (имя бэга или слово «бэг/проезд» в тикете): задаче про код
     # он лишний шум для локальной модели
     txt = " ".join(
@@ -209,7 +257,7 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
             key=tk["key"],
             status=tk.get("status", "?"),
             summary=tk.get("summary", ""),
-            description=(tk.get("description") or "(пусто)").strip(),
+            description=_wiki((tk.get("description") or "(пусто)").strip()),
             comments=_comments(tk),
             ws=workspace(ctx),
             repos=repos or "- (см. каталоги cwd)",
@@ -384,4 +432,16 @@ def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:
             f"- {m['id']} «{str(m.get('title', ''))[:100]}» (ветка {m.get('branch', '?')} → "
             f"{m.get('target', '?')}): {', '.join(files[:files_max]) or '—'}{more}"
         )
-    return "\n".join(lines) or "(нет)"
+    # 28.11 (ревью сессий 27.11, ADAS-55590): репы названы, но у их MR длинные списки файлов — блок 4,2 тыс. знаков,
+    # 57% промпта плана. Потолок по объёму; остальные MR — одной строкой, файлы — mr_diff
+    out, size = [], 0
+    for i, line in enumerate(lines):
+        if out and size + len(line) > OPEN_MRS_CAP:
+            out.append(f"… ещё {len(lines) - i} MR: {', '.join(m['id'] for m in mrs[i:])} (файлы — mr_diff)")
+            break
+        out.append(line)
+        size += len(line)
+    return "\n".join(out) or "(нет)"
+
+
+OPEN_MRS_CAP = 2500  # знаков на блок «ОТКРЫТЫЕ MR» промпта плана

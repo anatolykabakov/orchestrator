@@ -97,6 +97,16 @@ class TestPrereqs(unittest.TestCase):
         self.assertEqual(self.run_check(), [])  # всё закрыто — не проверяем
         self.assertIn("дождались", [e["src"] for e in units.events(self.led, "ADAS-1", 10)])
 
+    def test_mr_closed_without_merge_stops_task_and_asks_me(self):
+        # 28.11 (ревью сессий 26.11, ADAS-55324): MR закрыли без мержа — пункт «выполнен», task.resume шёл дальше
+        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+            TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159")
+        self.gl.states["adas/adas-spec!159"] = "closed"
+        out = self.run_check()
+        self.assertEqual((out[0]["closed"], out[0]["resumed"]), (1, False))
+        self.assertEqual(self.led.work_items("queued"), [])
+        self.assertTrue(any("❗ к тебе" in r and "без мержа" in r for r in self.reports))
+
     def test_release_needs_tag(self):
         P.add(self.ctx, "ADAS-1", "release", "adas/adas-spec!159", "выпуск adas-spec", blocks=True)
         self.gl.states["adas/adas-spec!159"] = "merged"

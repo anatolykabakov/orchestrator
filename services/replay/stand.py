@@ -168,7 +168,16 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
             return f"стенд {sid} готов: {what}"
         if _alive(pid):
             tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.exists() else []
-            return f"стенд {sid} собирается ({what}); последняя строка лога: {tail[0][:200] if tail else '—'}"
+            # 28.11 (ревью сессий 26–27.11, ADAS-51624): «собирается» без срока — модель опрашивала 5–14 раз подряд
+            try:
+                started = json.loads((STANDS / f"{sid}.json").read_text()).get("started") or 0
+            except (OSError, ValueError):
+                started = 0
+            age = f", идёт {int((time.time() - started) // 60)} мин" if started else ""
+            return (
+                f"стенд {sid} собирается ({what}{age}); последняя строка лога: {tail[0][:200] if tail else '—'}. "
+                + _POLL_HINT
+            )
         if log.exists() and "REPLAY_BIN=" not in log.read_text(errors="replace") and d.exists():
             err = [
                 ln
@@ -203,7 +212,13 @@ def stand(pins: list[str], root=None, bag: str = "") -> str:
                 args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(d)
             )
         pid.write_text(str(p.pid))
-        return f"стенд {sid} ({what}) — сборка запущена, обычно 5–20 мин; повтори replay_stand с теми же пинами"
+        return f"стенд {sid} ({what}) — сборка запущена, обычно 5–20 мин. " + _POLL_HINT
+
+
+_POLL_HINT = (
+    "Не опрашивай подряд: повтор replay_stand не чаще раза в 5 мин, между ними — другая работа (код, бэг). "
+    "Делать больше нечего — заверши ход, написав в итоге id стенда и что он ещё собирается."
+)
 
 
 # --- состояние фона по id (стенд s-…, задание ab-…) -------------------------------------------

@@ -117,15 +117,21 @@ def task_busy(ctx, ticket: str) -> bool:
     )
 
 
-def work_prompt(prefix: str, label: str, mr: dict | None, tasks: str, repo) -> str:
-    """Ход работы (тот же, что для комментариев Jira): правка в чекауте MR или работа на чтение."""
-    where = (
-        prompts.render(
-            "jira_comments.work_mr", mr=mr["id"], repo=repo, rules=prompts.render("gitlab_comments.fix_rules")
-        )
-        if repo is not None
-        else prompts.text("jira_comments.work_read")
-    )
+def work_prompt(prefix: str, label: str, mr: dict | None, tasks: str, repo, ctx=None, sid: str = "", sent=None) -> str:
+    """Ход работы (тот же, что для комментариев Jira): правка в чекауте MR или работа на чтение.
+    ctx и sid — правила правки в сессию один раз, дальше ссылкой (28.11, ревью сессий: «Правила правки по ревью»
+    целиком в каждом ходе); sent — список, куда дописать ушедшие целиком (для prompts.mark_sent после хода)."""
+    if repo is None:
+        where = prompts.text("jira_comments.work_read")
+    else:
+        if ctx is not None:
+            rules, kinds = prompts.rules(ctx, sid, "gitlab_comments.fix_rules", "Правила правки по ревью")
+            rules = rules.rstrip("\n")
+            if sent is not None:
+                sent.extend(kinds)
+        else:
+            rules = prompts.render("gitlab_comments.fix_rules")
+        where = prompts.render("jira_comments.work_mr", mr=mr["id"], repo=repo, rules=rules)
     return prefix + prompts.render("jira_comments.work", ticket=label, where=where, tasks=tasks)
 
 
@@ -417,18 +423,20 @@ def run_work(ctx, p) -> dict:
         def message_for(done):
             return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" (по просьбе {', '.join(who)})"
 
+        sent: list[str] = []
         done, skipped, sha, pushed, sid, bad = work.execute(
             ctx,
             eng,
             sid,
             mr,
-            lambda repo: work_prompt(prefix, p.get("label") or ticket, mr, tasks, repo),
+            lambda repo, sid0=sid: work_prompt(prefix, p.get("label") or ticket, mr, tasks, repo, ctx, sid0, sent),
             "actwork",
             message_for,
             ns=[it["n"] for it in items],
         )
         if sid and not ctx.dry_run:
             save_session(ctx, skey, sid, "actwork", eng)
+            prompts.mark_sent(ctx, sid, sent)
     if bad:
         raise RuntimeError(f"{p.get('label') or skey}: ход работы не разобран — повторю")
     if mr and done and not pushed and not ctx.dry_run:

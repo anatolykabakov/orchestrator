@@ -205,6 +205,12 @@ def events(ctx, name: str, since: float, sid: str = "", until: float | None = No
         for at, action, target, status, detail in rows
     ]
     projects = {m.split("!", 1)[0] for m in mrs}
+    # 28.11 (ревью ADAS-53850 26.11: «push navigation 13:04 без build-gate» — гейт был, 13:03–13:04 зелёный): push
+    # задачи пишется в audit путём репы или ключом тикета, без «!N» — проект не попадал в список, гейт не находился.
+    # Проекты — ещё и репы из checkouts, названные в строках audit (target или detail)
+    text = " ".join(f"{r[2]} {r[4]}" for r in rows)
+    projects |= {p for p in ((getattr(ctx, "settings", None) or {}).get("checkouts") or {}) if p in text}
+    projects |= {r[2].split("!", 1)[0] for r in rows if r[1] == "git.push" and "/" in str(r[2])}
     lines += _gate_lines(_log_path(ctx), projects, since, until)
     return [text for _at, text in sorted(lines, key=lambda x: x[0])]
 

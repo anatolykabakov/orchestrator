@@ -136,6 +136,22 @@ class TestSessionReview(unittest.TestCase):
         self.assertEqual(len(gates), 3)  # чужая репа не попала
         self.assertIn("зелёный", gates[-1])
 
+    def test_task_push_without_mr_id_still_finds_gate(self):
+        """28.11 (ревью ADAS-53850 26.11): push задачи — в audit путём репы и веткой, без «!N»; гейт был, но ревьюер
+        его не видел и написал «push без build-gate»."""
+        tmp = tempfile.mkdtemp()
+        led = Ledger(os.path.join(tmp, "l.db"))
+        log = os.path.join(tmp, "orchestrator.log")
+        with open(log, "w") as f:
+            f.write("2026-11-26 13:04:55 [info] [job:work] build-gate adas/software/navigation/navigation: зелёный\n")
+        ctx = SimpleNamespace(ledger=led, log=SimpleNamespace(_fh=SimpleNamespace(name=log)))
+        led.audit("git.push", "adas/software/navigation/navigation", detail="orc/ADAS-53850 → deaa5f0f")
+        import datetime as dt
+
+        since = dt.datetime(2026, 11, 26, 13, 0).timestamp()
+        ev = R.events(ctx, "ADAS-53850", since, until=R.time.time() + 60)
+        self.assertTrue(any("build-gate adas/software/navigation/navigation зелёный" in e for e in ev))
+
     def test_review_runs_engine_saves_and_reports(self):
         tmp = tempfile.mkdtemp()
         led = Ledger(os.path.join(tmp, "l.db"))

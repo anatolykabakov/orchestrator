@@ -527,18 +527,20 @@ def _run_queued(ctx, p) -> dict:
     skey, _ = core.session_for(key, None, "")
     sid, prefix = open_task_session(ctx, skey, key, None, "taskreview-ctx", eng=eng)
     tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)
+    sent: list[str] = []
     done, skipped, sha, pushed, sid, bad = work.execute(
         ctx,
         eng,
         sid,
         mr,
-        lambda repo: act.work_prompt(prefix, key, mr, tasks, repo),
+        lambda repo, sid0=sid: act.work_prompt(prefix, key, mr, tasks, repo, ctx, sid0, sent),
         "taskreview",
         lambda d: "fix: " + "; ".join(x["summary"] for x in d.values())[:200] + f" ({key})",
         ns=[n for n, _ in works],
     )
     if sid and not ctx.dry_run:
         save_session(ctx, skey, sid, "taskreview", eng)
+        prompts.mark_sent(ctx, sid, sent)
     if bad:
         raise RuntimeError(f"{key}: ход доработки по ревью задачи не разобран — повторю")
     short = mr["id"].rsplit("/", 1)[-1]
