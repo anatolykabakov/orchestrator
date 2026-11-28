@@ -193,7 +193,11 @@ def _fetch_missing(path: str, args: list[str]) -> bool:
     if not shas:
         return False
     remote = git_authurl(gl, project) or "origin"
-    r = run_git(path, "fetch", "-q", "--no-tags", remote, *shas, timeout=300)
+    # git_net, а не run_git(timeout=…): TimeoutExpired нёс в тексте командную строку с PAT, и server.py отдавал её
+    # модели (ревью 28.11); у git_net — граница по времени без исключения и окружение без паролей
+    from orchestrator.services.vcs.net import git_net
+
+    r = git_net(["git", "-C", path, "fetch", "-q", "--no-tags", remote, *shas], what="git_read fetch")
     return r.returncode == 0
 
 

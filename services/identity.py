@@ -11,7 +11,7 @@ import os
 import re
 from functools import lru_cache
 
-SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY|_PAT\b|CREDENTIAL", re.I)
+SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY|_PAT(?:\b|_)|CREDENTIAL", re.I)
 
 
 def safe_env(**extra) -> dict:

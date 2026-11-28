@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 
 
@@ -101,7 +102,8 @@ def _call_one(tools: dict, cache: dict, lock, mid, name: str, args: dict, key) -
                     while len(cache) > CACHE_MAX:
                         cache.pop(next(iter(cache)))
         except Exception as e:  # noqa: BLE001 — ошибка тулзы = текст агенту, не краш
-            text = f"ERROR: {type(e).__name__}: {e}"
+            # PAT в URL (https://oauth2:<PAT>@…) из текста исключения — модели не отдаём (ревью 28.11)
+            text = re.sub(r"oauth2:[^@\s]+@", "oauth2:***@", f"ERROR: {type(e).__name__}: {e}")
     _send({"jsonrpc": "2.0", "id": mid,
            "result": {"content": [{"type": "text", "text": str(text)[:400_000]}], "isError": False}})
 

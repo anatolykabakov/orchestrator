@@ -19,6 +19,9 @@ _ENV = _safe(GIT_TERMINAL_PROMPT="0")  # не висеть на запросе �
 def git(path: str, *args: str, env=None, timeout=None) -> subprocess.CompletedProcess:
     """`git -C path …` — одна функция на все локальные команды по чекауту (27.11, ревью: было 5 хелперов и 42 прямых
     subprocess.run(["git", …])). Сеть с повтором без прокси — git_net; таймаут — как у subprocess (TimeoutExpired)."""
+    # без env — окружение без паролей демона (ревью 28.11: git по клону, где модель правила файлы, мог запустить чужую
+    # команду через конфиг/hooks — с ATOM_*_PASSWORD в окружении)
+    env = env if env is not None else _safe(GIT_TERMINAL_PROMPT="0")
     return subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, env=env, timeout=timeout)
 
 

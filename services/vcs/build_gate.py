@@ -261,7 +261,10 @@ def precommit_fix(wt: str, files: list[str] | None = None, log=None, amend: bool
     try:
         for _ in range(2):
             stage_all(wt)
-            r = subprocess.run([exe, "run", "--files", *files], cwd=wt, capture_output=True, text=True, timeout=900)
+            # хуки репы — её код (и правки модели в .pre-commit-config.yaml): без паролей демона (ревью 28.11)
+            r = subprocess.run(
+                [exe, "run", "--files", *files], cwd=wt, capture_output=True, text=True, timeout=900, env=_safe()
+            )
             if r.returncode == 0:
                 break
         else:

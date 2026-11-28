@@ -123,6 +123,29 @@ def _is_own(dest: str) -> bool:
     return own
 
 
+# Ключи .git/config, через которые git сам запускает команду: модель с правом правки клона могла бы вписать туда
+# свою — и её выполнил бы следующий git демона (ревью 28.11). Правка .git модели запрещена (opencode-agents.json),
+# а при каждой подготовке клона ключи и hooks всё равно сбрасываются.
+_EXEC_KEYS = ("core.fsmonitor", "core.hooksPath", "core.sshCommand", "core.pager", "core.editor", "diff.external")
+
+
+def _sanitize_git(dest: str, log=None) -> None:
+    for key in _EXEC_KEYS:
+        if _run(["git", "-C", dest, "config", "--local", "--get-all", key]).stdout.strip():
+            _run(["git", "-C", dest, "config", "--local", "--unset-all", key])
+            if log:
+                log.warn(f"{dest}: в .git/config был {key} — снят (git запускал бы его команду)")
+    hooks = os.path.join(dest, ".git", "hooks")
+    for name in os.listdir(hooks) if os.path.isdir(hooks) else []:
+        if not name.endswith(".sample"):
+            try:
+                os.remove(os.path.join(hooks, name))
+            except OSError:
+                pass
+            if log:
+                log.warn(f"{dest}: hook {name} удалён (демон хуков в своих клонах не ставит)")
+
+
 def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | None:
     """Рабочее дерево репы на ветке MR в состоянии origin — в своём клоне демона (daemon_path).
     Клона нет — локальный клон ручного чекаута (объекты жёсткими ссылками) или, если ручного нет,
@@ -170,6 +193,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
         return None
     # чистое дерево (ДО кодера): сносим правки рабочего дерева и build, фетчим и переключаемся на ветку
     # MR в состоянии origin (локальное затирается, клон — только демона).
+    _sanitize_git(dest, log)
     abort_unfinished(dest, log)
     _run(["git", "-C", dest, "checkout", "--", "."])
     _run(["git", "-C", dest, "clean", "-ffdq"])

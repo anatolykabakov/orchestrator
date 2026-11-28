@@ -180,7 +180,10 @@
       "permission": {
         "edit": {
           "*": "allow",
-          "/workspace/.conan2/**": "deny"
+          "/workspace/.conan2/**": "deny",
+          "**/.git/**": "deny",
+          ".git/**": "deny",
+          "**/.git": "deny"
         },
         "webfetch": "deny",
         "bash": {
