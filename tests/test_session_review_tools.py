@@ -59,6 +59,20 @@ class TestCtestFilter(unittest.TestCase):
         self.assertEqual(seen[1]["ORC_TEST_FILTER"], "Dedup")
 
 
+class TestInfraFlag(unittest.TestCase):
+    def test_compile_error_after_infra_retry_is_not_infra(self):
+        """Аудит 28.11: попытка 0 — conan-remote, попытка 1 — ошибка компиляции: флаг «инфраструктура» не залипает."""
+        runs = iter([
+            SimpleNamespace(returncode=1, stdout="ERROR: Remote 'atom' not available", stderr=""),
+            SimpleNamespace(returncode=1, stdout="src/a.cpp:3:5: error: 'x' was not declared in this scope", stderr=""),
+        ])
+        with mock.patch.object(BG, "verify_cmd", return_value=("bash x", "репы")), \
+                mock.patch.object(BG, "_bounded", side_effect=lambda *a, **k: next(runs)), \
+                mock.patch.object(BG, "_save_build_log"), mock.patch("time.sleep"):
+            self.assertFalse(BG.build_ok({"build_infra_retries": 1}, "g/p", "/w", require=True))
+        self.assertNotIn("g/p", BG._LAST_INFRA)
+
+
 class TestConanInclude(unittest.TestCase):
     def test_lock_versions_to_include_dirs(self):
         home = tempfile.mkdtemp()

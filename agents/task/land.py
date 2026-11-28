@@ -90,6 +90,18 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "",
         return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, mine[0]["id"]
     # 27.11 ADAS-55590: шаг rc с base rc!1 и new_mr ушёл веткой от пустого master — base плана (stack_base: мой
     # открытый MR той же репы) не сбрасываем; в открытый MR задачи new_mr не коммитит и так (existing выше)
+    # аудит 28.11: ветка orc/<KEY> уже есть на GitLab, а открытого MR нет — новая ветка от базы с тем же именем
+    # отвергалась push'ем каждый прогон. Ветка без единого MR (push прошёл, create_mr упал) — продолжаем её, MR создаст
+    # push_branch_mr; у ветки был MR (влит/закрыт) — её коммиты не наши: новое имя с суффиксом
+    if hasattr(gl, "branch_sha") and gl.branch_sha(repo, branch):
+        history = gl.mrs_of_branch(repo, branch) if hasattr(gl, "mrs_of_branch") else None
+        if history == []:
+            return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, ""
+        base_name = branch
+        for n in range(2, 10):
+            branch = f"{base_name[:60]}-{n}"
+            if not gl.branch_sha(repo, branch):
+                break
     wt = fresh_worktree(ctx.settings, gl, repo, base_branch or gl.default_branch(repo), branch, ctx.log)
     return wt, branch, ""
 
@@ -445,7 +457,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         return
     if red and os.path.exists(red):
         os.remove(red)  # запушено — патч не нужен
-    mark("запушено", done, mr=mr_ref)
+    mark("запушено" if mr_ref else "запушено, MR не создан (GitLab) — создам следующим прогоном", done, mr=mr_ref)
 
 
 _PATH = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]+\.[A-Za-z]{1,5})\b")

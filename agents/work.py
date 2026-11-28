@@ -333,8 +333,13 @@ def push_branch_mr(
         return "failed", mr_ref
     remember_push(ctx, _git(wt, "rev-parse", "HEAD").strip())
     if not mr_ref:
-        # target — ветка базового MR (цепочка задач); иначе дефолтная
-        mr_ref = gl.create_mr(repo, branch, target or gl.default_branch(repo), mr_title, mr_body) or ""
+        # target — ветка базового MR (цепочка задач); иначе дефолтная. Сбой создания (502/таймаут/409) — push засчитан,
+        # MR создастся следующим прогоном: _checkout продолжит ветку без MR (аудит 28.11: исключение уходило наружу)
+        try:
+            mr_ref = gl.create_mr(repo, branch, target or gl.default_branch(repo), mr_title, mr_body) or ""
+        except Exception as e:  # noqa: BLE001
+            ctx.log.warn(f"{ref}: ветка {branch} запушена, MR не создан ({type(e).__name__}: {str(e)[:160]})")
+            mr_ref = ""
     if mr_ref and seen:
         mark_seen(ctx, seen, mr_ref, _git(wt, "rev-parse", "HEAD").strip())
     return "pushed", mr_ref

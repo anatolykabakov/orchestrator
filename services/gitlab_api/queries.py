@@ -32,6 +32,20 @@ class MrQueriesMixin:
             return [self._mr_dict(t) for t in self.targets]
         return self._snap("open", projects, lambda: self._open_mrs(projects))
 
+    def mrs_of_branch(self, project: str, branch: str) -> list[dict] | None:
+        """MR с исходной веткой branch в любом состоянии → [{iid, state}]; None — не узнали (GitLab недоступен)."""
+        from urllib.parse import quote
+
+        try:
+            rows = self.cli.json(
+                "GET",
+                f"/api/v4/projects/{self._enc(project)}/merge_requests"
+                f"?source_branch={quote(branch, safe='')}&state=all&per_page=20",
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        return [{"iid": m.get("iid"), "state": m.get("state")} for m in rows or []]
+
     def _open_mrs(self, projects=None) -> list[dict]:
         """Мои открытые MR: автор я или я в Assignees (без дублей, порядок — сначала свои)."""
         me = self.me()

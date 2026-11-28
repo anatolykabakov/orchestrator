@@ -93,6 +93,9 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False, t
     _LAST_LOG.pop(project, None)  # причина красной — только из ЭТОЙ сборки (26.11: таймаут брал вчерашний лог)
     _LAST_TIMEOUT.pop(project, None)
     for attempt in range(retries + 1):
+        # причина — только последней попытки (ревью 28.11: попытка 0 упала на conan, попытка 1 — на компиляции, а флаг
+        # «инфраструктура» оставался, land_check отвечал INFRA_PREFIX — правку откатывали как «сеть», не чинили)
+        _LAST_INFRA.pop(project, None)
         with slot(f"verify {project}", log):  # одна тяжёлая работа на машину (services/vcs/heavy.py)
             env = _safe(ORC_TEST_FILTER=test_filter) if test_filter else None
             r = _bounded(cmd, timeout=limit, shell=True, cwd=wt, env=env)
