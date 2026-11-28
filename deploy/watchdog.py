@@ -6,9 +6,10 @@
 - запущен, но лог молчит дольше ORC_WATCHDOG_SILENT_MIN (деф. 90) → строка в канал, без перезапуска
   (долгая джоба — сборка в CI — законно молчит);
 - идёт deploy/restart.sh (его stop ждёт джобу до часа) — не вмешиваемся.
-- NetBird (VPN к корпу): не подключён (NeedsLogin / Management не Connected) → `netbird up --no-browser`
-  в фоне (сокет демона NetBird открыт пользователю, sudo не нужен), SSO-ссылка из его вывода — в канал;
-  Mattermost доступен и без VPN (time.e-kama.com — напрямую). Пока ждёт входа — повторно не запускаем.
+- NetBird (VPN к корпу): не подключён (NeedsLogin / Management не Connected) → хранитель входа (тот же файл,
+  `--netbird-keeper`, отдельный процесс): держит `netbird up --no-browser` живым (сокет демона NetBird открыт
+  пользователю, sudo не нужен), SSO-ссылка — в одном посте канала, правится на свежую, пока не войдёшь;
+  подключился — пост удаляется. Mattermost доступен и без VPN (time.e-kama.com — напрямую).
 Сообщения — один раз на событие (состояние в ~/.cache/orc-watchdog.json).
 """
 
@@ -60,38 +61,94 @@ def _drop(post_id: str) -> None:
 NB_LOG = pathlib.Path.home() / ".cache" / "orc-netbird-up.log"
 
 
+# 28.11: ссылка входа живёт, пока ждёт её `netbird up` — несколько минут, потом «context canceled». Сторож раз в
+# 10 мин постил новую ссылку: к клику она почти всегда была мёртвой («не удаётся получить доступ к сайту»), а в
+# канале копились посты (57 за полдня). Ссылка из чата работала — её открывали сразу. Теперь, пока VPN не
+# поднят, вход держит отдельный процесс на хосте (хранитель): кончилось ожидание — сразу новый `netbird up`, и
+# ссылка в ОДНОМ посте канала правится на свежую; подключился — пост удаляется, строка «подключён».
+KEEPER = pathlib.Path.home() / ".cache" / "orc-netbird-keeper.json"  # {post, since}
+KEEPER_ARG = "--netbird-keeper"
+KEEPER_MAX_S = 24 * 3600
+
+
+def _keeper_running() -> bool:
+    return _sh("pgrep", "-f", f"watchdog.py {KEEPER_ARG}").returncode == 0
+
+
+def _keeper_state() -> dict:
+    try:
+        return json.loads(KEEPER.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def _netbird(st: dict, now: str) -> None:
-    """VPN не подключён → вход через SSO: ссылка в канал; подключился — строка «подключён».
-    Логика входа — services/integrations/netbird (та же, что у MCP orcgitlab.netbird для чата)."""
+    """VPN не подключён → хранитель входа (ссылка в канал, всегда свежая); подключился — хранитель сам убирает
+    пост. Логика входа — services/integrations/netbird (та же, что у MCP orcgitlab.netbird для чата)."""
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # ~/atom — пакет orchestrator
     from orchestrator.services.integrations import netbird
 
-    d = netbird.login()
-    if d["connected"]:
-        if st.get("nb_down"):
-            _drop(st.get("nb_post", ""))  # ссылка входа больше не нужна
-            _post(f"NetBird подключён ({now})")
-        st.update(nb_down=False, nb_link="", nb_post="")
+    if netbird.is_connected(netbird._status_text()):
+        if not _keeper_running() and _keeper_state().get("post"):  # хранитель умер (перезагрузка) с постом
+            _drop(_keeper_state()["post"])
+            KEEPER.unlink(missing_ok=True)
+        st["nb_down"] = False
         return
     st["nb_down"] = True
-    link = d.get("link", "")
-    if link and link != st.get("nb_link"):
-        # 28.11: ссылка новая на каждый запуск входа (раз в 10 мин, пока не войдёшь) — 57 постов за полдня. Новый
-        # пост (чтобы пришло уведомление), прошлый — удалить: в канале одна живая ссылка
-        pid = _post(
-            f"❗ NetBird требует входа ({now}) — открой ссылку и войди: {link}\n"
-            "Демон ходит в GitLab/Jira через VPN: пока не войдёшь, джобы падают по таймаутам.\n"
-            + netbird.FINISH_HINT
-        )
-        if pid:
-            _drop(st.get("nb_post", ""))
-            st.update(nb_link=link, nb_post=pid)
-    elif not link and not st.get("nb_link"):
-        _post(
-            f"❗ NetBird не подключён ({now}), ссылку на вход получить не удалось: "
-            f"`netbird status` / `netbird up` на gmktec; вывод: {NB_LOG}"
-        )
-        st["nb_link"] = "-"
+    if not _keeper_running():
+        with open(NB_LOG.with_suffix(".keeper.log"), "a") as f:
+            subprocess.Popen(
+                [sys.executable, str(pathlib.Path(__file__).resolve()), KEEPER_ARG],
+                stdout=f, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+
+
+def keeper() -> int:
+    """Держит вход в NetBird, пока не подключились: ссылка в одном посте канала всегда от живого `netbird up`."""
+    import time
+
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+    from orchestrator.services.integrations import netbird
+    from orchestrator.services.integrations.mattermost import MattermostLive
+
+    ks = _keeper_state()
+    since = ks.get("since") or dt.datetime.now().strftime("%d.%m %H:%M")
+    post, last, t0, no_link = ks.get("post", ""), "", time.time(), 0
+    while time.time() - t0 < KEEPER_MAX_S:
+        d = netbird.login(wait_link_s=15)  # ожидание кончилось — запускает новый `netbird up`
+        if d["connected"]:
+            _drop(post)
+            _post(f"NetBird подключён ({dt.datetime.now().strftime('%d.%m %H:%M')})")
+            KEEPER.unlink(missing_ok=True)
+            return 0
+        link = d.get("link", "")
+        no_link = 0 if link else no_link + 1
+        text = ""
+        if link and link != last:
+            text = (
+                f"❗ NetBird требует входа (с {since}) — открой ссылку и подтверди вход: {link}\n"
+                "Ссылка в этом посте обновляется сама, пока не войдёшь. Демон ходит в GitLab/Jira через VPN — "
+                "до входа джобы падают по таймаутам."
+            )
+        elif no_link == 8 and not last:  # ~2 мин без ссылки — сказать, что вход не запускается
+            text = (
+                f"❗ NetBird не подключён (с {since}), ссылку на вход получить не удалось: "
+                f"`netbird status` / `netbird up` на gmktec; вывод: {NB_LOG}"
+            )
+        if text:
+            try:
+                if post and post != "?":
+                    MattermostLive().update_post(post, f"**watchdog**\n• {text}")
+                else:
+                    post = _post(text)
+            except Exception as e:  # noqa: BLE001 — пост удалили руками / сеть: новый пост
+                print(f"keeper: правка поста {post} — {type(e).__name__}: {e}", file=sys.stderr)
+                post = _post(text)
+            if post:
+                last = link or last
+                KEEPER.write_text(json.dumps({"post": post, "since": since}))
+        time.sleep(5)
+    return 1
 
 
 def _restarting() -> bool:
@@ -141,4 +198,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(keeper() if KEEPER_ARG in sys.argv[1:] else main())

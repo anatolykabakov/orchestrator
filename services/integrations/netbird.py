@@ -124,40 +124,6 @@ def check(wait_s: float = 0) -> dict:
     return d
 
 
-# 28.11: ссылка входа — PKCE с redirect_uri=http://localhost:53000: после подтверждения браузер человека идёт на
-# localhost СВОЕЙ машины («не удаётся получить доступ к сайту»), а код ждёт `netbird up` на gmktec. Флага
-# --use-device-code в NetBird 0.81.5 нет. Довести вход: адрес той страницы (с ?code=&state=) прислать в чат —
-# finish() отдаёт его ожидающему `netbird up` на localhost хоста (контейнер демона — network_mode: host).
-FINISH_HINT = (
-    "Если после подтверждения браузер открыл http://localhost:53000/… с ошибкой «не удаётся получить доступ» — это "
-    "нормально: скопируй адрес из строки браузера целиком и пришли в чат с @qwen («@qwen netbird <адрес>»), вход "
-    "завершится на gmktec. Ссылка живёт несколько минут."
-)
-CALLBACK = re.compile(r"^http://(?:localhost|127\.0\.0\.1):53000/?\?(?=.*\bcode=)(?=.*\bstate=)[\w\-.~%&=+/]+$")
-
-
-def finish(callback: str, wait_s: float = 30) -> dict:
-    """Адрес страницы, куда SSO вернул браузер (http://localhost:53000/?code=…&state=…) → тому же адресу на
-    localhost хоста, где его ждёт `netbird up`; затем ждать подключения до wait_s."""
-    import urllib.error
-    import urllib.request
-
-    url = (callback or "").strip().strip("<>`'\"")
-    if not CALLBACK.match(url):
-        return {"connected": None, "link": "", "error": "нужен адрес вида http://localhost:53000/?code=…&state=… целиком"}
-    try:
-        urllib.request.urlopen("http://127.0.0.1:53000/" + url.split("/", 3)[3].lstrip("/"), timeout=15).read()
-    except urllib.error.HTTPError:
-        pass  # netbird отвечает своей страницей — код принят или нет, решит статус
-    except OSError as e:
-        return {
-            "connected": None,
-            "link": "",
-            "error": f"на gmktec вход уже не ждёт ({type(e).__name__}) — ссылка устарела, нужна новая: этот же вызов без callback",
-        }
-    return check(wait_s)
-
-
 def render(d: dict) -> str:
     if d.get("connected"):
         return "NetBird подключён: корп-сеть (GitLab, Jira) доступна."
@@ -166,8 +132,7 @@ def render(d: dict) -> str:
     if d.get("link"):
         return (
             f"NetBird не подключён ({d.get('state', '')}). Открой ссылку и войди (почта atom.team + 2ФА): {d['link']}\n"
-            "Вход ждёт сам — после входа сеть поднимется через несколько секунд; проверить — этот же вызов ещё раз.\n"
-            + FINISH_HINT
+            "Вход ждёт сам — после входа сеть поднимется через несколько секунд; проверить — этот же вызов ещё раз."
         )
     return f"NetBird не подключён ({d.get('state', '')}), ссылку получить не удалось — вывод: {NB_LOG}"
 

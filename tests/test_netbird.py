@@ -69,20 +69,6 @@ class NetbirdTest(unittest.TestCase):
         self.assertIsNone(d["connected"])
         self.assertIn("orc-netbird.path", N.render(d))
 
-    def test_finish_passes_browser_callback_to_waiting_netbird(self):
-        """28.11: SSO вернул браузер человека на localhost:53000 его машины — адрес той страницы доводит вход на gmktec."""
-        cb = "http://localhost:53000/?state=d819f28895ee1c29b89a2a78744419062d8c75dc44130277&code=ab.CD-12_x"
-        for bad in ("http://evil.example/?code=1&state=2", "http://localhost:53000/?code=1", "file:///etc/passwd"):
-            self.assertIsNone(N.finish(bad)["connected"])
-        with mock.patch("urllib.request.urlopen") as op, \
-                mock.patch.object(N, "check", return_value={"connected": True}) as chk:
-            d = N.finish(f"<{cb}>", wait_s=5)
-        self.assertEqual(op.call_args[0][0], "http://127.0.0.1:53000/?" + cb.split("?", 1)[1])
-        chk.assert_called_once_with(5)
-        self.assertTrue(d["connected"])
-        with mock.patch("urllib.request.urlopen", side_effect=ConnectionRefusedError()):
-            self.assertIn("устарела", N.render(N.finish(cb)))
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,8 +41,6 @@ def _netbird(a):
     from orchestrator.services.integrations import netbird
 
     wait = min(300.0, float(a.get("wait") or 0)) if str(a.get("wait") or "0").replace(".", "", 1).isdigit() else 0.0
-    if a.get("callback"):  # 28.11: человек прислал адрес localhost:53000/?code=… — довести вход на хосте
-        return netbird.render(netbird.finish(str(a["callback"]), wait or 30))
     return netbird.render(netbird.check(wait))
 
 
@@ -94,13 +92,11 @@ def _build_check(a):
 
 TOOLS = {
     "netbird": (
-        {"wait": _NUM, "callback": _STR},
+        {"wait": _NUM},
         [],
         "Корп-VPN NetBird (доступ к GitLab/Jira): статус; не подключён — сам запускает вход и возвращает "
         "SSO-ссылку — отдай её человеку дословно (он открывает, входит atom.team + 2ФА, сеть поднимается сама). "
-        "wait=N — подождать подключения до N секунд (≤300) после того, как человек вошёл. "
-        "callback — человек прислал адрес http://localhost:53000/?code=…&state=… (страница после входа, которая у "
-        "него не открылась): передай его целиком, вход завершится на gmktec.",
+        "wait=N — подождать подключения до N секунд (≤300) после того, как человек вошёл.",
         _netbird,
     ),
     "build_check": (
