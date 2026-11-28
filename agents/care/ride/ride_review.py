@@ -34,12 +34,20 @@ def ride_versions(ctx, bag: str, sha: str = "") -> list[str] | None:
         sha, _why = facts.resolve(gl, bag)
     if not sha:
         return None
-    refs = (
-        gl.cli.json(
-            "GET", f"/api/v4/projects/{facts._enc(facts.ADCU)}/repository/commits/{sha}/refs?type=branch&per_page=100"
+    try:
+        refs = (
+            gl.cli.json(
+                "GET", f"/api/v4/projects/{facts._enc(facts.ADCU)}/repository/commits/{sha}/refs?type=branch&per_page=100"
+            )
+            or []
         )
-        or []
-    )
+    except Exception as e:  # noqa: BLE001
+        # 28.11: бег BAG_2026_11_27_08_45_42 (vc-lot-1) снят на прошивке, коммита которой нет в adcu_soc_sw (сборка
+        # не из репы) — 404 ронял весь select, ride-review не разбирал ни одного бега. Сборку не определить — None
+        if "404" not in str(e):
+            raise
+        ctx.log.info(f"ride_review {bag}: коммита прошивки {sha[:10]} нет в adcu_soc_sw — версию наката не определить")
+        return None
     names = {str(r.get("name", "")) for r in refs}
     if "master" in names:
         return []  # коммит master есть во всех накатах после него: это не сборка наката

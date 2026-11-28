@@ -229,5 +229,20 @@ class TestRideReview(unittest.TestCase):
             self._run("не json")
 
 
+class TestRideVersions(unittest.TestCase):
+    def test_firmware_commit_missing_in_repo_is_unknown_not_crash(self):
+        """28.11: коммит прошивки бега не из adcu_soc_sw → 404 ронял весь select ride-review."""
+
+        def boom(*a, **k):
+            raise RuntimeError("HTTP Error 404: Not Found")
+
+        gl = SimpleNamespace(cli=SimpleNamespace(json=boom))
+        ctx = SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True))
+        self.assertIsNone(RR.ride_versions(ctx, "BAG_2026_11_27_08_45_42", "6862326d640e"))
+        gl.cli.json = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("HTTP Error 502"))
+        with self.assertRaises(RuntimeError):  # сбой GitLab — не «сборку не определить», прогон повторится
+            RR.ride_versions(ctx, "BAG_x", "abc")
+
+
 if __name__ == "__main__":
     unittest.main()
