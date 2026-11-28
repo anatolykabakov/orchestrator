@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 from orchestrator import paths
-from orchestrator.services.vcs.run import _bounded, _run, git, run_git
+from orchestrator.services.vcs.run import _bounded, _run, _safe, git, run_git
 from orchestrator.services.vcs.worktree import discard, stage_all
 
 
@@ -62,11 +62,13 @@ def verify_cmd(settings, project: str, wt: str = "") -> tuple[str | None, str]:
     return None, ""
 
 
-def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -> bool:
+def build_ok(settings, project: str, wt: str, log=None, require: bool = False, test_filter: str = "") -> bool:
     """Build-gate (сборка+тесты) перед пушем — команда verify_cmd.
 
     require=True: нет команды → НЕ verified → False,
     пуш невозможен, пока не сказано, как собирать. require=False — мягкий (fix_pipeline).
+    test_filter — только для build_check модели: регэксп имён тестов (ORC_TEST_FILTER → ctest -R), корпус LMB не
+    гоняется. Гейт перед push его не передаёт.
     """
     cmd, origin = verify_cmd(settings, project, wt)
     if not cmd:
@@ -77,7 +79,11 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
             )
         return not require
     if log:
-        log.info(f"build-gate {project}: сборка…" + (f" (verify {origin})" if origin.startswith("по умолч") else ""))
+        log.info(
+            f"build-gate {project}: сборка…"
+            + (f" (verify {origin})" if origin.startswith("по умолч") else "")
+            + (f" (тесты по фильтру {test_filter!r})" if test_filter else "")
+        )
     limit = int((settings.get("build_timeout_s") if settings else None) or 7200)
     retries = int((settings.get("build_infra_retries") if settings else None) or 2)
     pause = float((settings.get("build_infra_pause_s") if settings else None) or 60)
@@ -88,7 +94,8 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False) -
     _LAST_TIMEOUT.pop(project, None)
     for attempt in range(retries + 1):
         with slot(f"verify {project}", log):  # одна тяжёлая работа на машину (services/vcs/heavy.py)
-            r = _bounded(cmd, timeout=limit, shell=True, cwd=wt)
+            env = _safe(ORC_TEST_FILTER=test_filter) if test_filter else None
+            r = _bounded(cmd, timeout=limit, shell=True, cwd=wt, env=env)
         if r is None:
             if log:
                 log.info(f"build-gate {project}: таймаут {limit} с — сборка прервана, считаю красной")

@@ -92,11 +92,24 @@ def _gitlab_file(a):
 GROUP_GREP_S = 120  # поиск по группе — не дольше, дальше частичный ответ с подсказкой сузить
 
 
+def _files_only(keys: list[str]) -> str:
+    """«файл: N» вместо строк с текстом — ответ на «есть ли / кто использует» (28.11, ревью сессий: 10 тыс. знаков
+    тел строк ради вывода «потребителя нет»)."""
+    import collections
+
+    n = collections.Counter(keys)
+    return _cap_lines([f"{k}: {c}" for k, c in sorted(n.items())]) or "нет совпадений"
+
+
 def _gitlab_grep(a):
+    files = str(a.get("files") or "").lower() in ("1", "true", "yes", "да")
     if a.get("group") and not a.get("project"):
         st: dict = {}
         hits = C._gl().group_grep(a["group"], a["query"], int(a.get("limit") or 300), budget_s=GROUP_GREP_S, stats=st)
-        text = _cap_lines([f"{pr} {p}:{ln}: {t[:300]}" for pr, p, ln, t in hits]) or "нет совпадений"
+        if files:
+            text = _files_only([f"{pr} {p}" for pr, p, _ln, _t in hits])
+        else:
+            text = _cap_lines([f"{pr} {p}:{ln}: {t[:300]}" for pr, p, ln, t in hits]) or "нет совпадений"
         if st.get("scanned", 0) < st.get("total", 0):
             text += (
                 f"\n(просмотрено {st['scanned']} из {st['total']} реп за {st['seconds']} с — дальше не ищу: сузь группу "
@@ -104,6 +117,8 @@ def _gitlab_grep(a):
             )
         return text
     hits = C._gl().grep(a["project"], a["query"], a.get("ref"), int(a.get("limit") or 100))
+    if files:
+        return _files_only([p for p, _ln, _t in hits])
     return _cap_lines([f"{p}:{ln}: {t[:400]}" for p, ln, t in hits]) or "нет совпадений"
 
 
@@ -195,13 +210,14 @@ TOOLS = {
         _gitlab_file,
     ),
     "gitlab_grep": (
-        {"project": _STR, "group": _STR, "query": _STR, "ref": _STR, "limit": _STR},
+        {"project": _STR, "group": _STR, "query": _STR, "ref": _STR, "limit": _STR, "files": _STR},
         ["query"],
         "Поиск по коду (по ключевым словам, не regex), до limit совпадений: project — одна репа на ref; "
         "group вместо project — все репы группы с подгруппами (дефолтные ветки), напр. "
         "adas/software/feature_implementation — функции. По группе — не дольше 2 мин (сотни реп): узкая подгруппа "
         "или сначала найди репу (gitlab_projects, aw_publishers) и ищи по project. Ответ — до ~6 тыс. знаков "
-        "(файл:строка: текст), дальше «ещё N» — сузь query.",
+        "(файл:строка: текст), дальше «ещё N» — сузь query. files=true — только «файл: число совпадений», без "
+        "текста строк: для вопросов «есть ли / кто использует» (один запрос с точным символом, не перебор).",
         _gitlab_grep,
     ),
     "gitlab_projects": (

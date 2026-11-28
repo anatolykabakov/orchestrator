@@ -9,16 +9,16 @@
 - Shell — только чтение по белому списку: `cd <каталог> && <команда>`, пайп в `head`/`tail`/`grep`/`wc` — можно;
   `sed`, `awk`, `python3`, циклы, `git -C`, перенаправление в файл — отклоняются, не пробуй. Диапазон файла —
   инструмент read с offset/limit; git на чтение — `cd <клон> && git log/show/diff …` или MCP git_read.
-  Поиск по дереву — инструмент grep или `rg -n` (рекурсивный `grep -r` и `git grep` в shell отклоняются). Файлы с
+  Поиск по дереву — инструмент grep или `rg -n` (рекурсивный `grep -r` и `git grep` в shell отклоняются); regex
+  у них без look-around (`(?!…)`, `(?<=…)` — ошибка разбора): ищи шире и отсекай лишнее вторым запросом. Файлы с
   паролями и токенами (`secrets.env`, `tokens.json`, окружение процесса) закрыты — не ищи их: доступ к GitLab
   и Jira — только через MCP.
 - Код MR — в клоне демона `/workspace/atom/.orc/<репа>` (или где указано в задании); ручные `/workspace/atom/<репа>` —
   чужие ветки, не этот MR.
 - Заголовки зависимостей (pod/pb adas-spec, appware и др.) — в conan-кэше, только чтение, инструментами
-  grep/glob/read (не shell): `/workspace/.conan2/p/<пакет>/p/include/…` (не `/root/.conan2`, не `~/.conan2`).
-  Не знаешь пакет — `grep({path: "/workspace/.conan2/p", pattern: "<символ>", include: "*.h"})`. Какая версия
-  пакета у репы — requires в её `conan/conanfile.py` (или `conanfile.py`), conan.lock — если есть; в кэше бывает
-  несколько версий одного пакета.
+  grep/glob/read (не shell). Каталог include пакета — MCP `conan_include({path: <клон>, name: "<пакет>"})`: версия
+  из conan.lock клона → путь в кэше, без перебора хэш-каталогов `/workspace/.conan2/p` (не `/root/.conan2`, не
+  `~/.conan2`). Не знаешь пакет — `grep({path: "/workspace/.conan2/p", pattern: "<символ>", include: "*.h"})`.
 - GitLab/Jira не отвечают (таймауты, URLError, 403 от gitlab.int), или человек просит «подключи сеть / VPN» —
   `tools.orcgitlab.netbird({})`: статус корп-VPN; не подключён — вернёт SSO-ссылку, отдай её человеку дословно.
   Человек вошёл — `netbird({wait: "120"})` дождётся подключения.

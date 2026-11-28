@@ -5,6 +5,10 @@
 # Плюс A/B против текущего origin/master: прогон master кэшируется по sha (один раз на sha master, отдельный
 # worktree и сборка); --compare — в лог (информативно), статус — по гейтам, как в CI.
 set -euo pipefail
+if [ -n "${ORC_TEST_FILTER:-}" ]; then  # build_check по фильтру тестов — без корпуса (его прогонит гейт перед push)
+  echo "dataset: прогон по фильтру тестов — корпус пропущен"
+  exit 0
+fi
 cases=docs/testing/cases/registry/lmb_cases.json
 gates=docs/testing/cases/gates/gates.json
 tool=docs/neuroslope/tools/run_dataset.py

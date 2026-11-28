@@ -63,7 +63,9 @@ def _build_check(a):
         return f"не понял репу по origin {url.strip()!r}"
     project = m.group(1).split("gitlab.int.e-kama.com/")[-1]
     quiet = type("Q", (), {"info": lambda *x, **k: None, "warn": lambda *x, **k: None})()
-    if build_ok(identity.settings(), project, path, quiet, require=True):
+    tests = str(a.get("tests") or "").strip()
+    only = f" (только тесты по фильтру {tests!r}; перед push оркестратор прогонит все)" if tests else ""
+    if build_ok(identity.settings(), project, path, quiet, require=True, test_filter=tests):
         # verify репы может печатать итог корпуса (LMB: A/B против master, гейты) — модели нужны эти цифры
         # (27.11 lmb!195: «A/B по 48 кейсам против master» — модель не могла их получить)
         text = last_build_log(project)
@@ -75,7 +77,7 @@ def _build_check(a):
             if len(extra) > 6000:
                 extra = extra[:6000] + f"\n… обрезано — полный лог: {last_build_log_path(project)}"
             extra = "\n\n" + extra
-        return f"{project}: сборка и тесты зелёные{extra}"
+        return f"{project}: сборка и тесты зелёные{only}{extra}"
     text = last_build_log(project)
     # 26.11 (ревью сессий 25.11, 55515): выдержка 12 тыс. знаков, потом тот же лог grep/read ещё раз. Сначала —
     # список упавших тестов, выдержка — до 5 тыс. (ошибки компиляции идут первыми), остальное — в полном логе
@@ -84,10 +86,59 @@ def _build_check(a):
     if len(excerpt) > 5000:
         excerpt = excerpt[:5000] + "\n… выдержка обрезана — дальше в полном логе"
     return (
-        f"{project}: КРАСНАЯ — {red_reason(text) or 'см. лог'}\n"
+        f"{project}: КРАСНАЯ{only} — {red_reason(text) or 'см. лог'}\n"
         + (f"упали тесты: {', '.join(failed[:20])}\n" if failed else "")
         + f"полный лог: {last_build_log_path(project)} (читай read/grep диапазонами)\n\n{excerpt}"
     )
+
+
+def _conan_include(a):
+    """28.11 (ревью сессий: ~15 вызовов ls/glob/grep по /workspace/.conan2/p ради «какой хэш-каталог — какой пакет»,
+    в каждом втором ревью с 25.11): пакет → его include в кеше conan — по БД кеша (p/cache.sqlite3) и conan.lock
+    клона. Только чтение."""
+    import json
+    import sqlite3
+
+    home = os.environ.get("CONAN_HOME") or os.path.expanduser("~/.conan2")
+    name = str(a.get("name") or "").strip()
+    refs: list[str] = []
+    path = os.path.realpath(os.path.expanduser(str(a.get("path") or "")))
+    lock = next((p for p in (os.path.join(path, "conan", "conan.lock"), os.path.join(path, "conan.lock")) if path and os.path.isfile(p)), "")
+    if lock:
+        try:
+            d = json.load(open(lock, encoding="utf-8"))
+            refs = [r.split("#", 1)[0] for r in (d.get("requires") or []) + (d.get("build_requires") or [])]
+        except (OSError, ValueError):
+            refs = []
+    if name:
+        refs = [r for r in refs if name.lower() in r.split("/", 1)[0].lower()]
+    try:
+        db = sqlite3.connect(f"file:{home}/p/cache.sqlite3?mode=ro", uri=True)
+    except sqlite3.Error as e:
+        return f"кеш conan не открыт ({home}/p/cache.sqlite3): {e}"
+    if not refs:  # без лока или пакета в нём нет — последние версии в кеше по имени
+        if not name:
+            return "нужен path (клон с conan.lock) или name (пакет, напр. adas-spec)"
+        refs = [
+            r for (r,) in db.execute(
+                "SELECT reference FROM packages WHERE reference LIKE ? GROUP BY reference ORDER BY MAX(timestamp) DESC LIMIT 5",
+                (f"{name}/%",),
+            )
+        ]
+    out = []
+    for ref in sorted(set(refs)):
+        dirs = []
+        for (rel,) in db.execute("SELECT path FROM packages WHERE reference = ? ORDER BY timestamp DESC", (ref,)):
+            inc = next((d for d in (f"{home}/p/{rel}/p/include", f"{home}/p/{rel}/include") if os.path.isdir(d)), "")
+            if inc and inc not in dirs:
+                dirs.append(inc)
+        if dirs:
+            out.append(f"{ref} → {dirs[0]}" + (f" (ещё сборок: {len(dirs) - 1})" if len(dirs) > 1 else ""))
+        else:
+            out.append(f"{ref} → в кеше нет собранного пакета")
+    if not out:
+        return "ничего не нашлось"
+    return f"по {os.path.relpath(lock, path) if lock else 'кешу'}:\n" + "\n".join(out[:60])
 
 
 TOOLS = {
@@ -100,14 +151,26 @@ TOOLS = {
         _netbird,
     ),
     "build_check": (
-        {"path": _STR},
+        {"path": _STR, "tests": _STR},
         ["path"],
         "Собрать и прогнать тесты системой репы (тот же verify, что гейт перед push) в клоне демона path "
         "(…/.orc/<репа>) с твоей правкой: зелёная или что упало + путь к полному логу. Долго (минуты) — "
         "только после правки, чтобы проверить её; ничего не коммитит. local_map_builder: ещё корпус как CI "
         "dataset_check (гейты) и A/B против текущего master (run_dataset --compare, в ответе) — так и снимай A/B; "
-        "первый прогон на новом sha master дольше (разово собирает master).",
+        "первый прогон на новом sha master дольше (разово собирает master). tests — регэксп имён тестов (ctest -R, "
+        "у gtest — Suite.Test, напр. 'LegacyPublisherDeduplicationTest|EqualIfComparable'): сборка та же, но "
+        "гоняются только они и без корпуса — для итераций по одному тесту; запускать бинарники тестов самому "
+        "нельзя (shell). Итог хода всё равно проверяет полный прогон перед push.",
         _build_check,
+    ),
+    "conan_include": (
+        {"path": _STR, "name": _STR},
+        [],
+        "Где в кеше conan лежат заголовки зависимостей: пакет/версия → каталог include (из БД кеша, без перебора "
+        "хэш-каталогов /workspace/.conan2/p). path — клон (…/.orc/<репа>): версии из его conan.lock; name — "
+        "фильтр по имени пакета (adas-spec, appware…); только name — последние версии в кеше. Дальше read/grep "
+        "по выданному каталогу.",
+        _conan_include,
     ),
     "orc_status": (
         {"ticket": _STR},
