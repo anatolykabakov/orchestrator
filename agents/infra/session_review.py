@@ -209,7 +209,10 @@ def events(ctx, name: str, since: float, sid: str = "", until: float | None = No
     # задачи пишется в audit путём репы или ключом тикета, без «!N» — проект не попадал в список, гейт не находился.
     # Проекты — ещё и репы из checkouts, названные в строках audit (target или detail)
     text = " ".join(f"{r[2]} {r[4]}" for r in rows)
-    projects |= {p for p in ((getattr(ctx, "settings", None) or {}).get("checkouts") or {}) if p in text}
+    projects |= {
+        p for p in ((getattr(ctx, "settings", None) or {}).get("checkouts") or {})
+        if re.search(rf"(?<![\w/-]){re.escape(p)}(?![\w/-])", text)  # целым путём: adas/x — не adas/x_tools
+    }
     projects |= {r[2].split("!", 1)[0] for r in rows if r[1] == "git.push" and "/" in str(r[2])}
     lines += _gate_lines(_log_path(ctx), projects, since, until)
     return [text for _at, text in sorted(lines, key=lambda x: x[0])]

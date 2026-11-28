@@ -44,6 +44,25 @@ def _netbird(a):
     return netbird.render(netbird.check(wait))
 
 
+def _filter_supported(project: str, path: str) -> bool:
+    """Скрипт verify репы гоняет тесты через ctest_retry (_ctest.sh, напрямую или через _conan.sh) — ORC_TEST_FILTER
+    в нём работает."""
+    import re
+
+    from orchestrator.services.vcs.build_gate import verify_cmd
+
+    cmd, _ = verify_cmd(identity.settings(), project, path)
+    for script in re.findall(r"\S+\.sh", cmd or ""):
+        try:
+            with open(script, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            continue
+        if "ctest_retry" in text or "_conan.sh" in text:
+            return True
+    return False
+
+
 def _build_locked(project: str, build) -> bool:
     """Сборка build_check под repo_lock репы, если он свободен: соседняя джоба не начнёт ensure_repo (checkout -f,
     clean) посреди сборки (аудит 28.11).
@@ -84,6 +103,9 @@ def _build_check(a):
     green = _build_locked(
         project, lambda: build_ok(identity.settings(), project, path, quiet, require=True, test_filter=tests)
     )
+    if tests and not _filter_supported(project, path):
+        # verify этой репы не идёт через ctest_retry (_ctest.sh) — фильтр не применился, прогнан весь набор (аудит 28.11)
+        only = " (фильтр тестов этой репой не поддерживается — прогнаны все тесты)"
     if green:
         # verify репы может печатать итог корпуса (LMB: A/B против master, гейты) — модели нужны эти цифры
         # (27.11 lmb!195: «A/B по 48 кейсам против master» — модель не могла их получить)

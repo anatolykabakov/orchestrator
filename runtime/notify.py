@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 import time
 
 # рутина: сделано само, решения не требует
@@ -117,7 +118,17 @@ def _title(ctx, mm, unit: str, ref: str) -> str:
     return ref or unit
 
 
+# «найти или создать корень» и правка флагов дня — чтение-правка-запись state: две джобы (потоки) по одной единице
+# работы обе видели пустой notify.thread.<unit> и создавали два корня 🧵 (аудит 28.11)
+_LOCK = threading.RLock()
+
+
 def _thread_root(ctx, mm, target: str, unit: str, ref: str) -> str:
+    with _LOCK:
+        return _thread_root_locked(ctx, mm, target, unit, ref)
+
+
+def _thread_root_locked(ctx, mm, target: str, unit: str, ref: str) -> str:
     key = f"notify.thread.{unit}"
     root = ctx.ledger.get_state(key, "") or ""
     if not root:
@@ -152,6 +163,11 @@ def day_label() -> str:
 
 
 def daily_root(ctx, mm, target: str, kind: str, title: str) -> str:
+    with _LOCK:
+        return _daily_root_locked(ctx, mm, target, kind, title)
+
+
+def _daily_root_locked(ctx, mm, target: str, kind: str, title: str) -> str:
     """Корень дневного треда вида kind (создаёт при первом посте дня) → id; '' — не создался."""
     key = f"notify.daily.{kind}.{today()}"
     root = ctx.ledger.get_state(key, "") or ""
@@ -175,6 +191,11 @@ def daily_update(ctx, mm, kind: str, text: str) -> None:
 
 
 def daily_flag(ctx, mm, kind: str, text: str, keep: int = 5) -> None:
+    with _LOCK:
+        _daily_flag_locked(ctx, mm, kind, text, keep)
+
+
+def _daily_flag_locked(ctx, mm, kind: str, text: str, keep: int = 5) -> None:
     """❗ в дневном треде — строкой в корне (последние keep): видно в канале без открытия треда."""
     k = f"notify.daily_flags.{kind}.{today()}"
     flags = [f for f in (ctx.ledger.get_state(k, "") or "").split("\n") if f]
@@ -194,9 +215,13 @@ def daily_flag(ctx, mm, kind: str, text: str, keep: int = 5) -> None:
 
 
 def _mark_sent(ctx, items: list[dict], now: float) -> None:
+    """Доставлено: подпись повтора и once-ключ строки — сразу после её единицы работы (аудит 28.11: сбой посередине
+    доставки оставлял once неотмеченным, и уже ушедшие строки уходили снова на следующем тике)."""
     for it in items:
         if it.get("_sig"):
             ctx.ledger.set_state(it["_sig"], str(now))
+        if it.get("once"):
+            ctx.ledger.mark("notify", it["once"])
 
 
 def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
