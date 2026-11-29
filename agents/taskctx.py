@@ -157,7 +157,7 @@ def task_session(ctx, key: str, eng=None) -> str:
         return ""
     size = _size(ctx, sid)
     limit = int(ctx.settings.get("session.rotate_tokens", ROTATE_TOKENS) or 0)
-    if limit and (size.get("ctx", 0) >= limit or size.get("compacted")):
+    if limit and (_peak(size) >= limit or size.get("compacted")):
         return rotate(ctx, key, sid, eng, size)
     return sid
 
@@ -170,7 +170,7 @@ def needs_rotation(ctx, key: str, eng=None) -> bool:
         return False
     size = _size(ctx, sid)
     limit = int(ctx.settings.get("session.rotate_tokens", ROTATE_TOKENS) or 0)
-    return bool(limit and (size.get("ctx", 0) >= limit or size.get("compacted")))
+    return bool(limit and (_peak(size) >= limit or size.get("compacted")))
 
 
 def rotate(ctx, key: str, sid: str, eng, size: dict) -> str:
@@ -178,7 +178,7 @@ def rotate(ctx, key: str, sid: str, eng, size: dict) -> str:
     <key>#prev (подключиться руками), ключ задачи очищен → '' (холодный старт с брифом и передачей дел)."""
     from orchestrator.services import units
 
-    why = f"контекст {size.get('ctx', 0)} ток." + (", было сжатие" if size.get("compacted") else "")
+    why = f"контекст {_peak(size)} ток." + (", было сжатие" if size.get("compacted") else "")
     ctx.log.info(f"сессия {key} ({sid[:14]}…): {why} — ротация с передачей дел")
     if ctx.dry_run:
         return sid
@@ -205,31 +205,93 @@ from orchestrator.services.vcs.repo import git_ok as _git_out  # noqa: E402 — 
 
 
 def facts_now(ctx, key: str) -> str:
-    """Факты по MR задачи, посчитанные кодом сейчас: head в GitLab, HEAD и незакоммиченное в клоне демона.
-    22.11 (ревью сессий ADAS-55324): передача дел утверждала «правки не закоммичены», а HEAD был запушен —
-    модель весь ход заново собирала состояние."""
+    """Факты по MR задачи, посчитанные кодом сейчас — чтобы первый ход не добывал их вызовами.
+    22.11 (ревью сессий ADAS-55324): передача дел утверждала «правки не закоммичены», а HEAD был запушен.
+    29.11 (бэклог, ×12): было только id/ветка/head/sha клона — модель тянула mr_info, ci_jobs, mr_diff stat,
+    git branch (ADAS-55267: ~37 тыс. токенов первого хода), не знала, что MR задачи уже влит и что клон на чужой
+    ветке (ADAS-53850). Теперь: состояние MR (и влитые/закрытые), CI head, сколько файлов в диффе, ветка клона и где
+    его HEAD относительно head MR."""
     from orchestrator.services.vcs.repo import daemon_path
 
     gl = getattr(ctx.services, "gitlab", None)
     if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", _tk(key)) or not hasattr(gl, "mrs_for_ticket"):
         return ""
     try:
-        mrs = gl.mrs_for_ticket(_tk(key))
+        try:
+            mrs = gl.mrs_for_ticket(_tk(key), state="all")
+        except TypeError:  # фейк без state
+            mrs = gl.mrs_for_ticket(_tk(key))
     except Exception:  # noqa: BLE001 — факты необязательны
         return ""
+    opened = [m for m in mrs if m.get("state", "opened") == "opened"]
+    done = [m for m in mrs if m.get("state", "opened") != "opened"][:3]
     lines = []
-    for m in mrs[:6]:
+    for m in (opened + done)[:8]:
+        state = m.get("state") or "opened"
         head = str(m.get("sha") or "")[:9]
-        path = daemon_path(ctx.settings, m.get("project", "")) if m.get("project") else ""
-        local = _git_out(path, "rev-parse", "--short=9", "HEAD") if path and os.path.isdir(path) else ""
-        dirty = _git_out(path, "status", "--porcelain") if local else ""
-        n_dirty = len([x for x in dirty.splitlines() if x.strip()])
-        lines.append(
-            f"- {m['id']} ({m.get('branch', '')}): head в GitLab {head or '?'}"
-            + (f"; клон демона на {local}, {'незакоммиченных файлов ' + str(n_dirty) if n_dirty else 'чисто'}"
-               if local else "")
-        )
+        tag = {"opened": "открыт", "merged": "влит", "closed": "закрыт без мержа"}.get(state, state)
+        tag += ", черновик" if m.get("draft") else ""
+        line = f"- {m['id']} [{tag}] ({m.get('branch', '')}): head в GitLab {head or '?'}"
+        if state == "opened":
+            line += _mr_ci(gl, m["id"]) + _mr_files(gl, m["id"]) + _clone_state(ctx, m, daemon_path)
+        lines.append(line)
     return "\n".join(lines)
+
+
+def _mr_ci(gl, mr_id: str) -> str:
+    try:
+        c = gl.ci(mr_id) if hasattr(gl, "ci") else {}
+    except Exception:  # noqa: BLE001
+        return ""
+    st = (c or {}).get("status") or ""
+    if not st:
+        return ""
+    failed = (c.get("failed") or [])[:3]
+    return f"; CI {st}" + (f" (упало: {', '.join(failed)})" if failed else "")
+
+
+def _mr_files(gl, mr_id: str) -> str:
+    try:
+        files = gl.changed_files(mr_id) if hasattr(gl, "changed_files") else None
+    except Exception:  # noqa: BLE001
+        return ""
+    return f"; в диффе файлов {len(files)}" if files is not None else ""
+
+
+def _clone_state(ctx, m: dict, daemon_path) -> str:
+    """Клон демона: ветка, HEAD относительно head MR, незакоммиченное."""
+    path = daemon_path(ctx.settings, m.get("project", "")) if m.get("project") else ""
+    local = _git_out(path, "rev-parse", "HEAD") if path and os.path.isdir(path) else ""
+    if not local:
+        return ""
+    branch = _git_out(path, "branch", "--show-current") or "detached"
+    sha = str(m.get("sha") or "")
+    if sha and local == sha:
+        where = "на head MR"
+    elif branch != m.get("branch"):
+        where = f"на другой ветке {branch} — код MR: git show origin/{m.get('branch', '')}:<путь>"
+    elif not sha or not _ancestor(path, sha, sha):  # head MR в клон ещё не подтянут — сравнить нечем
+        where = "head MR в клоне нет (не подтянут)"
+    elif _ancestor(path, local, sha):
+        where = "отстаёт от head MR"
+    elif _ancestor(path, sha, local):
+        where = "впереди head MR (не запушено)"
+    else:
+        where = "разошёлся с head MR"
+    dirty = _git_out(path, "status", "--porcelain")
+    n_dirty = len([x for x in dirty.splitlines() if x.strip()])
+    return f"; клон демона на {branch} @ {local[:9]} — {where}, " + (
+        f"незакоммиченных файлов {n_dirty}" if n_dirty else "чисто"
+    )
+
+
+def _ancestor(path: str, a: str, b: str) -> bool:
+    from orchestrator.services.vcs.repo import git as run_git
+
+    try:
+        return run_git(path, "merge-base", "--is-ancestor", a, b, timeout=10).returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def handoff_note(ctx, key: str) -> str:
@@ -285,6 +347,11 @@ def label_session(ctx, key: str, sid: str, eng=None) -> None:
         ctx.ledger.set_state(mark, label)
 
 
+def _peak(size: dict) -> int:
+    """Контекст сессии для порога ротации: пик по шагам и ходам, а не последний шаг (бэклог 29.11)."""
+    return max(int(size.get("ctx") or 0), int(size.get("peak") or 0))
+
+
 def _remember_size(ctx, sid: str, eng) -> None:
     """Контекст последнего хода сессии (поток opencode) → session.ctx.<sid>; было сжатие — отметки «правила/рунбуки уже
     отправлены» в эту сессию сбрасываются: после сжатия «правила — выше» указывали в пустоту (аудит 21.11: 38 из 173)."""
@@ -294,7 +361,11 @@ def _remember_size(ctx, sid: str, eng) -> None:
     if not u or getattr(eng, "name", "opencode") != "opencode":
         return
     prev = _size(ctx, sid)
-    cur = {"ctx": u["ctx"] or prev.get("ctx", 0), "compacted": bool(u.get("compacted") or prev.get("compacted"))}
+    cur = {
+        "ctx": u["ctx"] or prev.get("ctx", 0),
+        "peak": max(int(u.get("peak") or 0), int(prev.get("peak") or 0), int(u["ctx"] or 0)),
+        "compacted": bool(u.get("compacted") or prev.get("compacted")),
+    }
     ctx.ledger.set_state(f"session.ctx.{sid}", json.dumps(cur))
     if u.get("compacted"):
         ctx.ledger.set_state(f"prompt.sent.{sid}", "")

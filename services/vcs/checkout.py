@@ -146,6 +146,20 @@ def _sanitize_git(dest: str, log=None) -> None:
                 log.warn(f"{dest}: hook {name} удалён (демон хуков в своих клонах не ставит)")
 
 
+def sync_submodules(dest: str, gitlab, log=None) -> bool:
+    """Подмодули — на gitlink текущего HEAD: снять правки, переключить, дотянуть недостающие коммиты (HTTPS+PAT).
+    29.11 (бэклог, ADAS-55324): после слияния target с новым gitlink без конфликта рабочее дерево подмодуля оставалось
+    на старом коммите — сборка шла со старым atom_addon. Сбой update раньше молча игнорировался."""
+    if not os.path.exists(os.path.join(dest, ".gitmodules")):
+        return True
+    reset_submodules(dest)
+    r = _run(["git", *_auth(gitlab), "-C", dest, "submodule", "update", "--init", "--recursive", "-f", "--depth", "1"])
+    if r.returncode != 0 and log:
+        log.warn(f"{dest}: submodule update не прошёл — подмодули могут быть не на коммитах HEAD "
+                 f"({(r.stderr or '').strip()[-200:]})")
+    return r.returncode == 0
+
+
 def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | None:
     """Рабочее дерево репы на ветке MR в состоянии origin — в своём клоне демона (daemon_path).
     Клона нет — локальный клон ручного чекаута (объекты жёсткими ссылками) или, если ручного нет,
@@ -220,8 +234,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
     if os.path.exists(os.path.join(dest, ".gitmodules")):
         # правки в подмодулях от прошлого MR (кодер правил depend/atom_addon) иначе держат подмодуль
         # на старом коммите — update без -f молча не переключает
-        reset_submodules(dest)
-        _run(["git", *auth, "-C", dest, "submodule", "update", "--init", "--recursive", "-f", "--depth", "1"])
+        sync_submodules(dest, gitlab, log)
     return dest
 
 

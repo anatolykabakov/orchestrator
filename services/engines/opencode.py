@@ -460,7 +460,7 @@ class FakeOpencode:
 # ---------------------------------------------------------------------------
 # Парсинг json-потока opencode run и рендер экспортированной сессии
 # ---------------------------------------------------------------------------
-USAGE: dict[str, dict] = {}  # sid → {"ctx": токены контекста последнего шага, "compacted": bool} (ротация сессий)
+USAGE: dict[str, dict] = {}  # sid → {"ctx": последний шаг, "peak": пик хода, "compacted": bool} (ротация сессий)
 
 
 def usage(stdout: str) -> dict[str, dict]:
@@ -483,6 +483,8 @@ def usage(stdout: str) -> dict[str, dict]:
             t = part.get("tokens") or {}
             c = t.get("cache") or {}
             cur["ctx"] = int(t.get("input", 0) or 0) + int(c.get("read", 0) or 0) + int(c.get("write", 0) or 0)
+            # пик хода: сжатие/обрезка внутри хода занижают последний шаг (бэклог 29.11 — порог ротации по пику)
+            cur["peak"] = max(cur.get("peak", 0), cur["ctx"])
         if "compaction" in (e.get("type") or "") or "compaction" in (part.get("type") or ""):
             cur["compacted"] = True
     return out
