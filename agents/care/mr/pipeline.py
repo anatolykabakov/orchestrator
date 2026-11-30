@@ -374,9 +374,17 @@ def _do_subdrift(ctx, gl, mr, paths):
     if not ctx.dry_run:  # на этот head — один раз, чем бы ни кончилось
         ctx.ledger.mark("subdrift", f"{mr['id']}@{mr.get('sha', '')}")
     with repo_lock(lockdir(ctx), mr["project"]):
+        repo = checkout_path(ctx.settings, mr["project"])
+
+        def rollback(path, new, old):  # указатель бота — откат назад: new — предок old в репе подмодуля
+            sub = subdrift.sub_project(repo, f"origin/{mr.get('branch', '')}", path, mr["project"])
+            try:
+                return bool(sub and new and new != old and gl.is_ancestor(sub, new, old))
+            except Exception:  # noqa: BLE001 — не проверить: не трогаем
+                return False
+
         fixed, sha = subdrift.restore(
-            checkout_path(ctx.settings, mr["project"]), mr.get("branch", ""), mr.get("target") or "master", paths,
-            dry=ctx.dry_run,
+            repo, mr.get("branch", ""), mr.get("target") or "master", paths, dry=ctx.dry_run, rollback=rollback
         )
     if not fixed:
         mixed = subdrift.bot_touched(
@@ -410,7 +418,73 @@ def _need_subdrift(ctx, gl, mr):
     return paths
 
 
+def _need_subfollow(ctx, gl, mr):
+    """Указатели подмодулей, которые MR меняет, — за MR подмодуля (agents/care/mr/subdrift.follow_plan). План — раз в
+    SUBFOLLOW_S на head: состояние MR подмодуля меняется без нового head этого MR (подмодуль влили)."""
+    import time as _t
+
+    from orchestrator.agents.care.mr import subdrift
+    from orchestrator.services.vcs.repo import checkout_path
+
+    key = f"subfollow.checked.{mr['id']}@{mr.get('sha', '')}"
+    if _t.time() - float(ctx.ledger.get_state(key, "0") or 0) < SUBFOLLOW_S:
+        return []
+    paths = subdrift.need(ctx, gl, mr) or []
+    plan = []
+    if paths:
+        from orchestrator.services.vcs.checkout import RepoBusy
+
+        repo = checkout_path(ctx.settings, mr["project"])
+        try:  # отбор MR не ждёт чужую сборку: занято — проверим следующим прогоном (без отметки «проверено»)
+            with repo_lock(lockdir(ctx), mr["project"], wait=False):
+                subdrift._git(repo, "fetch", "-q", "origin", mr.get("branch", ""))
+                plan = subdrift.follow_plan(
+                    repo, mr.get("branch", ""), mr.get("target") or "master", paths, gl, mr["project"],
+                    parent_ticket(mr),
+                )
+        except RepoBusy:
+            return []
+    if not ctx.dry_run:
+        ctx.ledger.set_state(key, str(_t.time()))
+    return plan
+
+
+SUBFOLLOW_S = 1800
+
+
+def _do_subfollow(ctx, gl, mr, plan):
+    """Указатели — за MR подмодуля: влит → его merge-коммит, открытый той же задачи ушёл вперёд → его вершина;
+    закрыт / осиротел — тебе (сам не меняю)."""
+    from orchestrator.agents.care.mr import subdrift
+    from orchestrator.services.vcs.repo import checkout_path
+
+    moves = [x for x in plan if x["new"]]
+    for x in plan:
+        if not x["new"]:
+            ctx.report(
+                mr,
+                f"❗ к тебе: подмодуль {x['path']} указывает на {x['old'][:9]} — {x['why']}; сам не меняю",
+                once=f"subfollow:{mr['id']}:{x['path']}:{x['old'][:12]}",
+            )
+    if not moves:
+        return _done(mr, "subfollow", pushed=False)
+    msg = "Подмодули — за их MR\n\n" + "\n".join(
+        f"- {x['path']} → {x['new'][:9]} (было {x['old'][:9]}): {x['why']}" for x in moves
+    )
+    if ctx.dry_run:
+        ctx.log.info(f"[dry] {mr['id']}: {msg}")
+        return _done(mr, "subfollow", pushed=False)
+    with repo_lock(lockdir(ctx), mr["project"]):
+        sha = subdrift.commit_pointers(
+            checkout_path(ctx.settings, mr["project"]), mr.get("branch", ""), [(x["path"], x["new"]) for x in moves], msg
+        )
+    ctx.ledger.audit("git.push", mr["project"], "ok", f"{mr.get('branch', '')} → {sha[:12]} (подмодули)", run_id=ctx.run_id)
+    ctx.report(mr, "; ".join(f"{x['path']} → {x['new'][:9]} ({x['why']})" for x in moves) + f" — коммит {sha[:9]}")
+    return _done(mr, "subfollow", pushed=True)
+
+
 STEPS = (
+    ("subfollow", _need_subfollow, _do_subfollow),
     ("subdrift", _need_subdrift, _do_subdrift),
     ("rebase", _rebase_needed, _do_rebase),
     ("bump", lambda ctx, gl, mr: BD.plan(ctx, mr), _do_bump),
