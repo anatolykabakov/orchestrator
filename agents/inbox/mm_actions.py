@@ -586,6 +586,14 @@ def _register() -> None:
     )
     caps.register(
         S(
+            "restore",
+            "restore_file",
+            {"gl": lambda ctx, c: _restore().restore_in_thread(ctx, c)},
+            check=lambda ctx, c: _restore().check(ctx, c),
+        )
+    )
+    caps.register(
+        S(
             "pin",
             "ride_pin",
             {mm: lambda ctx, c: _take_pin(ctx, c.msg, c.arg)},
@@ -618,6 +626,12 @@ def _register() -> None:
     caps.register(S("answer", "answer"))  # ответ фактами (политика act: answer) — не действие блока
 
 
+
+
+def _restore():
+    from orchestrator.agents.inbox import restore
+
+    return restore
 
 
 def _aw():

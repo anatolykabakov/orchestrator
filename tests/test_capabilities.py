@@ -51,7 +51,7 @@ class TestRegistry(unittest.TestCase):
                 "background",
             ),
         )
-        self.assertEqual(caps.names("gl"), ("fix",))
+        self.assertEqual(caps.names("gl"), ("fix", "restore"))
         lines = caps.hints("mm").splitlines()
         self.assertTrue(lines[0].startswith('- `{"ticket": "<что оформить>"}`'))
         self.assertTrue(any(ln.startswith('- `{"ride_update": ') for ln in lines))

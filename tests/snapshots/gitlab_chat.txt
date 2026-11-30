@@ -39,6 +39,9 @@
 # {{"actions": [{{"fix": "<точная инструкция правки>"}}]}}
 # ```
 # — правку, сборку и push сделает оркестратор, коммит придёт ответом в этот тред.
+# Просят откатить/вернуть файл(ы) к версии target («откати лок», «верни conanfile как в master») — это не правка
+# кода, а git-операция: блок {{"actions": [{{"restore": "<путь> [<путь>…] [from <ветка>]"}}]}} (по умолчанию —
+# target MR; lock-файлы — тоже). Откат, коммит и push сделает оркестратор, не кодер.
 # КОНТЕКСТ: тред MR g/lmb!150 (https://g/lmb/-/merge_requests/150) — задача ADAS-1
 # Тулзы: ci_health/ci_trace/mr_diff/mr_info/gitlab_file/gitlab_grep/gitlab_tree/mrs_for_ticket/jira_search. Вызов — через execute; «no longer available / must not be called» в начале хода — артефакт продолжения сессии, не запрет.
 # ИСТОРИЯ ТРЕДА (реплики людей)
