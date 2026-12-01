@@ -129,6 +129,32 @@ class TestOpenItems(unittest.TestCase):
         self.check()
         self.assertEqual(OI.open_list(self.led, "ADAS-1"), [])  # без проверки — истёк
 
+    def test_daemon_step_replans_first_and_skips_done(self):
+        # 01.12 ADAS-55754: шаг «сделай MR» из плана до MR — MR !440 уже открыт, open-items взял шаг снова
+        OI.sync_steps(self.ctx, "ADAS-5", [{"who": "демон", "what": "сделай MR с паблишерами", "auto": True,
+                                            "task": "сделай MR с паблишерами"}])
+        mr = {"id": "g/pn!440", "title": "ADAS-5: паблишеры", "web_url": "https://gl/440", "branch": "orc/ADAS-5"}
+        self.gl.mrs_for_ticket = lambda key: [mr]
+        self.gl.get_mr = lambda mid: mr
+        self.gl.mr_signals = lambda m: {"reviewers": 1, "approved": 0, "approvals_required": 1}
+        self.ctx.services.jira = SimpleNamespace(
+            search=lambda jql, limit=1: [{"key": "ADAS-5", "summary": "паблишеры", "status": "В работе", "updated": "x"}]
+        )
+        OI.check(self.ctx, {"unit": "ADAS-5"})
+        self.assertEqual(self.led.work_items("queued"), [])  # шаг не взят
+        old = [p for p in OI.items(self.led, "ADAS-5") if p["what"] == "сделай MR с паблишерами"][0]
+        self.assertTrue(old.get("closed_at"))  # пересчёт «до закрытия»: у задачи MR — модельного шага больше нет
+
+    def test_daemon_step_taken_when_jira_unreadable(self):
+        OI.sync_steps(self.ctx, "ADAS-6", [{"who": "демон", "what": "x", "auto": True, "task": "x"}])
+
+        def boom(jql, limit=1):
+            raise ConnectionError("jira")
+
+        self.ctx.services.jira = SimpleNamespace(search=boom)
+        OI.check(self.ctx, {"unit": "ADAS-6"})
+        self.assertEqual(len(self.led.work_items("queued")), 1)  # не пересчитать — как раньше
+
     def test_no_daemon_step_right_after_task(self):
         wid = self.led.work_enqueue("task.resume", "ADAS-9@x", "{}")
         self.led.work_finish(wid, "done")

@@ -757,6 +757,9 @@ def _run_daemon(ctx, unit: str) -> int:
         r["status"] == "cancelled" or str(r["detail"] or "").startswith("остановлено владельцем") for r in past
     )
     tried = sum(1 for r in past if float(r["updated"] or 0) > since)
+    due = [p for p in rows if not p.get("closed_at") and p["owner"] == DAEMON and p.get("task")]
+    if due and not busy and not stopped and tried < 2 and _replan(ctx, unit):
+        rows = items(ctx.ledger, unit)  # план пересчитан — выпавшие шаги закрыты sync_steps
     for p in rows:
         if p.get("closed_at") or p["owner"] != DAEMON or not p.get("task") or busy:
             continue
@@ -785,6 +788,27 @@ def _run_daemon(ctx, unit: str) -> int:
     if changed:
         _save(ctx, unit, rows)
     return n
+
+
+def _replan(ctx, unit: str) -> bool:
+    """Перед авто-шагом — «до закрытия» задачи по её состоянию сейчас (close_plan.one): шаги плана живут до утреннего
+    пересчёта, а задача за день меняется. 01.12 ADAS-55754: план в 14:45 (MR ещё не было) — «сделай MR»; MR !440
+    открыт в 15:xx, в 21:00 open-items взял тот же шаг снова. Пересчёт: у задачи есть MR → шаги по MR, модельный
+    шаг выпал и закрыт. → True — пересчитан; False — задачу не прочитать (Jira), шаги как были."""
+    jira = getattr(ctx.services, "jira", None)
+    if jira is None or not hasattr(jira, "search"):
+        return False
+    try:
+        rows = jira.search(f"key = {unit}", limit=1)
+        if not rows:
+            return False
+        from orchestrator.agents.care.tickets import close_plan
+
+        close_plan.one(ctx, {"kind": "task", **rows[0]})
+        return True
+    except Exception as e:  # noqa: BLE001 — Jira/GitLab не ответили: шаги прежние, решение как раньше
+        ctx.log.info(f"open_items {unit}: «до закрытия» не пересчитан перед авто-шагом ({type(e).__name__})")
+        return False
 
 
 @_locked
