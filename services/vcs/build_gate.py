@@ -111,8 +111,11 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False, t
             return True
         dest = _save_build_log(project, r)
         if log:
+            # причина — red_reason по всему выводу: хвост stdout на 200 знаков давал «КРАСНЫЙ — _format_check», хотя
+            # упал тест (01.12 ADAS-55754: цель parking_node_format_check просто стояла последней строкой)
+            out = (r.stdout or "") + "\n" + (r.stderr or "")
             log.info(
-                f"build-gate {project}: КРАСНЫЙ — {(r.stderr or r.stdout)[-200:].strip()}"
+                f"build-gate {project}: КРАСНЫЙ — {red_reason(out) or (r.stderr or r.stdout)[-200:].strip()}"
                 + (f" (полный лог: {dest})" if dest else "")
             )
         # 25.11 (ревью сессий ADAS-52774): conan-remote/SSL упал до компиляции — это не правка модели; повтор
@@ -328,6 +331,7 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
     → '' — можно коммитить; иначе причина (правка уже откатана). Чекаут с непустой правкой.
     Правка зависимостей: lock перегенерируется скриптом только для локальной сборки и в коммит не идёт — lock в MR
     пишет CI-джоба conan-lock-update."""
+    BASE_RED.pop(project, None)  # список «красные и на базе» — только этой проверки
     locks = touched_locks(wt)
     if locks:  # lock — только скрипт/CI
         discard(wt, "HEAD")
@@ -358,10 +362,75 @@ def land_check(settings, project: str, wt: str, log=None) -> str:
     if not ok and _LAST_TIMEOUT.get(project):
         return f"сборка не уложилась в {_LAST_TIMEOUT[project]} с — прервана (не ошибка кода; лог не сохранён)"
     if not ok:
-        why = red_reason(last_build_log(project))
+        text = last_build_log(project)
+        why = red_reason(text)
         path = _LAST_LOG.get(project, "")
+        pre = base_red(settings, project, wt, text, log) if why.startswith("упали тесты") else []
+        if pre:  # те же тесты красные и без правки — не её вина; push можно, MR скажет (ADAS-55754)
+            BASE_RED[project] = pre
+            log and log.info(f"build-gate {project}: красные и на базе без правки — {', '.join(pre[:5])}; не блокирую")
+            return ""
         return "сборка красная" + (f" — {why}" if why else "") + (f" (лог: {path})" if path else "")
     return ""
+
+
+# --- красное на базе ------------------------------------------------------------------------------------------
+# 01.12 ADAS-55754 (parking_node): NodeInterfaceSmokeTest.UnchangedIviOutputs_AreNotResent красный в окружении демона
+# и на чистом develop (в CI зелёный) — задача 5 сборок чинила чужой тест и встала «не пушу».
+BASE_RED: dict[str, list[str]] = {}  # проект → тесты, красные и на базе (последний land_check); MR их называет
+_BASE_CACHE: dict[tuple[str, str], list[str] | None] = {}
+
+
+def failed_cases(text: str) -> list[str]:
+    """Упавшие gtest-кейсы (итог «[  FAILED  ] Suite.Name», без времени) — по порядку, без повторов."""
+    return list(dict.fromkeys(re.findall(r"^\[  FAILED  \] (\w+(?:/\w+)*\.\w+(?:/\d+)?)\s*(?:\(|$)", text, re.M)))
+
+
+def base_red(settings, project: str, wt: str, text: str, log=None) -> list[str]:
+    """Упали только тесты, и ВСЕ они красные на базе (HEAD чекаута без правки, отдельный клон, тот же verify) →
+    их имена; иначе [] (правка виновата / база зелёная / не узнать). База по sha кэшируется в процессе."""
+    now = failed_cases(text)
+    if not now:
+        return []
+    sha = run_git(wt, "rev-parse", "HEAD").stdout.strip()
+    if not sha:
+        return []
+    key = (project, sha)
+    if key not in _BASE_CACHE:
+        _BASE_CACHE[key] = _build_base(settings, project, wt, sha, log)
+    base = _BASE_CACHE[key]
+    return now if base is not None and set(now) <= set(base) else []
+
+
+def _build_base(settings, project: str, wt: str, sha: str, log=None) -> list[str] | None:
+    """Сборка базы в var/baseline/<репо>-<sha> → упавшие кейсы ([] — зелёная); None — не собралась/не узнать."""
+    d = os.path.join(paths.ROOT, "var", "baseline", f"{project.rsplit('/', 1)[-1]}-{sha[:12]}")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(os.path.dirname(d), exist_ok=True)
+    try:
+        if _run(["git", "clone", "-q", "--shared", "--no-checkout", wt, d]).returncode != 0:
+            return None
+        if _run(["git", "-C", d, "checkout", "-q", sha]).returncode != 0:
+            return None
+        if os.path.exists(os.path.join(d, ".gitmodules")):
+            _run(["git", "-C", d, "submodule", "update", "--init", "--recursive", "-q"])
+        log and log.info(f"build-gate {project}: красные тесты — сверяю с базой {sha[:9]} без правки")
+        prev = (_LAST_LOG.get(project), _LAST_INFRA.get(project), _LAST_TIMEOUT.get(project))
+        ok = build_ok(settings, project, d, log, require=True)
+        text = last_build_log(project) if not ok else ""
+        infra = _LAST_INFRA.get(project) or _LAST_TIMEOUT.get(project)
+        # итог гейта — правки, не базы: лог/флаги возвращаются (land_check и ход починки читают их после)
+        for store, v in zip((_LAST_LOG, _LAST_INFRA, _LAST_TIMEOUT), prev):
+            store.pop(project, None)
+            if v:
+                store[project] = v
+        if ok:
+            return []
+        if infra or not red_reason(text).startswith("упали тесты"):
+            return None  # база не собралась — сравнивать не с чем
+        return failed_cases(text)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def build_configured(settings, project: str, wt: str = "") -> bool:

@@ -237,8 +237,9 @@ def _task_one(ctx, ticket):
     else:
         results = []
     results += blocked
-    for r in results:
-        ctx.log.info(f"task {key} / {r['repo']}: {r.get('status', '?')}")
+    # шаги одной репы садятся одной правкой и несут один статус — строка на репу, не на шаг (01.12: «не пушу» ×5)
+    for line in dict.fromkeys(f"task {key} / {r['repo']}: {r.get('status', '?')}" for r in results):
+        ctx.log.info(line)
     if sid:
         if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
             eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-task-{ctx.run_id}.md"))
