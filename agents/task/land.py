@@ -424,15 +424,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         return
     from orchestrator.services.vcs import build_gate
 
-    notes = plan.get("mr_notes", "")
-    pre = build_gate.BASE_RED.get(repo) or []
-    if pre:  # красные и без правки (сверено сборкой базы) — пушим, но MR называет их, ревьюер не гадает
-        notes = (notes + "\n\n" if notes else "") + (
-            "Красные в локальной сборке оркестратора и на базе без этой правки (сверено сборкой базы) — не от неё: "
-            + ", ".join(f"`{t}`" for t in pre[:10])
-        )
-        for n in done:
-            results[n - 1]["summary"] = f"{results[n - 1].get('summary', '')} (красные и на базе: {', '.join(pre[:3])})".strip()
+    pre = build_gate.BASE_RED.get(repo) or []  # красные и без правки — MR назовёт их в «Как проверено»
     title = (
         results[done[0] - 1]["title"] or results[done[0] - 1]["action"][:60]
         if len(done) == 1
@@ -450,7 +442,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         ref=f"{repo} ({key})",
         mr_ref=mr_ref,
         mr_title=subject,
-        mr_body=mr_body(key, results, mine, done, base or {}, notes=notes),
+        mr_body=mr_body(key, results, mine, done, base or {}, notes=plan.get("mr_notes", ""), base_red=pre),
         seen=session_key(ticket=key),
         target=(base or {}).get("branch", ""),
     )

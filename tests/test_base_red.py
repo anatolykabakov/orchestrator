@@ -94,5 +94,16 @@ class BaseRedTest(unittest.TestCase):
         self.assertNotIn("format_check", red)
 
 
+class MrBodyBaseRedTest(unittest.TestCase):
+    def test_how_checked_names_base_red_once(self):
+        from orchestrator.agents.task.render import mr_body
+
+        res = [{"repo": "g/pn", "summary": f"шаг {i}", "action": "", "title": "", "status": ""} for i in range(3)]
+        body = mr_body("ADAS-1", res, [1, 2, 3], [1, 2, 3], {}, base_red=["Smoke.Ivi"])
+        self.assertEqual(body.count("Smoke.Ivi"), 1)
+        self.assertNotIn("зелёный перед push", body)
+        self.assertIn("зелёный перед push", mr_body("ADAS-1", res, [1, 2, 3], [1, 2, 3], {}))
+
+
 if __name__ == "__main__":
     unittest.main()

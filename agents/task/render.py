@@ -39,7 +39,8 @@ def plan_text(steps: list[dict]) -> str:
 
 
 def mr_body(
-    key: str, results: list[dict], mine: list[int], done: list[int], base: dict | None = None, notes: str = ""
+    key: str, results: list[dict], mine: list[int], done: list[int], base: dict | None = None, notes: str = "",
+    base_red: list[str] | None = None,
 ) -> str:
     """Описание MR задачи для ревьюера: что сделано (итоги кодера), что пропущено и почему, как проверено.
     Раньше — тексты шагов плана с «Тест:» и 3000 символов анализа (adas/replay!67, 15.11: «нейрослоп»).
@@ -68,7 +69,13 @@ def mr_body(
     lines += [
         "",
         "**Как проверено**",
-        "- сборка: verify-скрипт репы (config/verify) — зелёный перед push",
+        "- сборка: verify-скрипт репы (config/verify) — "
+        + (
+            "собрано; красные тесты те же, что на базе без этой правки (сверено сборкой базы), — не от неё: "
+            + ", ".join(f"`{t}`" for t in base_red[:10])
+            if base_red
+            else "зелёный перед push"
+        ),
         "",
         f"Задача: {identity.jira_url().rstrip('/')}/browse/{key}",
     ]
