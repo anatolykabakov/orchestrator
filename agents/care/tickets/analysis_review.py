@@ -108,7 +108,7 @@ def verify(data: dict, ticket_text: str, n_comments: int) -> tuple[list[dict], l
 def review_one(ctx, item: dict):
     key, comments = item["key"], item["comments"]
     jira = ctx.services.jira
-    tk = jira.issue(key) if hasattr(jira, "issue") else {}
+    tk = jira.issue(key)
     ticket_text = f"{tk.get('summary') or item.get('title', '')}\n\n{tk.get('description') or ''}".strip()
     cap = int(ctx.settings.get("task_review.max_comment_chars", 8000))
     rendered = "\n\n".join(

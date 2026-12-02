@@ -55,7 +55,7 @@ def poll(ctx, _p) -> dict:
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"watch: MR на ревью не прочитаны ({type(e).__name__})")
     try:
-        tickets = jira.search(MY_OPEN, limit=50) if jira is not None and hasattr(jira, "search") else None
+        tickets = jira.search(MY_OPEN, limit=50)
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"watch: тикеты не прочитаны ({type(e).__name__})")
         tickets = None
@@ -434,8 +434,6 @@ def refresh_close(ctx, ev) -> str:
         return ""
     row = (
         next((r for r in ctx.services.jira.search(f"key = {unit}", limit=1)), None)
-        if hasattr(ctx.services.jira, "search")
-        else None
     )
     if not row or row.get("status_category") == "done":
         return ""

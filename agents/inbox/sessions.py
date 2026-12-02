@@ -118,8 +118,6 @@ def catalog(ctx) -> tuple[str, dict]:
     try:
         tickets = (
             jira.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", limit=30)
-            if jira is not None and hasattr(jira, "search")
-            else []
         )
     except Exception:  # noqa: BLE001
         tickets = []

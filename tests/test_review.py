@@ -7,6 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import services
 from orchestrator.agents.care.mr import review as R
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
@@ -73,12 +74,7 @@ class TestReview(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="rev_")
 
     def _ctx(self, gl, eng):
-        svc = SimpleNamespace(
-            gitlab=gl,
-            opencode=eng,
-            usecase_runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")),
-            runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")),
-        )
+        svc = services(gitlab=gl, opencode=eng)
         return Context(
             Settings({"workspace": self.tmp}),
             svc,

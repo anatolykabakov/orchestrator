@@ -550,7 +550,7 @@ def check_one(ctx, unit: str, p: dict) -> str:
         if t == "answer":
             from orchestrator.services.disclosure import role_of
 
-            cs = jira.comments_full(unit) if hasattr(jira, "comments_full") else []
+            cs = jira.comments_full(unit)
             who = (p.get("who") or "").lower()
             got = [
                 c
@@ -589,7 +589,7 @@ def check_one(ctx, unit: str, p: dict) -> str:
             ar = units.get(ctx.ledger, ref, "analysis")
             return "выводы полные" if ar.get("complete") and not ar.get("missing") else ""
         if t == "ticket_done":
-            rows = jira.search(f"key = {ref}", limit=1) if hasattr(jira, "search") else []
+            rows = jira.search(f"key = {ref}", limit=1)
             return "тикет закрыт" if rows and rows[0].get("status_category") == "done" else ""
         if t == "job_green":
             proj, _, job = ref.partition("|")
@@ -597,7 +597,7 @@ def check_one(ctx, unit: str, p: dict) -> str:
             return "больше не падает у других" if snap and f'"{job}"' not in snap else ""
         if t == "jira_reply":
             key, _, cid = ref.partition("#")
-            cs = jira.comments_full(key) if hasattr(jira, "comments_full") else []
+            cs = jira.comments_full(key)
             at = next((c.get("at", 0) for c in cs if str(c.get("id")) == cid), None)
             return (
                 "ответил в тикете" if at is not None and any(c.get("at", 0) > at and c.get("mine") for c in cs) else ""
@@ -795,9 +795,7 @@ def _replan(ctx, unit: str) -> bool:
     пересчёта, а задача за день меняется. 01.12 ADAS-55754: план в 14:45 (MR ещё не было) — «сделай MR»; MR !440
     открыт в 15:xx, в 21:00 open-items взял тот же шаг снова. Пересчёт: у задачи есть MR → шаги по MR, модельный
     шаг выпал и закрыт. → True — пересчитан; False — задачу не прочитать (Jira), шаги как были."""
-    jira = getattr(ctx.services, "jira", None)
-    if jira is None or not hasattr(jira, "search"):
-        return False
+    jira = ctx.services.jira
     try:
         rows = jira.search(f"key = {unit}", limit=1)
         if not rows:

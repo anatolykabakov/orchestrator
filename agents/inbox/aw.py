@@ -115,7 +115,7 @@ def _task_of(ctx, name: str) -> str:
         n = card["node"].lower()
         q = name.lower()
         if (n == q or re.sub(r"_?(aw_)?node_?$", "", n) == q) and not _is_epic(ctx, key):
-            rows = ctx.services.jira.search(f"key = {key}", limit=1) if hasattr(ctx.services.jira, "search") else []
+            rows = ctx.services.jira.search(f"key = {key}", limit=1)
             if rows and rows[0].get("status_category") != "done":
                 return key
     return ""

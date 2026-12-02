@@ -120,8 +120,8 @@ def _task(ctx, gl, mr) -> str:
     from orchestrator.agents.taskctx import parent_ticket
 
     key = parent_ticket(mr)
-    jira = getattr(ctx.services, "jira", None)
-    if not key or not hasattr(jira, "search"):
+    jira = ctx.services.jira
+    if not key:
         return ""
     try:
         rows = jira.search(f"key = {key}", limit=1, desc_max=4000)

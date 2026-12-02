@@ -66,9 +66,6 @@ def pending(ctx, comments: list[dict], me: str) -> list[dict]:
 @registry.agent("jira_comments.poll")
 def poll(ctx, _params):
     jira = ctx.services.jira
-    if jira is None or not hasattr(jira, "comments_full"):
-        ctx.log.info("jira_comments: Jira недоступна — пропуск")
-        return []
     from orchestrator.agents.care.events import wake
 
     g = wake.gate(ctx, "jira-comments")  # полный обход раз в 2 ч; между ними — тикеты, обновлённые с прошлого

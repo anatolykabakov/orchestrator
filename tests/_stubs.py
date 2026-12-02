@@ -1,7 +1,23 @@
 """Общие тестовые заглушки: движок модели из лямбд — с необязательным интерфейсом сессий EngineBase (label/archive/
 delete), чтобы код звал их без hasattr (02.12)."""
 
+from types import SimpleNamespace
+
 from orchestrator.services.engines.base import EngineBase
+
+
+def services(**over):
+    """Полный набор сервисов ctx.services: по умолчанию заглушки (FakeGitlab/FakeJira/FakeMattermost/StubEngine),
+    тест подменяет нужное. Код зовёт сервисы без getattr(..., None) — сервис всегда есть (02.12)."""
+    from orchestrator.services.fakes import FakeGitlab, FakeJira, FakeMattermost
+
+    rb = SimpleNamespace(item=lambda n: ("", "", "", ""))
+    base = dict(
+        gitlab=FakeGitlab([]), jira=FakeJira([]), mattermost=FakeMattermost(), opencode=StubEngine(), claude=None,
+        git=None, runbooks=rb, usecase_runbooks=rb,
+    )
+    base.update(over)
+    return SimpleNamespace(**base)
 
 
 class StubEngine(EngineBase):

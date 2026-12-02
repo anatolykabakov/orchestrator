@@ -295,7 +295,7 @@ def claims(ctx, key: str) -> str:
     ответ утверждал DA-часть, которой нет ни в одном MR; ревью сверяло только тикет с диффом."""
     jira = ctx.services.jira
     try:
-        comments = jira.comments_full(key) if hasattr(jira, "comments_full") else []
+        comments = jira.comments_full(key)
     except Exception:  # noqa: BLE001 — без ответа ревью идёт как раньше
         return ""
     mine = [str(c.get("body") or "") for c in comments or [] if role_of(str(c.get("body") or "")) == "task"]
@@ -385,7 +385,7 @@ def review_one(ctx, item: dict):
         return analysis_one(ctx, item)
     key, mrs = item["key"], item["mrs"]
     jira = ctx.services.jira
-    tk = jira.issue(key) if hasattr(jira, "issue") else {}
+    tk = jira.issue(key)
     ticket_text = f"{tk.get('summary') or item.get('title', '')}\n\n{tk.get('description') or ''}".strip()
     mine = _mine_open(ctx, mrs)
     open_ids = {m["id"] for m in mine}

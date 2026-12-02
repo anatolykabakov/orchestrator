@@ -44,7 +44,7 @@ def select(ctx, _p):
 
 def _closed_tickets(ctx, keys: list[str]) -> set[str]:
     jira = ctx.services.jira
-    if not keys or jira is None or not hasattr(jira, "search"):
+    if not keys:
         return set()
     done = set()
     for i in range(0, len(keys), 40):

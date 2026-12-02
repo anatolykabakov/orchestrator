@@ -156,7 +156,7 @@ def describe(ctx, ref: str) -> str:
         return f"{m['id']}: не мой MR — описание не трогаю"
     key = re.search(r"[A-Z][A-Z0-9]+-\d+", f"{m.get('title', '')} {m.get('branch', '')}")
     ticket = ""
-    if key and hasattr(ctx.services.jira, "issue"):
+    if key:
         try:
             t = ctx.services.jira.issue(key.group(0))
             ticket = f"{key.group(0)}: {t.get('summary', '')}\n{(t.get('description') or '')[:3000]}"

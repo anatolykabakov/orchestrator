@@ -7,6 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import services
 from orchestrator.agents.care.tickets import open_items
 from orchestrator.agents.care.ride import ride_review as RR
 from orchestrator.agents.care.tickets import task_review
@@ -44,8 +45,7 @@ class TestRideReview(unittest.TestCase):
     def ctx(self):
         c = Context(
             Settings({}),
-            SimpleNamespace(
-                opencode=object(),
+            services(
                 gitlab=SimpleNamespace(
                     mr_state=lambda proj, iid: {"state": self.state.get(str(iid), "opened")},
                     raw_file=lambda project, path, ref: self.files.get(path, ""),
@@ -237,7 +237,7 @@ class TestRideVersions(unittest.TestCase):
             raise RuntimeError("HTTP Error 404: Not Found")
 
         gl = SimpleNamespace(cli=SimpleNamespace(json=boom))
-        ctx = SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True))
+        ctx = SimpleNamespace(services=services(gitlab=gl), log=Logger(quiet=True))
         self.assertIsNone(RR.ride_versions(ctx, "BAG_2026_11_27_08_45_42", "6862326d640e"))
         gl.cli.json = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("HTTP Error 502"))
         with self.assertRaises(RuntimeError):  # сбой GitLab — не «сборку не определить», прогон повторится

@@ -77,12 +77,10 @@ def _ticket(ctx, key: str) -> dict:
     """Тикет целиком (summary/status/description + комменты с авторами) или {key} без Jira."""
     jira = ctx.services.jira
     try:
-        if hasattr(jira, "issue"):
-            return {**jira.issue(key), "key": key}
+        return {**jira.issue(key), "key": key}
     except Exception as e:  # noqa: BLE001 — без Jira агент сам сходит jira_issue
         ctx.log.info(f"task {key}: jira недоступна ({type(e).__name__})")
         return {"key": key, "_unread": f"{type(e).__name__}: {e}"[:160]}
-    return {"key": key}
 
 
 def _task_sig(tk: dict) -> str:
@@ -110,7 +108,7 @@ def own_last_comment(ctx, key: str) -> str:
     новое — новым сообщением)."""
     jira = ctx.services.jira
     try:
-        cs = jira.comments_full(key) if hasattr(jira, "comments_full") else []
+        cs = jira.comments_full(key)
     except Exception:  # noqa: BLE001
         return ""
     last = (cs or [{}])[-1] if cs else {}
@@ -264,7 +262,7 @@ def _task_one(ctx, ticket):
             # продолжение без хода модели — новым комментарием: update затирал развёрнутый итог прошлого прогона
             # голым списком MR (ревью 26.11)
             bare = plan.get("continued") and not str(plan.get("jira_comment") or "").strip()
-            if prev and hasattr(jira, "update_comment") and not bare:
+            if prev and not bare:
                 jira.update_comment(key, prev, comment)  # итог — на месте прошлого своего, а не новым
             else:
                 jira.add_comment(key, comment)

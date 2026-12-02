@@ -49,9 +49,7 @@ def my_comments(ctx) -> list[str]:
     from orchestrator.services.disclosure import role_of
 
     jira = ctx.services.jira
-    if jira is None or not hasattr(jira, "search") or not hasattr(jira, "comments_full"):
-        return []
-    me = identity.login() if hasattr(identity, "login") else ""
+    me = identity.login()
     out = []
     try:
         tickets = jira.search("assignee = currentUser() AND updated >= -7d ORDER BY updated DESC", limit=30)

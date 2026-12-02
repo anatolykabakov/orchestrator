@@ -285,8 +285,8 @@ def _jira_note(ctx, unit: str, bag: str, version: str, verdict: str, summary: st
     задачи»: итоги жили только в канале оркестратора."""
     import re
 
-    jira = getattr(ctx.services, "jira", None)
-    if not jira or not hasattr(jira, "add_comment") or not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", str(unit)):
+    jira = ctx.services.jira
+    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", str(unit)):
         return
     text = f"Разбор заезда {bag} (накат {version}): {_TITLES.get(verdict, verdict)}.\n\n{summary}"
     if extra:

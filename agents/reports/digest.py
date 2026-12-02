@@ -110,7 +110,7 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
     реплики в обсуждениях её MR (люди и агент), апрувы/Draft; комменты и смена статуса в Jira;
     посты MM с ключом тикета и новые ответы в MM-тредах, на которые ссылаются MR/Jira."""
     gl = ctx.services.gitlab
-    jira = getattr(ctx.services, "jira", None)
+    jira = ctx.services.jira
     mm = getattr(ctx.services, "mattermost", None)
     me = getattr(gl, "me", lambda: "")() if gl else ""
     ev: list[tuple[float, str]] = []
@@ -134,7 +134,7 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
             where = f" {n['path']}:{n['line']}" if n["path"] else ""
             ev.append((n["at"], f"[GitLab {short}{where}] {who}: {_clip(n['text'])}"))
     key = u["key"] if u["kind"] == "ticket" else ""
-    if key and hasattr(jira, "comments_full"):
+    if key:
         try:
             for c in jira.comments_full(key):
                 if _ROBOT.search(f"{c['author']} {c['body'][:200]}"):

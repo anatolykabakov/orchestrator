@@ -105,7 +105,7 @@ def _hint(ctx, key: str, st: dict) -> str:
     if not ctx.settings.get("jira_close.hint", True):
         return ""
     try:
-        tk = ctx.services.jira.issue(key) if hasattr(ctx.services.jira, "issue") else {}
+        tk = ctx.services.jira.issue(key)
         prompt = prompts.render(
             "jira_close.hint",
             ticket=key,

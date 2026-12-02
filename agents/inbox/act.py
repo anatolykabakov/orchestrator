@@ -98,8 +98,6 @@ def mine_ticket(ctx, key: str) -> bool:
     try:
         return (
             bool(jira.search(f"key = {key} AND assignee = currentUser()", limit=1))
-            if hasattr(jira, "search")
-            else False
         )
     except Exception:  # noqa: BLE001
         return False

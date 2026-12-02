@@ -81,7 +81,7 @@ def verify(items, known: dict[str, str]) -> list[dict]:
 @registry.agent("lessons.one")
 def lessons_one(ctx, key: str):
     jira = ctx.services.jira
-    tk = jira.issue(key) if hasattr(jira, "issue") else {}
+    tk = jira.issue(key)
     me = identity.login()
     mine = [c for c in (tk.get("comments") or []) if not me or c.get("login") == me]
     known = {s: open(os.path.join(SKILLS, s, "SKILL.md"), encoding="utf-8").read() for s in skills()}

@@ -31,8 +31,6 @@ MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated 
 def select(ctx, _p):
     """Мои открытые задачи + эпики (мои и эпики моих задач)."""
     jira = ctx.services.jira
-    if jira is None or not hasattr(jira, "search"):
-        return []
     rows = jira.search(MY_OPEN, limit=50)
     tasks = [r for r in rows if r.get("type") != "Epic"]
     epics = {r["key"]: r for r in rows if r.get("type") == "Epic"}
