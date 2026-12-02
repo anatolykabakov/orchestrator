@@ -50,7 +50,9 @@ def _settle_failed(ctx, row, why: str) -> None:
         payload = json.loads(row.get("payload") or "{}")
     except ValueError:
         return
-    for it in (payload.get("items") or [{"to": {"mm": payload}}] if "post_id" in payload else payload.get("items") or []):
+    for it in (
+        payload.get("items") or [{"to": {"mm": payload}}] if "post_id" in payload else payload.get("items") or []
+    ):
         to = ((it or {}).get("to") or {}).get("mm")
         if to and to.get("post_id") and to.get("channel_id"):
             try:
@@ -93,8 +95,10 @@ def _detail(out: dict, limit: int = 2000) -> str:
     text = json.dumps(out, ensure_ascii=False)
     cut = 400
     while len(text) > limit and cut > 20:
-        text = json.dumps({k: (v[:cut] + "…" if isinstance(v, str) and len(v) > cut else v) for k, v in out.items()},
-                          ensure_ascii=False)
+        text = json.dumps(
+            {k: (v[:cut] + "…" if isinstance(v, str) and len(v) > cut else v) for k, v in out.items()},
+            ensure_ascii=False,
+        )
         cut //= 2
     return text if len(text) <= limit else json.dumps({k: out[k] for k in list(out)[:5]}, ensure_ascii=False)[:limit]
 

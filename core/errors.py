@@ -12,5 +12,3 @@ class OrcError(Exception):
 
 class SkipItem(OrcError):
     """«Нечего делать» для этого элемента — не ошибка, а пропуск."""
-
-

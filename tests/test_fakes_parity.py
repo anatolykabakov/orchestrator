@@ -30,7 +30,9 @@ class FakesParityTest(unittest.TestCase):
         for live, fake in self.PAIRS:
             lp, fp = _public(live), _public(fake)
             for name in sorted(set(lp) & set(fp)):
-                self.assertEqual(_params(lp[name]), _params(fp[name]), f"{fake.__name__}.{name}: параметры не как у {live.__name__}")
+                self.assertEqual(
+                    _params(lp[name]), _params(fp[name]), f"{fake.__name__}.{name}: параметры не как у {live.__name__}"
+                )
 
     def test_live_flag(self):
         self.assertTrue(GitlabLive.live)

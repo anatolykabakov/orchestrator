@@ -54,8 +54,11 @@ def cmd_url(a) -> None:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="python -m orchestrator.services.bags", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        prog="python -m orchestrator.services.bags",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     p.add_argument("--api", default=DEFAULT_API)
     p.add_argument("--root", default=env_root(), help="каталог бэгов (ORC_BAGS_ROOT)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -71,7 +74,9 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_topics)
     s = sub.add_parser("fetch", help="params/meta + сегменты топиков (окно — t0/t1)")
     s.add_argument("bag")
-    s.add_argument("topics", nargs="*", help="топики (objects/…, /engineering/…, vehicle/<VIN>/…); пусто — params и meta")
+    s.add_argument(
+        "topics", nargs="*", help="топики (objects/…, /engineering/…, vehicle/<VIN>/…); пусто — params и meta"
+    )
     s.add_argument("--t0", default="", help="HH:MM:SS[.fff] UTC, ISO, epoch или +секунды от начала")
     s.add_argument("--t1", default="")
     s.add_argument("--pad", type=float, default=10.0, help="запас окна, с")

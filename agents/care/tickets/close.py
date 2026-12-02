@@ -146,7 +146,9 @@ def aw_blockers(ctx, key: str) -> list[str]:
     ]
 
 
-@registry.agent("jira_close.one")  # 27.11 (ревью): декоратор стоял на aw_blockers — `orc run jira_close.one` не закрывал
+@registry.agent(
+    "jira_close.one"
+)  # 27.11 (ревью): декоратор стоял на aw_blockers — `orc run jira_close.one` не закрывал
 def one(ctx, key: str):
     st = progress(ctx, key)
     if not st["merged"]:

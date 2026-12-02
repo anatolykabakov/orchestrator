@@ -215,8 +215,11 @@ class Ledger:
                     self._db.execute("UPDATE work SET status='interrupted', updated=? WHERE id=?", (now, r["id"]))
             self._db.execute(
                 "UPDATE work SET status='failed', updated=?, detail=? WHERE status='interrupted' AND attempts >= ?",
-                (now, f"прервано {max_attempts} раз (демон падал или перезапускался на этой задаче) — не повторяю",
-                 int(max_attempts)),
+                (
+                    now,
+                    f"прервано {max_attempts} раз (демон падал или перезапускался на этой задаче) — не повторяю",
+                    int(max_attempts),
+                ),
             )
             cur = self._db.execute("UPDATE work SET status='queued', updated=? WHERE status='interrupted'", (now,))
             return cur.rowcount

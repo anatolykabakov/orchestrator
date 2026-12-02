@@ -6,7 +6,6 @@ import os
 from orchestrator import paths
 from orchestrator.services.vcs.run import _run, run_git
 
-
 _FOREIGN = "orc-foreign-untracked"  # внутри .git: в git status не виден, info/exclude не трогаем
 
 

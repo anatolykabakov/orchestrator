@@ -104,4 +104,3 @@ def _curl(url: str, dest: Path, start: int, end: int) -> None:
             return
         time.sleep(min(attempt * 2, 20))
     raise BagError(f"не скачался {dest.name}")
-

@@ -20,7 +20,6 @@ from orchestrator.services.replay.table import (
 from orchestrator.services.replay.common import RUNS, _zone_s  # noqa: F401
 from orchestrator.services.replay.run import _abs0, _bag_days  # noqa: F401
 
-
 # --- чтение CSV --------------------------------------------------------------------------------
 _LOADED: dict = {}  # rid → (отпечаток файлов, meta, header, rows): A/B читал каждый CSV 5 раз (60 МБ — 1,1 с и 550 МБ)
 

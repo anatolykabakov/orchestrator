@@ -189,6 +189,7 @@ def _conan_include(a):
         return "ничего не нашлось"
     return f"по {os.path.relpath(lock, path) if lock else 'кешу'}:\n" + "\n".join(out[:60])
 
+
 TOOLS = {
     "netbird": (
         {"wait": _NUM},

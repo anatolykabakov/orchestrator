@@ -152,11 +152,23 @@ class TestReview(unittest.TestCase):
 
         def run(prompt, **kw):
             if "оппонент" in prompt:
-                return json.dumps({"findings": [{
-                    "n": 1, "verdict": "confirmed", "evidence": "src/x.cpp:12", "why": "b != 0 не проверяется",
-                    "comment": "Деление на ноль: автор вписал константу 0. Делить на b.",
-                    "replace": {"from": 12, "to": 12, "code": "int c = b / b;"},
-                }]}), "sid"
+                return (
+                    json.dumps(
+                        {
+                            "findings": [
+                                {
+                                    "n": 1,
+                                    "verdict": "confirmed",
+                                    "evidence": "src/x.cpp:12",
+                                    "why": "b != 0 не проверяется",
+                                    "comment": "Деление на ноль: автор вписал константу 0. Делить на b.",
+                                    "replace": {"from": 12, "to": 12, "code": "int c = b / b;"},
+                                }
+                            ]
+                        }
+                    ),
+                    "sid",
+                )
             return "report", "sid-review"
 
         eng.run = run
@@ -168,11 +180,33 @@ class TestReview(unittest.TestCase):
 
     def test_confirmed_with_unbacked_premise_is_dropped(self):
         gl = FakeGitlab([mr()])
-        eng = Eng(run_out="report", ask_out=json.dumps(
-            {"findings": [{"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "флаг не доходит"}]}))
-        eng.run = lambda prompt, **kw: (json.dumps({"findings": [{"n": 1, "verdict": "confirmed", "premises": [
-            {"claim": "клиент мимо appware", "code": None}, {"claim": "x", "code": "src/x.cpp:12"}]}]}), "sid") \
-            if "оппонент" in prompt else ("report", "sid-review")
+        eng = Eng(
+            run_out="report",
+            ask_out=json.dumps(
+                {"findings": [{"severity": "critical", "file": "src/x.cpp", "line": 12, "comment": "флаг не доходит"}]}
+            ),
+        )
+        eng.run = lambda prompt, **kw: (
+            (
+                json.dumps(
+                    {
+                        "findings": [
+                            {
+                                "n": 1,
+                                "verdict": "confirmed",
+                                "premises": [
+                                    {"claim": "клиент мимо appware", "code": None},
+                                    {"claim": "x", "code": "src/x.cpp:12"},
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                "sid",
+            )
+            if "оппонент" in prompt
+            else ("report", "sid-review")
+        )
         ctx = self._ctx(gl, eng)
         out = self._run(ctx, mr())
         self.assertEqual(out["posted"], 0)

@@ -211,7 +211,9 @@ class CiMixin:
         from urllib.parse import quote
 
         try:
-            return bool(self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/tags/{quote(tag, safe='')}"))
+            return bool(
+                self.cli.json("GET", f"/api/v4/projects/{self._enc(project)}/repository/tags/{quote(tag, safe='')}")
+            )
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return False

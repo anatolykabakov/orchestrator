@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import re
 
-
 CHAT_AGENT = "orc-chat"  # deploy/opencode-agents.json: чтение + MCP, bash по белому списку
 
 

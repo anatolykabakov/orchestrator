@@ -227,7 +227,10 @@ class TestMentionFixes(_Base):
         rows = self.ledger.work_items("queued")
         self.assertEqual(
             sorted((json.loads(r["payload"])["mr"]["id"], json.loads(r["payload"])["items"][0]["task"]) for r in rows),
-            [("adas/infra/smoke!33", "учесть прогрев кейса"), ("adas/mw/adcu/adcu_soc_sw!2830", "убрать строку rc из conan.lock")],
+            [
+                ("adas/infra/smoke!33", "учесть прогрев кейса"),
+                ("adas/mw/adcu/adcu_soc_sw!2830", "убрать строку rc из conan.lock"),
+            ],
         )
         self.assertIn("взял правки:", self.sent[0][1])
         self.assertTrue(any("правлю" in r for r in self.reports))  # notify — строка мне
@@ -842,7 +845,10 @@ class TestQwenInReviewerThread(_Base):
         t = {
             "author": "daniil",
             "text": "дубли конвертеров",
-            "replies": [{"author": "me", "text": "🤖: ответ"}, {"author": "me", "text": "@qwen проверь, возьми в работу"}],
+            "replies": [
+                {"author": "me", "text": "🤖: ответ"},
+                {"author": "me", "text": "@qwen проверь, возьми в работу"},
+            ],
         }
         self.assertTrue(GC._qwen_command(self.ctx(), t, "me"))
         t["replies"].append({"author": "daniil", "text": "@qwen глянь"})

@@ -56,6 +56,7 @@ def load_jobs(cfg: dict) -> list[Job]:
 
 class Scheduler:
     interrupted: set = set()  # джобы, прерванные прошлым процессом (cli daemon)
+
     def __init__(
         self,
         jobs: list[Job],
@@ -199,19 +200,24 @@ class Scheduler:
                 if tries.get(k, 0) < self.DAILY_NET_RETRIES:
                     tries[k] = tries.get(k, 0) + 1
                     j._next = now + self.DAILY_RETRY_S
-                    self.log.info(f"loop: {j.name} упал при лежащей корп-сети — повтор через {self.DAILY_RETRY_S // 60} мин")
+                    self.log.info(
+                        f"loop: {j.name} упал при лежащей корп-сети — повтор через {self.DAILY_RETRY_S // 60} мин"
+                    )
                     continue
             n = tries.get((j.name, day), 0)
             if n < self.DAILY_RETRIES:
                 tries[(j.name, day)] = n + 1
                 j._next = now + self.DAILY_RETRY_S
-                self.log.info(f"loop: {j.name} упал — повтор через {self.DAILY_RETRY_S // 60} мин ({n + 1}/{self.DAILY_RETRIES})")
+                self.log.info(
+                    f"loop: {j.name} упал — повтор через {self.DAILY_RETRY_S // 60} мин ({n + 1}/{self.DAILY_RETRIES})"
+                )
 
     HUNG_S = 4 * 3600  # task.run — до 2–3 ч; дольше — похоже на зависание (flock без таймаута, сеть)
 
     def _check_hung(self, now: float) -> None:
         """27.11 (ревью): дедлайна у джобы нет — 4 зависших фоновых останавливали всю фоновую работу молча (chat пишет
-        в лог каждую минуту — сторож «лог молчит» не срабатывал, selfcheck не стартовал). Раз на прогон — строка в канал."""
+        в лог каждую минуту — сторож «лог молчит» не срабатывал, selfcheck не стартовал). Раз на прогон — строка в канал.
+        """
         t0s, warned = self.__dict__.get("_t0", {}), self.__dict__.setdefault("_hung_warned", set())
         for name in self.running():
             t0 = t0s.get(name)

@@ -34,7 +34,9 @@ def _work(sha="s418"):
 class TestPlan(unittest.TestCase):
     def test_only_pins_taken_by_others(self):
         got = RC.plan(RIDE, MASTER, _work())
-        self.assertEqual([(i["pkg"], i["their"]) for i in got], [("navigation", "navigation/0.16.0-193-g4495d66@atom/temp")])
+        self.assertEqual(
+            [(i["pkg"], i["their"]) for i in got], [("navigation", "navigation/0.16.0-193-g4495d66@atom/temp")]
+        )
         self.assertEqual(RC.plan(MASTER, MASTER, _work()), [])  # в накате как в master — не чужое
         self.assertEqual(RC.branch_name("2026.47.3", "ADAS-1", "navigation"), "temp/ride-2026.47.3-ADAS-1-navigation")
 
@@ -72,14 +74,24 @@ class TestCombineGit(unittest.TestCase):
         return _git(self.origin, "rev-parse", "HEAD")
 
     def _ctx(self):
-        c = Context(Settings({}), SimpleNamespace(gitlab=SimpleNamespace()), self.led, Logger(quiet=True),
-                    dry_run=False, run_id="r")
+        c = Context(
+            Settings({}),
+            SimpleNamespace(gitlab=SimpleNamespace()),
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r",
+        )
         c.report = lambda target, text, once="": self.reports.append(text)
         return c
 
     def _run(self, their):
-        item = {"pkg": "navigation", "their": f"navigation/0.16.0-1-g{their[:7]}@atom/temp", "ours": "o",
-                "mr": _work()["pkgs"][0]["mr"]}
+        item = {
+            "pkg": "navigation",
+            "their": f"navigation/0.16.0-1-g{their[:7]}@atom/temp",
+            "ours": "o",
+            "mr": _work()["pkgs"][0]["mr"],
+        }
         with (
             mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=self.base),
             mock.patch("orchestrator.services.vcs.repo.git_authurl", return_value=None),
@@ -140,8 +152,9 @@ class TestAdvanceAndBot(unittest.TestCase):
         return [{"id": 1}]
 
     def ctx(self):
-        c = Context(Settings({}), SimpleNamespace(gitlab=self.gl), self.led, Logger(quiet=True), dry_run=False,
-                    run_id="r")
+        c = Context(
+            Settings({}), SimpleNamespace(gitlab=self.gl), self.led, Logger(quiet=True), dry_run=False, run_id="r"
+        )
         c.report = lambda *a, **k: None
         return c
 
@@ -156,8 +169,12 @@ class TestAdvanceAndBot(unittest.TestCase):
             q.assert_called_once()
             item = q.call_args[0][3]
             k = RC.ckey(POST["version"], item)
-            RC._save(ctx, "ADAS-1", k, {"status": "pushed", "branch": "temp/ride-x", "sha": "f00ba7" * 7,
-                                        "project": "g/navigation"})
+            RC._save(
+                ctx,
+                "ADAS-1",
+                k,
+                {"status": "pushed", "branch": "temp/ride-x", "sha": "f00ba7" * 7, "project": "g/navigation"},
+            )
             self.assertFalse(RB._combined(ctx, POST, c))  # собирается: ручную публикацию нажали
             self.assertEqual(self.played, ["/api/v4/projects/g/navigation/jobs/9/play"])
             self.pub = {"status": "success", "refs": ["navigation/0.16.0-194-gf00ba7f@atom/temp"]}

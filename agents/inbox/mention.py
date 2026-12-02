@@ -287,4 +287,3 @@ def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
             ctx, "упоминание", act.thread_link(ctx, msg), "; ".join(left)[:300], once=f"mention:{msg['post_id']}"
         )
     return "fixes" if taken else "human"
-

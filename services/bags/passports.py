@@ -7,7 +7,6 @@ import os
 
 from orchestrator.services.bags import BAG_RE
 
-
 BAG = BAG_RE
 
 
@@ -91,7 +90,11 @@ def compact_passports(texts: list[str]) -> str:
         groups.setdefault(key, []).append(bag)
     out = []
     for keep, bags in groups.items():
-        out.append(f"{', '.join(bags)}:\n" + ("\n".join("  " + ln for ln in keep.splitlines()) or "  (сборка не определена)"))
+        out.append(
+            f"{', '.join(bags)}:\n" + ("\n".join("  " + ln for ln in keep.splitlines()) or "  (сборка не определена)")
+        )
     if out:
-        out.append("Доказательства (снимки versions_adas, топики, ноды) — bag_build по бэгу, если сборка под сомнением.")
+        out.append(
+            "Доказательства (снимки versions_adas, топики, ноды) — bag_build по бэгу, если сборка под сомнением."
+        )
     return "\n".join(out)

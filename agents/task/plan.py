@@ -1,5 +1,6 @@
 """Задача: план и продолжение — ход плана (plan_turn), продолжение без нового плана (continuation), блокеры
 без модели, задача-анализ (solve_turn), контекст промпта плана (комментарии, рунбуки, открытые MR)."""
+
 from __future__ import annotations
 from orchestrator import paths
 import os
@@ -10,7 +11,6 @@ from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import handoff_note, READER, repo_dir, resumed, session_key, workspace
 from orchestrator.services.bags.passports import BAG as _BAG  # noqa: F401 — бэги задачи (services/bags/passports)
 from orchestrator.services.vcs.repo import git as run_git
-
 
 _ROOT = paths.ROOT  # корень оркестратора (config/…)
 
@@ -65,7 +65,9 @@ def still_blocked(ctx, step: dict) -> str:
     """Блокер прошлого прогона, который проверяется без модели и всё ещё на месте → причина; снят / не проверяется → ''."""
     from orchestrator.services.vcs.repo import build_configured
 
-    if "нет verify" in step.get("last", "") and not build_configured(ctx.settings, step["repo"], _plan_path(ctx, step["repo"])):
+    if "нет verify" in step.get("last", "") and not build_configured(
+        ctx.settings, step["repo"], _plan_path(ctx, step["repo"])
+    ):
         return f"всё ещё нет verify для {step['repo']} (config/verify) — не правлю"
     return ""
 
@@ -263,7 +265,7 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         ctx,
         prompts.render(
             "task.plan",
-            tools=(handoff_note(ctx, session_key(ticket=tk['key'])) if not sid else "")
+            tools=(handoff_note(ctx, session_key(ticket=tk["key"])) if not sid else "")
             + prompts.tools_note(resumed(eng, sid)),
             runbook=_runbook_index(ctx),
             key=tk["key"],

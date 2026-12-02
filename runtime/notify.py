@@ -259,7 +259,9 @@ def deliver(ctx, job: str, items: list[dict], mm, target: str, chunks) -> None:
         if flagged:
             _flag_root(ctx, mm, unit, root, flagged[-1]["text"])
     if chan:  # без единицы работы (сеть, накат, уроки…) — в дневной тред «Оркестратор · ДД.ММ», ❗ — строкой в корне
-        root = daily_root(ctx, mm, target, "misc", f"📣 **Оркестратор · {day_label()}** — сеть, накат, уроки, прочее без тикета")
+        root = daily_root(
+            ctx, mm, target, "misc", f"📣 **Оркестратор · {day_label()}** — сеть, накат, уроки, прочее без тикета"
+        )
         for msg in chunks(head, [f"• {_line(it)}" for it in chan]):
             mm.post_thread(target, msg, root) if root else mm.post(target, msg)
         _mark_sent(ctx, chan, now)

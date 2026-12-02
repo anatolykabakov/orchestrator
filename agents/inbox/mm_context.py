@@ -18,7 +18,8 @@ def _posts_text(ctx, posts: list[dict]) -> str:
     from orchestrator.services.disclosure import is_ai
 
     text = "\n".join(
-        f"{'ассистент' if is_ai(p['text']) else p.get('author', '?')}: {' '.join(p['text'].split())[:800]}" for p in posts
+        f"{'ассистент' if is_ai(p['text']) else p.get('author', '?')}: {' '.join(p['text'].split())[:800]}"
+        for p in posts
     )
     cap = int(ctx.settings.get("chat.thread_chars", 8000))
     return "…" + text[-cap:] if len(text) > cap else text

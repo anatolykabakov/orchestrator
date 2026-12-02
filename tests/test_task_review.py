@@ -422,8 +422,13 @@ class TestEventDriven(unittest.TestCase):
                 calls.append("jira")
                 return []
 
-        ctx = Context(Settings({"task_review": {"enabled": True}}), SimpleNamespace(jira=Jira(), gitlab=None), led,
-                      Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({"task_review": {"enabled": True}}),
+            SimpleNamespace(jira=Jira(), gitlab=None),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+        )
         led.set_state("wake.full.task-review", str(_t.time()))
         self.assertEqual(R.select(ctx, None), [])
         self.assertEqual(calls, [])  # без событий — ни Jira, ни GitLab
@@ -443,11 +448,17 @@ class TestOnlyFinalByDefault(unittest.TestCase):
         from orchestrator.core.settings import Settings
 
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
-        ctx = Context(Settings({"task_review": {"enabled": True}, "event_jobs": {"task-review": 0}}),
-                      SimpleNamespace(jira=None, gitlab=None), led, Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({"task_review": {"enabled": True}, "event_jobs": {"task-review": 0}}),
+            SimpleNamespace(jira=None, gitlab=None),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+        )
         from unittest import mock
 
-        with mock.patch.object(R, "my_tickets", return_value=[{"key": "ADAS-1"}]), \
-             mock.patch.object(R, "all_mrs", return_value=[{"id": "a/b!1", "state": "opened", "sha": "x"}]):
+        with (
+            mock.patch.object(R, "my_tickets", return_value=[{"key": "ADAS-1"}]),
+            mock.patch.object(R, "all_mrs", return_value=[{"id": "a/b!1", "state": "opened", "sha": "x"}]),
+        ):
             self.assertEqual(R.select(ctx, None), [])
-

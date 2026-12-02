@@ -442,6 +442,7 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
                 ctx.log.info(f"bump_deps {mr['id']}: сабмодули базы не прочитаны ({type(e).__name__})")
             _before["_"] = ""
         return _before.get(path, "")
+
     for sm in gl.submodules(mr["project"], mr.get("branch", "")):
         if sm["project"] not in allowed or sm["path"] in taken:
             continue
@@ -489,11 +490,7 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
         # своей ветки нет (удалили после мержа): MR, в который входил коммит указателя, влит → указатель на
         # его merge-коммит в target сабмодуля (atom_addon!328 влит → master). Раньше поиска по потомкам:
         # тот находил MR, нацеленный в удалённую ветку (!334 — чужой для этого MR)
-        merged = [
-            c
-            for c in gl.commit_mrs(sm["project"], cur)
-            if c["state"] == "merged" and c["merge_sha"]
-        ]
+        merged = [c for c in gl.commit_mrs(sm["project"], cur) if c["state"] == "merged" and c["merge_sha"]]
         if merged:
             msha = merged[0]["merge_sha"]
             if msha != cur:

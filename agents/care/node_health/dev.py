@@ -19,8 +19,13 @@ def _ctx():
     from orchestrator.bootstrap import build_environment
 
     env = build_environment("/workspace/atom/orchestrator/var", quiet=True, live=True)
-    return SimpleNamespace(ledger=env.ledger, dry_run=True, services=env.services, settings=env.settings,
-                           log=SimpleNamespace(info=print, warn=print))
+    return SimpleNamespace(
+        ledger=env.ledger,
+        dry_run=True,
+        services=env.services,
+        settings=env.settings,
+        log=SimpleNamespace(info=print, warn=print),
+    )
 
 
 def catalog(bag: str, flt: str = "") -> None:
@@ -53,8 +58,10 @@ def series(bag: str, names: list[str]) -> None:
                 tr.append((b, v, w))
         tot = sum(dur.values()) or 1
         t0 = r[0][0]
-        print(f"== {n}: {len(r)} кадров, {(r[-1][0] - t0) / 1000:.0f} с; доли: " +
-              ", ".join(f"{k} {v / tot:.1%}" for k, v in sorted(dur.items(), key=lambda x: -x[1])[:8]))
+        print(
+            f"== {n}: {len(r)} кадров, {(r[-1][0] - t0) / 1000:.0f} с; доли: "
+            + ", ".join(f"{k} {v / tot:.1%}" for k, v in sorted(dur.items(), key=lambda x: -x[1])[:8])
+        )
         print(f"   переходов {len(tr)}: " + " · ".join(f"+{(b - t0) / 1000:.1f}с {v}→{w}" for b, v, w in tr[:25]))
 
 
@@ -78,8 +85,10 @@ def run(fn: str, bags: list[str]) -> None:
                     print(f"      {c[1]}: {c[0]} = {c[2]}")
         for rid, snaps in (r.get("evidence") or {}).items():
             for s in snaps[:3]:
-                print(f"   окно {rid}: +{(s['t0'] - r['t_start']) / 1000:.1f}…+{(s['t1'] - r['t_start']) / 1000:.1f} с "
-                      f"{core._clock(s['t0'])} UTC {s.get('signals')}")
+                print(
+                    f"   окно {rid}: +{(s['t0'] - r['t_start']) / 1000:.1f}…+{(s['t1'] - r['t_start']) / 1000:.1f} с "
+                    f"{core._clock(s['t0'])} UTC {s.get('signals')}"
+                )
 
 
 if __name__ == "__main__":

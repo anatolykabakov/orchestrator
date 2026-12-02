@@ -21,7 +21,9 @@ class TestInboxCore(unittest.TestCase):
         self.assertEqual(core.session_for("ADAS-1", mine, "t"), ("opencode.session.ADAS-1", True))
         # чужой MR / нет тикета → сессия треда, которую строит адаптер
         self.assertEqual(core.session_for("ADAS-1", {"id": "x", "mine": False}, "t"), ("t", False))
-        self.assertEqual(core.session_for("", None, "opencode.session.thread-p1"), ("opencode.session.thread-p1", False))
+        self.assertEqual(
+            core.session_for("", None, "opencode.session.thread-p1"), ("opencode.session.thread-p1", False)
+        )
 
     def test_by_n(self):
         data = {"items": [{"n": "#2", "v": "a"}, {"n": "x"}, {"n": 1, "v": "b"}]}
@@ -125,10 +127,15 @@ class TestGitlabChatAdapter(unittest.TestCase):
         ctx.services.opencode = SimpleNamespace(run=run)
         texts = []
         ctx.services.gitlab.reply_thread = lambda mr_id, tid, text, role: (
-            replies.append((mr_id, tid, role)), texts.append(text))
+            replies.append((mr_id, tid, role)),
+            texts.append(text),
+        )
         ctx.services.gitlab.get_mr = lambda mr_id: {"sha": "5dca2b53a15d00", "state": "opened"}
-        with mock.patch.object(R, "bg_state", side_effect=lambda i: state[i]), \
-                mock.patch.object(GC, "ensure_repo", return_value=""), mock.patch.object(GC, "repo_lock"):
+        with (
+            mock.patch.object(R, "bg_state", side_effect=lambda i: state[i]),
+            mock.patch.object(GC, "ensure_repo", return_value=""),
+            mock.patch.object(GC, "repo_lock"),
+        ):
             G.chat_one(ctx, G.chat_poll(ctx, None)[0])
             self.assertIn("вернусь в этот тред сам", texts[-1])
             self.assertNotIn("пинговни", texts[-1])

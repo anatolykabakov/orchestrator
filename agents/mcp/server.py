@@ -29,8 +29,20 @@ def _send(msg):
 # mr_discussions/jira_issue звались дважды подряд). 26.11: с постоянным `opencode serve` процесс MCP живёт часами
 # на все ходы — кэш без срока отдавал через час старый тикет и рос без предела; теперь срок и предел записей.
 CACHEABLE = {
-    "mr_info", "mr_diff", "mr_discussions", "jira_issue", "jira_search", "gitlab_file", "gitlab_tree", "gitlab_grep",
-    "gitlab_projects", "aw_publishers", "bag_read", "bag_grep", "bag_stats", "bag_agg",
+    "mr_info",
+    "mr_diff",
+    "mr_discussions",
+    "jira_issue",
+    "jira_search",
+    "gitlab_file",
+    "gitlab_tree",
+    "gitlab_grep",
+    "gitlab_projects",
+    "aw_publishers",
+    "bag_read",
+    "bag_grep",
+    "bag_stats",
+    "bag_agg",
 }
 
 
@@ -104,8 +116,13 @@ def _call_one(tools: dict, cache: dict, lock, mid, name: str, args: dict, key) -
         except Exception as e:  # noqa: BLE001 — ошибка тулзы = текст агенту, не краш
             # PAT в URL (https://oauth2:<PAT>@…) из текста исключения — модели не отдаём (ревью 28.11)
             text = re.sub(r"oauth2:[^@\s]+@", "oauth2:***@", f"ERROR: {type(e).__name__}: {e}")
-    _send({"jsonrpc": "2.0", "id": mid,
-           "result": {"content": [{"type": "text", "text": str(text)[:400_000]}], "isError": False}})
+    _send(
+        {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {"content": [{"type": "text", "text": str(text)[:400_000]}], "isError": False},
+        }
+    )
 
 
 def serve(tools: dict, server_name: str):

@@ -93,7 +93,9 @@ class OpencodeService(EngineBase):
         # xhigh («думай тщательно, проверяй альтернативы»). Вариант модели (`#low|medium|xhigh`, объявлены в
         # opencode.json — deploy/install.sh) — по агенту хода; нет варианта в конфиге — opencode берёт модель как есть
         self.effort = {str(k): str(v) for k, v in (effort or {}).items() if v}
-        self.server = server  # постоянный `opencode serve` (services/engines/opencode_server) вместо сервера на каждый ход
+        self.server = (
+            server  # постоянный `opencode serve` (services/engines/opencode_server) вместо сервера на каждый ход
+        )
         self.server_port = server_port
 
     def _model(self, model) -> str:
@@ -159,7 +161,7 @@ class OpencodeService(EngineBase):
         _LAST.texts = []
         tq = t0 = _time.time()
         try:
-            with model_turn(), (opencode_server.active() if srv else contextlib.nullcontext()):
+            with model_turn(), opencode_server.active() if srv else contextlib.nullcontext():
                 t0 = _time.time()  # ход — после захвата слота: ожидание слота отдельно (wait), не «долгий ход»
                 if t0 - tq > 300 and self.log:
                     self.log.info(f"opencode run: ждал слот модели {round(t0 - tq)} с")
@@ -177,7 +179,9 @@ class OpencodeService(EngineBase):
                 opencode_server.interrupt(_bin(), _env(None), srv, resume)
             raise
         except subprocess.TimeoutExpired as e:
-            sid_t = _session_id(e.output.decode("utf-8", "replace") if isinstance(e.output, bytes) else (e.output or ""))
+            sid_t = _session_id(
+                e.output.decode("utf-8", "replace") if isinstance(e.output, bytes) else (e.output or "")
+            )
             # таймаут до первого JSON-события — id из вывода нет; продолжали известную сессию (не форк) — это она
             # (аудит 28.11: ход оставался на сервере, а слот освобождался — третий ход на сервер с двумя слотами).
             # shortcut: новую сессию без события не найти безопасно — все ходы задач в одном cwd, session.active
@@ -187,7 +191,9 @@ class OpencodeService(EngineBase):
                 # клиент убит — на сервере ход продолжился бы и занимал модель (23.11: +19,6 тыс. знаков впустую)
                 ok = opencode_server.interrupt(_bin(), _env(None), srv, sid_t)
                 if self.log:
-                    self.log.warn(f"opencode run: таймаут — ход {sid_t[:14]}… на сервере {'прерван' if ok else 'НЕ прерван'}")
+                    self.log.warn(
+                        f"opencode run: таймаут — ход {sid_t[:14]}… на сервере {'прерван' if ok else 'НЕ прерван'}"
+                    )
             elif self.log:
                 self.log.warn("opencode run: таймаут")
             self._record(agent, t0, tq, ok=False, rc="timeout")
@@ -219,8 +225,16 @@ class OpencodeService(EngineBase):
             # self.server=False навсегда — все ходы standalone, метки/архив сессий молча не работали)
             _LAST.standalone = True
             try:
-                return self.run(prompt, cwd=cwd, agent=agent, resume=resume, model=model, timeout=timeout,
-                                stream_path=stream_path, fork=fork)
+                return self.run(
+                    prompt,
+                    cwd=cwd,
+                    agent=agent,
+                    resume=resume,
+                    model=model,
+                    timeout=timeout,
+                    stream_path=stream_path,
+                    fork=fork,
+                )
             finally:
                 _LAST.standalone = False
         if unknown:
@@ -232,7 +246,12 @@ class OpencodeService(EngineBase):
                 try:
                     return self.run(
                         "MCP-серверы подключились. Повтори последний вызов инструмента и продолжи задачу выше.",
-                        cwd=cwd, agent=agent, resume=sid0, model=model, timeout=timeout, stream_path=stream_path,
+                        cwd=cwd,
+                        agent=agent,
+                        resume=sid0,
+                        model=model,
+                        timeout=timeout,
+                        stream_path=stream_path,
                     )
                 finally:
                     _LAST.retried = False
@@ -256,8 +275,13 @@ class OpencodeService(EngineBase):
         (не считать её отдельным сбоем). В run_json — запись там (с json_ok)."""
         import time as _time
 
-        _LAST.turn = {"dur": round(_time.time() - t0, 1), "wait": round(t0 - tq, 1), "agent": agent or "", "ok": ok,
-                      "rc": rc}
+        _LAST.turn = {
+            "dur": round(_time.time() - t0, 1),
+            "wait": round(t0 - tq, 1),
+            "agent": agent or "",
+            "ok": ok,
+            "rc": rc,
+        }
         if retry:
             _LAST.turn["retry"] = True
         if not getattr(_LAST, "in_json", False) or retry:

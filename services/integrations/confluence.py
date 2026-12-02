@@ -103,9 +103,10 @@ class ConfluenceLive:
         r = parse_ref(ref)
         if "id" in r:
             return r["id"]
-        found = self._http().request_json(
-            "GET", f"/rest/api/content?spaceKey={r['space']}&title={_q(r['title'])}&limit=1"
-        ) or {}
+        found = (
+            self._http().request_json("GET", f"/rest/api/content?spaceKey={r['space']}&title={_q(r['title'])}&limit=1")
+            or {}
+        )
         rows = found.get("results") or []
         if not rows:
             raise LookupError(f"страница «{r['title']}» в пространстве {r['space']} не найдена")
@@ -127,9 +128,12 @@ class ConfluenceLive:
         pid = self.page_id(ref)
         out, start = [], 0
         while True:
-            d = self._http().request_json(
-                "GET", f"/rest/api/content/{pid}/child/attachment?limit=100&start={start}&expand=version"
-            ) or {}
+            d = (
+                self._http().request_json(
+                    "GET", f"/rest/api/content/{pid}/child/attachment?limit=100&start={start}&expand=version"
+                )
+                or {}
+            )
             rows = d.get("results") or []
             for a in rows:
                 out.append(

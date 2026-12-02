@@ -58,7 +58,10 @@ class TestSubdrift(unittest.TestCase):
         self.assertEqual(subdrift.bot_touched(self.w, "feat", "master", ["sub"]), ["sub"])
 
     def test_gitlinks_from_changes(self):
-        ch = [{"new_path": "sub", "diff": "-Subproject commit 1\n+Subproject commit 2"}, {"new_path": "a.txt", "diff": "-a\n+b"}]
+        ch = [
+            {"new_path": "sub", "diff": "-Subproject commit 1\n+Subproject commit 2"},
+            {"new_path": "a.txt", "diff": "-a\n+b"},
+        ]
         self.assertEqual(subdrift.gitlinks_changed(ch), ["sub"])
 
     def test_bot_forward_move_kept_backward_restored(self):
@@ -97,7 +100,9 @@ class TestSubFollow(unittest.TestCase):
             return ahead
 
         return SimpleNamespace(
-            default_branch=lambda p: "master", is_ancestor=is_ancestor, _enc=lambda p: p.replace("/", "%2F"),
+            default_branch=lambda p: "master",
+            is_ancestor=is_ancestor,
+            _enc=lambda p: p.replace("/", "%2F"),
             cli=SimpleNamespace(json=lambda method, url: mrs),
         )
 

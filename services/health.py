@@ -10,6 +10,7 @@ import os
 import time
 import urllib.request
 
+
 def _model_url(path: str = "") -> str:
     """baseURL провайдера модели по умолчанию из конфига opencode оркестратора."""
     from orchestrator.services.engines.opencode_server import config_dir

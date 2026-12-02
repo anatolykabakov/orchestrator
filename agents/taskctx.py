@@ -359,7 +359,8 @@ def _peak(size: dict) -> int:
 
 def _remember_size(ctx, sid: str, eng) -> None:
     """Контекст последнего хода сессии (поток opencode) → session.ctx.<sid>; было сжатие — отметки «правила/рунбуки уже
-    отправлены» в эту сессию сбрасываются: после сжатия «правила — выше» указывали в пустоту (аудит 21.11: 38 из 173)."""
+    отправлены» в эту сессию сбрасываются: после сжатия «правила — выше» указывали в пустоту (аудит 21.11: 38 из 173).
+    """
     from orchestrator.services.engines import opencode as oc_mod
 
     u = getattr(oc_mod, "USAGE", {}).get(sid)
@@ -521,7 +522,11 @@ def work_pending(ctx, mr: dict) -> str:
     for st in ("running", "queued"):
         for w in ctx.ledger.work_items(st, limit=200):
             k = str(w.get("key") or "")
-            if (ticket and k.startswith(ticket)) or mr.get("id", "?") in k or mr.get("id", "?") in str(w.get("payload") or ""):
+            if (
+                (ticket and k.startswith(ticket))
+                or mr.get("id", "?") in k
+                or mr.get("id", "?") in str(w.get("payload") or "")
+            ):
                 return f"в очереди: {w.get('kind')} {k[:60]} ({st})"
     return ""
 

@@ -138,7 +138,12 @@ class ClaudeCodeService(EngineBase):
         try:
             with model_turn():  # слот модели на процесс (core/slots): только на время хода
                 r = subprocess.run(
-                    cmd, cwd=cwd, input=prompt, capture_output=True, text=True, timeout=timeout or self.timeout,
+                    cmd,
+                    cwd=cwd,
+                    input=prompt,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout or self.timeout,
                     env=_claude_env(),
                 )
         except subprocess.TimeoutExpired:

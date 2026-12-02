@@ -203,7 +203,9 @@ def known_keys() -> tuple[set, set, set]:
         pass
     for d, dirs, files in os.walk(root):
         dirs[:] = [x for x in dirs if x not in ("tests", "var", ".git", "__pycache__", ".claude")]
-        texts += [open(os.path.join(d, f), encoding="utf-8", errors="ignore").read() for f in files if f.endswith(".py")]
+        texts += [
+            open(os.path.join(d, f), encoding="utf-8", errors="ignore").read() for f in files if f.endswith(".py")
+        ]
     get = re.compile(r"""settings(?:\(\))?\.get\(\s*f?["'](\w+)[."'{]""")
     lim = re.compile(r"""limit\(\s*\w+\s*,\s*["'](\w+)["']\s*,\s*["'](\w+)["']""")
     for text in texts:

@@ -12,9 +12,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _UPLOAD = re.compile(r"Uploading recipe '([^'#\s]+)#([0-9a-f]+)'")
 # Тег, пре-релиз semver (`-rc.2`, `-dev.35`), коммиты после тега git describe (`-22-gacea22e`) или
 # метаданные сборки semver (`+gd92df07d`, appware: `2.8.0-dev.35+gd92df07d`).
-_VER = re.compile(
-    r"^v?(\d+(?:\.\d+)*)(?:-([a-z]+)\.?(\d*))?(?:-(\d+)-g[0-9a-f]+)?(?:\+[0-9A-Za-z.-]+)?$"
-)
+_VER = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-([a-z]+)\.?(\d*))?(?:-(\d+)-g[0-9a-f]+)?(?:\+[0-9A-Za-z.-]+)?$")
 
 
 def parse_uploads(trace: str) -> list[tuple[str, str]]:

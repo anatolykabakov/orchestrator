@@ -6,7 +6,6 @@ import re
 from orchestrator.services.bags import BAG_RE as _BAG
 from urllib.parse import quote
 
-
 ADCU = "adas/mw/adcu/adcu_soc_sw"
 
 

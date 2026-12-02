@@ -25,7 +25,7 @@ def _is_signal_topic(topic: str) -> bool:
     t = topic.lstrip("/")
     if t.startswith("vehicle/"):
         return "/assist/" in t or "/hardware/" in t
-    rest = topic[len(PREFIX):] if topic.startswith(PREFIX) else ""
+    rest = topic[len(PREFIX) :] if topic.startswith(PREFIX) else ""
     return rest.split("/", 1)[0] in CAN_BUSES
 
 
@@ -63,7 +63,7 @@ def norm(name: str, v):
     if isinstance(v, str):
         p = name.upper() + "_"
         if v.startswith(p) and len(v) > len(p):
-            return v[len(p):]
+            return v[len(p) :]
     return v
 
 

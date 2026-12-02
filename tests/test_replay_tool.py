@@ -244,8 +244,11 @@ class TestFormulas(unittest.TestCase):
 
     def test_hold_for_columns_of_different_topics(self):
         speed = "sim/n/Chassis/speed/value"
-        rows = [(1.0, {f"{self.P}host_left_y_at_10/value": 2.0}), (1.05, {speed: 10.0}),
-                (1.5, {f"{self.P}host_left_y_at_10/value": 3.0})]
+        rows = [
+            (1.0, {f"{self.P}host_left_y_at_10/value": 2.0}),
+            (1.05, {speed: 10.0}),
+            (1.5, {f"{self.P}host_left_y_at_10/value": 3.0}),
+        ]
         with tempfile.TemporaryDirectory() as d:
             runs = Path(d)
             self._run(runs, rows, extra=[speed])
@@ -333,8 +336,16 @@ class TestFormulas(unittest.TestCase):
             k = n[rid]
             return {
                 "lmb/probe/host_shift_10_20": {
-                    "n": 1000, "min": -1, "max": 1, "med": 0, "thr": over, "n_over": k,
-                    "share_over": k / 1000, "worst": -0.5, "worst_at": 1790673670.0, "spans": [[1790673670.0, 1790673671.0, k]],
+                    "n": 1000,
+                    "min": -1,
+                    "max": 1,
+                    "med": 0,
+                    "thr": over,
+                    "n_over": k,
+                    "share_over": k / 1000,
+                    "worst": -0.5,
+                    "worst_at": 1790673670.0,
+                    "spans": [[1790673670.0, 1790673671.0, k]],
                 }
             }
 
@@ -365,7 +376,9 @@ class TestTap(unittest.TestCase):
     """replay_tap: разбор fields, проверки входа; поля сообщения — на настоящем LocalMap (нужны protobuf и adas_spec)."""
 
     def test_fields_by_topic(self):
-        got = R._tap_fields(["LocalMap", "FusedObjectList/acc"], "LocalMap.host_lane.valid, FusedObjectList/acc.objects")
+        got = R._tap_fields(
+            ["LocalMap", "FusedObjectList/acc"], "LocalMap.host_lane.valid, FusedObjectList/acc.objects"
+        )
         self.assertEqual(got, {"LocalMap": ["host_lane.valid"], "FusedObjectList/acc": ["objects"]})
         self.assertEqual(R._tap_fields(["LocalMap"], "host_lane.width"), {"LocalMap": ["host_lane.width"]})
         self.assertIn("начни с топика", R._tap_fields(["LocalMap", "odom"], "host_lane.width"))
@@ -442,9 +455,14 @@ class TestPinnedVersions(unittest.TestCase):
             return "стенд s-0123456789 собирается"
 
         with (
-            mock.patch("orchestrator.services.facts.packages", return_value={"navigation": "adas/software/navigation/navigation"}),
+            mock.patch(
+                "orchestrator.services.facts.packages",
+                return_value={"navigation": "adas/software/navigation/navigation"},
+            ),
             patch_replay("_replay_ref", return_value=("replay@master@abcdef12", "abcdef1234567890")),
-            patch_replay("_lock_of", return_value=("lock", Path("/x/adas__mw__adcu__adcu_soc_sw_master_1234567890.lock"))),
+            patch_replay(
+                "_lock_of", return_value=("lock", Path("/x/adas__mw__adcu__adcu_soc_sw_master_1234567890.lock"))
+            ),
             patch_replay("stand", side_effect=stand),
         ):
             out = AB.fix_check(None, mr="navigation!426", bag="B", t0="1", t1="2")
@@ -457,8 +475,10 @@ class TestPinnedVersions(unittest.TestCase):
 
         gl = mock.Mock()
         gl.raw_file.return_value = "{}"
-        with tempfile.TemporaryDirectory() as d, patch_replay("LOCKS", Path(d)), mock.patch(
-            "orchestrator.services.gitlab_api.live.GitlabLive", return_value=gl
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch_replay("LOCKS", Path(d)),
+            mock.patch("orchestrator.services.gitlab_api.live.GitlabLive", return_value=gl),
         ):
             label, path = ST._lock_of("lock@adcu@1234567890")
         gl.mr_state.assert_not_called()
@@ -469,7 +489,9 @@ class TestPinnedVersions(unittest.TestCase):
     def test_replay_ref_fetch_failure_is_error(self):
         from orchestrator.services.replay import stand as ST
 
-        with mock.patch.object(ST.subprocess, "run", return_value=mock.Mock(returncode=128, stderr="network", stdout="")):
+        with mock.patch.object(
+            ST.subprocess, "run", return_value=mock.Mock(returncode=128, stderr="network", stdout="")
+        ):
             with self.assertRaises(ST.BagError):
                 ST._replay_ref("replay@master")
 

@@ -173,8 +173,9 @@ def main() -> int:
     if spec.get("schema_out"):
         json.dump({t: schema(c) if c else None for t, c in classes.items()}, open(spec["schema_out"], "w"))
         return 0
-    config = make_config(spec["config"], spec["calibration"], spec["bag_dir"], play_start=spec["start"],
-                         play_end=spec["end"])
+    config = make_config(
+        spec["config"], spec["calibration"], spec["bag_dir"], play_start=spec["start"], play_end=spec["end"]
+    )
     flags = pyreplay.FeatureFlags.load(spec["node_config"])
     flags.enable_bag_player = True
     flags.enable_tap_node = True
@@ -220,7 +221,16 @@ def main() -> int:
                     w.writerow(row)
         finally:
             replay.stop()
-    print(json.dumps({"unmatched": unmatched, "counts": counts, "unparsed": unparsed, "types_missing": [t for t, c in classes.items() if c is None]}))
+    print(
+        json.dumps(
+            {
+                "unmatched": unmatched,
+                "counts": counts,
+                "unparsed": unparsed,
+                "types_missing": [t for t, c in classes.items() if c is None],
+            }
+        )
+    )
     return 0
 
 

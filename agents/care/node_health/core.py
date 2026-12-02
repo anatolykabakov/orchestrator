@@ -217,8 +217,9 @@ def evaluate(reqs: list[dict], m: dict, parity: dict, overlay: dict | None = Non
                 res.append((name, f"op {op}", v, "", src))
                 continue
             norm = (
-                f"{limit[0]}…{limit[1]}" if op == "range" else f"≤ вход + {limit}" if op == "rel_raw"
-                else _NORM.get(op, "{}").format(limit)
+                f"{limit[0]}…{limit[1]}"
+                if op == "range"
+                else f"≤ вход + {limit}" if op == "rel_raw" else _NORM.get(op, "{}").format(limit)
             )
             res.append((name, "ok" if ok else "нарушено", v, norm, src))
         states = {c[1] for c in res}
@@ -260,7 +261,9 @@ def select(ctx, _p):
     from orchestrator.agents.care.ride.ride_review import ride_versions
 
     today = dt.date.today()
-    rows = catalog(DEFAULT_API, today - dt.timedelta(days=int(ctx.settings.get("node_health.days", 2))), today, limit=500)
+    rows = catalog(
+        DEFAULT_API, today - dt.timedelta(days=int(ctx.settings.get("node_health.days", 2))), today, limit=500
+    )
     # 23.11: на выходных катали сборки не из наката (pt-1045, 4 сборки) — замера не было ни одного; все бэги
     # (node_health.all_bags) — не из наката группируются по сборке «сборка <sha>». Годность по каталогу (длина,
     # распакован, не ноутбук) — services/bags/fitness; движение по GNSS — в one(), до скачивания топиков.
@@ -286,14 +289,18 @@ def select(ctx, _p):
             vers = [f"{BUILD}{sha[:9]}"]
         if vers:
             for n in todo:
-                out.append({"bag": bag, "node": n, "versions": vers, "vehicle": str(r.get("vehicle") or ""), "sha": sha})
+                out.append(
+                    {"bag": bag, "node": n, "versions": vers, "vehicle": str(r.get("vehicle") or ""), "sha": sha}
+                )
     # прогон раз в 6 ч: бэгов на ноду — node_health.per_run (LMB 1–2 мин на бэг; функции — секунды, MQTT мал)
     per, cnt, kept = int(ctx.settings.get("node_health.per_run", 8)), {}, []
     for it in out:
         cnt[it["node"]] = cnt.get(it["node"], 0) + 1
         if cnt[it["node"]] <= per:
             kept.append(it)
-    ctx.log.info(f"node_health: к замеру {len(kept)} (бэг × нода: {', '.join(f'{k} {min(v, per)}' for k, v in sorted(cnt.items()))})")
+    ctx.log.info(
+        f"node_health: к замеру {len(kept)} (бэг × нода: {', '.join(f'{k} {min(v, per)}' for k, v in sorted(cnt.items()))})"
+    )
     return kept
 
 
@@ -321,8 +328,15 @@ def one(ctx, item):
     res["motion"] = mov
     res["reqs"] = evaluate(nd.requirements(ctx), res.get("metrics") or {}, nd.thresholds(ctx), nd.overlay(ctx))
     res["evidence"] = evidence(nd, data, res)
-    res.update(bag=item["bag"], node=nd.name, versions=item["versions"], vehicle=item.get("vehicle", ""), at=time.time(),
-               sha=item.get("sha", ""), node_version=nd.version(ctx, item.get("sha", "")))
+    res.update(
+        bag=item["bag"],
+        node=nd.name,
+        versions=item["versions"],
+        vehicle=item.get("vehicle", ""),
+        at=time.time(),
+        sha=item.get("sha", ""),
+        node_version=nd.version(ctx, item.get("sha", "")),
+    )
     if not ctx.dry_run:
         ctx.ledger.set_state(k_run(nd.name, item["bag"]), json.dumps(res, ensure_ascii=False))
         ctx.ledger.mark(done, item["bag"])
@@ -391,7 +405,9 @@ def bag_detail(nd: Node, r: dict) -> str:
             lines.append(f"  {desc + ' — ' if desc else ''}{c[0]} = {c[2]}" + (f" (норма {norm}{src})" if norm else ""))
             lines.append(f"  {_win_line(wins.get(c[0]) or [], t0, nd.frame_ms)}")
     for q in known:
-        lines.append(f"⚪ **{q['id']}** «{q['title']}» — известное отклонение ({q.get('deviation') or 'тикет в реестре'})")
+        lines.append(
+            f"⚪ **{q['id']}** «{q['title']}» — известное отклонение ({q.get('deviation') or 'тикет в реестре'})"
+        )
     return "\n".join(lines)
 
 

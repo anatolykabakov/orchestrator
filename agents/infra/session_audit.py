@@ -210,7 +210,9 @@ def findings(m: dict, lim: dict) -> list[str]:
             out.append(f"скилл {name} целиком — {_k(n)}")
     for n, name, key in m["top_calls"]:
         if name != "skill" and n > lim["tool_output_chars"]:
-            what = {"read": "прочитан целиком", "grep": "grep по", "shell": "команда", "execute": "вызов"}.get(name, name)
+            what = {"read": "прочитан целиком", "grep": "grep по", "shell": "команда", "execute": "вызов"}.get(
+                name, name
+            )
             out.append(f"{what} `{_short(key)}` — {_k(n)} за раз")
     for head, n in m["synthetic_repeats"].items():
         out.append(f"одно и то же подставлено {n} раз: {head[:60]}")
@@ -329,7 +331,9 @@ def _mr_of_slug(ctx, slug: str) -> str:
 
 def _detail(m: dict, fs: list[str]) -> str:
     top = ", ".join(f"{k} {_k(v)}" for k, v in list(m["by"].items())[:3])
-    return f"ходов: {m['turns']}, вызовов инструментов: {m['tool_calls']}; больше всего: {top}\n" + "\n".join(f"- {f}" for f in fs)
+    return f"ходов: {m['turns']}, вызовов инструментов: {m['tool_calls']}; больше всего: {top}\n" + "\n".join(
+        f"- {f}" for f in fs
+    )
 
 
 @registry.agent("session_audit.report")

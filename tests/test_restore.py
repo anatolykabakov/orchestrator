@@ -14,8 +14,9 @@ ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": 
 
 
 def g(*a, cwd):
-    return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True,
-                          env={**os.environ, **ENV}).stdout.strip()
+    return subprocess.run(
+        ["git", *a], cwd=cwd, check=True, capture_output=True, text=True, env={**os.environ, **ENV}
+    ).stdout.strip()
 
 
 def _w(path, text):
@@ -51,7 +52,9 @@ class TestRestore(unittest.TestCase):
         g("push", "-q", "origin", "HEAD:orc/ADAS-1", cwd=wt)
         led = Ledger(os.path.join(d, "l.sqlite3"))
         ctx = SimpleNamespace(
-            ledger=led, settings={}, log=SimpleNamespace(info=lambda *a: None, warn=lambda *a: None),
+            ledger=led,
+            settings={},
+            log=SimpleNamespace(info=lambda *a: None, warn=lambda *a: None),
             services=SimpleNamespace(gitlab=SimpleNamespace(live=False)),
             effect=lambda action, target, fn, **kw: fn(),
         )

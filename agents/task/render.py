@@ -39,7 +39,12 @@ def plan_text(steps: list[dict]) -> str:
 
 
 def mr_body(
-    key: str, results: list[dict], mine: list[int], done: list[int], base: dict | None = None, notes: str = "",
+    key: str,
+    results: list[dict],
+    mine: list[int],
+    done: list[int],
+    base: dict | None = None,
+    notes: str = "",
     base_red: list[str] | None = None,
 ) -> str:
     """Описание MR задачи для ревьюера: что сделано (итоги кодера), что пропущено и почему, как проверено.
@@ -103,8 +108,11 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
         # ждём события (заезд, мерж, выпуск) — не вопрос владельцу (26.11 ревью сессий ADAS-55323: «нужно уточнить»,
         # хотя ждали заезда)
         waits = bool(_RIDE.search(plan["needs"]) or _MR.search(plan["needs"]) or _RELEASE.search(plan["needs"]))
-        head = ("*Ждём внешнего события — продолжу, когда оно случится.*" if waits
-                else "*В нынешнем виде задачу не начать — нужно уточнить.*")
+        head = (
+            "*Ждём внешнего события — продолжу, когда оно случится.*"
+            if waits
+            else "*В нынешнем виде задачу не начать — нужно уточнить.*"
+        )
         verdict = (plan.get("verdict") or plan.get("deliverable") or "").strip()
         body = "\n\n".join(
             x
@@ -112,8 +120,11 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
                 head,
                 verdict if verdict and verdict not in body else "",
                 body,
-                (f"*Ждём:* {plan['needs']}" if waits else f"*Нужно от владельца:* {plan['needs']}")
-                if plan["needs"] not in body else "",
+                (
+                    (f"*Ждём:* {plan['needs']}" if waits else f"*Нужно от владельца:* {plan['needs']}")
+                    if plan["needs"] not in body
+                    else ""
+                ),
                 "" if waits else "Доуточни комментарием здесь — продолжу с ним.",
             )
             if x
@@ -125,12 +136,15 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
     for n, r in enumerate(results, 1):
         st = str(r.get("status", "") or "")
         if r.get("repo") and not r.get("mr") and st not in ("запушено", "сделано") and not st.startswith("dry:"):
-            missed.setdefault(r["repo"], []).append(f"{labels.get(r['i'] + 1 if isinstance(r.get('i'), int) else r.get('n', n), n)} — {st or 'не сделан'}")
+            missed.setdefault(r["repo"], []).append(
+                f"{labels.get(r['i'] + 1 if isinstance(r.get('i'), int) else r.get('n', n), n)} — {st or 'не сделан'}"
+            )
     said = body.strip()  # текст модели (или «нужно уточнить»)
     if missed and said:
         # причины окружения оркестратора (чекаут, verify, lock) — владельцу в канал, в тикет — без деталей
         body += "\n\n*Не сделано (в MR не попало):*\n" + "\n".join(
-            f"- {repo.rsplit('/', 1)[-1]}: " + "; ".join(_public_status(x) for x in items) for repo, items in missed.items()
+            f"- {repo.rsplit('/', 1)[-1]}: " + "; ".join(_public_status(x) for x in items)
+            for repo, items in missed.items()
         )
     mrs, seen = [], set()
     for r in results:

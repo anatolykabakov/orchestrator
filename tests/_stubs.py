@@ -24,8 +24,14 @@ def services(**over):
 
     rb = SimpleNamespace(item=lambda n: ("", "", "", ""))
     base = dict(
-        gitlab=FakeGitlab([]), jira=FakeJira([]), mattermost=FakeMattermost(), opencode=StubEngine(), claude=None,
-        git=None, runbooks=rb, usecase_runbooks=rb,
+        gitlab=FakeGitlab([]),
+        jira=FakeJira([]),
+        mattermost=FakeMattermost(),
+        opencode=StubEngine(),
+        claude=None,
+        git=None,
+        runbooks=rb,
+        usecase_runbooks=rb,
     )
     base.update(over)
     return SimpleNamespace(**base)

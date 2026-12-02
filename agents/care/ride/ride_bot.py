@@ -120,7 +120,9 @@ def candidates(ctx, version: str) -> list[dict]:
         if not (isinstance(r, dict) and r.get("want") and version not in (r.get("done") or []) and r.get("mr")):
             continue
         if _mr_open(ctx, r["mr"]) is False:
-            ctx.log.info(f"ride_bot: {key} — {r['mr'].get('id')} уже не открыт (смержен/закрыт), пометку «катать» снимаю")
+            ctx.log.info(
+                f"ride_bot: {key} — {r['mr'].get('id')} уже не открыт (смержен/закрыт), пометку «катать» снимаю"
+            )
             if not ctx.dry_run:
                 units.put(ctx.ledger, key, "ride", {**r, "want": False, "when_ready": False}, dry=ctx.dry_run)
             continue

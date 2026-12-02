@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from orchestrator import paths
 
-
 _GL = None
 
 

@@ -166,7 +166,9 @@ class TestParse(unittest.TestCase):
         base = "\n".join(f"- пункт {i}: " + "текст " * 10 for i in range(40))
         first = _desc_for_triage(ctx, {"description": base}, "ses_1")
         self.assertIn("пункт 39", first)
-        self.assertIn("пункт 39", _desc_for_triage(ctx, {"description": base}, "ses_1"))  # ход не прошёл — снова целиком
+        self.assertIn(
+            "пункт 39", _desc_for_triage(ctx, {"description": base}, "ses_1")
+        )  # ход не прошёл — снова целиком
         _desc_sent(ctx, "ses_1", "ses_1")  # ход прошёл — описание в сессии
         self.assertIn("не менялось", _desc_for_triage(ctx, {"description": base}, "ses_1"))
         changed = _desc_for_triage(ctx, {"description": base + "\n- новый пункт: срез по дуге"}, "ses_1")
@@ -179,15 +181,19 @@ class TestParse(unittest.TestCase):
 
     def test_norm_submodule_pointer_move_goes_to_human(self):
         """26.11 ADAS-55323 ход 6: перевод gitlink ушёл модели — правкой кода он не делается."""
-        t = ("Перевести сабмодуль depend/atom_addon с head ветки b63b2e129 на коммит master аддона 899b0252 "
-             "(merge-коммит !341, проверен: правило GNSSInfo есть на master/config.atom_app.cfg:57). Больше ничего не меняется.")
+        t = (
+            "Перевести сабмодуль depend/atom_addon с head ветки b63b2e129 на коммит master аддона 899b0252 "
+            "(merge-коммит !341, проверен: правило GNSSInfo есть на master/config.atom_app.cfg:57). Больше ничего не меняется."
+        )
         v = _norm({"verdict": "fix", "task": t})
         self.assertEqual(v["verdict"], "human")
         self.assertIn("depend/atom_addon → 899b0252", v["why"])
         # правка кода рядом со сдвигом сабмодуля — обычная правка
         mixed = "Поднять сабмодуль depend/atom_addon до 899b0252 и поправить src/node.cpp под новое правило"
         self.assertEqual(_norm({"verdict": "fix", "task": mixed})["verdict"], "fix")
-        self.assertEqual(_norm({"verdict": "fix", "task": "Обновить комментарий про сабмодуль в README"})["verdict"], "fix")
+        self.assertEqual(
+            _norm({"verdict": "fix", "task": "Обновить комментарий про сабмодуль в README"})["verdict"], "fix"
+        )
 
     def test_norm(self):
         self.assertEqual(_norm({"verdict": "fix", "task": "x"})["verdict"], "fix")
@@ -351,7 +357,9 @@ class TestFlow(unittest.TestCase):
 
     def test_fix_cap_postpones_extra_threads(self):
         """Не больше max_fixes_per_mr правок за ход: лишние — без ответа, не человеку, не в дедуп."""
-        self.settings = Settings({"workspace": self.tmp, "builds": {"g/lmb": "true"}, "gitlab_comments": {"max_fixes_per_mr": 1}})
+        self.settings = Settings(
+            {"workspace": self.tmp, "builds": {"g/lmb": "true"}, "gitlab_comments": {"max_fixes_per_mr": 1}}
+        )
         tri = {
             "items": [
                 {"n": 1, "verdict": "fix", "task": "сегмент только на кадрах с замером"},

@@ -49,12 +49,14 @@ class TestSessionAudit(unittest.TestCase):
 
     def test_previous_turn_reasoning_not_in_window(self):
         """preserve_thinking=false: рассуждения прошлого хода в окне не лежат; в «долго рассуждала» — счёт за всё."""
-        ex = {"messages": [
-            {"type": "user", "text": "a"},
-            {"type": "assistant", "content": [{"type": "reasoning", "text": "x" * 5000}]},
-            {"type": "user", "text": "b"},
-            {"type": "assistant", "content": [{"type": "reasoning", "text": "y" * 1000}]},
-        ]}
+        ex = {
+            "messages": [
+                {"type": "user", "text": "a"},
+                {"type": "assistant", "content": [{"type": "reasoning", "text": "x" * 5000}]},
+                {"type": "user", "text": "b"},
+                {"type": "assistant", "content": [{"type": "reasoning", "text": "y" * 1000}]},
+            ]
+        }
         m = A.measure(ex)
         self.assertEqual(m["by"]["рассуждения модели"], 1000)
         self.assertEqual(m["think_all"], 6000)
@@ -68,26 +70,40 @@ class TestSessionAudit(unittest.TestCase):
         def ex(*calls):
             return {"messages": [{"type": "user", "text": "a"}, {"type": "assistant", "content": list(calls)}]}
 
-        cont = A.measure(ex(_tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
-                            _tool("read", {"path": "/w/x.cpp", "offset": 11}, lines(11, 20))))
+        cont = A.measure(
+            ex(
+                _tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
+                _tool("read", {"path": "/w/x.cpp", "offset": 11}, lines(11, 20)),
+            )
+        )
         self.assertEqual(cont["reread"], {})
         again = lines(6, 15)  # 5 из 10 строк уже показаны
-        part = A.measure(ex(_tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
-                            _tool("read", {"path": "/w/x.cpp", "offset": 6}, again)))
+        part = A.measure(
+            ex(
+                _tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
+                _tool("read", {"path": "/w/x.cpp", "offset": 6}, again),
+            )
+        )
         self.assertEqual(part["reread"], {"/w/x.cpp": len(again) // 2})
-        edited = A.measure(ex(_tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
-                              _tool("edit", {"path": "/w/x.cpp"}, "ok"),
-                              _tool("read", {"path": "/w/x.cpp"}, lines(1, 10))))
+        edited = A.measure(
+            ex(
+                _tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
+                _tool("edit", {"path": "/w/x.cpp"}, "ok"),
+                _tool("read", {"path": "/w/x.cpp"}, lines(1, 10)),
+            )
+        )
         self.assertEqual(edited["reread"], {})
 
     def test_reasoning_share_is_of_everything_incl_all_reasoning(self):
         """26.11: рассуждения прошлых ходов были в числителе, но не в знаменателе — «123% всего»."""
-        ex = {"messages": [
-            {"type": "user", "text": "a" * 1000},
-            {"type": "assistant", "content": [{"type": "reasoning", "text": "x" * 5000}]},
-            {"type": "user", "text": "b" * 1000},
-            {"type": "assistant", "content": [{"type": "reasoning", "text": "y" * 3000}]},
-        ]}
+        ex = {
+            "messages": [
+                {"type": "user", "text": "a" * 1000},
+                {"type": "assistant", "content": [{"type": "reasoning", "text": "x" * 5000}]},
+                {"type": "user", "text": "b" * 1000},
+                {"type": "assistant", "content": [{"type": "reasoning", "text": "y" * 3000}]},
+            ]
+        }
         m = A.measure(ex)
         self.assertEqual((m["think_all"], m["all"]), (8000, 10000))
         self.assertIn("80% всего", " | ".join(A.findings(m, A.DEFAULTS)))
@@ -125,13 +141,20 @@ class TestAuditReport(unittest.TestCase):
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
         led.set_state("fc.pending.adas/software/lmb!151", "x")
         mm = MM()
-        ctx = Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(mattermost=mm), led,
-                      Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({"notify": {"channel": "c"}}),
+            SimpleNamespace(mattermost=mm),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+        )
         m = A.measure(EXPORT)
         fs = A.findings(m, {**A.DEFAULTS, "total_chars": 100_000})
-        res = [{"sid": "s1", "name": "ADAS-1#prev", "total": m["total"], "m": m, "fs": fs, "once": "k1"},
-               {"sid": "s2", "name": "mr-adas-software-lmb-151", "total": 10, "m": m, "fs": fs, "once": "k2"},
-               {"sid": "s3", "name": "thread-abc", "total": 5, "findings": 0}]
+        res = [
+            {"sid": "s1", "name": "ADAS-1#prev", "total": m["total"], "m": m, "fs": fs, "once": "k1"},
+            {"sid": "s2", "name": "mr-adas-software-lmb-151", "total": 10, "m": m, "fs": fs, "once": "k2"},
+            {"sid": "s3", "name": "thread-abc", "total": 5, "findings": 0},
+        ]
         A.report(ctx, res)
         root = mm.posts[0][1]
         self.assertIn("🔎 **Аудит сессий** — 2", root)
@@ -139,4 +162,3 @@ class TestAuditReport(unittest.TestCase):
         self.assertIn("[lmb!151](https://gitlab.int.e-kama.com/adas/software/lmb/-/merge_requests/151)", root)
         self.assertEqual([r for r, _ in mm.posts[1:]], ["r1", "r1"])
         self.assertTrue(led.done("notify", "k1"))
-

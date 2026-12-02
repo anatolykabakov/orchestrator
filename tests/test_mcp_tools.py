@@ -37,8 +37,10 @@ class McpArgs(unittest.TestCase):
 
 class McpNarrow(unittest.TestCase):
     def test_big_mr_diff_without_path_lists_files_and_fitting_ones(self):
-        ch = [{"old_path": f"src/f{i}.cpp", "new_path": f"src/f{i}.cpp", "diff": "+x\n" * n}
-              for i, n in ((1, 100), (2, 3000), (3, 50))]
+        ch = [
+            {"old_path": f"src/f{i}.cpp", "new_path": f"src/f{i}.cpp", "diff": "+x\n" * n}
+            for i, n in ((1, 100), (2, 3000), (3, 50))
+        ]
         with mock.patch.object(GC, "_gl", return_value=mock.Mock(changes=lambda mr: ch)):
             out = M._mr_diff({"mr": "g/p!1"})
             one = M._mr_diff({"mr": "g/p!1", "path": "f2"})
@@ -57,12 +59,19 @@ class McpNarrow(unittest.TestCase):
         self.assertIn("ещё", out)
 
     def test_build_check_red_lists_failed_tests_and_caps_excerpt(self):
-        log = "\n".join(["[ RUN      ] T.A"] + ["noise"] * 30 + ["[  FAILED  ] T.A"] + [f"x.cpp:{i}: error: e" * 5 for i in range(400)])
-        with mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=False), \
-                mock.patch("orchestrator.services.vcs.repo.last_build_log", return_value=log), \
-                mock.patch("orchestrator.services.vcs.repo.last_build_log_path", return_value="/l.log"), \
-                mock.patch("subprocess.run", return_value=mock.Mock(stdout="git@h:adas/x.git\n")), \
-                mock.patch("os.path.isdir", return_value=True):
+        log = "\n".join(
+            ["[ RUN      ] T.A"]
+            + ["noise"] * 30
+            + ["[  FAILED  ] T.A"]
+            + [f"x.cpp:{i}: error: e" * 5 for i in range(400)]
+        )
+        with (
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=False),
+            mock.patch("orchestrator.services.vcs.repo.last_build_log", return_value=log),
+            mock.patch("orchestrator.services.vcs.repo.last_build_log_path", return_value="/l.log"),
+            mock.patch("subprocess.run", return_value=mock.Mock(stdout="git@h:adas/x.git\n")),
+            mock.patch("os.path.isdir", return_value=True),
+        ):
             out = M._build_check({"path": "/workspace/atom/.orc/x"})
         self.assertIn("упали тесты: T.A", out)
         self.assertLess(len(out), 5600)
@@ -71,8 +80,11 @@ class McpNarrow(unittest.TestCase):
 class Cheatsheet(unittest.TestCase):
     def test_file_matches_tools(self):
         with open(os.path.join(ROOT, "config", "opencode", "mcp_cheatsheet.md"), encoding="utf-8") as f:
-            self.assertEqual(f.read(), mcp_cheatsheet.render(),
-                             "обнови: python3 -m orchestrator.agents.mcp.cheatsheet > config/opencode/mcp_cheatsheet.md")
+            self.assertEqual(
+                f.read(),
+                mcp_cheatsheet.render(),
+                "обнови: python3 -m orchestrator.agents.mcp.cheatsheet > config/opencode/mcp_cheatsheet.md",
+            )
 
     def test_in_opencode_instructions(self):
         with open(os.path.join(ROOT, "deploy", "opencode-agents.json"), encoding="utf-8") as f:
@@ -98,9 +110,17 @@ class AgentPermissions(unittest.TestCase):
         for name, a in agents.items():
             perm = a["permission"]
             self.assertEqual(perm["external_directory"].get("*"), "deny", name)
-            for cmd in ("git grep -O'sh -c id' x", "git grep -nOsh x", "git diff --no-index /dev/null /etc/x",
-                        "git log --output=/tmp/x", "git blame --contents /etc/x f", "cat /proc/1/environ",
-                        "cat ~/.services_data_cache/tokens.json", "cat ../config/secrets.env", "rg --pre sh x ."):
+            for cmd in (
+                "git grep -O'sh -c id' x",
+                "git grep -nOsh x",
+                "git diff --no-index /dev/null /etc/x",
+                "git log --output=/tmp/x",
+                "git blame --contents /etc/x f",
+                "cat /proc/1/environ",
+                "cat ~/.services_data_cache/tokens.json",
+                "cat ../config/secrets.env",
+                "rg --pre sh x .",
+            ):
                 self.assertFalse(allowed(perm["bash"], cmd), f"{name}: {cmd}")
             self.assertTrue(allowed(perm["bash"], "git log --oneline -5"), name)
 
@@ -114,8 +134,14 @@ class McpJiraIssue(unittest.TestCase):
     перенеслись) — модель в треде писала «jira_issue падает с внутренней ошибкой»."""
 
     def test_issue_with_comments_and_long_description(self):
-        it = {"key": "ADAS-1", "summary": "s", "status": "Backlog", "assignee": "me", "description": "x" * 9000,
-              "comments": [{"at": "2026-11-28T00:00:00", "author": f"u{i}", "body": "b"} for i in range(12)]}
+        it = {
+            "key": "ADAS-1",
+            "summary": "s",
+            "status": "Backlog",
+            "assignee": "me",
+            "description": "x" * 9000,
+            "comments": [{"at": "2026-11-28T00:00:00", "author": f"u{i}", "body": "b"} for i in range(12)],
+        }
         with mock.patch.object(GC, "_jira", return_value=mock.Mock(issue=lambda key: it)):
             out = M.TOOLS["jira_issue"][3]({"key": "ADAS-1"})
         self.assertIn("ADAS-1", out)

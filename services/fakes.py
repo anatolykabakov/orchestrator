@@ -408,13 +408,24 @@ class FakeJira:
         return to_status
 
     def create(
-        self, project: str, issue_type: str, summary: str, description: str = "", extra: dict | None = None,
+        self,
+        project: str,
+        issue_type: str,
+        summary: str,
+        description: str = "",
+        extra: dict | None = None,
         epic: str = "",
     ) -> str:
         key = f"{project}-{900 + len(self.tickets)}"
         self.tickets.append(
-            {"id": key, "title": summary, "description": description, "type": issue_type, "extra": dict(extra or {}),
-             "epic": epic}
+            {
+                "id": key,
+                "title": summary,
+                "description": description,
+                "type": issue_type,
+                "extra": dict(extra or {}),
+                "epic": epic,
+            }
         )
         return key
 

@@ -8,7 +8,6 @@ from orchestrator.services.vcs.repo import git as run_git
 from orchestrator.agents.mcp.gitlab_tools import common as C
 from orchestrator.agents.mcp.gitlab_tools.common import _STR
 
-
 _GIT_READ = {
     "tag",  # 25.11 (ревью сессий ADAS-55322): только список — см. _git_read
     "log",
@@ -53,8 +52,20 @@ _GIT_BAD = (
 
 
 # branch — только список (без позиционных аргументов: `branch x`, `branch -f x y` пишут ветки)
-_BRANCH_LIST = {"-a", "--all", "-r", "--remotes", "-l", "--list", "-v", "-vv", "--verbose", "--show-current",
-                "--no-color", "--color=never"}
+_BRANCH_LIST = {
+    "-a",
+    "--all",
+    "-r",
+    "--remotes",
+    "-l",
+    "--list",
+    "-v",
+    "-vv",
+    "--verbose",
+    "--show-current",
+    "--no-color",
+    "--color=never",
+}
 
 
 _BRANCH_VAL = ("--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format")
@@ -105,10 +116,15 @@ def _git_read(a):
         return f"ERROR: {bad}"
     if args[0] == "tag" and (
         any(x in ("-d", "--delete", "-a", "-s", "-u", "-f", "--force", "-m", "-F") for x in args[1:])
-        or not any(x in ("-l", "--list", "--contains", "--points-at", "--merged") or
-                                    x.startswith(("--contains=", "--points-at=", "--merged=")) for x in args[1:])
+        or not any(
+            x in ("-l", "--list", "--contains", "--points-at", "--merged")
+            or x.startswith(("--contains=", "--points-at=", "--merged="))
+            for x in args[1:]
+        )
     ):
-        return "ERROR: tag — только список: tag -l '<шаблон>' [--sort=-v:refname] | --contains <rev> | --points-at <rev>"
+        return (
+            "ERROR: tag — только список: tag -l '<шаблон>' [--sort=-v:refname] | --contains <rev> | --points-at <rev>"
+        )
     _refresh_remote(path)
     r = run_git(path, "--no-pager", *args, timeout=60)
     if r.returncode and _MISSING_REV.search(r.stderr or "") and _fetch_missing(path, args):

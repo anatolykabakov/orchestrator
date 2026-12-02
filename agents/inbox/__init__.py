@@ -8,4 +8,12 @@
 джобы и ledger их знают).
 """
 
-from orchestrator.agents.inbox import core, follow, gitlab, jira, mention, mm, queue  # noqa: F401 — регистрация в реестре
+from orchestrator.agents.inbox import (
+    core,
+    follow,
+    gitlab,
+    jira,
+    mention,
+    mm,
+    queue,
+)  # noqa: F401 — регистрация в реестре

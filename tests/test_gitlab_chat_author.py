@@ -25,8 +25,13 @@ class TestQwenThreadsAuthor(unittest.TestCase):
         self.assertFalse(any("tokens" in line for line in got[0]["transcript"]))
 
     def test_answered_command_not_repeated(self):
-        gl = self._gl([_note(1, "me", "@qwen что с CI?"), _note(2, "me", "ответ <!--qwen-agent-->"),
-                       _note(3, "colleague", "спасибо")])
+        gl = self._gl(
+            [
+                _note(1, "me", "@qwen что с CI?"),
+                _note(2, "me", "ответ <!--qwen-agent-->"),
+                _note(3, "colleague", "спасибо"),
+            ]
+        )
         self.assertEqual(gl.qwen_threads("@qwen", 10), [])
 
     def test_my_followup_is_a_command(self):

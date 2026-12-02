@@ -129,7 +129,10 @@ class BuildInfraTest(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
 
         settings = {"builds": {"g/x": "true"}, "build_infra_pause_s": 0.001, "build_infra_retries": 2}
-        with mock.patch.object(R, "_bounded", side_effect=fake), mock.patch.object(R, "_save_build_log", return_value=""):
+        with (
+            mock.patch.object(R, "_bounded", side_effect=fake),
+            mock.patch.object(R, "_save_build_log", return_value=""),
+        ):
             ok = R.build_ok(settings, "g/x", tempfile.mkdtemp(), None, require=True)
         return ok, calls
 
@@ -189,7 +192,10 @@ class GitReadTagTest(unittest.TestCase):
         _git(repo, "add", "-A")
         _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
         _git(repo, "tag", "v2.14.1")
-        with mock.patch.dict(os.environ, {"ORC_WORKSPACE": ws}), mock.patch("orchestrator.agents.mcp.gitlab_tools.git._refresh_remote"):
+        with (
+            mock.patch.dict(os.environ, {"ORC_WORKSPACE": ws}),
+            mock.patch("orchestrator.agents.mcp.gitlab_tools.git._refresh_remote"),
+        ):
             self.assertIn("v2.14.1", M._git_read({"repo": "r", "args": "tag -l 'v2.*'"}))
             self.assertTrue(M._git_read({"repo": "r", "args": "tag v9"}).startswith("ERROR"))
             self.assertTrue(M._git_read({"repo": "r", "args": "tag -d v2.14.1"}).startswith("ERROR"))
@@ -261,7 +267,9 @@ class DefaultConanVerifyTest(unittest.TestCase):
         cmd, origin = R.verify_cmd({}, "g/new", self._wt(self.WITH_TESTS))
         self.assertTrue(cmd.endswith("_conan.sh"))
         self.assertEqual(origin, "по умолчанию (conan)")
-        self.assertEqual(R.verify_cmd({}, "g/new", self._wt(self.WITH_TESTS, "conanfile.py"))[1], "по умолчанию (conan)")
+        self.assertEqual(
+            R.verify_cmd({}, "g/new", self._wt(self.WITH_TESTS, "conanfile.py"))[1], "по умолчанию (conan)"
+        )
         # рецепт без тестов и репа без conan — проверять нечем, как раньше
         self.assertEqual(R.verify_cmd({}, "g/new", self._wt("class X: pass\n")), (None, ""))
         self.assertEqual(R.verify_cmd({}, "g/new", self._wt(None)), (None, ""))

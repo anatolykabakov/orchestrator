@@ -73,7 +73,9 @@ def _assign(ctx, findings: list[dict], themes: dict[str, dict]) -> dict[int, tup
     """Ход модели: каждая находка → существующая тема или новая (id, заголовок)."""
     if not findings:
         return {}
-    known = "\n".join(f"- {tid}: {t['title']} (куда: {t.get('where') or '—'})" for tid, t in themes.items()) or "(тем нет)"
+    known = (
+        "\n".join(f"- {tid}: {t['title']} (куда: {t.get('where') or '—'})" for tid, t in themes.items()) or "(тем нет)"
+    )
     items = "\n".join(
         f"#{n} [{f.get('severity')}] {f.get('evidence', '')[:300]} → {f.get('fix', '')[:200]} (куда: {f.get('where') or '—'})"
         for n, f in enumerate(findings, 1)
@@ -116,12 +118,16 @@ def ingest_orc(ctx) -> int:
             left.append(f)
             continue
         tid, title = pick[n]
-        t = themes.setdefault(tid, {"title": title, "where": f.get("where", ""), "count": 0, "examples": [], "first": time.time()})
+        t = themes.setdefault(
+            tid, {"title": title, "where": f.get("where", ""), "count": 0, "examples": [], "first": time.time()}
+        )
         t["count"] += 1
         t["last"] = time.time()
         t["fresh"] = True
         t["where"] = t.get("where") or f.get("where", "")
-        t["examples"] = (t["examples"] + [f"{f.get('name', '')}: {f.get('evidence', '')[:200]} → {f.get('fix', '')[:160]}"])[-6:]
+        t["examples"] = (
+            t["examples"] + [f"{f.get('name', '')}: {f.get('evidence', '')[:200]} → {f.get('fix', '')[:160]}"]
+        )[-6:]
         added += 1
     for tid, t in themes.items():
         if t["count"]:
@@ -185,8 +191,12 @@ def _verify_orc(ctx, tid: str, t: dict) -> None:
     from orchestrator.agents.taskctx import READER
 
     final, _ = ctx.services.opencode.run(
-        prompts.render("backlog.verify", title=t["title"], where=t.get("where") or "—",
-                       examples="\n".join(f"- {e}" for e in t["examples"][-4:])),
+        prompts.render(
+            "backlog.verify",
+            title=t["title"],
+            where=t.get("where") or "—",
+            examples="\n".join(f"- {e}" for e in t["examples"][-4:]),
+        ),
         cwd="/workspace/atom/orchestrator",
         agent=READER,
         timeout=1200,
@@ -216,7 +226,10 @@ def verify_orc(ctx) -> int:
     due = [
         (tid, t)
         for tid, t in themes.items()
-        if t.get("fresh") and (not t.get("verdict_at") or time.time() - t["verdict_at"] > RECHECK_S or t.get("verdict") in ("", "unproven"))
+        if t.get("fresh")
+        and (
+            not t.get("verdict_at") or time.time() - t["verdict_at"] > RECHECK_S or t.get("verdict") in ("", "unproven")
+        )
     ]
     due.sort(key=lambda x: -x[1]["count"])
     for tid, t in due[:VERIFY_PER_RUN]:
@@ -268,7 +281,12 @@ def _node_verdict(t: dict) -> str:
 
 
 # --- сводка ---------------------------------------------------------------------------------------------
-_ORC_MARK = {"confirmed": "🔴 подтверждено", "fixed": "✅ уже исправлено", "false": "⚪ ложно", "unproven": "❔ не доказано"}
+_ORC_MARK = {
+    "confirmed": "🔴 подтверждено",
+    "fixed": "✅ уже исправлено",
+    "false": "⚪ ложно",
+    "unproven": "❔ не доказано",
+}
 _NODE_MARK = {
     "known": "⚪ известное отклонение",
     "measure_suspect": "🟡 похоже на ошибку замера",

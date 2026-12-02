@@ -117,8 +117,9 @@ class TestScheduler(unittest.TestCase):
         mm = SimpleNamespace(post=lambda target, text: posted.append(text))
         fake_ctx = SimpleNamespace(services=SimpleNamespace(mattermost=mm), settings={"notify.channel": "~orc"})
         sched._t0 = {"work": 0.0}
-        with mock.patch.object(sched, "running", return_value=["work"]), mock.patch.object(
-            self.runner, "ctx_factory", return_value=fake_ctx
+        with (
+            mock.patch.object(sched, "running", return_value=["work"]),
+            mock.patch.object(self.runner, "ctx_factory", return_value=fake_ctx),
         ):
             sched._check_hung(now=sched.HUNG_S - 1)
             sched._check_hung(now=sched.HUNG_S + 1)

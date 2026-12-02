@@ -10,7 +10,9 @@ from orchestrator.agents.task import land as L
 
 def _ctx(gl):
     return SimpleNamespace(
-        services=SimpleNamespace(gitlab=gl), settings={}, log=SimpleNamespace(info=lambda *a: None, warn=lambda *a: None)
+        services=SimpleNamespace(gitlab=gl),
+        settings={},
+        log=SimpleNamespace(info=lambda *a: None, warn=lambda *a: None),
     )
 
 
@@ -33,9 +35,11 @@ class Gl:
 
 class TestCheckoutExistingBranch(unittest.TestCase):
     def _run(self, gl):
-        with mock.patch.object(L, "repo_style", return_value={"branch": "orc/{key}"}), \
-                mock.patch.object(L, "ensure_repo", return_value="/wt-ensure") as ens, \
-                mock.patch.object(L, "fresh_worktree", return_value="/wt-fresh") as fresh:
+        with (
+            mock.patch.object(L, "repo_style", return_value={"branch": "orc/{key}"}),
+            mock.patch.object(L, "ensure_repo", return_value="/wt-ensure") as ens,
+            mock.patch.object(L, "fresh_worktree", return_value="/wt-fresh") as fresh,
+        ):
             out = L._checkout(_ctx(gl), "ADAS-1", "g/p")
         return out, ens, fresh
 
@@ -62,12 +66,17 @@ class TestCreateMrFailure(unittest.TestCase):
         heads = iter(["a", "b", "b", "b"])
         gl = SimpleNamespace(create_mr=boom, default_branch=lambda r: "master")
         ctx = SimpleNamespace(
-            services=SimpleNamespace(gitlab=gl), log=SimpleNamespace(warn=lambda *a: None),
+            services=SimpleNamespace(gitlab=gl),
+            log=SimpleNamespace(warn=lambda *a: None),
             effect=lambda action, target, fn, **kw: fn(),
         )
-        with mock.patch.object(W, "stage_all"), mock.patch.object(W, "_git", side_effect=lambda wt, *a: next(heads)), \
-                mock.patch.object(W, "push_branch", return_value=True), mock.patch.object(W, "git_authurl"), \
-                mock.patch.object(W, "remember_push"):
+        with (
+            mock.patch.object(W, "stage_all"),
+            mock.patch.object(W, "_git", side_effect=lambda wt, *a: next(heads)),
+            mock.patch.object(W, "push_branch", return_value=True),
+            mock.patch.object(W, "git_authurl"),
+            mock.patch.object(W, "remember_push"),
+        ):
             how, mr = W.push_branch_mr(ctx, "g/p", "/wt", "orc/ADAS-1", "msg", ref="g/p (ADAS-1)")
         self.assertEqual((how, mr), ("pushed", ""))
 

@@ -268,9 +268,7 @@ def facts_block(ctx, query: str) -> str:
         gl = ctx.services.gitlab
         for key, card in units.scan(ctx.ledger, "aw").items():
             if isinstance(card, dict) and card.get("node") == n["var"]:
-                mrs = (
-                    gl.mrs_for_ticket(key, repo=aw_migration.PROJECT, state="all")
-                )
+                mrs = gl.mrs_for_ticket(key, repo=aw_migration.PROJECT, state="all")
                 mr = "; ".join(f"{m['id'].rsplit('/', 1)[-1]} {m.get('state', '?')}" for m in mrs) or "MR нет"
                 lines.append(
                     f"задача {key}{' (эпик)' if _is_epic(ctx, key) else ''}: ступень {card.get('stage', '—')}; {mr}"

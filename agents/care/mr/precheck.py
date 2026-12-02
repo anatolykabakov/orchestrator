@@ -140,7 +140,9 @@ def one(ctx, mr: dict):
         # (appware!375 — одно и то же 4 раза за вечер)
         # по правилам, без имён файлов («сырой mutex: a.cpp» → «сырой mutex»): другой набор файлов в пуше — не новое
         digest = hashlib.sha1("\n".join(sorted({f.split(":", 1)[0] for f in found})).encode()).hexdigest()[:12]
-        ctx.report(mr, "предпроверка по памяти ревьюеров:\n    " + "\n    ".join(found), once=f"precheck:{mr['id']}:{digest}")
+        ctx.report(
+            mr, "предпроверка по памяти ревьюеров:\n    " + "\n    ".join(found), once=f"precheck:{mr['id']}:{digest}"
+        )
     if not ctx.dry_run:
         ctx.ledger.mark("precheck", mr["key"])
     return {"mr": mr["id"], "found": len(found)}

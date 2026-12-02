@@ -6,6 +6,7 @@ import re
 import time
 
 from orchestrator.services.bags import BAG_RE as BAG  # noqa: E402
+
 _BOT = re.compile(r"(?i)bot$|-bot\b|informer")
 
 

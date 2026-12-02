@@ -37,7 +37,8 @@ def ride_versions(ctx, bag: str, sha: str = "") -> list[str] | None:
     try:
         refs = (
             gl.cli.json(
-                "GET", f"/api/v4/projects/{facts._enc(facts.ADCU)}/repository/commits/{sha}/refs?type=branch&per_page=100"
+                "GET",
+                f"/api/v4/projects/{facts._enc(facts.ADCU)}/repository/commits/{sha}/refs?type=branch&per_page=100",
             )
             or []
         )

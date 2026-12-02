@@ -6,7 +6,6 @@ import os
 import subprocess
 
 
-
 def _safe(**extra) -> dict:
     from orchestrator.services.identity import safe_env
 

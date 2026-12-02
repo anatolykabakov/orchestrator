@@ -33,7 +33,9 @@ class TestPromptTrim(unittest.TestCase):
     def test_open_mrs_cap_stops_asking_files_and_key_is_whole_word(self):
         """28.11: потолок блока — файлы не спрашиваются у отброшенных MR; ADAS-5532 не совпадает с ADAS-55324."""
         mrs = [{"id": f"adas/mw/adcu/adcu_soc_sw!{i}", "title": "t", "branch": "b", "mine": True} for i in range(40)]
-        mrs.append({"id": "adas/mw/adcu/adcu_soc_sw!99", "title": "ADAS-55324: чужая задача", "branch": "x", "mine": True})
+        mrs.append(
+            {"id": "adas/mw/adcu/adcu_soc_sw!99", "title": "ADAS-55324: чужая задача", "branch": "x", "mine": True}
+        )
         asked = []
 
         def files(mid):
@@ -62,7 +64,9 @@ class TestMrBranchNote(unittest.TestCase):
         mr = {"id": "g/nav!5", "title": "ADAS-1: x", "branch": "orc/ADAS-1"}
         ctx = SimpleNamespace(
             services=SimpleNamespace(gitlab=SimpleNamespace(open_mrs=lambda: [mr], live=False)),
-            dry_run=False, log=SimpleNamespace(info=lambda *a: None), settings={},
+            dry_run=False,
+            log=SimpleNamespace(info=lambda *a: None),
+            settings={},
         )
 
         class Busy:
@@ -72,10 +76,12 @@ class TestMrBranchNote(unittest.TestCase):
             def __exit__(self, *a):
                 return False
 
-        with mock.patch.object(P, "_plan_path", return_value="/w/.orc/nav"), \
-                mock.patch("orchestrator.agents.taskctx.lockdir", return_value="/tmp"), \
-                mock.patch("orchestrator.services.vcs.repo.repo_lock", return_value=Busy()) as lk, \
-                mock.patch("orchestrator.services.vcs.net.git_net") as net:
+        with (
+            mock.patch.object(P, "_plan_path", return_value="/w/.orc/nav"),
+            mock.patch("orchestrator.agents.taskctx.lockdir", return_value="/tmp"),
+            mock.patch("orchestrator.services.vcs.repo.repo_lock", return_value=Busy()) as lk,
+            mock.patch("orchestrator.services.vcs.net.git_net") as net,
+        ):
             note = P._mr_branch_note(ctx, "ADAS-1", "g/nav")
         self.assertIn("не подтянута", note)
         self.assertEqual(lk.call_args.kwargs.get("wait"), False)
@@ -100,7 +106,9 @@ class TestPromptTrim2(unittest.TestCase):
 
     def _ctx(self, mrs, files=("a.cpp", "b.cpp")):
         return SimpleNamespace(
-            services=SimpleNamespace(gitlab=SimpleNamespace(open_mrs=lambda: mrs, changed_files=lambda mid: list(files))),
+            services=SimpleNamespace(
+                gitlab=SimpleNamespace(open_mrs=lambda: mrs, changed_files=lambda mid: list(files))
+            ),
             log=SimpleNamespace(info=lambda *a: None),
         )
 
@@ -122,7 +130,8 @@ class TestPromptTrim2(unittest.TestCase):
     def test_passports_compact_and_grouped(self):
         p = lambda bag: (  # noqa: E731
             f"{bag}: запись 09:42–09:43 UTC\nсеанс ПО: bev 08:27\n  versions_adas 09:34: 7df6 «x»\n"
-            "СБОРКА: adcu_soc_sw 7df6 (git_info)\nтопики: a есть\nноды включены (node_run_config): " + "n, " * 30
+            "СБОРКА: adcu_soc_sw 7df6 (git_info)\nтопики: a есть\nноды включены (node_run_config): "
+            + "n, " * 30
             + "\nрежим DA (node_run_config): da=true\nпакеты (conan.lock коммита): navigation 0.16.0, appware 2.7.0\n"
         )
         out = T.compact_passports([p("BAG_A"), p("BAG_B")])

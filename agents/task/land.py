@@ -1,5 +1,6 @@
 """Задача: правка и посадка — чекауты всех реп, один ход правки на все шаги (implement), по репе: стиль →
 сборка → push+MR (_land), гейт AW, пересечение с чужими правками."""
+
 from __future__ import annotations
 import os
 import re
@@ -56,16 +57,15 @@ def _slug(text: str, n: int = 32) -> str:
 def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "", topic: str = ""):
     """Ветка шага: MR задачи в репе → его ветка; иначе новая orc/<тикет> от base_branch (цепочка поверх открытого
     MR) или от дефолтной. new_mr (заголовок) — просят отдельный MR: новая ветка (от base_branch, если план строит
-    поверх MR, иначе от дефолтной), открытый MR задачи не трогаем. MR задачи на ручной паузе — не правим: → (None, "", "hold:<id>"). → (wt, branch, mr_ref)."""
+    поверх MR, иначе от дефолтной), открытый MR задачи не трогаем. MR задачи на ручной паузе — не правим: → (None, "", "hold:<id>"). → (wt, branch, mr_ref).
+    """
     from orchestrator.agents.inbox import hold as holds
 
     gl = ctx.services.gitlab
     # только МОЙ открытый MR задачи: MR коллеги с тем же ключом — не наша ветка, правка туда не идёт
     # (docs/safety.md; ревью кода, H5) — тогда своя ветка orc/<тикет>
     existing = [
-        m
-        for m in (gl.mrs_for_ticket(key, repo))
-        if m.get("mine", True) and m.get("state", "opened") == "opened"
+        m for m in (gl.mrs_for_ticket(key, repo)) if m.get("mine", True) and m.get("state", "opened") == "opened"
     ]
     main_branch = repo_style(ctx, repo)["branch"].format(
         key=re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-"), topic=_slug(topic) or "change"
@@ -79,8 +79,14 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "",
 
     # 27.11 (ревью): отдельный MR (ветка orc/<KEY>-<хвост>) — не MR задачи: GitLab отдаёт новые первыми, и правки
     # задачи уходили в отдельный MR; повторный new_mr — в свой же MR, а не новой веткой от базы (push отклонялся)
-    mine = [m for m in existing if m.get("branch") == branch] if new_mr else (
-        sorted([m for m in existing if not str(m.get("branch", "")).startswith(main_branch + "-")] or existing, key=iid)
+    mine = (
+        [m for m in existing if m.get("branch") == branch]
+        if new_mr
+        else (
+            sorted(
+                [m for m in existing if not str(m.get("branch", "")).startswith(main_branch + "-")] or existing, key=iid
+            )
+        )
     )
     if mine:
         # 23.11 appware!376: «отдельный MR» ушёл коммитом в открытый MR задачи, стоявший на ручной паузе
@@ -150,7 +156,10 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         bases = {repo: stack_base(ctx, repo, steps) for repo in repos}
         co = {
             repo: _checkout(
-                ctx, key, repo, bases[repo].get("branch", ""),
+                ctx,
+                key,
+                repo,
+                bases[repo].get("branch", ""),
                 next((s.get("title") or "new" for s in steps if s["repo"] == repo and s.get("new_mr")), ""),
                 topic=next((s.get("title") or s.get("action", "") for s in steps if s["repo"] == repo), ""),
             )
@@ -202,12 +211,14 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                     steps="\n".join(lines),
                     # 22.11 (ревью сессий): ход правки заново исследовал то, что план уже нашёл (история могла уйти
                     # в ротацию/сжатие) — опорные факты плана (файлы, строки) — прямо в задание
-                    context=prompts.block(
-                        "ОПОРНЫЕ ФАКТЫ ПЛАНА (файлы и строки уже найдены — целиком не перечитывай):\n"
-                        + str(plan.get("context") or "")[:6000]
-                    )
-                    if plan.get("context")
-                    else "",
+                    context=(
+                        prompts.block(
+                            "ОПОРНЫЕ ФАКТЫ ПЛАНА (файлы и строки уже найдены — целиком не перечитывай):\n"
+                            + str(plan.get("context") or "")[:6000]
+                        )
+                        if plan.get("context")
+                        else ""
+                    ),
                 ),
                 sid=sid,
                 agent=DEV,
@@ -367,7 +378,9 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         from orchestrator.agents.care.tickets import open_items
 
         # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
-        fresh = {r["repo"] for r in results if r.get("repo") != repo and str(r.get("status", "")).startswith("запушено")}
+        fresh = {
+            r["repo"] for r in results if r.get("repo") != repo and str(r.get("status", "")).startswith("запушено")
+        }
         try:
             repinned, waiting = dep_pin.repin(ctx, key, wt, fresh=fresh)
         except Exception as e:  # noqa: BLE001 — 502/таймаут GitLab: правка цела, сборка решит как раньше (ревью 26.11)
@@ -376,11 +389,18 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         if waiting:
             for u, src in waiting:
                 open_items.add(
-                    ctx, key, "build", f"{u.name}@{u.project}", f"сборка {u.name} в MR задачи ({src or u.project})",
-                    src="task", blocks=True,
+                    ctx,
+                    key,
+                    "build",
+                    f"{u.name}@{u.project}",
+                    f"сборка {u.name} в MR задачи ({src or u.project})",
+                    src="task",
+                    blocks=True,
                 )
             _discard(wt)
-            what = "; ".join(f"{u.name}/{u.ver}@{u.chan} не выпущен, сборки MR {src or u.project} ещё нет" for u, src in waiting)
+            what = "; ".join(
+                f"{u.name}/{u.ver}@{u.chan} не выпущен, сборки MR {src or u.project} ещё нет" for u, src in waiting
+            )
             mark(f"ждём сборку пакета: {what} — не собираю" + (f"; патч правки: {red}" if red else ""), done)
             return
         if repinned:
@@ -409,12 +429,19 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
                     f"task {key} / {repo}: гейт до push всё ещё красный ({left[:200]}) — пушу, рецепт поставит гейт"
                 )
     why = work.repair_once(
-        ctx, why, (lambda w: fix(repo, wt, w)) if fix else None, lambda: land_check(ctx.settings, repo, wt, ctx.log),
+        ctx,
+        why,
+        (lambda w: fix(repo, wt, w)) if fix else None,
+        lambda: land_check(ctx.settings, repo, wt, ctx.log),
         f"task {key} / {repo}",
     )
     if why:
         fresh = work.drop_red(
-            wt, red, dirty=lambda: bool(_git(wt, "status", "--porcelain").strip()), undo=lambda: _discard(wt), save=save_patch
+            wt,
+            red,
+            dirty=lambda: bool(_git(wt, "status", "--porcelain").strip()),
+            undo=lambda: _discard(wt),
+            save=save_patch,
         )
         dest = fresh or red  # свежего (после починки) нет — патч, снятый до сборки
         if INFRA.search(why):

@@ -39,7 +39,9 @@ class RepoFilesMixin:
         except Exception as e:  # noqa: BLE001 — модели — причина, а не пустая строка
             code = getattr(e, "code", "") or ""
             if str(code) == "404" or "404" in str(e):
-                return f"{project}:{path}@{ref}: файла нет на этом ref (404) — проверь путь gitlab_tree / ref gitlab_grep"
+                return (
+                    f"{project}:{path}@{ref}: файла нет на этом ref (404) — проверь путь gitlab_tree / ref gitlab_grep"
+                )
             return f"{project}:{path}@{ref}: ошибка чтения ({type(e).__name__}: {str(e)[:160]}) — повтори тот же вызов"
         lines = txt.splitlines()
         total = len(lines)

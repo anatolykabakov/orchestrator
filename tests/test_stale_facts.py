@@ -57,9 +57,11 @@ class BackgroundIsReadOnly(unittest.TestCase):
 
         sent = []
         ctx = SimpleNamespace(dry_run=False)
-        with patch_mm("_send", lambda c, m, t: sent.append(t)), \
-                mock.patch.object(MM.core, "mark", lambda *a, **k: None), \
-                mock.patch.object(MM.queue, "enqueue", side_effect=AssertionError("не должно в очередь")):
+        with (
+            patch_mm("_send", lambda c, m, t: sent.append(t)),
+            mock.patch.object(MM.core, "mark", lambda *a, **k: None),
+            mock.patch.object(MM.queue, "enqueue", side_effect=AssertionError("не должно в очередь")),
+        ):
             r = MM._take_work(ctx, {"post_id": "p1"}, "Починить джобу node-health и перезапусти демон")
         self.assertEqual(r["refused"], "write")
         self.assertIn("в фон не беру", sent[0])
@@ -70,8 +72,11 @@ class BackgroundIsReadOnly(unittest.TestCase):
         from orchestrator.agents.inbox import mm as MM
 
         ctx = SimpleNamespace(dry_run=False, ledger=SimpleNamespace(audit=lambda *a, **k: None), run_id="r")
-        with patch_mm("_send", lambda *a: None), mock.patch.object(MM.core, "mark", lambda *a, **k: None), \
-                mock.patch.object(MM.queue, "enqueue", return_value=7) as q:
+        with (
+            patch_mm("_send", lambda *a: None),
+            mock.patch.object(MM.core, "mark", lambda *a, **k: None),
+            mock.patch.object(MM.queue, "enqueue", return_value=7) as q,
+        ):
             r = MM._take_work(ctx, {"post_id": "p2"}, "разбери беги наката за два дня")
         self.assertEqual(r["queued"], 7)
         q.assert_called_once()
@@ -85,19 +90,28 @@ class AlreadyLanded(unittest.TestCase):
 
         replies, human = [], []
         gl = SimpleNamespace(get_mr=lambda i: {"sha": "e3802f4"})
-        ctx = SimpleNamespace(dry_run=False, services=SimpleNamespace(gitlab=gl),
-                              log=SimpleNamespace(info=lambda *a: None),
-                              ledger=SimpleNamespace(audit=lambda *a, **k: None), run_id="r")
+        ctx = SimpleNamespace(
+            dry_run=False,
+            services=SimpleNamespace(gitlab=gl),
+            log=SimpleNamespace(info=lambda *a: None),
+            ledger=SimpleNamespace(audit=lambda *a, **k: None),
+            run_id="r",
+        )
         p = {"mr": {"id": "g/p!1", "sha": "de4e61d"}, "skey": "k", "items": [{"n": 1, "task": "t", "to": {"mm": {}}}]}
-        with mock.patch.object(A.work, "execute", return_value=({1: {"summary": "s", "result": "r"}}, {}, "", False, "", False)), \
-                mock.patch.object(A, "session_chain", mock.MagicMock()), mock.patch.object(A, "lockdir", lambda c: ""), \
-                mock.patch.object(A, "open_session", return_value=("", "")), \
-                mock.patch.object(A, "engine", return_value=None), \
-                mock.patch.object(A, "save_session", lambda *a: None), \
-                mock.patch.object(A, "_reply", lambda c, to, d, mr, sha: replies.append((d["summary"], sha))), \
-                mock.patch.object(A, "_to_human", lambda *a: human.append(a)), \
-                mock.patch.object(A.units, "event", lambda *a, **k: None), \
-                mock.patch.object(A.units, "unit", lambda *a: "u"):
+        with (
+            mock.patch.object(
+                A.work, "execute", return_value=({1: {"summary": "s", "result": "r"}}, {}, "", False, "", False)
+            ),
+            mock.patch.object(A, "session_chain", mock.MagicMock()),
+            mock.patch.object(A, "lockdir", lambda c: ""),
+            mock.patch.object(A, "open_session", return_value=("", "")),
+            mock.patch.object(A, "engine", return_value=None),
+            mock.patch.object(A, "save_session", lambda *a: None),
+            mock.patch.object(A, "_reply", lambda c, to, d, mr, sha: replies.append((d["summary"], sha))),
+            mock.patch.object(A, "_to_human", lambda *a: human.append(a)),
+            mock.patch.object(A.units, "event", lambda *a, **k: None),
+            mock.patch.object(A.units, "unit", lambda *a: "u"),
+        ):
             out = A.run_work(ctx, p)
         self.assertEqual(human, [])
         self.assertEqual(replies, [("уже сделано предыдущим ходом", "e3802f4")])

@@ -603,10 +603,16 @@ def model_health(ctx, hours: int = 24) -> list[str]:
             f"  ходов {len(turns)}: без итога {no_text} ({no_text * 100 // len(turns)}%), "
             f"JSON не разобран {bad_js} из {len(js)}; ход в среднем {sum(durs) / len(durs) / 60:.1f} мин, "
             f"p90 {p90 / 60:.1f} мин, самый долгий {durs[-1] / 60:.0f} мин"
-            + (f"; таймаутов {sum(1 for r in turns if r.get('rc') == 'timeout')}"
-               if any(r.get("rc") == "timeout" for r in turns) else "")
-            + (f"; ожидание слота в среднем {sum(r.get('wait', 0) for r in turns) / len(turns) / 60:.1f} мин"
-               if any(r.get("wait") for r in turns) else "")
+            + (
+                f"; таймаутов {sum(1 for r in turns if r.get('rc') == 'timeout')}"
+                if any(r.get("rc") == "timeout" for r in turns)
+                else ""
+            )
+            + (
+                f"; ожидание слота в среднем {sum(r.get('wait', 0) for r in turns) / len(turns) / 60:.1f} мин"
+                if any(r.get("wait") for r in turns)
+                else ""
+            )
         )
     try:
         rows = ctx.ledger._q("SELECT action, status FROM audit WHERE at > ?", (since,))
@@ -682,11 +688,7 @@ def pending_commands(ctx) -> list[str]:
                 from orchestrator.agents.care.tickets.lessons import _load
 
                 at = float(_load(os.path.join(d, f)).get("at") or 0)
-                left = (
-                    at
-                    + float(ctx.settings.get("lessons.auto_accept_h", 24)) * 3600
-                    - time.time()
-                )
+                left = at + float(ctx.settings.get("lessons.auto_accept_h", 24)) * 3600 - time.time()
                 when = f", приму сам через {max(left, 0) / 3600:.0f} ч (вето: `отклони уроки {key}`)"
             except (OSError, ValueError, TypeError):
                 pass

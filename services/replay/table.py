@@ -64,9 +64,7 @@ def _resolve_col(ident: str, header: list[str]) -> int:
     """Имя в формуле → колонка: последний сегмент пути (host_left_y_at_20) или хвост пути через «__»
     (DaDebug__cipv_distance_m). Неоднозначно или нет — ошибка с кандидатами, а не угадывание."""
     tail = ident.replace("__", "/")
-    hits = [
-        i for i, c in enumerate(header) if i and (_short(c) == tail or _short(c).endswith("/" + tail))
-    ]
+    hits = [i for i, c in enumerate(header) if i and (_short(c) == tail or _short(c).endswith("/" + tail))]
     if not hits:  # поля tap — с точками и @ (host_lane.left.line@20): в имени формулы они — «_» (left_line_20)
         flat = [re.sub(r"\W", "_", _short(c)) for c in header]
         hits = [i for i, f in enumerate(flat) if i and (f == ident or f.endswith("_" + ident))]
@@ -89,14 +87,36 @@ def _compile(expr: str, header: list[str]):
     from orchestrator.services.bags.read import safe_compile
 
     e = expr.strip()
-    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load, ast.Call,
-          ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd)
+    ok = (
+        ast.Expression,
+        ast.BinOp,
+        ast.UnaryOp,
+        ast.Constant,
+        ast.Name,
+        ast.Load,
+        ast.Call,
+        ast.Add,
+        ast.Sub,
+        ast.Mult,
+        ast.Div,
+        ast.Pow,
+        ast.USub,
+        ast.UAdd,
+    )
     refs = {}
-    code = safe_compile(tree, ok, set(_FUNCS), lambda i: refs.__setitem__(i, _resolve_col(i, header)),
-                        lambda t: f"формула «{e}»: {t} нельзя (числа, колонки, + - * / **, abs/min/max)",
-                        f"формула «{e}»: из функций только abs/min/max", "<formula>")
-    if any(isinstance(n, ast.Constant) and (isinstance(n.value, bool) or not isinstance(n.value, (int, float)))
-           for n in ast.walk(tree)):
+    code = safe_compile(
+        tree,
+        ok,
+        set(_FUNCS),
+        lambda i: refs.__setitem__(i, _resolve_col(i, header)),
+        lambda t: f"формула «{e}»: {t} нельзя (числа, колонки, + - * / **, abs/min/max)",
+        f"формула «{e}»: из функций только abs/min/max",
+        "<formula>",
+    )
+    if any(
+        isinstance(n, ast.Constant) and (isinstance(n.value, bool) or not isinstance(n.value, (int, float)))
+        for n in ast.walk(tree)
+    ):
         raise BagError(f"формула «{e}»: только числа")
     return code, refs
 

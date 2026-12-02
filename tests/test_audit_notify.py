@@ -64,10 +64,15 @@ class TestGateRepoWholePath(unittest.TestCase):
         led = Ledger(os.path.join(tmp, "l.db"))
         log = os.path.join(tmp, "orchestrator.log")
         with open(log, "w") as f:
-            f.write("2026-11-26 13:04:55 [info] [job:work] build-gate adas/x_tools: зелёный\n"
-                    "2026-11-26 13:04:56 [info] [job:work] build-gate adas/x: зелёный\n")
-        ctx = SimpleNamespace(ledger=led, log=SimpleNamespace(_fh=SimpleNamespace(name=log)),
-                              settings={"checkouts": {"adas/x": "x", "adas/x_tools": "xt"}})
+            f.write(
+                "2026-11-26 13:04:55 [info] [job:work] build-gate adas/x_tools: зелёный\n"
+                "2026-11-26 13:04:56 [info] [job:work] build-gate adas/x: зелёный\n"
+            )
+        ctx = SimpleNamespace(
+            ledger=led,
+            log=SimpleNamespace(_fh=SimpleNamespace(name=log)),
+            settings={"checkouts": {"adas/x": "x", "adas/x_tools": "xt"}},
+        )
         led.audit("work.done", "ADAS-1", detail="правка в adas/x (ADAS-1)")
         import datetime as dt
 

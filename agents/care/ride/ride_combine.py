@@ -99,7 +99,12 @@ def run_combine(ctx, p: dict) -> dict:
         iid = mr.get("iid") or mr["id"].rsplit("!", 1)[-1]
         f = git_net(
             [
-                "git", "-C", base, "fetch", "-q", remote,
+                "git",
+                "-C",
+                base,
+                "fetch",
+                "-q",
+                remote,
                 "+refs/heads/*:refs/remotes/origin/*",
                 f"+refs/merge-requests/{iid}/head:refs/orc-ride/mr-{iid}",
             ],
@@ -130,8 +135,9 @@ def run_combine(ctx, p: dict) -> dict:
                 return fail("worktree на их коммите не создался")
             try:
                 for c in commits:
-                    r = _git(wt, "-c", "user.name=orchestrator", "-c", "user.email=orchestrator@atom.team",
-                             "cherry-pick", c)
+                    r = _git(
+                        wt, "-c", "user.name=orchestrator", "-c", "user.email=orchestrator@atom.team", "cherry-pick", c
+                    )
                     if r.returncode != 0:
                         files = _git(wt, "diff", "--name-only", "--diff-filter=U").stdout.split()
                         _git(wt, "cherry-pick", "--abort")

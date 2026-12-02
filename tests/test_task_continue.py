@@ -42,8 +42,15 @@ class ContinuationTest(unittest.TestCase):
             self.ledger,
             KEY,
             "plan",
-            {"type": "feature", "context": "факты", "steps": self.steps, "needs": "", "results": results,
-             "sig": sig or T._task_sig(TK), **plan},
+            {
+                "type": "feature",
+                "context": "факты",
+                "steps": self.steps,
+                "needs": "",
+                "results": results,
+                "sig": sig or T._task_sig(TK),
+                **plan,
+            },
         )
 
     def test_sig_ignores_assistant_replies_not_authors(self):
@@ -53,10 +60,12 @@ class ContinuationTest(unittest.TestCase):
         self.assertNotEqual(T._task_sig(TK), T._task_sig(human))  # комментарий человека — изменение, автор не важен
 
     def test_pending_steps_with_saved_patch(self):
-        self._save([
-            {"repo": "g/rc", "status": f"нет verify для g/rc (config/verify) — не пушу; патч правки: {self.patch}"},
-            {"repo": "g/adcu", "status": "запушено", "mr": "g/adcu!7"},
-        ])
+        self._save(
+            [
+                {"repo": "g/rc", "status": f"нет verify для g/rc (config/verify) — не пушу; патч правки: {self.patch}"},
+                {"repo": "g/adcu", "status": "запушено", "mr": "g/adcu!7"},
+            ]
+        )
         plan = T.continuation(self.ctx, KEY, T._task_sig(TK))
         self.assertTrue(plan["continued"])
         self.assertEqual([(s["repo"], s["i"], s["patch"]) for s in plan["steps"]], [("g/rc", 0, self.patch)])
@@ -68,14 +77,20 @@ class ContinuationTest(unittest.TestCase):
         self.assertIsNone(T.continuation(self.ctx, KEY, T._task_sig(TK), change=True))  # просьба меняет задачу
         self._save([{"repo": "g/rc", "mr": "g/rc!1", "status": "запушено"}, {"repo": "g/adcu", "status": "запушено"}])
         self.assertIsNone(T.continuation(self.ctx, KEY, T._task_sig(TK)))  # всё запушено
-        self._save([{"repo": "g/rc", "status": "нет чекаута"}, {"repo": "g/adcu", "status": "нет чекаута"}], type="analysis")
+        self._save(
+            [{"repo": "g/rc", "status": "нет чекаута"}, {"repo": "g/adcu", "status": "нет чекаута"}], type="analysis"
+        )
         self.assertIsNone(T.continuation(self.ctx, KEY, T._task_sig(TK)))
         units.put(self.ledger, KEY, "plan", {"type": "feature", "steps": self.steps})  # план до итогов по шагам
         self.assertIsNone(T.continuation(self.ctx, KEY, T._task_sig(TK)))
 
     def test_missing_patch_file_is_not_offered(self):
-        self._save([{"repo": "g/rc", "status": "сборка красная — не пушу; патч правки: /нет/такого.patch"},
-                    {"repo": "g/adcu", "status": "запушено", "mr": "g/adcu!7"}])
+        self._save(
+            [
+                {"repo": "g/rc", "status": "сборка красная — не пушу; патч правки: /нет/такого.patch"},
+                {"repo": "g/adcu", "status": "запушено", "mr": "g/adcu!7"},
+            ]
+        )
         self.assertEqual(T.continuation(self.ctx, KEY, T._task_sig(TK))["steps"][0]["patch"], "")
 
     def test_still_blocked_by_verify(self):
@@ -87,7 +102,9 @@ class ContinuationTest(unittest.TestCase):
         self.assertEqual(T.still_blocked(self.ctx, {"repo": "g/rc", "last": "сборка красная"}), "")
 
     def test_remember_merges_continued_results(self):
-        self._save([{"repo": "g/rc", "status": "нет verify"}, {"repo": "g/adcu", "status": "lock не перегенерировался"}])
+        self._save(
+            [{"repo": "g/rc", "status": "нет verify"}, {"repo": "g/adcu", "status": "lock не перегенерировался"}]
+        )
         plan = T.continuation(self.ctx, KEY, T._task_sig(TK))
         rc = {**plan["steps"][0], "status": "запушено", "mr": "g/rc!1"}
         T._remember_plan(self.ctx, KEY, plan, [rc], T._task_sig(TK))
@@ -120,8 +137,12 @@ class ContinuationTest(unittest.TestCase):
         self.assertEqual(open(os.path.join(wt, "a.cpp")).read(), "другое\n")
 
     def test_task_one_continues_without_plan_turn(self):
-        self._save([{"repo": "g/rc", "status": f"нет verify — не пушу; патч правки: {self.patch}"},
-                    {"repo": "g/adcu", "status": "запушено", "mr": "g/adcu!7"}])
+        self._save(
+            [
+                {"repo": "g/rc", "status": f"нет verify — не пушу; патч правки: {self.patch}"},
+                {"repo": "g/adcu", "status": "запушено", "mr": "g/adcu!7"},
+            ]
+        )
         seen = {}
 
         def implement(ctx, key, plan, sid, eng):

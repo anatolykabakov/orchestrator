@@ -16,8 +16,13 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab
 
-PKGS = {"rc": "adas/software/rc", "appware": "adas/software/appware", "navigation": "g/navigation",
-        "tsr": "g/tsr", "sea": "g/sea"}
+PKGS = {
+    "rc": "adas/software/rc",
+    "appware": "adas/software/appware",
+    "navigation": "g/navigation",
+    "tsr": "g/tsr",
+    "sea": "g/sea",
+}
 HEAD = """
         self.requires("rc/0.0.0@atom/adcu")
         self.requires("appware/[^2.7.0]@atom/stable")
@@ -31,8 +36,11 @@ CONANFILE = HEAD.replace("rc/0.0.0@atom/adcu", "rc/1.0.0@atom/stable").replace("
     '        self.requires("navigation/0.16.0@atom/stable")\n'
 )
 RC_MR = {
-    "id": "adas/software/rc!1", "project": "adas/software/rc", "title": "ADAS-55566: Перенос rc-ноды",
-    "branch": "orc/ADAS-55566", "published": [{"ref": "rc/0.0.0-1-g46fe766@atom/mr-1"}],
+    "id": "adas/software/rc!1",
+    "project": "adas/software/rc",
+    "title": "ADAS-55566: Перенос rc-ноды",
+    "branch": "orc/ADAS-55566",
+    "published": [{"ref": "rc/0.0.0-1-g46fe766@atom/mr-1"}],
 }
 
 
@@ -43,16 +51,25 @@ class DepPinTest(unittest.TestCase):
         path = os.path.join(self.wt, "conan", "conanfile.py")
         with open(path, "w") as f:
             f.write(HEAD)
-        for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
+        for cmd in (
+            ["init", "-q"],
+            ["add", "-A"],
+            ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
+        ):
             subprocess.run(["git", "-C", self.wt, *cmd], check=True, capture_output=True)
         with open(path, "w") as f:
             f.write(CONANFILE)
         self.gl = FakeGitlab([RC_MR])
-        self.gl.tag_pubs = {("g/navigation", "v0.16.0"): {"status": "success", "refs": ["navigation/0.16.0@atom/stable"]}}
+        self.gl.tag_pubs = {
+            ("g/navigation", "v0.16.0"): {"status": "success", "refs": ["navigation/0.16.0@atom/stable"]}
+        }
         self.gl.tag_names = {"g/sea": {"v0.0.28"}}  # тег есть, пайплайн тега удалён по сроку
         self.ctx = Context(
-            settings=Settings({}), services=SimpleNamespace(gitlab=self.gl, jira=None),
-            ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")), log=Logger(quiet=True), dry_run=False,
+            settings=Settings({}),
+            services=SimpleNamespace(gitlab=self.gl, jira=None),
+            ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")),
+            log=Logger(quiet=True),
+            dry_run=False,
         )
         self.pk = mock.patch.object(dep_pin, "packages", return_value=PKGS)
         self.pk.start()
@@ -88,15 +105,21 @@ class DepPinTest(unittest.TestCase):
         self.gl.mrs[0]["published"] = [{"ref": "rc/0.0.0-2-gc81bff8@atom/mr-1"}]
         self.assertIn("rc/0.0.0-2-gc81bff8@atom/mr-1", open_items.check_one(self.ctx, "ADAS-55566", p))
 
-    NEEDS = ("Шаг adcu_soc_sw начинается только после мержа rc!1, тега v1.0.0 и публикации rc/1.0.0@atom/stable "
-             "(тегов в репе сейчас нет)")
+    NEEDS = (
+        "Шаг adcu_soc_sw начинается только после мержа rc!1, тега v1.0.0 и публикации rc/1.0.0@atom/stable "
+        "(тегов в репе сейчас нет)"
+    )
 
     def test_wait_on_task_package(self):
-        self.assertEqual(dep_pin.task_packages(self.ctx, "ADAS-55566", self.NEEDS),
-                         [("rc", "adas/software/rc", "adas/software/rc!1")])
+        self.assertEqual(
+            dep_pin.task_packages(self.ctx, "ADAS-55566", self.NEEDS),
+            [("rc", "adas/software/rc", "adas/software/rc!1")],
+        )
         self.assertEqual(dep_pin.task_packages(self.ctx, "ADAS-55566", "ждём ответа Ивана про rc"), [])  # не мерж/тег
         cut = "Шаг adcu_soc_sw (п.2–4 тикета: удаление app/atom/rc, пин rc/1.0.0@atom/stable, полный откат export_inrep"
-        self.assertEqual(len(dep_pin.task_packages(self.ctx, "ADAS-55566", cut)), 1)  # обрезан до «мержа», но stable-пин
+        self.assertEqual(
+            len(dep_pin.task_packages(self.ctx, "ADAS-55566", cut)), 1
+        )  # обрезан до «мержа», но stable-пин
         self.assertEqual(dep_pin.task_packages(self.ctx, "ADAS-1", self.NEEDS), [])  # MR rc не этой задачи
         self.assertIn("rc/0.0.0-1-g46fe766@atom/mr-1", dep_pin.built_dependency(self.ctx, "ADAS-55566", self.NEEDS))
         self.gl.mrs[0]["published"] = []
@@ -142,17 +165,24 @@ class DepPinTest(unittest.TestCase):
 
     def test_release_not_waited_for_task_package_mr(self):
         """п.15: «мержа adas/software/rc!1 и тега» — не release (до тега), а build (сборка MR)."""
-        open_items.from_needs(self.ctx, "ADAS-55566", "ждём мержа adas/software/rc!1 и тега v1.0.0 → rc/1.0.0@atom/stable")
+        open_items.from_needs(
+            self.ctx, "ADAS-55566", "ждём мержа adas/software/rc!1 и тега v1.0.0 → rc/1.0.0@atom/stable"
+        )
         self.assertEqual([q["kind"] for q in open_items.open_list(self.ctx.ledger, "ADAS-55566")], ["build"])
 
     def test_build_closes_when_package_mr_gone(self):
         """п.14: MR пакета влили раньше, чем дождались сборки, — пункт не висит вечно."""
         self.gl.mrs.clear()
-        self.assertIn("больше не открыт", open_items.check_one(self.ctx, "ADAS-55566", {"kind": "build", "ref": "rc@adas/software/rc"}))
+        self.assertIn(
+            "больше не открыт",
+            open_items.check_one(self.ctx, "ADAS-55566", {"kind": "build", "ref": "rc@adas/software/rc"}),
+        )
 
     def test_manual_needs_stable_pin(self):
         """п.16: упоминание пакета + «мерж» — не повод закрыть ожидание человека."""
-        self.assertEqual(dep_pin.built_dependency(self.ctx, "ADAS-55566", "ждём ответа Ивана по формату rc, потом мерж"), "")
+        self.assertEqual(
+            dep_pin.built_dependency(self.ctx, "ADAS-55566", "ждём ответа Ивана по формату rc, потом мерж"), ""
+        )
 
     def test_ticket_key_whole_word(self):
         """п.10: ADAS-5556 не находит MR задачи ADAS-55566."""
@@ -171,7 +201,9 @@ class DepPinTest(unittest.TestCase):
         led = self.ctx.ledger
         wid = led.work_enqueue("task.resume", "ADAS-55566@step:aaaa:0", "{}")
         led.work_finish(wid, "failed", "остановлено владельцем: делаю руками")
-        open_items.add(self.ctx, "ADAS-55566", "step", "new-text", "сделай фикс", owner=open_items.DAEMON, task="сделай фикс")
+        open_items.add(
+            self.ctx, "ADAS-55566", "step", "new-text", "сделай фикс", owner=open_items.DAEMON, task="сделай фикс"
+        )
         with mock.patch.object(autonomy, "does", return_value=True):
             self.assertEqual(open_items._run_daemon(self.ctx, "ADAS-55566"), 0)
         self.assertEqual([w["key"] for w in led.work_items("queued")], [])

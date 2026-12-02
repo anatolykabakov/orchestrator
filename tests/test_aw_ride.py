@@ -144,7 +144,9 @@ class TestFlow(_Base):
                 },
             ]
             AW.one(self.ctx(), POST)
-        self.assertEqual(self.said[1:], ["@dev adcu_soc_sw!10: беру в накат", "@dev adcu_soc_sw!11: не беру — MR в Draft"])
+        self.assertEqual(
+            self.said[1:], ["@dev adcu_soc_sw!10: беру в накат", "@dev adcu_soc_sw!11: не беру — MR в Draft"]
+        )
         with (
             mock.patch.object(AW, "_say", side_effect=lambda ctx, text, root="": self.said.append(text) or ""),
             mock.patch.object(AW, "minutes_left", return_value=-1),
@@ -226,9 +228,17 @@ class MergedAppwareGate(unittest.TestCase):
     def _ctx(self, proj_state):
         from types import SimpleNamespace
 
-        cli = SimpleNamespace(json=lambda m, path, body=None: {"state": "merged", "target_branch": "master", "title": "t",
-                                                                 "sha": "s", "source_branch": "b", "web_url": "u",
-                                                                 "author": {"username": "r"}})
+        cli = SimpleNamespace(
+            json=lambda m, path, body=None: {
+                "state": "merged",
+                "target_branch": "master",
+                "title": "t",
+                "sha": "s",
+                "source_branch": "b",
+                "web_url": "u",
+                "author": {"username": "r"},
+            }
+        )
         gl = SimpleNamespace(cli=cli, _enc=lambda p: p.replace("/", "%2F"))
         return SimpleNamespace(services=SimpleNamespace(gitlab=gl), settings={})
 

@@ -191,15 +191,22 @@ class TestRideWithFix(unittest.TestCase):
 
     def test_package_fix_needs_bag_with_fixed_pin(self):
         gl = self._gl("g/lmb")
-        pins = {"c_old": {"local_map_builder": "0.4.14@atom/stable"}, "c_new": {"local_map_builder": "0.4.15@atom/stable"}}
-        with mock.patch.object(FB, "packages", return_value={"local_map_builder": "g/lmb"}), \
-                mock.patch.object(FB, "pins", side_effect=lambda g, c: pins.get(c, {})):
+        pins = {
+            "c_old": {"local_map_builder": "0.4.14@atom/stable"},
+            "c_new": {"local_map_builder": "0.4.15@atom/stable"},
+        }
+        with (
+            mock.patch.object(FB, "packages", return_value={"local_map_builder": "g/lmb"}),
+            mock.patch.object(FB, "pins", side_effect=lambda g, c: pins.get(c, {})),
+        ):
             self.assertIn("BAG_NEW", F.ride_with_fix(gl, "ADAS-1", self.ROWS))
             self.assertEqual(F.ride_with_fix(gl, "ADAS-1", self.ROWS[:1]), "")  # только бег без фикса
 
     def test_firmware_fix_by_ancestry(self):
         gl = self._gl(F.ADCU)
-        with mock.patch.object(FB, "packages", return_value={}), \
-                mock.patch.object(FB, "_contains", side_effect=lambda g, p, fix, pin: "да" if "c_new" in pin else "нет"):
+        with (
+            mock.patch.object(FB, "packages", return_value={}),
+            mock.patch.object(FB, "_contains", side_effect=lambda g, p, fix, pin: "да" if "c_new" in pin else "нет"),
+        ):
             self.assertIn("BAG_NEW", F.ride_with_fix(gl, "ADAS-1", self.ROWS))
             self.assertEqual(F.ride_with_fix(gl, "ADAS-1", self.ROWS[:1]), "")

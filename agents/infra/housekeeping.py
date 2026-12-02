@@ -18,8 +18,19 @@ STATE_DAYS = 30  # служебные ключи ledger (счётчики поп
 BAGS_DAYS = 30  # кеш бэгов ~/atom/bags — не трогали N дней: перекачается из S3 по требованию
 # 27.11 (ревью): ключи без удаления — растут по десятку в день; «пустые» (set_state(k, "")) — тоже
 STATE_PREFIXES = (
-    "chat.attempts.", "glc.attempts.", "work.net.", "events.net_retry.", "fc.verdict.", "fc.desc_text.",
-    "session.ctx.", "session.labeled.", "prompt.sent.", "audit.session.", "review.session.", "nudge.", "pushed.",
+    "chat.attempts.",
+    "glc.attempts.",
+    "work.net.",
+    "events.net_retry.",
+    "fc.verdict.",
+    "fc.desc_text.",
+    "session.ctx.",
+    "session.labeled.",
+    "prompt.sent.",
+    "audit.session.",
+    "review.session.",
+    "nudge.",
+    "pushed.",
 )
 
 
@@ -30,8 +41,11 @@ def _ledger(ctx, now: float) -> dict:
     q, w = ctx.ledger._q, ctx.ledger._w
     rules = [
         ("state", "val = '' AND at < ?", (now - 7 * 86400,)),
-        ("state", "(" + " OR ".join("key LIKE ?" for _ in STATE_PREFIXES) + ") AND at < ?",
-         tuple(p + "%" for p in STATE_PREFIXES) + (now - sd,)),
+        (
+            "state",
+            "(" + " OR ".join("key LIKE ?" for _ in STATE_PREFIXES) + ") AND at < ?",
+            tuple(p + "%" for p in STATE_PREFIXES) + (now - sd,),
+        ),
         ("work", "status IN ('done', 'failed') AND updated < ?", (now - 30 * 86400,)),
         ("events", "handled IS NOT NULL AND at < ?", (now - 30 * 86400,)),
         ("audit", "at < ?", (now - 90 * 86400,)),

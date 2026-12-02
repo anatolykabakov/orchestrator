@@ -39,8 +39,14 @@ def truth_at(t):
     if t < 5.0:
         return 0.5 * t * t, 0.0, t, 0.0, 1.0, 0.0
     w, r, a = 0.2, 5.0 / 0.2, 0.2 * (t - 5.0)
-    return (12.5 + r * math.sin(a), r * (1 - math.cos(a)), 5 * math.cos(a), 5 * math.sin(a),
-            -5 * w * math.sin(a), 5 * w * math.cos(a))
+    return (
+        12.5 + r * math.sin(a),
+        r * (1 - math.cos(a)),
+        5 * math.cos(a),
+        5 * math.sin(a),
+        -5 * w * math.sin(a),
+        5 * w * math.cos(a),
+    )
 
 
 def main():

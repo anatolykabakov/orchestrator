@@ -12,10 +12,16 @@ from orchestrator.agents.mcp import server as S
 class McpCache(unittest.TestCase):
     def test_repeat_read_call_is_served_from_cache(self):
         calls = []
-        tools = {"mr_info": ({"mr": M._STR}, [], "", lambda a: calls.append(a) or "ответ"),
-                 "ci_job_play": ({"mr": M._STR}, [], "", lambda a: calls.append(a) or "нажал")}
-        req = lambda i, n: json.dumps({"id": i, "method": "tools/call", "params": {"name": n, "arguments": {"mr": "g/p!1"}}})
-        stdin = io.StringIO("\n".join([req(1, "mr_info"), req(2, "mr_info"), req(3, "ci_job_play"), req(4, "ci_job_play")]) + "\n")
+        tools = {
+            "mr_info": ({"mr": M._STR}, [], "", lambda a: calls.append(a) or "ответ"),
+            "ci_job_play": ({"mr": M._STR}, [], "", lambda a: calls.append(a) or "нажал"),
+        }
+        req = lambda i, n: json.dumps(
+            {"id": i, "method": "tools/call", "params": {"name": n, "arguments": {"mr": "g/p!1"}}}
+        )
+        stdin = io.StringIO(
+            "\n".join([req(1, "mr_info"), req(2, "mr_info"), req(3, "ci_job_play"), req(4, "ci_job_play")]) + "\n"
+        )
         out = []
         with mock.patch.object(sys, "stdin", stdin), mock.patch.object(S, "_send", out.append):
             M.serve(tools, "t")

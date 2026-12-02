@@ -145,7 +145,8 @@ def _task(ctx, gl, mr) -> str:
         sib = []
     if sib:
         parts.append(
-            "## Другие MR этой задачи\n" + "\n".join(f"- {m['id']} [{m.get('state', '')}] — {m.get('title', '')[:100]}" for m in sib)
+            "## Другие MR этой задачи\n"
+            + "\n".join(f"- {m['id']} [{m.get('state', '')}] — {m.get('title', '')[:100]}" for m in sib)
         )
     return "\n\n" + "\n\n".join(parts)
 
@@ -234,7 +235,9 @@ def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
             resume=sid,
             fork=True,
             timeout=int(ctx.settings.get("review.verify_timeout_s", 1800)),
-            stream_path=os.path.join(os.path.dirname(ctx.ledger.path), "traces", f"oc-review-verify-{ctx.run_id}.jsonl"),
+            stream_path=os.path.join(
+                os.path.dirname(ctx.ledger.path), "traces", f"oc-review-verify-{ctx.run_id}.jsonl"
+            ),
         )
     except Exception as e:  # noqa: BLE001 — проверка не состоялась: замечания остаются как есть
         ctx.log.info(f"{mr['id']}: проверка замечаний не состоялась ({type(e).__name__})")
@@ -267,11 +270,16 @@ def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
         prem = d.get("premises") if isinstance(d.get("premises"), list) else []
         if verdict == "confirmed" and any(isinstance(p, dict) and not p.get("code") for p in prem):
             verdict = "refuted"  # предпосылка без решающего звена path:line — замечание не доказано (правило промпта)
-            d = {**d, "why": "предпосылка без path:line: " + "; ".join(
-                str(p.get("claim"))[:80] for p in prem if isinstance(p, dict) and not p.get("code"))}
+            d = {
+                **d,
+                "why": "предпосылка без path:line: "
+                + "; ".join(str(p.get("claim"))[:80] for p in prem if isinstance(p, dict) and not p.get("code")),
+            }
         if verdict == "refuted":
-            ctx.log.info(f"{mr['id']}: замечание {f['file']}:{f['line']} опровергнуто проверкой — "
-                         f"{str(d.get('why') or d.get('evidence'))[:200]}")
+            ctx.log.info(
+                f"{mr['id']}: замечание {f['file']}:{f['line']} опровергнуто проверкой — "
+                f"{str(d.get('why') or d.get('evidence'))[:200]}"
+            )
             continue
         if verdict == "confirmed" and str(d.get("comment") or "").strip():
             f = {**f, "comment": str(d["comment"]).strip()[:3000] + _suggestion(f, d.get("replace"))}
@@ -632,9 +640,7 @@ def fingerprint(wt: str, target: str) -> str:
     """Отпечаток изменений автора MR: дифф от merge-base с target без conan.lock, без строк с пинами пакетов
     и без номеров строк. Ребейз на свежий target и бамп пина его не меняют — повторное ревью моделью не нужно
     (неделя 16–20.11: mr-review — 21 ч модели, заметная часть — на такие сдвиги head)."""
-    diff = _git(
-        wt, "diff", "--unified=0", f"origin/{target}...HEAD", "--", ".", ":(exclude,glob)**/conan.lock"
-    ).stdout
+    diff = _git(wt, "diff", "--unified=0", f"origin/{target}...HEAD", "--", ".", ":(exclude,glob)**/conan.lock").stdout
     keep = [
         ln
         for ln in diff.splitlines()
@@ -675,11 +681,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     if first:
         task = _task(ctx, gl, mr)
         base = _git(wt, "merge-base", f"origin/{target}", "HEAD").stdout.strip()[:12] or f"origin/{target}"
-        slash = (
-            f"/code-review {ctx.settings.get('review.effort', 'high')}\n\n"
-            if eng.name == "claude"
-            else ""
-        )
+        slash = f"/code-review {ctx.settings.get('review.effort', 'high')}\n\n" if eng.name == "claude" else ""
         rbox: dict = {}
         report = _run(
             ctx,

@@ -17,7 +17,14 @@ class StackBase(unittest.TestCase):
         self.assertEqual(T.stack_base(self._ctx(mr), "g/nav", steps), {})
 
     def test_open_base_is_used(self):
-        mr = {"id": "g/nav!420", "project": "g/nav", "branch": "orc/A-1", "mine": True, "state": "opened", "web_url": "u"}
+        mr = {
+            "id": "g/nav!420",
+            "project": "g/nav",
+            "branch": "orc/A-1",
+            "mine": True,
+            "state": "opened",
+            "web_url": "u",
+        }
         steps = [{"repo": "g/nav", "base": "g/nav!420"}]
         self.assertEqual(T.stack_base(self._ctx(mr), "g/nav", steps)["branch"], "orc/A-1")
 

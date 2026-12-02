@@ -227,7 +227,9 @@ def session_api(srv: dict | None, method: str, path: str, body: dict | None = No
         return None
     auth = base64.b64encode(f"opencode:{srv['password']}".encode()).decode()
     req = urllib.request.Request(
-        srv["url"] + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+        srv["url"] + path,
+        data=json.dumps(body).encode() if body is not None else None,
+        method=method,
         headers={"Authorization": f"Basic {auth}", "Content-Type": "application/json"},
     )
     try:
@@ -266,7 +268,14 @@ def _start(binary: str, env: dict, port: int, log=None) -> dict:
         time.sleep(0.1)
     else:
         raise RuntimeError(f"opencode serve не открыл порт {port} за 20 с")
-    d = {"pid": p.pid, "port": port, "password": password, "fp": _fingerprint(), "at": time.time(), "owner": os.getpid()}
+    d = {
+        "pid": p.pid,
+        "port": port,
+        "password": password,
+        "fp": _fingerprint(),
+        "at": time.time(),
+        "owner": os.getpid(),
+    }
     _write(d)
     if log:
         log.info(f"opencode serve: поднят на 127.0.0.1:{port} (pid {p.pid})")
@@ -365,7 +374,17 @@ def interrupt(binary: str, env: dict, srv: dict, session_id: str) -> bool:
         return False
     try:
         r = subprocess.run(
-            [binary, "api", "session.interrupt", "--param", f"sessionID={session_id}", "--server", srv["url"], "-d", "{}"],
+            [
+                binary,
+                "api",
+                "session.interrupt",
+                "--param",
+                f"sessionID={session_id}",
+                "--server",
+                srv["url"],
+                "-d",
+                "{}",
+            ],
             env={**env, "OPENCODE_PASSWORD": srv["password"]},
             capture_output=True,
             text=True,

@@ -70,7 +70,11 @@ def ride_with_fix(gl, ref: str, rows: list[dict]) -> str:
         proj = m.get("project") or m["id"].split("!")[0]
         st = gl.mr_state(proj, int(m["id"].split("!")[1]))
         if st.get("merge_sha"):
-            tags = sorted((t for t in gl.tags_containing(proj, st["merge_sha"]) if _ver(t)), key=_ver) if proj != ADCU else []
+            tags = (
+                sorted((t for t in gl.tags_containing(proj, st["merge_sha"]) if _ver(t)), key=_ver)
+                if proj != ADCU
+                else []
+            )
             fixes.append((proj, st["merge_sha"], st.get("merged_at") or "", tags[0] if tags else ""))
     if not fixes:
         return ""
@@ -87,8 +91,10 @@ def ride_with_fix(gl, ref: str, rows: list[dict]) -> str:
                     has = _contains(gl, ADCU, fix, f"0.0.0-g{commit}@x") == "да"
                 else:
                     pin = pins(gl, commit).get(pk.get(proj, ""), "")
-                    has = bool(pin) and (_contains(gl, proj, fix, pin) == "да" or bool(
-                        first and _ver(pin.split("@")[0])[:4] >= _ver(first)[:4]))
+                    has = bool(pin) and (
+                        _contains(gl, proj, fix, pin) == "да"
+                        or bool(first and _ver(pin.split("@")[0])[:4] >= _ver(first)[:4])
+                    )
                 ok = ok and has
             cache[commit] = ok
         if cache[commit]:

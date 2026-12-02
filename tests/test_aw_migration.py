@@ -274,7 +274,9 @@ class TestRideWork(unittest.TestCase):
         self.assertEqual(r["source"], src)
         self.assertNotIn("Handle_FT_DBC_VehicleData", _git(self.origin, "show", f"{src}:{A.MAIN}"))
         self.assertEqual(_git(self.origin, "rev-list", "--count", f"test/2026.48.2..{src}").strip(), "1")  # один коммит
-        self.assertTrue(_git(self.origin, "log", "-1", "--format=%s", src).startswith("ADAS-7: RC → AW (adcu_soc_sw!3000)"))
+        self.assertTrue(
+            _git(self.origin, "log", "-1", "--format=%s", src).startswith("ADAS-7: RC → AW (adcu_soc_sw!3000)")
+        )
 
     def test_red_build_not_pushed(self):
         with (
@@ -321,7 +323,9 @@ class TestRideWork(unittest.TestCase):
             f = os.path.join(path, A.MAIN)
             text = open(f).read()
             # совмещает: чужая строка дня остаётся, своя правка — рядом
-            text = re.sub(r"<<<<<<< [^\n]*\n(.*?)=======\n.*?>>>>>>> [^\n]*\n", r"\1// rc: подписка\n", text, flags=re.S)
+            text = re.sub(
+                r"<<<<<<< [^\n]*\n(.*?)=======\n.*?>>>>>>> [^\n]*\n", r"\1// rc: подписка\n", text, flags=re.S
+            )
             open(f, "w").write(text)
 
         with (
@@ -373,7 +377,11 @@ class TestRideWork(unittest.TestCase):
                 f.write('self.requires("nav/9@atom/mr-182")\n')
             return {"done": ["nav/1@atom/stable → nav/9@atom/mr-182"]}
 
-        work = {"adcu": None, "pkgs": [{"mr": {"id": "g/nav!182"}, "refs": ["nav/9@atom/mr-182"]}], "title": "ADAS-8: lmb"}
+        work = {
+            "adcu": None,
+            "pkgs": [{"mr": {"id": "g/nav!182"}, "refs": ["nav/9@atom/mr-182"]}],
+            "title": "ADAS-8: lmb",
+        }
         with (
             mock.patch.object(RP, "apply_pins", side_effect=pins),
             mock.patch.object(RP, "check_graph", return_value=(True, "")) as graph,
@@ -384,13 +392,19 @@ class TestRideWork(unittest.TestCase):
         self.assertTrue(r.get("ok"), r)
         self.assertEqual(r["pins"], ["nav: 1@atom/stable → 9@atom/mr-182"])
         graph.assert_called_once()  # lock — по графу ветки наката
-        self.assertEqual(_git(self.origin, "log", "-1", "--format=%s", self._src("ADAS-8")).strip(), "ADAS-8: lmb (nav!182)")
+        self.assertEqual(
+            _git(self.origin, "log", "-1", "--format=%s", self._src("ADAS-8")).strip(), "ADAS-8: lmb (nav!182)"
+        )
         self._ride_untouched()
 
     def test_day_pin_of_someone_else_not_overwritten(self):
         # Иван поставил в ветку наката свой nav — наша работа с пином nav не перетирает его, а отказывает
         self._day_change("", cf='self.requires("nav/7@atom/temp")\n')
-        work = {"adcu": None, "pkgs": [{"mr": {"id": "g/nav!418"}, "refs": ["nav/9@atom/mr-418"]}], "title": "ADAS-8: x"}
+        work = {
+            "adcu": None,
+            "pkgs": [{"mr": {"id": "g/nav!418"}, "refs": ["nav/9@atom/mr-418"]}],
+            "title": "ADAS-8: x",
+        }
         with mock.patch.object(RP, "apply_pins") as pins, mock.patch("orchestrator.agents.work.push") as push:
             _git(self.wt, "update-ref", "refs/remotes/origin/master", _git(self.origin, "rev-parse", "master").strip())
             r = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8")
@@ -475,9 +489,11 @@ class TestRideBot(unittest.TestCase):
             mock.patch.object(RB, "minutes_left", return_value=120),
             mock.patch.object(RB, "master_conanfile", return_value=""),
             mock.patch.object(
-                RW, "works", side_effect=lambda c, cf, include_blocked=False: {
+                RW,
+                "works",
+                side_effect=lambda c, cf, include_blocked=False: {
                     k: w for k, w in all_ws.items() if include_blocked or not w.get("blocked")
-                }
+                },
             ),
         ):
             out = RB.one(ctx, RB.latest_post(ctx))
@@ -490,7 +506,8 @@ class TestRideBot(unittest.TestCase):
         created = []
         gl = stub_gitlab(
             host=lambda: "https://gl",
-            create_mr=lambda project, src, target, title, desc: created.append((src, target, title, desc)) or f"{project}!77",
+            create_mr=lambda project, src, target, title, desc: created.append((src, target, title, desc))
+            or f"{project}!77",
         )
         ctx = self.ctx()
         ctx.services.gitlab = gl
@@ -498,8 +515,12 @@ class TestRideBot(unittest.TestCase):
         self.mm.reply = lambda ch, text, root_id=None: replies.append(text)
         post = {**RB.parse(POST), "post_id": "p1", "channel_id": "c", "ts": time.time()}
         res = {
-            "ok": True, "source": "orc/ride-2026.48.2-ADAS-1", "sha": "abc123456", "nodes": ["rc_node"],
-            "pins": ["navigation: 0.16.0@atom/stable → 0.16.0-194-gf00ba7f@atom/temp"], "resolved": ["a.cpp"],
+            "ok": True,
+            "source": "orc/ride-2026.48.2-ADAS-1",
+            "sha": "abc123456",
+            "nodes": ["rc_node"],
+            "pins": ["navigation: 0.16.0@atom/stable → 0.16.0-194-gf00ba7f@atom/temp"],
+            "resolved": ["a.cpp"],
             "mrs": ["adcu_soc_sw!3000", "navigation!418"],
             "combined": {"navigation": "navigation/0.16.0-193-g4495d66@atom/temp"},
         }
@@ -512,7 +533,11 @@ class TestRideBot(unittest.TestCase):
         src, target, title, desc = created[0]
         self.assertEqual((src, target), ("orc/ride-2026.48.2-ADAS-1", "test/2026.48.2"))
         self.assertIn("накат 2026.48.2", title)
-        for part in ("Что меняется: ноды rc_node", "Конфликты: с правками дня в a.cpp", "Совмещено в один пакет: navigation"):
+        for part in (
+            "Что меняется: ноды rc_node",
+            "Конфликты: с правками дня в a.cpp",
+            "Совмещено в один пакет: navigation",
+        ):
             self.assertIn(part, desc)
         self.assertIn("https://gl/adas/mw/adcu/adcu_soc_sw/-/merge_requests/77", replies[0])  # тред бота — со ссылкой
 
@@ -760,9 +785,11 @@ class TestGateItem(unittest.TestCase):
         self.assertIn("IviOffReturnsFromPrepareToOff", split[0])
         self.assertNotIn("Edge", split[0])
         self.assertEqual(len(split), 1)  # тест пакета в ctest adcu — не нарушение: у пакета в adcu своего CI нет
-        texts["tests/adapter/rc_full_cycle_test.cpp"] = texts["tests/adapter/rc_full_cycle_test.cpp"].replace(
-            "#include <atom/messages", '#include "simulated_vehicle.hpp"\n#include <atom/messages'
-        ).replace("IviOffReturnsFromPrepareToOff", "IviOffViaCan")
+        texts["tests/adapter/rc_full_cycle_test.cpp"] = (
+            texts["tests/adapter/rc_full_cycle_test.cpp"]
+            .replace("#include <atom/messages", '#include "simulated_vehicle.hpp"\n#include <atom/messages')
+            .replace("IviOffReturnsFromPrepareToOff", "IviOffViaCan")
+        )
         texts["tests/CMakeLists.txt"] = ""
         self.assertEqual(A.bus_entry(src, tests), [])  # через SimulatedVehicle — полный цикл
         self.assertEqual(A.test_split(src, "app/atom/rc", tests), [])
@@ -791,8 +818,16 @@ void atomApptoCAN_node::Start() { if (rc_node) { rc_node->Start(); } }
 """
         files = {A.MAIN: main}
         src = SimpleNamespace(show=lambda f: files.get(f, ""))
-        aw_pass = {"var": "rc_aw_node", "class": "atom::rc::AWNode", "registered": True, "inherits_aw": True,
-                   "calls": [], "bridges": [], "dir": "app/atom/rc/include/atom/rc", "files": ["x"]}
+        aw_pass = {
+            "var": "rc_aw_node",
+            "class": "atom::rc::AWNode",
+            "registered": True,
+            "inherits_aw": True,
+            "calls": [],
+            "bridges": [],
+            "dir": "app/atom/rc/include/atom/rc",
+            "files": ["x"],
+        }
         with mock.patch.object(A, "passport", return_value=aw_pass):
             sw = A.switch_gate(src, "rc_node")
             self.assertTrue(sw["ok"], sw["items"])
@@ -853,7 +888,14 @@ class TestMigrateEpic(unittest.TestCase):
                 [{"key": "ADAS-52366", "type": "Epic"}] if "52366" in jql else [{"key": "ADAS-9", "type": "Task"}]
             )
         )
-        ctx = Context(Settings({}), SimpleNamespace(jira=jira, gitlab=stub_gitlab()), led, Logger(quiet=True), dry_run=False, run_id="r")
+        ctx = Context(
+            Settings({}),
+            SimpleNamespace(jira=jira, gitlab=stub_gitlab()),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r",
+        )
         OI.add(ctx, "ADAS-52366", "aw_gate", "rc_node", "старый гейт", owner=OI.DAEMON)
         sent, queued = [], []
         pas = {
@@ -905,7 +947,14 @@ class TestMigrateEpic(unittest.TestCase):
         jira = SimpleNamespace(
             search=lambda jql, limit=1: [{"key": "ADAS-9", "type": "Task", "status_category": "new"}]
         )
-        ctx = Context(Settings({}), SimpleNamespace(jira=jira, gitlab=stub_gitlab()), led, Logger(quiet=True), dry_run=False, run_id="r")
+        ctx = Context(
+            Settings({}),
+            SimpleNamespace(jira=jira, gitlab=stub_gitlab()),
+            led,
+            Logger(quiet=True),
+            dry_run=False,
+            run_id="r",
+        )
         pas = {
             "var": "rc_node",
             "class": "rc::RCNode",
@@ -1011,7 +1060,9 @@ class TestAwTaskRetry(unittest.TestCase):
 
         jira = SimpleNamespace(create=create, assign=lambda *a: None, search=lambda *a, **k: [])
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
-        ctx = Context(Settings({}), SimpleNamespace(jira=jira, gitlab=stub_gitlab()), led, Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({}), SimpleNamespace(jira=jira, gitlab=stub_gitlab()), led, Logger(quiet=True), dry_run=False
+        )
         sent = []
         passport = {"var": "rc_node", "class": "atom::RcNode"}
         with (

@@ -11,9 +11,20 @@ from orchestrator.agents import taskctx as T
 
 
 def g(*a, cwd):
-    return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True,
-                          env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-                               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}).stdout.strip()
+    return subprocess.run(
+        ["git", *a],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+        },
+    ).stdout.strip()
 
 
 class TestFactsNow(unittest.TestCase):
@@ -31,7 +42,9 @@ class TestFactsNow(unittest.TestCase):
             {"id": "g/lmb!9", "project": "g/lmb", "branch": "orc/ADAS-1", "state": "opened", "sha": "e" * 40},
         ]
         gl = SimpleNamespace(
-            mrs_for_ticket=lambda key, state="opened": mrs if state == "all" else [m for m in mrs if m["state"] == "opened"],
+            mrs_for_ticket=lambda key, state="opened": (
+                mrs if state == "all" else [m for m in mrs if m["state"] == "opened"]
+            ),
             ci=lambda mid: {"status": "failed", "failed": ["cpp_test"]} if mid == "g/nav!5" else {"status": "success"},
             changed_files=lambda mid: ["a.cpp", "b.h"],
         )

@@ -5,7 +5,6 @@ from __future__ import annotations
 from orchestrator.agents.mcp.gitlab_tools import common as C
 from orchestrator.agents.mcp.gitlab_tools.common import _STR
 
-
 TOOLS = {
     "build_contents": (
         {"ref": _STR},

@@ -242,9 +242,12 @@ def foreign_commits(ctx, mr_id: str, window_s: float, per_page: int = 20) -> lis
     if not gl.live or not proj or not iid:
         return []
     try:
-        rows = gl.cli.json(
-            "GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page={per_page}"
-        ) or []
+        rows = (
+            gl.cli.json(
+                "GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page={per_page}"
+            )
+            or []
+        )
     except Exception:  # noqa: BLE001 — не знаем — не мешаем
         return []
     now = dt.datetime.now(dt.timezone.utc)
@@ -254,7 +257,9 @@ def foreign_commits(ctx, mr_id: str, window_s: float, per_page: int = 20) -> lis
             at = dt.datetime.fromisoformat(str(c.get("committed_date", "")).replace("Z", "+00:00"))
         except ValueError:
             continue
-        if (now - at).total_seconds() <= window_s and not ctx.ledger.get_state(f"pushed.{str(c.get('id', ''))[:40]}", ""):
+        if (now - at).total_seconds() <= window_s and not ctx.ledger.get_state(
+            f"pushed.{str(c.get('id', ''))[:40]}", ""
+        ):
             out.append(c)
     return out
 

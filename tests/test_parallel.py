@@ -210,9 +210,13 @@ class TestModelSlots(unittest.TestCase):
         lock = os.path.join(slots._lockdir(), "model-slot-0.lock")
         os.makedirs(os.path.dirname(lock), exist_ok=True)
         holder = subprocess.Popen(
-            [sys.executable, "-c",
-             f"import fcntl,time; f=open({lock!r},'w'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(1.5)"],
-            stdout=subprocess.PIPE, text=True,
+            [
+                sys.executable,
+                "-c",
+                f"import fcntl,time; f=open({lock!r},'w'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(1.5)",
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
         )
         self.assertEqual(holder.stdout.readline().strip(), "held")
         ms = slots.ModelSlots(1)

@@ -14,8 +14,6 @@ from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, lockdir, open_task_session, parent_ticket, tracedir, workspace
 from orchestrator.agents.inbox import bg_watch, core
 
-
-
 # ---------------------------------------------------------------------------
 # «@qwen …» в тредах моих MR — свободный ход (бывший agents/gitlab_chat.py)
 # ---------------------------------------------------------------------------
@@ -23,8 +21,6 @@ from orchestrator.agents.inbox import bg_watch, core
 
 def _chat_key(item) -> str:
     return f"{item['mr']['id']}#{item['id']}#{item['last_note_id']}"  # дедуп glc — прежний
-
-
 
 
 @registry.agent("gitlab_chat.poll")
@@ -41,14 +37,10 @@ def chat_poll(ctx, _params):
     return cont + fresh  # продолжения первыми: их ждут дольше
 
 
-
-
 @registry.agent("gitlab_chat.handle_one")
 def chat_one(ctx, item):
     with ExitStack() as stack:  # repo_lock чекаута MR — до конца ответа
         return _chat(ctx, item, stack)
-
-
 
 
 def _chat(ctx, item, stack):
@@ -155,8 +147,6 @@ def _chat(ctx, item, stack):
     return {"mr": mr["id"], "thread": item["id"], "chars": len(answer)}
 
 
-
-
 def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
     """Блок действий в ответе (inbox/mm.actions) через реестр возможностей (agents/capabilities, вход gl): сейчас это
     fix — правка в этом моём MR (очередь work — сборка, push), итог ответом в этот тред GitLab. Действия без
@@ -181,8 +171,6 @@ def _chat_actions(ctx, mr, item, skey, ticket, answer: str) -> str:
     return lead + "\n".join(n for n in notes if n)
 
 
-
-
 def fix_in_thread(ctx, c) -> dict:
     """Возможность fix из треда MR: задание work, итог — ответом в этот тред."""
     from orchestrator.agents.inbox import act
@@ -198,8 +186,6 @@ def fix_in_thread(ctx, c) -> dict:
     return {"note": "взял правку — коммит пришлю ответом в этот тред"}
 
 
-
-
 def check_fix(ctx, c) -> str:
     """Правка — только в моём MR (fail-closed: mine должен быть True)."""
     if c.mr is not None and c.mr.get("mine") is not True:
@@ -207,15 +193,11 @@ def check_fix(ctx, c) -> str:
     return ""
 
 
-
-
 @registry.agent("gitlab_chat.report")
 def chat_report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"gitlab_chat готово: ответов={len(results)}")
     return {"handled": len(results), "details": results}
-
-
 
 
 gitlab_chat = registry.pipeline(

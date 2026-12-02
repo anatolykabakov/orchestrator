@@ -155,8 +155,10 @@ def sync_submodules(dest: str, gitlab, log=None) -> bool:
     reset_submodules(dest)
     r = _run(["git", *_auth(gitlab), "-C", dest, "submodule", "update", "--init", "--recursive", "-f", "--depth", "1"])
     if r.returncode != 0 and log:
-        log.warn(f"{dest}: submodule update не прошёл — подмодули могут быть не на коммитах HEAD "
-                 f"({(r.stderr or '').strip()[-200:]})")
+        log.warn(
+            f"{dest}: submodule update не прошёл — подмодули могут быть не на коммитах HEAD "
+            f"({(r.stderr or '').strip()[-200:]})"
+        )
     return r.returncode == 0
 
 
@@ -201,8 +203,10 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
         # 26.11 (ревью сессий ADAS-55322): в .orc лежал ручной partial-клон с незапушенными коммитами человека —
         # демон делал `checkout -- .` и `checkout -f -B` поверх. Не свой клон — не чистим и не переключаем.
         if log:
-            log.warn(f"{project}: {dest} — не клон демона (нет метки и git-автора демона) — не трогаю; "
-                     "перенеси свою работу оттуда или удали каталог, демон склонирует свой")
+            log.warn(
+                f"{project}: {dest} — не клон демона (нет метки и git-автора демона) — не трогаю; "
+                "перенеси свою работу оттуда или удали каталог, демон склонирует свой"
+            )
         return None
     # чистое дерево (ДО кодера): сносим правки рабочего дерева и build, фетчим и переключаемся на ветку
     # MR в состоянии origin (локальное затирается, клон — только демона).

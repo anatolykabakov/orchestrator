@@ -7,7 +7,6 @@ from orchestrator.services.units import when as _when
 from orchestrator.agents.mcp.gitlab_tools import common as C
 from orchestrator.agents.mcp.gitlab_tools.common import _NUM, _STR
 
-
 _NOISE = __import__("re").compile(
     r"(^|/)(tests?|testing|docs?|doc)/|\.lock$|(^|/)conan\.lock$|package-lock\.json$|\.md$|_test\.|/test_"
 )
@@ -71,7 +70,8 @@ def _mr_diff(a):
                 fit.append(s)
                 used += len(s)
         out = (
-            f"дифф {len(out)} знаков — файлы ({len(shown)}):\n" + "\n".join(rows)
+            f"дифф {len(out)} знаков — файлы ({len(shown)}):\n"
+            + "\n".join(rows)
             + ("\n\nцеликом (влезли):\n" + "\n".join(fit) if fit else "")
             + "\n\nостальные — mr_diff path=<файл> (подстрока пути)"
         )

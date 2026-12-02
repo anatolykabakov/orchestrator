@@ -41,8 +41,10 @@ class TestOpenItemsRace(unittest.TestCase):
 class TestOpencodeExportTimeout(unittest.TestCase):
     def test_hung_export_is_no_data(self):
         eng = OC.OpencodeService.__new__(OC.OpencodeService)
-        with mock.patch.object(eng, "_backend", return_value=(None, ["--standalone"], {})), \
-                mock.patch.object(OC.subprocess, "run", side_effect=subprocess.TimeoutExpired("opencode", 120)) as run:
+        with (
+            mock.patch.object(eng, "_backend", return_value=(None, ["--standalone"], {})),
+            mock.patch.object(OC.subprocess, "run", side_effect=subprocess.TimeoutExpired("opencode", 120)) as run,
+        ):
             self.assertEqual(eng.export_session("ses_x", "/tmp"), {})
             eng.delete_session("ses_x", "/tmp")  # не бросает
         self.assertTrue(all(c.kwargs.get("timeout") == OC.SESSION_CMD_TIMEOUT_S for c in run.call_args_list))

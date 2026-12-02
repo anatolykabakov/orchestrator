@@ -118,7 +118,14 @@ def _from_bag(root: str, bag: str, topic: str):
     tname = types.get(t) or types.get(topic) or ""
     if not tname and t.startswith("vehicle/"):  # MQTT: тип часто записан под маской VIN — vehicle/#/… (24.11)
         parts = t.split("/")
-        tname = next((types.get("/".join([parts[0], w] + parts[2:])) for w in ("#", "*", "+") if types.get("/".join([parts[0], w] + parts[2:]))), "")
+        tname = next(
+            (
+                types.get("/".join([parts[0], w] + parts[2:]))
+                for w in ("#", "*", "+")
+                if types.get("/".join([parts[0], w] + parts[2:]))
+            ),
+            "",
+        )
     if not tname and t.startswith("vehicle/"):  # тип не записан (None) — имя из пути: vehicle_api.proto
         tname = mqtt_message_name(t)
     if tname in ("string", "std::string", "text"):  # текстовый топик (DADebugMessages)
@@ -300,9 +307,15 @@ def compile_where(expr: str):
         if i not in ("True", "False", "None"):
             raise BagError(f"неизвестное имя {i}: поля — через f('путь.к.полю')")
 
-    return safe_compile(ast.parse(expr, mode="eval"), _ALLOWED, _FUNCS, name,
-                        lambda t: f"в условии нельзя: {t}", "в условии можно звать только f, d, abs, min, max, len",
-                        "<where>")
+    return safe_compile(
+        ast.parse(expr, mode="eval"),
+        _ALLOWED,
+        _FUNCS,
+        name,
+        lambda t: f"в условии нельзя: {t}",
+        "в условии можно звать только f, d, abs, min, max, len",
+        "<where>",
+    )
 
 
 # --- чтение окна ------------------------------------------------------------------------------

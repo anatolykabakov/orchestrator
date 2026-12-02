@@ -12,7 +12,7 @@ def _svg(frames, total=1000):
     """frames: (имя, уровень над корнем, x, сэмплы); ширина = сэмплы/total*1000 px, корень all — уровень 0."""
     rows = [("all", 0, 0.0, total)] + list(frames)
     body = "".join(
-        f'<g>\n<title>{n} ({s:,} samples, {s / total * 100:.2f}%)</title>'
+        f"<g>\n<title>{n} ({s:,} samples, {s / total * 100:.2f}%)</title>"
         f'<rect x="{x:.1f}" y="{500 - 16 * d}" width="{s / total * 1000:.1f}" height="15.0" />\n</g>\n'
         for n, d, x, s in rows
     )

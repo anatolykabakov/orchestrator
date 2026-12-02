@@ -49,11 +49,13 @@ class TestKeeper(unittest.TestCase):
         )
         from orchestrator.services.integrations import mattermost, netbird
 
-        with mock.patch.object(W, "KEEPER", Path(d) / "k.json"), \
-                mock.patch.object(netbird, "login", side_effect=lambda **k: next(seq)), \
-                mock.patch.object(mattermost, "MattermostLive", mm), \
-                mock.patch("orchestrator.services.identity.notify_channel", return_value="c1"), \
-                mock.patch("time.sleep"):
+        with (
+            mock.patch.object(W, "KEEPER", Path(d) / "k.json"),
+            mock.patch.object(netbird, "login", side_effect=lambda **k: next(seq)),
+            mock.patch.object(mattermost, "MattermostLive", mm),
+            mock.patch("orchestrator.services.identity.notify_channel", return_value="c1"),
+            mock.patch("time.sleep"),
+        ):
             self.assertEqual(W.keeper(), 0)
             self.assertFalse(os.path.exists(Path(d) / "k.json"))
         self.assertEqual(len(mm.posts), 2)  # ссылка и «подключён»

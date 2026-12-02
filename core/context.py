@@ -123,7 +123,12 @@ class Context:
                 ref = f"[{ref}]({base}/browse/{ref})"
         self.reports.append(f"{ref} — {text}" if ref else text)
         self.report_items.append(
-            {"ref": ref, "text": text, "unit": self._unit_of(mr), **({"once": once} if once and not self.dry_run else {})}
+            {
+                "ref": ref,
+                "text": text,
+                "unit": self._unit_of(mr),
+                **({"once": once} if once and not self.dry_run else {}),
+            }
         )
         self._card_event(mr, text)
         if "❗ к тебе" in text and not self.dry_run:

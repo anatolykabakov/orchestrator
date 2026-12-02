@@ -11,7 +11,6 @@ from pathlib import Path
 from orchestrator.services.bags.names import seg_utc, zone_h
 from orchestrator.services.vcs.repo import git as run_git
 
-
 _KEY_TOPICS = (
     "navigation_api/PlanningMode",
     "navigation_api/VehicleControlsStatus",
@@ -27,7 +26,9 @@ def _utc(ts: str, zone_h: float = 0.0) -> dt.datetime | None:
     if t is not None:
         return dt.datetime.fromtimestamp(t, dt.timezone.utc)
     try:
-        return dt.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc) - dt.timedelta(hours=zone_h)
+        return dt.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc) - dt.timedelta(
+            hours=zone_h
+        )
     except (ValueError, TypeError):
         return None
 

@@ -248,4 +248,3 @@ opencode:
     # Порядок выбора: вид хода (oc-<вид>-…) → агент → default, так что triage и прочие виды переопределяют это.
     orc-reader: medium
     orc-chat: medium
-

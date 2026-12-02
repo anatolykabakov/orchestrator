@@ -116,8 +116,16 @@ def _read(a):
 
 def _agg(a):
     return bagread.agg(
-        ROOT, a["bag"], a["topic"], a["expr"], a.get("t0"), a.get("t1"), a.get("by") or None,
-        a.get("bucket_s") or None, a.get("where") or None, int(a.get("limit") or 100),
+        ROOT,
+        a["bag"],
+        a["topic"],
+        a["expr"],
+        a.get("t0"),
+        a.get("t1"),
+        a.get("by") or None,
+        a.get("bucket_s") or None,
+        a.get("where") or None,
+        int(a.get("limit") or 100),
     )
 
 

@@ -50,7 +50,11 @@ class TestNotify(unittest.TestCase):
         self.ledger = Ledger(os.path.join(self.tmp, "ledger.sqlite3"))
         self.mm, self.gl = MM(), FakeGitlab([dict(MR)])
         self.st = Settings(
-            {"workspace": self.tmp, "state_dir": self.tmp, "notify": {"channel": "chan", "skip_jobs": ["chat"], "threads": False}}
+            {
+                "workspace": self.tmp,
+                "state_dir": self.tmp,
+                "notify": {"channel": "chan", "skip_jobs": ["chat"], "threads": False},
+            }
         )
 
     def _runner(self):
@@ -223,7 +227,9 @@ class TestReviewNotifyFixes(unittest.TestCase):
     """Ревью 26.11: п.58 (разные треды — одна подпись), п.7 (подпись до доставки), п.57 (корень демона — команда)."""
 
     def _ctx(self, led):
-        return Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(), led, Logger(quiet=True), dry_run=False)
+        return Context(
+            Settings({"notify": {"channel": "c"}}), SimpleNamespace(), led, Logger(quiet=True), dry_run=False
+        )
 
     def test_signature_keeps_thread(self):
         from orchestrator.runtime.notify import signature
@@ -231,8 +237,10 @@ class TestReviewNotifyFixes(unittest.TestCase):
         a = "❗ к тебе: [тред](https://g/x!1#note_1200202) — триаж: решать тебе"
         b = "❗ к тебе: [тред](https://g/x!1#note_1200209) — триаж: решать тебе"
         self.assertNotEqual(signature("u", a), signature("u", b))
-        self.assertEqual(signature("u", "✅ гейт чистый BAG_2026_11_24_08_48_01"),
-                         signature("u", "✅ гейт чистый BAG_2026_11_25_09_00_00"))
+        self.assertEqual(
+            signature("u", "✅ гейт чистый BAG_2026_11_24_08_48_01"),
+            signature("u", "✅ гейт чистый BAG_2026_11_25_09_00_00"),
+        )
 
     def test_signature_marked_after_delivery(self):
         from orchestrator.runtime import notify as N

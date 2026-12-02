@@ -20,9 +20,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-_FRAME = re.compile(
-    r"<title>(.*?) \(([\d,. ]+) (?:samples|us|ms|s|ns), [\d.,]+%\)</title>\s*<rect\b([^>]*)>", re.S
-)
+_FRAME = re.compile(r"<title>(.*?) \(([\d,. ]+) (?:samples|us|ms|s|ns), [\d.,]+%\)</title>\s*<rect\b([^>]*)>", re.S)
 _ATTR = re.compile(r'\b(x|y|width)="([-\d.]+)"')
 _NUM_IN_BRACKETS = re.compile(r"<\d+>")
 TOL = 0.11  # px: x и width в SVG округлены до 0.1
@@ -56,8 +54,13 @@ def parse(path: str) -> Graph:
         if not {"x", "y", "width"} <= attrs.keys():
             continue
         raw.append(
-            (html.unescape(m.group(1)).strip(), float(m.group(2).replace(",", "").replace(" ", "")),
-             float(attrs["x"]), float(attrs["y"]), float(attrs["width"]))
+            (
+                html.unescape(m.group(1)).strip(),
+                float(m.group(2).replace(",", "").replace(" ", "")),
+                float(attrs["x"]),
+                float(attrs["y"]),
+                float(attrs["width"]),
+            )
         )
     if not raw:
         raise ValueError(f"{path}: не флеймграф FlameGraph — нет <title>имя (N samples, P%)</title><rect …>")
@@ -136,8 +139,10 @@ def top(path: str, grep: str = "", limit: int = 40, mode: str = "") -> str:
             f"по фильтру: self сумма {_pct(sum(v['self'] for _, v in rows), g):.2f}% (точная); incl складывать "
             "нельзя, если имена вызывают друг друга"
         )
-    out += [f"incl {_pct(v['incl'], g):6.2f}%  self {_pct(v['self'], g):6.2f}%  ×{v['frames']:<4} {n}"
-            for n, v in rows[:limit]]
+    out += [
+        f"incl {_pct(v['incl'], g):6.2f}%  self {_pct(v['self'], g):6.2f}%  ×{v['frames']:<4} {n}"
+        for n, v in rows[:limit]
+    ]
     return "\n".join(out)
 
 
@@ -154,7 +159,9 @@ def compare(path_a: str, path_b: str, grep: str = "", limit: int = 40, mode: str
         what = "incl без вложенных повторов"
     keys = {k for k in set(wa) | set(wb) if not rx or rx.search(k)}
     rows = sorted(((k, _pct(get(wa, k), a), _pct(get(wb, k), b)) for k in keys), key=lambda x: -abs(x[2] - x[1]))
-    out = [f"A = {path_a} (корень {a.root.samples:.0f}), B = {path_b} (корень {b.root.samples:.0f}); {what}, "
-           "доли от корня, по |B−A|"]
+    out = [
+        f"A = {path_a} (корень {a.root.samples:.0f}), B = {path_b} (корень {b.root.samples:.0f}); {what}, "
+        "доли от корня, по |B−A|"
+    ]
     out += [f"{pa:7.2f}% → {pb:7.2f}%  ({pb - pa:+.2f} п.п.)  {k}" for k, pa, pb in rows[:limit]]
     return "\n".join(out)

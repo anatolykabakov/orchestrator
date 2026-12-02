@@ -247,7 +247,9 @@ def measure(crl, raw: dict, lmb: dict, params: dict | None = None) -> dict:
         )
     # переходы J3 (перестроение, переназначение host, сбой линии): центр J3 прыгнул > 1 м между соседними кадрами —
     # LMB законно отстаёт на такт-два или держит прежнюю полосу; 23.11: +776,4 с (перестроение, LMB на 120 мс позже)
-    jumps = [b["t"] for a, b in zip(rows, rows[1:]) if abs(b["c0_raw"] - a["c0_raw"]) > 1.0 and b["t"] - a["t"] <= GAP_MS]
+    jumps = [
+        b["t"] for a, b in zip(rows, rows[1:]) if abs(b["c0_raw"] - a["c0_raw"]) > 1.0 and b["t"] - a["t"] <= GAP_MS
+    ]
     for r in rows:
         r["transition"] = any(0 <= r["t"] - j <= TRANSITION_MS for j in jumps)
     curve = [r for r in rows if abs(r["k_raw"]) > CURVE_K]
@@ -262,15 +264,21 @@ def measure(crl, raw: dict, lmb: dict, params: dict | None = None) -> dict:
         "out_frac_any": frac([t for t in anyv if t in has], anyv),
         "out_frac_pair": frac([t for t in pair if t in has], pair),
         "silence_on_curve_pair": frac(
-            [t for t in pair if t not in has and abs(0.5 * sum(crl.kappa_chord(h["curve"]) for h in raw[t]["host"][:2])) > CURVE_K],
+            [
+                t
+                for t in pair
+                if t not in has and abs(0.5 * sum(crl.kappa_chord(h["curve"]) for h in raw[t]["host"][:2])) > CURVE_K
+            ],
             [t for t in pair if abs(0.5 * sum(crl.kappa_chord(h["curve"]) for h in raw[t]["host"][:2])) > CURVE_K],
         ),
-        "k_ratio_med": round(_median([abs(r["k_raw"]) / max(1e-9, abs(r["k_lmb"])) for r in curve]), 3)
-        if curve
-        else None,
+        "k_ratio_med": (
+            round(_median([abs(r["k_raw"]) / max(1e-9, abs(r["k_lmb"])) for r in curve]), 3) if curve else None
+        ),
         "sign_agree": frac([r for r in curve if _sign(r["k_raw"]) == _sign(r["k_lmb"])], curve),
         "shift_gt1_frac": frac([r for r in rows if abs(r["c0"]) > 1.0 and not r["transition"]], rows),
-        "shift_max_m": round(max((abs(r["c0"]) for r in rows if not r["transition"]), default=0.0), 2) if rows else None,
+        "shift_max_m": (
+            round(max((abs(r["c0"]) for r in rows if not r["transition"]), default=0.0), 2) if rows else None
+        ),
         "c15_err_med": round(_median(c15), 3) if c15 else None,
         "c15_err_p90": round(_p90(c15), 3) if c15 else None,
         "span_ratio_med": round(_median([r["span"] for r in rows]), 3) if rows else None,
@@ -282,7 +290,9 @@ def measure(crl, raw: dict, lmb: dict, params: dict | None = None) -> dict:
     eps = []
     for t0, t1 in _episodes(pair, [t not in has for t in pair], 1000):
         eps.append({"kind": "молчит при паре на входе", "req": "ADAS.LMB.AVAIL.REQ.002", "t0": t0, "t1": t1})
-    for t0, t1 in _episodes(pair, [t in by_t and abs(by_t[t]["c0"]) > 1.0 and not by_t[t]["transition"] for t in pair], 500):
+    for t0, t1 in _episodes(
+        pair, [t in by_t and abs(by_t[t]["c0"]) > 1.0 and not by_t[t]["transition"] for t in pair], 500
+    ):
         mx = max(abs(by_t[t]["c0"]) for t in pair if t0 <= t <= t1 and t in by_t)
         eps.append({"kind": f"центр полосы смещён до {mx:.1f} м", "req": "ADAS.LMB.AVAIL.REQ.004", "t0": t0, "t1": t1})
     cts = [r["t"] for r in curve]
@@ -298,9 +308,7 @@ def measure(crl, raw: dict, lmb: dict, params: dict | None = None) -> dict:
         "shift_gt1_frac": _windows([r["t"] for r in rows], [abs(r["c0"]) > 1.0 and not r["transition"] for r in rows]),
         "span_ratio_med": _windows([r["t"] for r in rows], [not 0.8 <= r["span"] <= 1.2 for r in rows]),
         "sign_agree": _windows(cts, [_sign(r["k_raw"]) != _sign(r["k_lmb"]) for r in curve]),
-        "k_ratio_med": _windows(
-            cts, [not 0.8 <= abs(r["k_raw"]) / max(1e-9, abs(r["k_lmb"])) <= 1.25 for r in curve]
-        ),
+        "k_ratio_med": _windows(cts, [not 0.8 <= abs(r["k_raw"]) / max(1e-9, abs(r["k_lmb"])) <= 1.25 for r in curve]),
         "wide_frac": _windows([r["t"] for r in rows], [r["w_lmb"] > WIDE_M for r in rows]),
     }
     fm, fw = frame_metrics(raw, lmb, params or CONFIG_DEFAULTS)
@@ -400,7 +408,9 @@ def frame_metrics(raw: dict, lmb: dict, params: dict) -> tuple[dict, dict]:
         "measured_without_obs": _windows(out_ts, bad_meas),
         "type_match": _windows(out_ts, bad_type),
         "marking_beyond_memory": _windows(out_ts, bad_mark),
-        "hold_max_ms": [w for w in holds if w[1] - w[0] + FRAME_MS > int(params.get("max_prediction_interval_ms") or 500)],
+        "hold_max_ms": [
+            w for w in holds if w[1] - w[0] + FRAME_MS > int(params.get("max_prediction_interval_ms") or 500)
+        ],
         "dead_reckon_frac": holds,
         "lcs_on_lane_change": [[s, s, 1] for s in ev],
     }
@@ -425,7 +435,8 @@ def _snapshot(crl, raw: dict, lmb: dict, w: list) -> dict:
     out_frac = round(sum(1 for t in inside if _any_ok(crl, lmb[t])) / len(inside), 2) if inside else None
     implausible = any(not LANE_MIN_M <= x <= LANE_MAX_M for x in widths)
     return {
-        "t0": t0, "t1": t1,
+        "t0": t0,
+        "t1": t1,
         "width_min": round(min(widths), 2) if widths else None,
         "width_max": round(max(widths), 2) if widths else None,
         "j3_jump_m": round(jump, 2),
@@ -443,8 +454,16 @@ class Lmb(Node):
     frame_ms = FRAME_MS
     # снимок J3 (ширина пары, скачок центра, перестроение) объясняет окна геометрии и наличия; для кадровых метрик
     # (статусы, типы, перестроения) он всегда «подозрителен» — бэклог счёл бы их ошибкой замера
-    snapshot_metrics = {"out_frac_any", "out_frac_pair", "silence_on_curve_pair", "shift_gt1_frac", "span_ratio_med",
-                        "sign_agree", "k_ratio_med", "wide_frac"}
+    snapshot_metrics = {
+        "out_frac_any",
+        "out_frac_pair",
+        "silence_on_curve_pair",
+        "shift_gt1_frac",
+        "span_ratio_med",
+        "sign_agree",
+        "k_ratio_med",
+        "wide_frac",
+    }
 
     def load(self, ctx, bag: str, motion: dict):
         from orchestrator.services.bags.read import env_root

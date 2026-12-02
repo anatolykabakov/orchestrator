@@ -253,10 +253,24 @@ class FunctionNode(Node):
             checks = []
             for i, c in enumerate(r.get("checks") or [], 1):
                 cid = f"{rid}#{i}"
-                checks.append({"metric": f"{cid}.violations", "op": "<=", "value": 0,
-                               "support": [f"{cid}.support_ms", int(c.get("min_support_ms") or MIN_SUPPORT_MS)]})
-            out.append({"id": rid, "title": r.get("title", ""), "status": r.get("status", ""), "check": "dataset",
-                        "criterion": {"checks": checks}, "deviation": r.get("deviation") or {}})
+                checks.append(
+                    {
+                        "metric": f"{cid}.violations",
+                        "op": "<=",
+                        "value": 0,
+                        "support": [f"{cid}.support_ms", int(c.get("min_support_ms") or MIN_SUPPORT_MS)],
+                    }
+                )
+            out.append(
+                {
+                    "id": rid,
+                    "title": r.get("title", ""),
+                    "status": r.get("status", ""),
+                    "check": "dataset",
+                    "criterion": {"checks": checks},
+                    "deviation": r.get("deviation") or {},
+                }
+            )
         return out
 
     def overlay(self, ctx) -> dict:
@@ -272,8 +286,12 @@ class FunctionNode(Node):
     def snapshot(self, data, window: list) -> dict:
         ser = data["series"]
         t = window[0]
-        return {"t0": window[0], "t1": window[1], "suspect": False,
-                "signals": {n: (s.at(t) if len(s) else None) for n, s in ser.items()}}
+        return {
+            "t0": window[0],
+            "t1": window[1],
+            "suspect": False,
+            "signals": {n: (s.at(t) if len(s) else None) for n, s in ser.items()},
+        }
 
     def info_line(self, r: dict) -> str:
         parts = []

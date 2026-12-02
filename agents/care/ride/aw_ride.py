@@ -198,12 +198,18 @@ def _collect(ctx, st: dict, left: float) -> None:
                 }
                 # 24.11: root — корень треда (ответ на ответ MM отклоняет 400 «Ошибочный RootId», и ссылка не
                 # записывалась — каждый прогон падал на ней же); автору — упоминанием
-                _say(ctx, f"{_at(p)}{mid.rsplit('/', 1)[-1]}: прислан после дедлайна — в этот накат не беру", st["post_id"])
+                _say(
+                    ctx,
+                    f"{_at(p)}{mid.rsplit('/', 1)[-1]}: прислан после дедлайна — в этот накат не беру",
+                    st["post_id"],
+                )
                 continue
             mr, why = gate(ctx, mid)
             st["links"][mid] = {"by": p.get("author", ""), "post": p["post_id"], "ok": not why, "why": why, "mr": mr}
             short = mid.rsplit("/", 1)[-1]
-            took = "беру в накат" + (" — уже в master appware, войдёт веткой наката от master" if (mr or {}).get("in_master") else "")
+            took = "беру в накат" + (
+                " — уже в master appware, войдёт веткой наката от master" if (mr or {}).get("in_master") else ""
+            )
             _say(ctx, _at(p) + (f"{short}: {took}" if not why else f"{short}: не беру — {why}"), st["post_id"])
 
 
@@ -287,8 +293,10 @@ def build_branch(ctx, branch: str, items: list[dict], key: str) -> dict:
                     why = _squash(ctx, wt, mr, f"refs/orc-awride/mr-{mr['iid']}", key)
                     if why:
                         dropped[mr["id"]] = why
-                if dropped and len(dropped) == len([x for x in items if not x["mr"].get("in_master")]) and not any(
-                    x["mr"].get("in_master") for x in items
+                if (
+                    dropped
+                    and len(dropped) == len([x for x in items if not x["mr"].get("in_master")])
+                    and not any(x["mr"].get("in_master") for x in items)
                 ):
                     return {"why": "ни один MR не лёг на master", "dropped": dropped}
                 if not build_ok(ctx.settings, APPWARE, wt, ctx.log, require=True):

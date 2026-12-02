@@ -56,7 +56,12 @@ def motion(points: list[tuple[int, float, float, float]]) -> dict:
                 n += 1
             last = p
     secs = (points[-1][0] - points[0][0]) / 1000 if len(points) > 1 else 0
-    return {"track_m": round(dist), "moving": round(moving / n, 2) if n else 0.0, "seconds": round(secs), "max_v": round(max_v, 1)}
+    return {
+        "track_m": round(dist),
+        "moving": round(moving / n, 2) if n else 0.0,
+        "seconds": round(secs),
+        "max_v": round(max_v, 1),
+    }
 
 
 def motion_check(ledger, root: str, bag: str, settings=None) -> tuple[str, dict]:

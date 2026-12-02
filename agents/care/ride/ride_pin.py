@@ -455,7 +455,8 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
     правка — только в файлах MR и конфликтных, без маркеров; конфликт в conanfile (чужой пин) — отказ →
     lock ветки, перегенерированный по её графу → «чужое не тронуто» → сборка adcu + тесты → один коммит
     `ADAS-N: … (MR…)` в своей ветке `orc/ride-<версия>-<тикет>` — в ветку наката сами не пушим (18.11), MR в неё
-    открывает ride_bot. → {"ok", "source", "sha", "nodes", "pins", "resolved", "mrs", "combined"} | {"refused"} | {"dry"}."""
+    открывает ride_bot. → {"ok", "source", "sha", "nodes", "pins", "resolved", "mrs", "combined"} | {"refused"} | {"dry"}.
+    """
     from orchestrator.services.vcs.repo import build_ok, git_authurl, git_net, lock_dep, repo_lock
     from orchestrator.agents.taskctx import lockdir
 
@@ -504,7 +505,9 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
             touched = _git(wt.path, "diff", "--name-only", mb, mref).stdout.split()
             mr_base, mr_head = version(mb), version(mref)
             _git(wt.path, "merge", "--squash", mref)
-            conflicted = [f for f in _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split() if f != LOCK]
+            conflicted = [
+                f for f in _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split() if f != LOCK
+            ]
             _git(wt.path, "checkout", head0, "--", LOCK)  # lock — ветки наката (перегенерируется ниже), не из MR
             if conflicted and (resolve is None or CONANFILE in conflicted):
                 what = "конфликт пинов с веткой наката" if CONANFILE in conflicted else "конфликт со сборкой наката"

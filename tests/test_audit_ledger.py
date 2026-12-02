@@ -42,9 +42,11 @@ class TestSqlite(unittest.TestCase):
     def test_wal_and_old_db_gets_owner_column(self):
         path = os.path.join(tempfile.mkdtemp(), "old.sqlite3")
         db = sqlite3.connect(path)
-        db.execute("CREATE TABLE work (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, "
-                   "payload TEXT, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created REAL, "
-                   "updated REAL, detail TEXT, UNIQUE (kind, key))")
+        db.execute(
+            "CREATE TABLE work (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, "
+            "payload TEXT, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created REAL, "
+            "updated REAL, detail TEXT, UNIQUE (kind, key))"
+        )
         db.commit()
         db.close()
         led = Ledger(path)

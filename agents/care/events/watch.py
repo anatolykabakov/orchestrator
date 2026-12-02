@@ -193,9 +193,10 @@ def _watch_review(ctx, gl) -> int:
     (mr-review берёт только эти MR, а не всю очередь)."""
     if not gl.live:
         return 0
-    rows = gl.cli.json(
-        "GET", f"/api/v4/merge_requests?reviewer_username={gl.me()}&state=opened&scope=all&per_page=100"
-    ) or []
+    rows = (
+        gl.cli.json("GET", f"/api/v4/merge_requests?reviewer_username={gl.me()}&state=opened&scope=all&per_page=100")
+        or []
+    )
     n = 0
     for r in rows:
         mid = (r.get("references") or {}).get("full", "")
@@ -248,8 +249,11 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
                         f"новая задача на мне: «{now['title'][:60]}» [{now['status']}]",
                     )
                 )
-        elif now["updated"] and old.get("updated") and now["updated"] != old.get("updated") and not (
-            now["status"] and now["status"] != old.get("status")
+        elif (
+            now["updated"]
+            and old.get("updated")
+            and now["updated"] != old.get("updated")
+            and not (now["status"] and now["status"] != old.get("status"))
         ):
             n += bool(  # правка тикета (комментарий, поля) — jira-comments посмотрит только его
                 events.emit(
@@ -432,9 +436,7 @@ def refresh_close(ctx, ev) -> str:
     unit = ev.get("unit") or ""
     if not unit or unit.startswith("mr:"):
         return ""
-    row = (
-        next((r for r in ctx.services.jira.search(f"key = {unit}", limit=1)), None)
-    )
+    row = next((r for r in ctx.services.jira.search(f"key = {unit}", limit=1)), None)
     if not row or row.get("status_category") == "done":
         return ""
     epic = row.get("type") == "Epic"

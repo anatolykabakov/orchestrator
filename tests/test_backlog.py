@@ -15,17 +15,35 @@ class Ctx(SimpleNamespace):
 def ctx_with(ask=None, run=None):
     led = Ledger(os.path.join(tempfile.mkdtemp(prefix="bl_"), "l.sqlite3"))
     eng = SimpleNamespace(ask_json=ask or (lambda p, **k: {}), run=run or (lambda p, **k: ("", "")))
-    return Ctx(ledger=led, dry_run=False, services=SimpleNamespace(opencode=eng),
-               log=SimpleNamespace(info=lambda *a: None, warn=lambda *a: None))
+    return Ctx(
+        ledger=led,
+        dry_run=False,
+        services=SimpleNamespace(opencode=eng),
+        log=SimpleNamespace(info=lambda *a: None, warn=lambda *a: None),
+    )
 
 
 class Backlog(unittest.TestCase):
     def test_findings_glued_into_theme_and_counted(self):
-        ctx = ctx_with(ask=lambda p, **k: {"items": [{"n": 1, "theme": "", "title": "каталог инструментов пересылается"},
-                                                     {"n": 2, "theme": "", "title": "каталог инструментов пересылается"}]})
+        ctx = ctx_with(
+            ask=lambda p, **k: {
+                "items": [
+                    {"n": 1, "theme": "", "title": "каталог инструментов пересылается"},
+                    {"n": 2, "theme": "", "title": "каталог инструментов пересылается"},
+                ]
+            }
+        )
         for sid in ("s1", "s2"):
-            ctx.ledger.set_state(f"review.session.{sid}", json.dumps(
-                {"name": sid, "at": __import__("time").time(), "findings": [{"severity": "major", "evidence": "каталог 8 раз", "fix": "кэш", "where": "x.py"}]}))
+            ctx.ledger.set_state(
+                f"review.session.{sid}",
+                json.dumps(
+                    {
+                        "name": sid,
+                        "at": __import__("time").time(),
+                        "findings": [{"severity": "major", "evidence": "каталог 8 раз", "fix": "кэш", "where": "x.py"}],
+                    }
+                ),
+            )
         self.assertEqual(B.ingest_orc(ctx), 2)
         th = B._themes(ctx, "orc")
         self.assertEqual(len(th), 1)
@@ -34,17 +52,32 @@ class Backlog(unittest.TestCase):
 
     def test_finding_without_theme_waits_not_category_theme(self):
         ctx = ctx_with(ask=lambda p, **k: {"items": []})
-        ctx.ledger.set_state("review.session.s1", json.dumps(
-            {"name": "s1", "at": __import__("time").time(), "findings": [{"category": "tools", "evidence": "e", "fix": "f"}]}))
+        ctx.ledger.set_state(
+            "review.session.s1",
+            json.dumps(
+                {
+                    "name": "s1",
+                    "at": __import__("time").time(),
+                    "findings": [{"category": "tools", "evidence": "e", "fix": "f"}],
+                }
+            ),
+        )
         self.assertEqual(B.ingest_orc(ctx), 0)
         self.assertEqual(B._themes(ctx, "orc"), {})
-        ctx.services.opencode.ask_json = lambda p, **k: {"items": [{"n": 1, "theme": "", "title": "белый список shell"}]}
+        ctx.services.opencode.ask_json = lambda p, **k: {
+            "items": [{"n": 1, "theme": "", "title": "белый список shell"}]
+        }
         self.assertEqual(B.ingest_orc(ctx), 1)  # отложенное взято следующей склейкой
         self.assertEqual([t["title"] for t in B._themes(ctx, "orc").values()], ["белый список shell"])
 
     def test_merge_duplicates(self):
         ctx = ctx_with(ask=lambda p, **k: {"groups": [{"into": 1, "from": [2, 99], "title": "общий"}]})
-        B._save(ctx, "orc", "a", {"title": "x", "count": 5, "examples": ["1"], "fresh": False, "verdict": "fixed", "verdict_at": 9})
+        B._save(
+            ctx,
+            "orc",
+            "a",
+            {"title": "x", "count": 5, "examples": ["1"], "fresh": False, "verdict": "fixed", "verdict_at": 9},
+        )
         B._save(ctx, "orc", "b", {"title": "y", "count": 2, "examples": ["2"], "fresh": True})
         B._save(ctx, "orc", "c", {"title": "z", "count": 1, "examples": []})
         self.assertEqual(B.merge_orc(ctx), 1)
@@ -69,7 +102,18 @@ class Backlog(unittest.TestCase):
 
     def test_digest_lists_open_themes(self):
         ctx = ctx_with()
-        B._save(ctx, "orc", "a", {"title": "каталог пересылается", "count": 5, "examples": [], "verdict": "confirmed", "why": "в opencode.py"})
+        B._save(
+            ctx,
+            "orc",
+            "a",
+            {
+                "title": "каталог пересылается",
+                "count": 5,
+                "examples": [],
+                "verdict": "confirmed",
+                "why": "в opencode.py",
+            },
+        )
         B._save(ctx, "orc", "b", {"title": "уже чинили", "count": 9, "examples": [], "verdict": "fixed"})
         B._save(ctx, "node", "ADAS.LMB.GEO.REQ.002", {"title": "длина", "count": 6, "bags": {}, "verdict": "known"})
         d = B.digest(ctx)

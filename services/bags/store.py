@@ -191,4 +191,3 @@ class BagStore:
 
         with cf.ThreadPoolExecutor(max_workers=self.jobs) as ex:
             return sum(ex.map(one, todo))
-

@@ -590,7 +590,8 @@ class TestEmptyPlanAndThread(unittest.TestCase):
         from orchestrator.agents import task as T
 
         ctx = SimpleNamespace(
-            settings=SimpleNamespace(get=lambda k, d=None: d), log=SimpleNamespace(info=lambda *a: None),
+            settings=SimpleNamespace(get=lambda k, d=None: d),
+            log=SimpleNamespace(info=lambda *a: None),
             services=stub_services(),
         )
         with (
@@ -639,10 +640,16 @@ class TestFinishNow(unittest.TestCase):
             calls.append((prompt, kw.get("resume"), os.path.basename(kw.get("stream_path", ""))))
             return ({}, "ses_1") if len(calls) == 1 else ({"steps": [], "needs": "x"}, "ses_1")
 
-        ctx = SimpleNamespace(log=SimpleNamespace(info=lambda *a: None), dry_run=False, run_id="r",
-                              ledger=SimpleNamespace(path="/tmp/l.sqlite3"))
-        with mock.patch.object(T.work, "workspace", return_value="/tmp"), \
-                mock.patch.object(T.work.prompts, "text", return_value="ИТОГ"):
+        ctx = SimpleNamespace(
+            log=SimpleNamespace(info=lambda *a: None),
+            dry_run=False,
+            run_id="r",
+            ledger=SimpleNamespace(path="/tmp/l.sqlite3"),
+        )
+        with (
+            mock.patch.object(T.work, "workspace", return_value="/tmp"),
+            mock.patch.object(T.work.prompts, "text", return_value="ИТОГ"),
+        ):
             data, sid = T._turn(ctx, "план", sid="", agent="r", tag="plan", eng=SimpleNamespace(run_json=run_json))
         self.assertEqual(data, {"steps": [], "needs": "x"})
         self.assertEqual(calls[1][:2], ("ИТОГ", "ses_1"))
@@ -669,7 +676,6 @@ class TestMrBody(unittest.TestCase):
         self.assertNotIn("Тест:", body)
         self.assertNotIn("src/a.cpp:143", body)
         self.assertTrue(body.rstrip().endswith("/browse/ADAS-1"))
-
 
     def test_notes_section_before_checked(self):
         res = [{"title": "t1", "action": "a", "summary": "BufferCast: nullopt при неудачном разборе"}]
@@ -807,19 +813,23 @@ class CheckoutNewMrAndHold(unittest.TestCase):
 
     def test_separate_mr_does_not_take_task_edits(self):
         """27.11 (ревью): GitLab отдаёт новые MR первыми — правка задачи идёт в MR задачи, а не в отдельный."""
-        ctx = self._ctx([
-            {"id": "g/aw!390", "branch": "orc/ADAS-1-contentequals", "mine": True, "state": "opened"},
-            {"id": "g/aw!376", "branch": "orc/ADAS-1", "mine": True, "state": "opened"},
-        ])
+        ctx = self._ctx(
+            [
+                {"id": "g/aw!390", "branch": "orc/ADAS-1-contentequals", "mine": True, "state": "opened"},
+                {"id": "g/aw!376", "branch": "orc/ADAS-1", "mine": True, "state": "opened"},
+            ]
+        )
         with patch_task("ensure_repo", return_value="/wt"):
             self.assertEqual(T._checkout(ctx, "ADAS-1", "g/aw"), ("/wt", "orc/ADAS-1", "g/aw!376"))
 
     def test_repeated_new_mr_reuses_its_mr(self):
         """27.11 (ревью): повторный new_mr — в свой же MR (раньше checkout -B от базы, push отклонялся)."""
-        ctx = self._ctx([
-            {"id": "g/aw!390", "branch": "orc/ADAS-1-contentequals", "mine": True, "state": "opened"},
-            {"id": "g/aw!376", "branch": "orc/ADAS-1", "mine": True, "state": "opened"},
-        ])
+        ctx = self._ctx(
+            [
+                {"id": "g/aw!390", "branch": "orc/ADAS-1-contentequals", "mine": True, "state": "opened"},
+                {"id": "g/aw!376", "branch": "orc/ADAS-1", "mine": True, "state": "opened"},
+            ]
+        )
         with patch_task("ensure_repo", return_value="/wt"), patch_task("fresh_worktree") as fw:
             got = T._checkout(ctx, "ADAS-1", "g/aw", "", "ContentEquals")
         self.assertEqual(got, ("/wt", "orc/ADAS-1-contentequals", "g/aw!390"))
@@ -831,5 +841,3 @@ class CheckoutNewMrAndHold(unittest.TestCase):
         with patch_task("fresh_worktree", return_value="/wt") as fw:
             T._checkout(ctx, "ADAS-2", "g/rc", "orc/ADAS-55566", "IVI POD")
         self.assertEqual(fw.call_args[0][3], "orc/ADAS-55566")
-
-

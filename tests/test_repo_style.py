@@ -13,12 +13,16 @@ class _S(dict):
 
 class TestRepoStyle(unittest.TestCase):
     def ctx(self):
-        return SimpleNamespace(settings=_S(repo_style={"g/appware": {"commit": "[{key}]: {title}", "branch": "{key}/{topic}"}}))
+        return SimpleNamespace(
+            settings=_S(repo_style={"g/appware": {"commit": "[{key}]: {title}", "branch": "{key}/{topic}"}})
+        )
 
     def test_repo_rule_and_default(self):
         st = land.repo_style(self.ctx(), "g/appware")
         self.assertEqual(st["commit"].format(key="ADAS-1", title="Fix pools"), "[ADAS-1]: Fix pools")
-        self.assertEqual(st["branch"].format(key="ADAS-1", topic=land._slug("Thread pool: names!")), "ADAS-1/thread-pool-names")
+        self.assertEqual(
+            st["branch"].format(key="ADAS-1", topic=land._slug("Thread pool: names!")), "ADAS-1/thread-pool-names"
+        )
         other = land.repo_style(self.ctx(), "g/lmb")
         self.assertEqual((other["commit"], other["branch"]), ("{key}: {title}", "orc/{key}"))
 

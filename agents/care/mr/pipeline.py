@@ -346,11 +346,7 @@ def _lock_update(ctx, gl, mr, lock_failed):
     if ctx.ledger.done("fp_lockupd", tag):
         raise SkipItem(f"{mr['id']}: {', '.join(lock_failed)} упал, lock-update на этом head уже нажимал — жду")
     pat = ctx.settings.get("fix_pipeline.lock_update_job", "*lock-update*")
-    upd = [
-        j
-        for j in gl.manual_jobs(mr["id"])
-        if fnmatch.fnmatch(j["name"], pat)
-    ]
+    upd = [j for j in gl.manual_jobs(mr["id"]) if fnmatch.fnmatch(j["name"], pat)]
     if not upd:
         _human(ctx, mr, f"{', '.join(lock_failed)} упал, а ручной джобы обновления lock нет")
     ctx.effect(
@@ -401,7 +397,10 @@ def _do_subdrift(ctx, gl, mr, paths):
             once=f"subdrift:{mr['id']}:{mr.get('sha', '')}",
         )
         raise SkipItem(f"{mr['id']}: указатели подмодулей ({', '.join(paths)}) менял не только бот CI — не трогаю")
-    ctx.report(mr, f"вернул указатели подмодулей, откатанные коммитом CI: {', '.join(fixed)}" + (f" ({sha[:9]})" if sha else ""))
+    ctx.report(
+        mr,
+        f"вернул указатели подмодулей, откатанные коммитом CI: {', '.join(fixed)}" + (f" ({sha[:9]})" if sha else ""),
+    )
     return _done(mr, "subdrift", pushed=bool(sha))
 
 
@@ -439,7 +438,12 @@ def _need_subfollow(ctx, gl, mr):
             with repo_lock(lockdir(ctx), mr["project"], wait=False):
                 subdrift._git(repo, "fetch", "-q", "origin", mr.get("branch", ""))
                 plan = subdrift.follow_plan(
-                    repo, mr.get("branch", ""), mr.get("target") or "master", paths, gl, mr["project"],
+                    repo,
+                    mr.get("branch", ""),
+                    mr.get("target") or "master",
+                    paths,
+                    gl,
+                    mr["project"],
                     parent_ticket(mr),
                 )
         except RepoBusy:
@@ -476,9 +480,14 @@ def _do_subfollow(ctx, gl, mr, plan):
         return _done(mr, "subfollow", pushed=False)
     with repo_lock(lockdir(ctx), mr["project"]):
         sha = subdrift.commit_pointers(
-            checkout_path(ctx.settings, mr["project"]), mr.get("branch", ""), [(x["path"], x["new"]) for x in moves], msg
+            checkout_path(ctx.settings, mr["project"]),
+            mr.get("branch", ""),
+            [(x["path"], x["new"]) for x in moves],
+            msg,
         )
-    ctx.ledger.audit("git.push", mr["project"], "ok", f"{mr.get('branch', '')} → {sha[:12]} (подмодули)", run_id=ctx.run_id)
+    ctx.ledger.audit(
+        "git.push", mr["project"], "ok", f"{mr.get('branch', '')} → {sha[:12]} (подмодули)", run_id=ctx.run_id
+    )
     ctx.report(mr, "; ".join(f"{x['path']} → {x['new'][:9]} ({x['why']})" for x in moves) + f" — коммит {sha[:9]}")
     return _done(mr, "subfollow", pushed=True)
 

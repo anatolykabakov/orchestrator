@@ -147,8 +147,11 @@ class MrQueriesMixin:
                 # 24.11 sfs!25: после моей команды ответил коллега («робот работать не хочет») — команда не
                 # отменилась. Моя последняя реплика с триггером, после которой ответа бота нет, — команда;
                 # реплики коллег — только контекст
-                mine = [i for i, n in enumerate(human) if n["author"]["username"] == self.me()
-                        and trigger.lower() in (n.get("body") or "").lower()]
+                mine = [
+                    i
+                    for i, n in enumerate(human)
+                    if n["author"]["username"] == self.me() and trigger.lower() in (n.get("body") or "").lower()
+                ]
                 if not mine:
                     continue
                 cmd = human[mine[-1]]
@@ -184,9 +187,7 @@ class MrQueriesMixin:
                     "id": d["id"],
                     "text": human[-1].get("body", "").strip(),
                     "last_note_id": human[-1].get("id", ""),
-                    "transcript": [
-                        f"[{n['author']['username']}] {(n.get('body') or '')[:800]}" for n in human[:-1]
-                    ],
+                    "transcript": [f"[{n['author']['username']}] {(n.get('body') or '')[:800]}" for n in human[:-1]],
                 }
             )
         return out

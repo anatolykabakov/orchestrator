@@ -25,8 +25,9 @@ class BaseRedTest(unittest.TestCase):
         B._BASE_CACHE.clear()
         B.BASE_RED.clear()
         self.wt = tempfile.mkdtemp()
-        run = lambda *a: subprocess.run(["git", "-C", self.wt, *a], check=True, capture_output=True,  # noqa: E731
-                                        env={**os.environ, **ENV})
+        run = lambda *a: subprocess.run(
+            ["git", "-C", self.wt, *a], check=True, capture_output=True, env={**os.environ, **ENV}  # noqa: E731
+        )
         run("init", "-q")
         with open(os.path.join(self.wt, "a.txt"), "w") as f:
             f.write("a")
@@ -42,6 +43,7 @@ class BaseRedTest(unittest.TestCase):
             with open(B._LAST_LOG[project], "w") as f:
                 f.write(base_log)
             return base_ok
+
         return build_ok
 
     def _check(self, now_log, base_log, base_ok=False):
@@ -76,18 +78,27 @@ class BaseRedTest(unittest.TestCase):
                 f.write(_log("Smoke.Ivi"))
             return False
 
-        with mock.patch.object(B, "build_ok", build_ok), mock.patch.object(B, "build_configured", return_value=True), \
-                mock.patch.object(B, "precommit_fix"), mock.patch.object(B, "base_red", return_value=["Smoke.Ivi"]), \
-                mock.patch("orchestrator.services.vcs.clang_format.format_changed"):
+        with (
+            mock.patch.object(B, "build_ok", build_ok),
+            mock.patch.object(B, "build_configured", return_value=True),
+            mock.patch.object(B, "precommit_fix"),
+            mock.patch.object(B, "base_red", return_value=["Smoke.Ivi"]),
+            mock.patch("orchestrator.services.vcs.clang_format.format_changed"),
+        ):
             self.assertEqual(B.land_check({}, "g/pn", self.wt), "")
         self.assertEqual(B.BASE_RED["g/pn"], ["Smoke.Ivi"])
 
     def test_red_reason_in_log_line_not_tail(self):
-        r = subprocess.CompletedProcess("x", 8, stdout=_log("Smoke.Ivi") + "[ 61%] Built target pn_format_check\n", stderr="")
+        r = subprocess.CompletedProcess(
+            "x", 8, stdout=_log("Smoke.Ivi") + "[ 61%] Built target pn_format_check\n", stderr=""
+        )
         lines = []
         log = mock.Mock(info=lines.append)
-        with mock.patch.object(B, "_bounded", return_value=r), mock.patch.object(B, "verify_cmd", return_value=("true", "")), \
-                mock.patch.object(B, "_save_build_log", return_value=""):
+        with (
+            mock.patch.object(B, "_bounded", return_value=r),
+            mock.patch.object(B, "verify_cmd", return_value=("true", "")),
+            mock.patch.object(B, "_save_build_log", return_value=""),
+        ):
             B.build_ok({}, "g/pn", self.wt, log, require=True)
         red = [x for x in lines if "КРАСНЫЙ" in x][0]
         self.assertIn("упали тесты: node_test", red)

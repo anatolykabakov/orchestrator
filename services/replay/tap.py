@@ -11,11 +11,19 @@ import time
 from pathlib import Path
 from orchestrator.services.bags import fmt_ms
 from orchestrator.services.replay.table import _short
-from orchestrator.services.replay.common import LIVE, RECORDED, RUNS, STANDS, _alive, _params_tag, _store, node_flags  # noqa: F401
+from orchestrator.services.replay.common import (
+    LIVE,
+    RECORDED,
+    RUNS,
+    STANDS,
+    _alive,
+    _params_tag,
+    _store,
+    node_flags,
+)  # noqa: F401
 from orchestrator.services.replay.stand import stands  # noqa: F401
 from orchestrator.services.replay.run import _prepare  # noqa: F401
 from orchestrator.services.replay.results import _load  # noqa: F401
-
 
 # --- tap: полные сообщения выхода нод ---------------------------------------------------------------
 # CSV plotjuggler — пробы и скаляры: полоса видна в нескольких точках, отсутствие стороны — только как «строки нет».
@@ -78,7 +86,11 @@ def _python_build(stand_id: str) -> str:
         # replay и разворачивает config/share; без лока она шла под идущим прогоном A/B, и prune её не видел
         p = subprocess.Popen(
             ["flock", str(STANDS / f"{stand_id}.run.lock"), *wrap(["bash", "-c", cmd])],
-            stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(d),
+            stdout=f,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+            cwd=str(d),
         )
     pid.write_text(str(p.pid))
     return (
@@ -107,7 +119,13 @@ def _tap_runner(d: Path, spec: dict, out: Path, timeout: float) -> tuple[int, st
     with open(out / "replay.log", "w") as log:
         r = subprocess.run(
             [sys.executable, str(TAP_RUNNER), str(out / "tap.json")],
-            cwd=d, stdout=subprocess.PIPE, stderr=log, stdin=subprocess.DEVNULL, text=True, env=env, timeout=timeout,
+            cwd=d,
+            stdout=subprocess.PIPE,
+            stderr=log,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            env=env,
+            timeout=timeout,
         )
     return r.returncode, r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
 
@@ -145,8 +163,10 @@ def tap(
         if rc != 0 or not (tmp / "schema.json").exists():
             return f"схема полей не получилась (лог {tmp / 'replay.log'})"
         sch = json.loads((tmp / "schema.json").read_text())
-        lines = ["fields — пути полей через запятую (Топик.путь; [i] — элемент, без [i] — число элементов, "
-                 "линия@x — y полинома на x м). Поля топиков:"]
+        lines = [
+            "fields — пути полей через запятую (Топик.путь; [i] — элемент, без [i] — число элементов, "
+            "линия@x — y полинома на x м). Поля топиков:"
+        ]
         for t, paths in sch.items():
             if paths and prefixes:  # «LocalMap.host_lane.*» — только эта ветка
                 paths = [x for x in paths if any((t + "." + x).startswith(pre) for pre in prefixes)]
@@ -174,8 +194,10 @@ def tap(
     cfg.update(RECORDED)
     for m in mods:
         cfg.update(LIVE.get(m) or {m: True})
-    rid = (f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-tap-{'+'.join(mods) or 'rec'}-"
-           + _params_tag(t1, lead_s, calib, topics, fields))
+    rid = (
+        f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-tap-{'+'.join(mods) or 'rec'}-"
+        + _params_tag(t1, lead_s, calib, topics, fields)
+    )
     out = RUNS / rid
     out.mkdir(parents=True, exist_ok=True)
     os.utime(out)
@@ -208,20 +230,36 @@ def tap(
     except ValueError:
         tail = (out / "replay.log").read_text(errors="replace").strip().splitlines()[-5:]
         return f"❗ tap {rid}: код {rc}; лог {out / 'replay.log'}:\n" + "\n".join(x[:300] for x in tail)
-    meta = {"stand": stand_id, "bag": bag, "t0": a, "t1": b, "lead": lead_s, "live": mods, "abs0": 0.0,
-            "zone": zone, "rc": rc, "tap": want, "calib": calib or "PT-1011", "start_ms": _store(root).start_ms(bag),
-            "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"]}
+    meta = {
+        "stand": stand_id,
+        "bag": bag,
+        "t0": a,
+        "t1": b,
+        "lead": lead_s,
+        "live": mods,
+        "abs0": 0.0,
+        "zone": zone,
+        "rc": rc,
+        "tap": want,
+        "calib": calib or "PT-1011",
+        "start_ms": _store(root).start_ms(bag),
+        "pins": json.loads((STANDS / f"{stand_id}.json").read_text())["pins"],
+    }
     (out / "run.json").write_text(json.dumps(meta))
     _, header, rows = _load(rid)
     inside = [r for r in rows if r and a <= float(r[0]) <= b]
     empty = [_short(c) for i, c in enumerate(header) if i and not any(i < len(r) and r[i] != "" for r in inside)]
-    lines = [f"tap {rid}: код {rc}, {time.time() - t_wall:.0f} с; сообщений в окне {len(inside)} (строка CSV = сообщение)",
-             "  по топикам (весь прогон с разгоном): " + ", ".join(f"{t} {n}" for t, n in info["counts"].items())]
+    lines = [
+        f"tap {rid}: код {rc}, {time.time() - t_wall:.0f} с; сообщений в окне {len(inside)} (строка CSV = сообщение)",
+        "  по топикам (весь прогон с разгоном): " + ", ".join(f"{t} {n}" for t, n in info["counts"].items()),
+    ]
     if info.get("types_missing"):
         lines.append(f"  ❗ типов нет в adas_spec Python: {', '.join(info['types_missing'])} — их поля пусты")
     if info.get("unmatched"):
-        lines.append("  ❗ сообщения с топиков, не сопоставленных ни с одним из topics (не в CSV): "
-                     + ", ".join(f"{k} {v}" for k, v in info["unmatched"].items()))
+        lines.append(
+            "  ❗ сообщения с топиков, не сопоставленных ни с одним из topics (не в CSV): "
+            + ", ".join(f"{k} {v}" for k, v in info["unmatched"].items())
+        )
     if any(info.get("unparsed", {}).values()):
         lines.append("  ❗ не разобрались: " + ", ".join(f"{t} {n}" for t, n in info["unparsed"].items() if n))
     if empty:

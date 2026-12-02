@@ -9,7 +9,10 @@ from orchestrator.agents import work
 class TestPartial(unittest.TestCase):
     def test_partial_lands_with_left_in_summary(self):
         done, skipped = work.parse_report(
-            {"addressed": [], "partial": [{"n": 1, "summary": "добавил тесты cap_trimmed_m_.", "left": "A/B: нет корпуса"}]}
+            {
+                "addressed": [],
+                "partial": [{"n": 1, "summary": "добавил тесты cap_trimmed_m_.", "left": "A/B: нет корпуса"}],
+            }
         )
         self.assertEqual(skipped, {})
         self.assertEqual(done[1]["left"], "A/B: нет корпуса")

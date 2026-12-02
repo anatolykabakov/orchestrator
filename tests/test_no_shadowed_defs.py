@@ -21,7 +21,9 @@ class TestNoShadowedDefs(unittest.TestCase):
                 for node in tree.body:
                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                         if node.name in seen:
-                            bad.append(f"{os.path.relpath(f, ROOT)}: {node.name} (стр. {seen[node.name]} и {node.lineno})")
+                            bad.append(
+                                f"{os.path.relpath(f, ROOT)}: {node.name} (стр. {seen[node.name]} и {node.lineno})"
+                            )
                         seen[node.name] = node.lineno
         self.assertEqual(bad, [], "имя определено дважды — второе перекрывает первое")
 

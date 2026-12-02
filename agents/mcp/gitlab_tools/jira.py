@@ -7,7 +7,6 @@ from orchestrator.services.units import when as _when
 from orchestrator.agents.mcp.gitlab_tools import common as C
 from orchestrator.agents.mcp.gitlab_tools.common import _STR
 
-
 JIRA_DESC_CAP, JIRA_LAST_COMMENTS, JIRA_COMMENT_CAP = 4000, 8, 1500
 
 

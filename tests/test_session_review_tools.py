@@ -24,11 +24,17 @@ class TestCtestFilter(unittest.TestCase):
         log = os.path.join(d, "calls")
         fake = os.path.join(d, "ctest")
         with open(fake, "w") as f:
-            f.write(f'#!/bin/sh\necho "$@" >> {log}\ncase " $* " in *" -N "*) printf "%s\\n" "{listing}";; esac\nexit 0\n')
+            f.write(
+                f'#!/bin/sh\necho "$@" >> {log}\ncase " $* " in *" -N "*) printf "%s\\n" "{listing}";; esac\nexit 0\n'
+            )
         os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
         script = f'source "{ROOT}/config/verify/_ctest.sh"; ctest_retry build -j 4'
-        r = subprocess.run(["bash", "-c", script], env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}",
-                                                         "ORC_TEST_FILTER": flt}, capture_output=True, text=True)
+        r = subprocess.run(
+            ["bash", "-c", script],
+            env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "ORC_TEST_FILTER": flt},
+            capture_output=True,
+            text=True,
+        )
         if not os.path.exists(log):
             return r.returncode, ""
         with open(log) as f:
@@ -51,8 +57,11 @@ class TestCtestFilter(unittest.TestCase):
             seen.append(env)
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        with mock.patch.object(BG, "verify_cmd", return_value=("bash x", "репы")), \
-                mock.patch.object(BG, "_bounded", side_effect=fake), mock.patch.object(BG, "_save_build_log"):
+        with (
+            mock.patch.object(BG, "verify_cmd", return_value=("bash x", "репы")),
+            mock.patch.object(BG, "_bounded", side_effect=fake),
+            mock.patch.object(BG, "_save_build_log"),
+        ):
             self.assertTrue(BG.build_ok({}, "g/p", "/w", require=True))
             self.assertTrue(BG.build_ok({}, "g/p", "/w", require=True, test_filter="Dedup"))
         self.assertIsNone(seen[0])  # гейт перед push — без фильтра
@@ -62,13 +71,20 @@ class TestCtestFilter(unittest.TestCase):
 class TestInfraFlag(unittest.TestCase):
     def test_compile_error_after_infra_retry_is_not_infra(self):
         """Аудит 28.11: попытка 0 — conan-remote, попытка 1 — ошибка компиляции: флаг «инфраструктура» не залипает."""
-        runs = iter([
-            SimpleNamespace(returncode=1, stdout="ERROR: Remote 'atom' not available", stderr=""),
-            SimpleNamespace(returncode=1, stdout="src/a.cpp:3:5: error: 'x' was not declared in this scope", stderr=""),
-        ])
-        with mock.patch.object(BG, "verify_cmd", return_value=("bash x", "репы")), \
-                mock.patch.object(BG, "_bounded", side_effect=lambda *a, **k: next(runs)), \
-                mock.patch.object(BG, "_save_build_log"), mock.patch("time.sleep"):
+        runs = iter(
+            [
+                SimpleNamespace(returncode=1, stdout="ERROR: Remote 'atom' not available", stderr=""),
+                SimpleNamespace(
+                    returncode=1, stdout="src/a.cpp:3:5: error: 'x' was not declared in this scope", stderr=""
+                ),
+            ]
+        )
+        with (
+            mock.patch.object(BG, "verify_cmd", return_value=("bash x", "репы")),
+            mock.patch.object(BG, "_bounded", side_effect=lambda *a, **k: next(runs)),
+            mock.patch.object(BG, "_save_build_log"),
+            mock.patch("time.sleep"),
+        ):
             self.assertFalse(BG.build_ok({"build_infra_retries": 1}, "g/p", "/w", require=True))
         self.assertNotIn("g/p", BG._LAST_INFRA)
 
@@ -80,11 +96,14 @@ class TestConanInclude(unittest.TestCase):
         os.makedirs(f"{home}/p/appw-2/p/include")
         db = sqlite3.connect(f"{home}/p/cache.sqlite3")
         db.execute("CREATE TABLE packages (reference, rrev, pkgid, prev, path, timestamp, build_id, lru)")
-        db.executemany("INSERT INTO packages (reference, path, timestamp) VALUES (?, ?, ?)", [
-            ("adas-spec/1.26.10@atom/stable", "b/adas-1", 2.0),
-            ("appware/2.7.1@atom/stable", "appw-2", 1.0),
-            ("appware/2.7.0@atom/stable", "missing-3", 3.0),
-        ])
+        db.executemany(
+            "INSERT INTO packages (reference, path, timestamp) VALUES (?, ?, ?)",
+            [
+                ("adas-spec/1.26.10@atom/stable", "b/adas-1", 2.0),
+                ("appware/2.7.1@atom/stable", "appw-2", 1.0),
+                ("appware/2.7.0@atom/stable", "missing-3", 3.0),
+            ],
+        )
         db.commit()
         clone = tempfile.mkdtemp()
         os.makedirs(f"{clone}/conan")

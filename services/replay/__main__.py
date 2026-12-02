@@ -31,8 +31,11 @@ def _out(res) -> None:
 def main(argv=None) -> int:
     from orchestrator.services.replay import tool as R
 
-    p = argparse.ArgumentParser(prog="python -m orchestrator.services.replay", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        prog="python -m orchestrator.services.replay",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     p.add_argument("--root", default=env_root(), help="каталог бэгов (ORC_BAGS_ROOT)")
     sub = p.add_subparsers(dest="cmd", required=True)
 

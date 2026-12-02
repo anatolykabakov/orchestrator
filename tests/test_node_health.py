@@ -47,8 +47,18 @@ class TestNodeHealth(unittest.TestCase):
 
     def test_evaluate_parity_value_and_unmeasurable(self):
         reqs = [
-            {"id": "A", "title": "a", "check": "dataset", "criterion": {"checks": [{"metric": "out_frac_any", "op": "parity"}]}},
-            {"id": "B", "title": "b", "check": "dataset", "criterion": {"checks": [{"metric": "dead_reckon_frac", "op": "<=", "value": 0.1}]}},
+            {
+                "id": "A",
+                "title": "a",
+                "check": "dataset",
+                "criterion": {"checks": [{"metric": "out_frac_any", "op": "parity"}]},
+            },
+            {
+                "id": "B",
+                "title": "b",
+                "check": "dataset",
+                "criterion": {"checks": [{"metric": "dead_reckon_frac", "op": "<=", "value": 0.1}]},
+            },
             {"id": "C", "title": "c", "check": "source", "criterion": {"items": []}},
         ]
         out = N.evaluate(reqs, {"out_frac_any": 0.5, "frames": 100}, N.PARITY)
@@ -74,7 +84,8 @@ class SelectAllBags(unittest.TestCase):
         d = tempfile.mkdtemp(prefix="nh_")
         logs = []
         ctx = SimpleNamespace(
-            settings=Settings({}), ledger=Ledger(os.path.join(d, "l.sqlite3")),
+            settings=Settings({}),
+            ledger=Ledger(os.path.join(d, "l.sqlite3")),
             log=SimpleNamespace(info=logs.append),
         )
         rows = [
@@ -84,12 +95,15 @@ class SelectAllBags(unittest.TestCase):
             {"bag_name": "BAG_D", "duration": 60, "vehicle": "pt-1045", "adas_root_commit": "0aca5c9e01ff"},
         ]
         vers = {"0aca5c9e01ff": [], "1111111111": ["2026.47.3"]}
-        with mock.patch("orchestrator.services.bags.catalog", return_value=rows), \
-                mock.patch("orchestrator.agents.care.ride.ride_review.ride_versions", lambda c, b, s: vers[s]):
+        with (
+            mock.patch("orchestrator.services.bags.catalog", return_value=rows),
+            mock.patch("orchestrator.agents.care.ride.ride_review.ride_versions", lambda c, b, s: vers[s]),
+        ):
             out = NH.select(ctx, None)
         out = [o for o in out if o["node"] == "lmb"]  # 24.11: бег выбирается на каждую включённую ноду
-        self.assertEqual([(o["bag"], o["versions"]) for o in out],
-                         [("BAG_A", ["сборка 0aca5c9e0"]), ("BAG_B", ["2026.47.3"])])
+        self.assertEqual(
+            [(o["bag"], o["versions"]) for o in out], [("BAG_A", ["сборка 0aca5c9e0"]), ("BAG_B", ["2026.47.3"])]
+        )
 
 
 class EpisodesGap(unittest.TestCase):
@@ -154,10 +168,16 @@ class GenericScheme(unittest.TestCase):
             {"id": "S3", "title": "слоты", "check": "source", "status": "partial"},
             {"id": "X", "title": "без критериев", "check": "source"},
         ]
-        overlay = {"T3": [{"metric": "processed_frac", "op": ">=", "value": 0.95, "support": ["frames", 1]}],
-                   "S3": [{"metric": "lcs_on_lane_change", "op": ">=", "value": 0.9, "support": ["lane_change_events", 1]}]}
-        out = core.evaluate(reqs, {"frames": 10, "processed_frac": 0.72, "lane_change_events": 3, "lcs_on_lane_change": 0.0},
-                            {}, overlay)
+        overlay = {
+            "T3": [{"metric": "processed_frac", "op": ">=", "value": 0.95, "support": ["frames", 1]}],
+            "S3": [{"metric": "lcs_on_lane_change", "op": ">=", "value": 0.9, "support": ["lane_change_events", 1]}],
+        }
+        out = core.evaluate(
+            reqs,
+            {"frames": 10, "processed_frac": 0.72, "lane_change_events": 3, "lcs_on_lane_change": 0.0},
+            {},
+            overlay,
+        )
         self.assertEqual([(q["id"], q["verdict"]) for q in out], [("T3", "известно"), ("S3", "нарушено")])
         self.assertEqual(out[1]["checks"][0][4], "оркестратор")
 
@@ -173,7 +193,12 @@ class GenericScheme(unittest.TestCase):
             raw[t] = {"host": [ln(1.8), ln(-1.8)], "rec": t + 250.0, "lane_change_status": 1 if 30 <= i < 35 else 0}
             if i % 2 == 0:
                 st = 3 if 10 <= i < 30 else 2  # 20 кадров счисления подряд (~660 мс)
-                out[t] = {"host": [ln(1.8, st), ln(-1.8, st)], "rec": t + 270.0, "frame_num": 0, "lane_change_status": 0}
+                out[t] = {
+                    "host": [ln(1.8, st), ln(-1.8, st)],
+                    "rec": t + 270.0,
+                    "frame_num": 0,
+                    "lane_change_status": 0,
+                }
         m, w = L.frame_metrics(raw, out, L.CONFIG_DEFAULTS)
         self.assertEqual(m["processed_frac"], 0.5)
         self.assertEqual(m["frame_num_nonzero"], 0.0)
@@ -198,8 +223,12 @@ class FunctionChecks(unittest.TestCase):
     def test_implies_with_delay_and_scope(self):
         spd = [(t, 150.0 if 2000 <= t < 8000 else 100.0) for t in range(0, 10000, 250)]
         mode = [(t, "OVERRIDE" if 3500 <= t < 8000 else "ACTIVE") for t in range(0, 10000, 250)]
-        c = {"kind": "implies", "if": {"sig": "v", "op": ">", "value": 135}, "then": {"sig": "m", "op": "==", "value": "OVERRIDE"},
-             "after_ms": 1000}
+        c = {
+            "kind": "implies",
+            "if": {"sig": "v", "op": ">", "value": 135},
+            "then": {"sig": "m", "op": "==", "value": "OVERRIDE"},
+            "after_ms": 1000,
+        }
         r = self._run(c, {"v": spd, "m": mode})
         self.assertEqual(r["violations"], 1)  # 3000…3250: держится ≥ 1 с, а режим ещё не сменился
         c["after_ms"] = 2000
@@ -208,8 +237,11 @@ class FunctionChecks(unittest.TestCase):
     def test_never_for_ms_and_unknown(self):
         st = [(t, "ACTIVE" if 1000 <= t < 4000 else "STANDBY") for t in range(0, 6000, 250)]
         gear = [(t, "P") for t in range(0, 2500, 250)]  # дальше сигнал пропал (устарел) — неизвестно
-        c = {"kind": "never", "cond": {"all": [{"sig": "s", "op": "==", "value": "ACTIVE"}, {"sig": "g", "op": "==", "value": "P"}]},
-             "for_ms": 500}
+        c = {
+            "kind": "never",
+            "cond": {"all": [{"sig": "s", "op": "==", "value": "ACTIVE"}, {"sig": "g", "op": "==", "value": "P"}]},
+            "for_ms": 500,
+        }
         r = self._run(c, {"s": st, "g": gear})
         self.assertEqual(r["violations"], 1)
         self.assertLessEqual(r["windows"][0][1], 4000)
@@ -229,7 +261,11 @@ class FunctionChecks2(unittest.TestCase):
     def test_implies_never_triggered_has_no_support(self):
         v = [(t, 50.0) for t in range(0, 20000, 250)]
         m = [(t, "ACTIVE") for t in range(0, 20000, 250)]
-        c = {"kind": "implies", "if": {"sig": "v", "op": ">", "value": 135}, "then": {"sig": "m", "op": "==", "value": "OVR"}}
+        c = {
+            "kind": "implies",
+            "if": {"sig": "v", "op": ">", "value": 135},
+            "then": {"sig": "m", "op": "==", "value": "OVR"},
+        }
         self.assertEqual(self._run(c, {"v": v, "m": m})["support_ms"], 0)
 
     def test_no_transition(self):
@@ -268,15 +304,33 @@ class ReportGrouping(unittest.TestCase):
                 posts.append(("upd:" + pid, text))
 
         def run(node, bag, bad, sha):
-            r = {"bag": bag, "node": node, "versions": [f"сборка {sha}"], "sha": sha, "at": _t.time(), "t_start": 0,
-                 "reqs": [{"id": "ADAS.X.SM.REQ.001", "title": "t", "verdict": "нарушено" if bad else "ok", "checks": []}]}
+            r = {
+                "bag": bag,
+                "node": node,
+                "versions": [f"сборка {sha}"],
+                "sha": sha,
+                "at": _t.time(),
+                "t_start": 0,
+                "reqs": [
+                    {"id": "ADAS.X.SM.REQ.001", "title": "t", "verdict": "нарушено" if bad else "ok", "checks": []}
+                ],
+            }
             led.set_state(core.k_run(node, bag), _j.dumps(r, ensure_ascii=False))
             return r
 
-        new = [run(fns[0], "B1", True, "aaa"), run(fns[1], "B1", False, "aaa"), run(fns[0], "B2", False, "bbb"),
-               run("lmb", "B1", False, "aaa")]
-        ctx = SimpleNamespace(ledger=led, dry_run=False, settings=Settings({"notify": {"channel": "c"}}),
-                              services=SimpleNamespace(mattermost=MM()), log=SimpleNamespace(info=lambda *a: None))
+        new = [
+            run(fns[0], "B1", True, "aaa"),
+            run(fns[1], "B1", False, "aaa"),
+            run(fns[0], "B2", False, "bbb"),
+            run("lmb", "B1", False, "aaa"),
+        ]
+        ctx = SimpleNamespace(
+            ledger=led,
+            dry_run=False,
+            settings=Settings({"notify": {"channel": "c"}}),
+            services=SimpleNamespace(mattermost=MM()),
+            log=SimpleNamespace(info=lambda *a: None),
+        )
         core.report(ctx, new)
         roots = [t for r, t in posts if r is None]
         replies = [t for r, t in posts if r and not r.startswith("upd:")]

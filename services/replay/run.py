@@ -11,7 +11,21 @@ import subprocess
 import time
 from pathlib import Path
 from orchestrator.services.bags import BagError, BagStore, fmt_ms, parse_time
-from orchestrator.services.replay.common import CAMERA, HEAVY, LIVE, RECORDED, RUNS, RUN_WAIT_S, STANDS, _STAMP, _host_path, _params_tag, _store, _zone_s, node_flags  # noqa: F401
+from orchestrator.services.replay.common import (
+    CAMERA,
+    HEAVY,
+    LIVE,
+    RECORDED,
+    RUNS,
+    RUN_WAIT_S,
+    STANDS,
+    _STAMP,
+    _host_path,
+    _params_tag,
+    _store,
+    _zone_s,
+    node_flags,
+)  # noqa: F401
 from orchestrator.services.replay.stand import stands  # noqa: F401
 
 
@@ -190,9 +204,12 @@ def run(
             have = sorted(p.name.split("_", 1)[-1] for p in (d / "config/share/atom/calibrations/configs").glob("*_*"))
             return f"калибровки машины {calib} нет; есть: {', '.join(have)}"
         calib_args, calib_name = ["--calibration-path", str(found[0] / "calibrations")], calib
-    rid = f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-{'+'.join(mods) or 'rec'}" + (
-        "-rrd" if rrd else ""
-    ) + "-" + _params_tag(t1, lead_s, tail_s, da_on_s, calib, set_speed)
+    rid = (
+        f"{stand_id}-{bag[4:]}-{fmt_ms(int(a * 1000))[:8].replace(':', '')}-{'+'.join(mods) or 'rec'}"
+        + ("-rrd" if rrd else "")
+        + "-"
+        + _params_tag(t1, lead_s, tail_s, da_on_s, calib, set_speed)
+    )
     out = RUNS / rid
     out.mkdir(parents=True, exist_ok=True)
     os.utime(out)  # повторный прогон того же окна — «свежий» для prune (mtime каталога перезапись файлов не трогает)
@@ -302,8 +319,11 @@ def _summary(rid: str, meta: dict, log_text: str, wall: float) -> str:
     late = meta["abs0"] - (meta["t0"] - meta.get("lead", 0))
     cover = (
         f"старт {fmt_ms(int(meta['abs0'] * 1000))}"
-        + (f" (❗ на {late:.0f} с позже нужного — начало окна не воспроизведено)" if meta["abs0"] > meta["t0"] + 0.5
-           else f" (на {late:.0f} с позже разгона)" if late > 2 else "")
+        + (
+            f" (❗ на {late:.0f} с позже нужного — начало окна не воспроизведено)"
+            if meta["abs0"] > meta["t0"] + 0.5
+            else f" (на {late:.0f} с позже разгона)" if late > 2 else ""
+        )
         + f"; окно {fmt_ms(int(meta['t0'] * 1000))}–{fmt_ms(int(meta['t1'] * 1000))}"
     )
     pubs = re.findall(r"издатель (\S+) pub\.failed_total=(\d+) pub\.published_total=(\d+)", log_text)

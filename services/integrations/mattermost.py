@@ -15,7 +15,6 @@ import re
 import time
 
 
-
 def _suite_on_path():
     from orchestrator.services.integrations.suite import ensure_on_path
 

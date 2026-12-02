@@ -11,20 +11,20 @@ from orchestrator.agents.inbox import act
 from orchestrator.core.context import Logger
 from orchestrator.core.ledger import Ledger
 
-MR_DIFF = '''--- a/config/lmb.json
+MR_DIFF = """--- a/config/lmb.json
 +++ b/config/lmb.json
 @@
 -  "lane_span_extension_factor": 0.1,
 +  "lane_span_extension_factor": 0.1,
 +  "cap_span_to_observation": true,
 +  "cap_span_floor_margin_m": 2.0,
-'''
-FIX_DIFF = '''--- a/config/lmb.json
+"""
+FIX_DIFF = """--- a/config/lmb.json
 +++ b/config/lmb.json
 @@
 -  "cap_span_to_observation": true,
 +  "cap_span_to_observation": false,
-'''
+"""
 
 
 class TestRevertOwn(unittest.TestCase):
@@ -54,7 +54,9 @@ class TestCiFollowup(unittest.TestCase):
         self.said = []
         self.ci = {"status": "failed", "failed": ["dataset_check", "cpp_test"]}
         gl = SimpleNamespace(ci=lambda mr_id: self.ci, jobs=lambda mr_id: [])
-        self.ctx = SimpleNamespace(ledger=self.led, dry_run=False, services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True))
+        self.ctx = SimpleNamespace(
+            ledger=self.led, dry_run=False, services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True)
+        )
         self.mr = {"id": "g/lmb!195", "sha": "f709e75b8eb7", "web_url": "https://g/lmb/-/merge_requests/195"}
         act.remember_ci(self.ctx, self.mr, "f709e75b8eb7", {"mm": {"post_id": "p1"}})
         self.ev = {"payload": {"mr": self.mr}}

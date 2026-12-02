@@ -44,8 +44,10 @@ class TestSafeEnv(unittest.TestCase):
             seen.update(kw.get("env") or {})
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        with mock.patch.dict(os.environ, {"ATOM_MM_PASSWORD": "p", "GITLAB_PAT_RW": "t", "HOME_OK": "1"}), \
-                mock.patch.object(RUN.subprocess, "run", side_effect=fake_run):
+        with (
+            mock.patch.dict(os.environ, {"ATOM_MM_PASSWORD": "p", "GITLAB_PAT_RW": "t", "HOME_OK": "1"}),
+            mock.patch.object(RUN.subprocess, "run", side_effect=fake_run),
+        ):
             RUN.git("/tmp", "status")
         self.assertNotIn("ATOM_MM_PASSWORD", seen)
         self.assertNotIn("GITLAB_PAT_RW", seen)  # _PAT_ в середине имени — тоже секрет

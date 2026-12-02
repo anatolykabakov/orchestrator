@@ -58,7 +58,13 @@ class TestGitlabCommentsPrompts(Snap):
         oc = TG.DevOpencode()
         ctx = Context(
             Settings({"workspace": tmp, "builds": {"g/lmb": "true"}}),
-            SimpleNamespace(opencode=oc, gitlab=gl, jira=FakeJira([]), git=TG.FakeGit(os.path.join(tmp, "lmb")), runbooks=SimpleNamespace(item=lambda n: ("", "", "", ""))),
+            SimpleNamespace(
+                opencode=oc,
+                gitlab=gl,
+                jira=FakeJira([]),
+                git=TG.FakeGit(os.path.join(tmp, "lmb")),
+                runbooks=SimpleNamespace(item=lambda n: ("", "", "", "")),
+            ),
             ledger,
             Logger(quiet=True),
             dry_run=False,
@@ -294,7 +300,9 @@ class TestReviewPrompts(Snap):
     """mr_review: первое ревью (review → filter) и сопровождение (followup → filter followup)."""
 
     def _ctx(self, tmp, gl, eng):
-        svc = SimpleNamespace(gitlab=gl, opencode=eng, jira=FakeJira([]), usecase_runbooks=_RB.usecase_runbooks, runbooks=_RB.runbooks)
+        svc = SimpleNamespace(
+            gitlab=gl, opencode=eng, jira=FakeJira([]), usecase_runbooks=_RB.usecase_runbooks, runbooks=_RB.runbooks
+        )
         return Context(
             Settings({"workspace": tmp}),
             svc,

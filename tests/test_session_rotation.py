@@ -72,8 +72,11 @@ class TestRotation(unittest.TestCase):
     def test_peak_over_limit_rotates_even_if_last_step_dropped(self):
         """Бэклог 29.11: пик хода выше порога, последний шаг ниже (обрезка/сжатие внутри хода) — всё равно ротация."""
         step = lambda n: json.dumps(  # noqa: E731
-            {"type": "step_finish", "sessionID": "ses_p",
-             "part": {"type": "step-finish", "tokens": {"input": 1000, "cache": {"read": n}}}}
+            {
+                "type": "step_finish",
+                "sessionID": "ses_p",
+                "part": {"type": "step-finish", "tokens": {"input": 1000, "cache": {"read": n}}},
+            }
         )
         u = OC.usage("\n".join([step(229_000), step(150_000)]))
         self.assertEqual((u["ses_p"]["ctx"], u["ses_p"]["peak"]), (151_000, 230_000))

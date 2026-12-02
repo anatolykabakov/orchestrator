@@ -6,7 +6,10 @@ core.py — общее (выбор бегов, годность, оценка т
 """
 
 from orchestrator.core import ForEach, Produce, registry
-from orchestrator.agents.care.node_health import fn, lmb  # noqa: F401 — регистрация профилей (LMB; функции из config/node_health/fn_*.json)
+from orchestrator.agents.care.node_health import (
+    fn,
+    lmb,
+)  # noqa: F401 — регистрация профилей (LMB; функции из config/node_health/fn_*.json)
 from orchestrator.agents.care.node_health.core import (  # noqa: F401 — публичное API (тесты, бэклог)
     BUILD,
     NODES,

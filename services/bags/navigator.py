@@ -118,7 +118,9 @@ def nav_index(api: str, row: dict) -> list[tuple[str, int, int]] | None:
         with urllib.request.urlopen(req, timeout=120) as resp:
             d = json.loads(resp.read().decode("utf-8"))
         dirs = d["dirs"]
-        return [(f"{dirs[f[0]]}/{f[1]}" if f[0] is not None and dirs[f[0]] else f[1], int(f[2]), int(f[3])) for f in d["files"]]
+        return [
+            (f"{dirs[f[0]]}/{f[1]}" if f[0] is not None and dirs[f[0]] else f[1], int(f[2]), int(f[3]))
+            for f in d["files"]
+        ]
     except (BagError, OSError, ValueError, KeyError, IndexError, TypeError):
         return None
-

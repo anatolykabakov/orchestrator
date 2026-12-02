@@ -43,15 +43,26 @@ class TestNotifyRoute(unittest.TestCase):
         self.mm = MM()
 
     def _run(self, job, fn):
-        ctx = Context(Settings({"notify": {"channel": "c"}}), SimpleNamespace(mattermost=self.mm), self.led,
-                      Logger(quiet=True), dry_run=False)
+        ctx = Context(
+            Settings({"notify": {"channel": "c"}}),
+            SimpleNamespace(mattermost=self.mm),
+            self.led,
+            Logger(quiet=True),
+            dry_run=False,
+        )
         fn(ctx)
         RN._notify(ctx, job, job, False)
 
     def test_levels(self):
         self.assertEqual(N.level("fix-pipeline", "нажал «build eng TDA4 SOC»"), "log")
-        self.assertEqual(N.level("fix-pipeline", "appware 2.8.0-dev.40+g1@atom/mr-375 → 2.8.0-dev.41+g2@atom/mr-375 "
-                                 "(новая сборка appware!375, из appware!375), push"), "log")
+        self.assertEqual(
+            N.level(
+                "fix-pipeline",
+                "appware 2.8.0-dev.40+g1@atom/mr-375 → 2.8.0-dev.41+g2@atom/mr-375 "
+                "(новая сборка appware!375, из appware!375), push",
+            ),
+            "log",
+        )
         self.assertEqual(N.level("mr-review", "ревью: апрув"), "log")
         self.assertEqual(N.level("mr-review", "ревью: замечаний 3: [#1]"), "thread")
         self.assertEqual(N.level("work", "❗ к тебе: x"), "channel")
@@ -89,7 +100,9 @@ class TestNotifyRoute(unittest.TestCase):
     def test_autonomy_merged_per_mr(self):
         def fn(ctx):
             for i in range(3):
-                ctx.report(MR, f"❗ к тебе: [тред](https://gl/7#n{i}) — по рамкам автономии решаешь ты (fix_my_mr): s{i}")
+                ctx.report(
+                    MR, f"❗ к тебе: [тред](https://gl/7#n{i}) — по рамкам автономии решаешь ты (fix_my_mr): s{i}"
+                )
 
         self._run("gitlab-comments", fn)
         line = self.mm.thread[-1][1]

@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 from orchestrator.services.bags import BagStore
 
-
 HOME = Path(os.path.expanduser("~/atom/.orc"))
 
 
@@ -115,7 +114,9 @@ def _alive(pidfile: Path) -> bool:
     # 26.11 (ревью): после рестарта контейнера PID из старого файла достаётся другому процессу — готовый стенд
     # навсегда «собирался». Процесс, стартовавший позже записи pid-файла, — не наш
     try:
-        boot = next(float(ln.split()[1]) for ln in Path("/proc/stat").read_text().splitlines() if ln.startswith("btime"))
+        boot = next(
+            float(ln.split()[1]) for ln in Path("/proc/stat").read_text().splitlines() if ln.startswith("btime")
+        )
         started = boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
         if started > pidfile.stat().st_mtime + 5:
             return False

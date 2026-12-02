@@ -17,6 +17,9 @@ class JobsRegistered(unittest.TestCase):
             jobs = yaml.safe_load(f)
         jobs = jobs.get("jobs", jobs) if isinstance(jobs, dict) else jobs
         items = jobs.items() if isinstance(jobs, dict) else [(j.get("name"), j) for j in jobs]
-        missing = [(n, j["pipeline"]) for n, j in items if isinstance(j, dict) and j.get("pipeline")
-                   and j["pipeline"] not in registry.list_pipelines()]
+        missing = [
+            (n, j["pipeline"])
+            for n, j in items
+            if isinstance(j, dict) and j.get("pipeline") and j["pipeline"] not in registry.list_pipelines()
+        ]
         self.assertEqual(missing, [])

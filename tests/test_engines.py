@@ -230,7 +230,6 @@ class TestSessionBackend(unittest.TestCase):
         self.assertIn("--standalone", calls[0][0])
 
 
-
 class TestServerResilience(unittest.TestCase):
     """27.11 (ревью): сервер не гасится по тексту инструментов, повтор не трогает self.server, чужой pid не убивается,
     перезапуск ждёт ходов во всех процессах."""
@@ -288,8 +287,11 @@ class TestServerResilience(unittest.TestCase):
         state = os.path.join(d, "state.json")
         with open(state, "w") as f:
             json.dump({"pid": os.getpid(), "port": 49480, "password": "new"}, f)
-        with mock.patch.object(S, "_STATE", state), mock.patch.object(S.os, "killpg") as kp, \
-                mock.patch.object(S, "_responds", return_value=False):
+        with (
+            mock.patch.object(S, "_STATE", state),
+            mock.patch.object(S.os, "killpg") as kp,
+            mock.patch.object(S, "_responds", return_value=False),
+        ):
             S.mark_bad({"password": "old"})  # уже другой сервер — не трогаем
             self.assertTrue(os.path.exists(state))
             S.mark_bad({"password": "new"})  # наш, но pid — не opencode serve (этот тест) — не убиваем
@@ -304,8 +306,11 @@ class TestServerResilience(unittest.TestCase):
         state = os.path.join(d, "state.json")
         with open(state, "w") as f:
             json.dump({"pid": os.getpid(), "port": 49480, "password": "new"}, f)
-        with mock.patch.object(S, "_STATE", state), mock.patch.object(S, "_stop") as stop, \
-                mock.patch.object(S, "_responds", return_value=True):
+        with (
+            mock.patch.object(S, "_STATE", state),
+            mock.patch.object(S, "_stop") as stop,
+            mock.patch.object(S, "_responds", return_value=True),
+        ):
             S.mark_bad({"password": "new"})
         stop.assert_not_called()
         self.assertTrue(os.path.exists(state))
@@ -345,8 +350,11 @@ class TestReviewEngineFixes(unittest.TestCase):
         svc.log, svc.timeout, svc.server = None, 10, False
         svc._model = lambda m=None: "m"
         ok = SimpleNamespace(
-            returncode=0, stderr="",
-            stdout=json.dumps({"type": "text", "sessionID": "ses_a", "part": {"text": '{"items": [{"n": 1, "mr": "A"}]}'}}),
+            returncode=0,
+            stderr="",
+            stdout=json.dumps(
+                {"type": "text", "sessionID": "ses_a", "part": {"text": '{"items": [{"n": 1, "mr": "A"}]}'}}
+            ),
         )
         with mock.patch.object(O.subprocess, "run", return_value=ok), mock.patch.object(O, "record_turn"):
             self.assertEqual(svc.run_json("p", cwd="/tmp")[0]["items"][0]["mr"], "A")
@@ -367,11 +375,16 @@ class TestReviewEngineFixes(unittest.TestCase):
         svc._model = lambda m=None: "m"
         srv = {"url": "http://127.0.0.1:1", "password": "p"}
         boom = subprocess.TimeoutExpired("opencode", 10, output="")
-        with mock.patch.object(O.subprocess, "run", side_effect=boom), mock.patch.object(O, "record_turn"), \
-                mock.patch.object(svc, "_backend", return_value=(srv, ["--server", srv["url"]], {})), \
-                mock.patch("orchestrator.services.engines.opencode_server.active",
-                           return_value=__import__("contextlib").nullcontext()), \
-                mock.patch("orchestrator.services.engines.opencode_server.interrupt", return_value=True) as intr:
+        with (
+            mock.patch.object(O.subprocess, "run", side_effect=boom),
+            mock.patch.object(O, "record_turn"),
+            mock.patch.object(svc, "_backend", return_value=(srv, ["--server", srv["url"]], {})),
+            mock.patch(
+                "orchestrator.services.engines.opencode_server.active",
+                return_value=__import__("contextlib").nullcontext(),
+            ),
+            mock.patch("orchestrator.services.engines.opencode_server.interrupt", return_value=True) as intr,
+        ):
             _, sid = svc.run("p", cwd="/tmp", resume="ses_r")
             self.assertEqual(sid, "ses_r")
             intr.assert_called_once()
@@ -384,7 +397,8 @@ class TestReviewEngineFixes(unittest.TestCase):
         from orchestrator.agents import work
 
         eng = SimpleNamespace(run_json=lambda *a, **k: ({}, "ses_x"))
-        ctx = SimpleNamespace(dry_run=False, run_id="r", ledger=SimpleNamespace(path="/tmp/l.sqlite3"),
-                              settings=Settings({}))
+        ctx = SimpleNamespace(
+            dry_run=False, run_id="r", ledger=SimpleNamespace(path="/tmp/l.sqlite3"), settings=Settings({})
+        )
         with mock.patch.object(work, "workspace", return_value="/tmp"):
             self.assertEqual(work.turn(ctx, eng, "p", "ses_x", "orc-dev", "t"), (None, "ses_x"))

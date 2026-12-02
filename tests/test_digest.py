@@ -320,8 +320,13 @@ class TestEvents(unittest.TestCase):
         gl.mr_notes = lambda mr: (_ for _ in ()).throw(OSError("502"))
         services = SimpleNamespace(gitlab=gl, jira=EvJira(), mattermost=EvMM())
         ctx = Context(Settings({}), services, self.ledger, Logger(quiet=True), dry_run=False)
-        u = {"kind": "ticket", "key": "ADAS-1", "status": "In Progress",
-             "mrs": [{"id": "g/lmb!150", "mr": {"description": ""}}], "events_since": NOW}
+        u = {
+            "kind": "ticket",
+            "key": "ADAS-1",
+            "status": "In Progress",
+            "mrs": [{"id": "g/lmb!150", "mr": {"description": ""}}],
+            "events_since": NOW,
+        }
         collect_events(ctx, u, since=NOW)
         self.assertTrue(u.get("events_partial"))
         ok = {"kind": "ticket", "key": "ADAS-2", "status": "", "mrs": [], "events_since": NOW}

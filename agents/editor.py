@@ -74,8 +74,11 @@ def make(settings, engine):
             with slots.priority(True):  # короткий ход — второй слот, не ждёт тяжёлых
                 out = _unfence(
                     engine.ask(
-                        prompts.render("editor.polish", where="Jira (wiki-разметка)" if where == "jira" else
-                                       "GitLab (markdown)", text=text),
+                        prompts.render(
+                            "editor.polish",
+                            where="Jira (wiki-разметка)" if where == "jira" else "GitLab (markdown)",
+                            text=text,
+                        ),
                         timeout=timeout,
                     )
                 )

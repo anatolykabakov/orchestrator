@@ -123,7 +123,9 @@ def due(ctx, trigger: str, seen=lambda key: False) -> list[dict]:
         try:
             m = gl.get_mr(mr["id"]) or {}
             if m.get("sha"):
-                facts = f"Факты GitLab сейчас: head {mr['id']} = `{m['sha'][:10]}`, состояние {m.get('state', '?')}.\n\n"
+                facts = (
+                    f"Факты GitLab сейчас: head {mr['id']} = `{m['sha'][:10]}`, состояние {m.get('state', '?')}.\n\n"
+                )
         except Exception:  # noqa: BLE001 — без фактов продолжение всё равно полезно
             pass
         out.append(

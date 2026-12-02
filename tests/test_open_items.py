@@ -75,7 +75,11 @@ class TestOpenItems(unittest.TestCase):
         # ADAS-52774: «не докинул в test/2026.47.3» висело «твой ход» и после того, как накат прошёл
         from unittest import mock
 
-        self.ctx.report("ADAS-52774", "❗ к тебе: ADAS-52774 не докинул в test/2026.47.3: CI красный", once="ride:2026.47.3:ADAS-52774")
+        self.ctx.report(
+            "ADAS-52774",
+            "❗ к тебе: ADAS-52774 не докинул в test/2026.47.3: CI красный",
+            once="ride:2026.47.3:ADAS-52774",
+        )
         OI.add(self.ctx, "ADAS-52774", "note", "ride:2026.47.2:ADAS-52774", "старый пункт до правила", owner=OI.ME)
         rows = OI.open_list(self.led, "ADAS-52774")
         self.assertIn(("ride_round", "2026.47.3"), [(p["kind"], p["ref"]) for p in rows])
@@ -131,14 +135,19 @@ class TestOpenItems(unittest.TestCase):
 
     def test_daemon_step_replans_first_and_skips_done(self):
         # 01.12 ADAS-55754: шаг «сделай MR» из плана до MR — MR !440 уже открыт, open-items взял шаг снова
-        OI.sync_steps(self.ctx, "ADAS-5", [{"who": "демон", "what": "сделай MR с паблишерами", "auto": True,
-                                            "task": "сделай MR с паблишерами"}])
+        OI.sync_steps(
+            self.ctx,
+            "ADAS-5",
+            [{"who": "демон", "what": "сделай MR с паблишерами", "auto": True, "task": "сделай MR с паблишерами"}],
+        )
         mr = {"id": "g/pn!440", "title": "ADAS-5: паблишеры", "web_url": "https://gl/440", "branch": "orc/ADAS-5"}
         self.gl.mrs_for_ticket = lambda key: [mr]
         self.gl.get_mr = lambda mid: mr
         self.gl.mr_signals = lambda m: {"reviewers": 1, "approved": 0, "approvals_required": 1}
         self.ctx.services.jira = SimpleNamespace(
-            search=lambda jql, limit=1: [{"key": "ADAS-5", "summary": "паблишеры", "status": "В работе", "updated": "x"}]
+            search=lambda jql, limit=1: [
+                {"key": "ADAS-5", "summary": "паблишеры", "status": "В работе", "updated": "x"}
+            ]
         )
         OI.check(self.ctx, {"unit": "ADAS-5"})
         self.assertEqual(self.led.work_items("queued"), [])  # шаг не взят

@@ -553,9 +553,7 @@ def _run_queued(ctx, p) -> dict:
         what = "; ".join(d["summary"] for d in done.values())[:300]
         ctx.report(key, f"ревью задачи: в {link} уже есть, в коде ничего не менял — {what}")
     left = {
-        n: skipped.get(n) or "правка не легла (сборка/проверки)"
-        for n, _ in works
-        if n not in done or pushed is False
+        n: skipped.get(n) or "правка не легла (сборка/проверки)" for n, _ in works if n not in done or pushed is False
     }
     if left:
         ctx.report(

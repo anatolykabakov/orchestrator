@@ -73,8 +73,6 @@ def _merge_lockfile(repo: str, path: str, patterns) -> bool:
     return True
 
 
-
-
 def _run(args, cwd=None, timeout=600):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 

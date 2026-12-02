@@ -9,7 +9,15 @@ import subprocess
 import sys
 import time
 from orchestrator.services.replay.table import _fmt_over, _fmt_stats, _fmt_diff
-from orchestrator.services.replay.common import FOCUS, RUNS, STANDS, TRIGGERS, _alive, _host_path, node_flags  # noqa: F401
+from orchestrator.services.replay.common import (
+    FOCUS,
+    RUNS,
+    STANDS,
+    TRIGGERS,
+    _alive,
+    _host_path,
+    node_flags,
+)  # noqa: F401
 from orchestrator.services.replay.stand import _lock_of, _replay_ref, stand  # noqa: F401
 from orchestrator.services.replay.run import run  # noqa: F401
 from orchestrator.services.replay.results import column_stats, diff  # noqa: F401
@@ -243,8 +251,10 @@ def fix_check(
         pkg = next((k for k, v in pkgs.items() if proj in (k, v.rsplit("/", 1)[-1])), "")
     if not pkg or not iid.isdigit():
         known = ", ".join(sorted(pkgs)[:12])
-        return (f"{mr}: пакет не определить — нужен MR пакета «group/proj!N» или «пакет!N» (пакеты: {known}); "
-                "номер без репы («426») не подходит")
+        return (
+            f"{mr}: пакет не определить — нужен MR пакета «group/proj!N» или «пакет!N» (пакеты: {known}); "
+            "номер без репы («426») не подходит"
+        )
     extra = [p.strip() for p in with_pins.split(",") if p.strip()]
     # 27.11 (ревью): версии replay и лока adcu — одни на A и B и на повторы: раньше каждый stand() брал master заново
     # (мерж в adcu за 5–20 мин сборки — новые стенды, сбой fetch — B на старом replay)
@@ -260,12 +270,16 @@ def fix_check(
     ready = [" готов" in x for x in (sa, sb)]
     if not all(ready) or not all(ids):
         pinned = ",".join([rspec, lspec, *extra])
-        return (f"стенды ещё не готовы — повтори replay_fix_check через несколько минут с with={pinned} (те же "
-                f"версии — те же стенды):\nA: {sa}\nB: {sb}")
+        return (
+            f"стенды ещё не готовы — повтори replay_fix_check через несколько минут с with={pinned} (те же "
+            f"версии — те же стенды):\nA: {sa}\nB: {sb}"
+        )
     lv = live or _live_for(pkg, ids[1].group(1))
     if not lv:
-        return (f"{mr}: какой модуль запускать вживую для пакета {pkg}, не знаю — укажи live (ноды стенда: "
-                f"{', '.join(node_flags(json.loads((STANDS / ids[1].group(1) / 'config/node_run_config.json').read_text())))})")
+        return (
+            f"{mr}: какой модуль запускать вживую для пакета {pkg}, не знаю — укажи live (ноды стенда: "
+            f"{', '.join(node_flags(json.loads((STANDS / ids[1].group(1) / 'config/node_run_config.json').read_text())))})"
+        )
     return ab_start(
         root,
         bag=bag,

@@ -153,8 +153,13 @@ def follow_plan(repo: str, branch: str, target: str, paths: list[str], gl, super
             if new and new != ptr:
                 out.append({"path": p, "old": ptr, "new": new, "why": f"{sub.rsplit('/', 1)[-1]}!{m['iid']} влит"})
             continue
-        same = [m for m in mrs if m.get("state") == "opened" and key and re.search(
-            rf"(?<![\w-]){re.escape(key)}(?!\d)", f"{m.get('title', '')} {m.get('source_branch', '')}")]
+        same = [
+            m
+            for m in mrs
+            if m.get("state") == "opened"
+            and key
+            and re.search(rf"(?<![\w-]){re.escape(key)}(?!\d)", f"{m.get('title', '')} {m.get('source_branch', '')}")
+        ]
         if same:
             m = same[0]
             new = m.get("sha") or ""
@@ -163,13 +168,22 @@ def follow_plan(repo: str, branch: str, target: str, paths: list[str], gl, super
             except Exception:  # noqa: BLE001
                 ahead = False
             if ahead:
-                out.append({"path": p, "old": ptr, "new": new,
-                            "why": f"вершина {sub.rsplit('/', 1)[-1]}!{m['iid']} (та же задача) ушла вперёд"})
+                out.append(
+                    {
+                        "path": p,
+                        "old": ptr,
+                        "new": new,
+                        "why": f"вершина {sub.rsplit('/', 1)[-1]}!{m['iid']} (та же задача) ушла вперёд",
+                    }
+                )
             continue
         if any(m.get("state") == "opened" for m in mrs):
             continue  # MR подмодуля другой задачи — не наш, не ведём
         closed = [m for m in mrs if m.get("state") == "closed"]
-        why = (f"{sub.rsplit('/', 1)[-1]}!{closed[0]['iid']} закрыт без мержа" if closed
-               else "коммита нет ни в target, ни в MR подмодуля (осиротел после rebase?)")
+        why = (
+            f"{sub.rsplit('/', 1)[-1]}!{closed[0]['iid']} закрыт без мержа"
+            if closed
+            else "коммита нет ни в target, ни в MR подмодуля (осиротел после rebase?)"
+        )
         out.append({"path": p, "old": ptr, "new": "", "why": why})
     return out

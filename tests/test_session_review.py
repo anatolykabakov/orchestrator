@@ -88,13 +88,18 @@ class TestSessionReview(unittest.TestCase):
 
     def test_digest_read_offset_is_continuation_not_repeat(self):
         """26.11: read без offset в дайджесте — дочитывание после обрезки выглядело «повтор ×2»."""
-        ex = {"messages": [
-            {"type": "user", "text": "задание"},
-            {"type": "assistant", "content": [
-                _tool("read", {"path": "/w/a.cpp"}, "1: x\n… [обрезано: показано 12000 из 25428 знаков]"),
-                _tool("read", {"path": "/w/a.cpp", "offset": 346}, "346: y"),
-            ]},
-        ]}
+        ex = {
+            "messages": [
+                {"type": "user", "text": "задание"},
+                {
+                    "type": "assistant",
+                    "content": [
+                        _tool("read", {"path": "/w/a.cpp"}, "1: x\n… [обрезано: показано 12000 из 25428 знаков]"),
+                        _tool("read", {"path": "/w/a.cpp", "offset": 346}, "346: y"),
+                    ],
+                },
+            ]
+        }
         d = R.digest(ex)
         self.assertIn("read /w/a.cpp offset=346", d)
         self.assertIn("обрезан", d)

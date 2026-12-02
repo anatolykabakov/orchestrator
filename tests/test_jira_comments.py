@@ -100,7 +100,9 @@ class TestJiraComments(unittest.TestCase):
 
     def test_failed_reply_mid_batch_keeps_rest(self):
         """27.11 (ревью): ответ на #1 ушёл, на #2 Jira упала — #2 не выпадает за последний ответ ИИ."""
-        eng = Eng([{"n": 1, "verdict": "answer", "reply": "ответ 1"}, {"n": 2, "verdict": "answer", "reply": "ответ 2"}])
+        eng = Eng(
+            [{"n": 1, "verdict": "answer", "reply": "ответ 1"}, {"n": 2, "verdict": "answer", "reply": "ответ 2"}]
+        )
         ctx = self._ctx(eng)
         sent = []
 

@@ -15,7 +15,9 @@ from orchestrator.services.engines import opencode_server as S
 class SessionLabel(unittest.TestCase):
     def test_labels(self):
         self.assertEqual(taskctx.session_label("opencode.session.ADAS-55566"), "ADAS-55566")
-        self.assertEqual(taskctx.session_label("opencode.session.mr-adas-software-navigation-navigation-430"), "navigation!430")
+        self.assertEqual(
+            taskctx.session_label("opencode.session.mr-adas-software-navigation-navigation-430"), "navigation!430"
+        )
         self.assertEqual(taskctx.session_label("opencode.session.thread-18j3abc"), "чат")
         self.assertEqual(taskctx.session_label("opencode.session.something"), "")
 
@@ -31,7 +33,10 @@ class SessionLabel(unittest.TestCase):
         eng.log, eng.server = None, True
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
         ctx = SimpleNamespace(ledger=led, dry_run=False)
-        with mock.patch.object(S, "session_api", side_effect=api), mock.patch.object(O.OpencodeService, "_srv", return_value={}):
+        with (
+            mock.patch.object(S, "session_api", side_effect=api),
+            mock.patch.object(O.OpencodeService, "_srv", return_value={}),
+        ):
             taskctx.label_session(ctx, "opencode.session.ADAS-1", "ses_x", eng)  # заголовка ещё нет — ждём
             self.assertEqual(led.get_state("session.labeled.ses_x", ""), "")
             taskctx.label_session(ctx, "opencode.session.ADAS-1", "ses_x", eng)  # появился — префикс

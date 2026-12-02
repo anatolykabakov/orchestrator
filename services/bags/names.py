@@ -102,4 +102,3 @@ def parse_time(spec: str | float | int, bag: str, start_ms: int | None) -> int:
 def fmt_ms(ms: int) -> str:
     t = dt.datetime.fromtimestamp(ms / 1000, tz=dt.timezone.utc)
     return t.strftime("%H:%M:%S.") + f"{ms % 1000:03d}"
-

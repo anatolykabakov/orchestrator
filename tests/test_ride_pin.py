@@ -177,8 +177,18 @@ class TestRideWorks(unittest.TestCase):
         from orchestrator.services import units
 
         def mr(pid, iid, key, status="success", **kw):
-            return {"id": f"{pid}!{iid}", "project": pid, "iid": iid, "mine": True, "draft": False, "sha": f"s{iid}",
-                    "has_conflicts": False, "pipeline": {"status": status}, "title": f"{key}: x", **kw}
+            return {
+                "id": f"{pid}!{iid}",
+                "project": pid,
+                "iid": iid,
+                "mine": True,
+                "draft": False,
+                "sha": f"s{iid}",
+                "has_conflicts": False,
+                "pipeline": {"status": status},
+                "title": f"{key}: x",
+                **kw,
+            }
 
         adcu = "adas/mw/adcu/adcu_soc_sw"
         mrs = [
@@ -200,7 +210,9 @@ class TestRideWorks(unittest.TestCase):
         led = Ledger()
         units.put(led, "ADAS-3", "aw", {"gate": "drift"})
         ctx = SimpleNamespace(
-            services=SimpleNamespace(gitlab=gl), settings=SimpleNamespace(get=lambda k, d=None: d), ledger=led,
+            services=SimpleNamespace(gitlab=gl),
+            settings=SimpleNamespace(get=lambda k, d=None: d),
+            ledger=led,
             dry_run=False,
         )
         conanfile = '"local_map_builder/0.4.14@atom/stable"\n"adas-spec/1.26.5@atom/stable"\n'
@@ -212,8 +224,12 @@ class TestRideWorks(unittest.TestCase):
         self.assertIn("418", RP.works(ctx, conanfile, include_blocked=True)["ADAS-1"]["blocked"])
         mrs.pop()
         conanfile = conanfile.replace('"navigation/0.16.0@atom/stable"\n', "")
-        self.assertEqual(sorted(RP.refs_of(ws["ADAS-1"])), [
-            "adas-spec/1.26.5-5-g5853c01@atom/mr-159", "local_map_builder/0.4.14-8-g85ad024@atom/mr-182",
-        ])
+        self.assertEqual(
+            sorted(RP.refs_of(ws["ADAS-1"])),
+            [
+                "adas-spec/1.26.5-5-g5853c01@atom/mr-159",
+                "local_map_builder/0.4.14-8-g85ad024@atom/mr-182",
+            ],
+        )
         self.assertEqual(ws["ADAS-4"]["adcu"]["iid"], 8)
         self.assertEqual(RP.clashes(ws), {"local_map_builder": ["ADAS-1", "ADAS-2"]})

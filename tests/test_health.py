@@ -24,7 +24,9 @@ class HealthTest(unittest.TestCase):
             mock.patch.object(health, "_model_url", side_effect=OSError("нет конфига")),
             mock.patch("orchestrator.services.GitlabLive", side_effect=RuntimeError("нет токена")),
             mock.patch("orchestrator.services.integrations.jira.JiraLive", side_effect=RuntimeError("нет сети")),
-            mock.patch("orchestrator.services.integrations.mattermost.MattermostLive", side_effect=RuntimeError("нет сети")),
+            mock.patch(
+                "orchestrator.services.integrations.mattermost.MattermostLive", side_effect=RuntimeError("нет сети")
+            ),
         ):
             res = {n: ok for n, ok, _ in health.run_checks(Settings({}), state, stale_after=60)}
         self.assertFalse(res["gitlab"])
@@ -37,7 +39,9 @@ class HealthTest(unittest.TestCase):
         with (
             mock.patch("orchestrator.services.GitlabLive", side_effect=RuntimeError("офлайн")),
             mock.patch("orchestrator.services.integrations.jira.JiraLive", side_effect=RuntimeError("офлайн")),
-            mock.patch("orchestrator.services.integrations.mattermost.MattermostLive", side_effect=RuntimeError("офлайн")),
+            mock.patch(
+                "orchestrator.services.integrations.mattermost.MattermostLive", side_effect=RuntimeError("офлайн")
+            ),
             mock.patch.object(health, "_model_url", side_effect=OSError("офлайн")),
         ):
             res = {n: (ok, d) for n, ok, d in health.run_checks(st, tempfile.mkdtemp())}
