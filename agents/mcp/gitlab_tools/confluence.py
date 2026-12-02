@@ -44,9 +44,12 @@ def _flamegraph(a):
     from orchestrator.services import flamegraph
 
     limit = int(a.get("limit") or 40)
+    mode = str(a.get("mode") or "")
+    if mode not in ("", "roots"):
+        return "ERROR: flamegraph_top: mode — пусто (имена) или roots (потоки)"
     if a.get("compare"):
-        return flamegraph.compare(a["file"], a["compare"], a.get("grep", ""), limit)
-    return flamegraph.top(a["file"], a.get("grep", ""), limit)
+        return flamegraph.compare(a["file"], a["compare"], a.get("grep", ""), limit, mode)
+    return flamegraph.top(a["file"], a.get("grep", ""), limit, mode)
 
 
 TOOLS = {
@@ -70,10 +73,12 @@ TOOLS = {
         _download,
     ),
     "flamegraph_top": (
-        {"file": _STR, "grep": _STR, "limit": _NUM, "compare": _STR},
+        {"file": _STR, "grep": _STR, "limit": _NUM, "compare": _STR, "mode": _STR},
         ["file"],
-        "Флеймграф SVG (FlameGraph): топ имён по сэмплам в % от корня; grep — регэксп по имени (aw_pool|pthread_cond); "
-        "compare — путь второго SVG: разница долей A→B по имени (замеры разной длины сравниваются в долях).",
+        "Флеймграф SVG (FlameGraph) в % от корня. По умолчанию — имена: incl (с вызванным, без двойного счёта "
+        "вложенных повторов имени) и self (собственное время; self по фильтру складывается точно). mode: roots — "
+        "потоки (первый уровень над корнем, aw_pool_<N> → aw_pool_<*>; доли потоков складываются точно). grep — "
+        "регэксп по имени (aw_pool|pthread_cond); compare — путь второго SVG: разница долей A→B (замеры разной длины).",
         _flamegraph,
     ),
 }

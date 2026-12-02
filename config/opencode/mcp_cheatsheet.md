@@ -23,7 +23,7 @@
 - confluence_download(page*, name*)
 - confluence_page(page*, full)
 - create_mr(project*, source*, target*, title, description)
-- flamegraph_top(file*, grep, limit, compare)
+- flamegraph_top(file*, grep, limit, compare, mode)
 - git_read(repo*, args*, max_chars)
 - gitlab_file(project*, path*, ref, start, end, max_chars)
 - gitlab_grep(project, group, query*, ref, limit, files)
