@@ -52,6 +52,19 @@ def _jira():
     return _JIRA
 
 
+_CONFLUENCE = None
+
+
+def _confluence():
+    global _CONFLUENCE
+    if _CONFLUENCE is None:
+        from orchestrator.services.integrations.confluence import ConfluenceLive
+
+        _load_secrets()  # тот же пароль, что у Jira (ATOM_ATLASSIAN_PASSWORD)
+        _CONFLUENCE = ConfluenceLive()
+    return _CONFLUENCE
+
+
 _STR = {"type": "string"}
 
 

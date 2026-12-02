@@ -224,6 +224,27 @@ class TestTicketFromThread(unittest.TestCase):
 
     MSG = {"post_id": "p1", "root_id": "r0", "channel_id": "c1", "text": "@qwen заведи задачу по этому"}
 
+    def test_description_gets_thread_and_its_links_by_code(self):
+        # 02.12 ADAS-55753: модель выбросила из пересказа ссылку на флеймграфы в Confluence — теперь раздел кодом
+        conf = "https://confluence.e-kama.com/display/ADAS/1+Profiling+results%3A+eng+build"
+        self.mm.thread = lambda pid: [
+            {"post_id": "r0", "author": "timur", "at": 1.0, "text": f"📎 Флеймграфы: [eng]({conf})."},
+            {"post_id": "p1", "author": "me", "at": 2.0, "text": "без ссылок"},
+        ]
+        self.mm.permalink = lambda pid: f"https://mm/pl/{pid}"
+        ctx = self.ctx({"summary": "Разложить appware", "description": "пересказ без ссылок"})
+        with (
+            mock.patch.object(MM.identity, "login", return_value="me"),
+            mock.patch.object(MM.identity, "jira_url", return_value="https://jira"),
+            patch_mm("resolve_ticket", return_value=""),
+        ):
+            MM.handle_one(ctx, self.MSG)
+        desc = self.jira.tickets[-1]["description"]
+        self.assertTrue(desc.startswith("пересказ без ссылок"))
+        self.assertIn("## Источник", desc)
+        self.assertIn("* Тред: https://mm/pl/r0", desc)
+        self.assertIn(f"* {conf}", desc)
+
     def test_live_creates_assigns_binds_session(self):
         ctx = self.ctx(
             {"summary": "Гейт  скачка\nполосы", "description": "что и зачем"},

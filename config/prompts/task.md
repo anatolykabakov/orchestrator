@@ -8,7 +8,9 @@
 Код читай в каталогах реп (cwd {ws}; read/grep, git log/diff/show):
 {repos}
 git в чекауте — git_read; соседние репы и MR — gitlab_file (файл целиком по ref), gitlab_grep, gitlab_tree,
-mr_diff, mrs_for_ticket; связанные тикеты — jira_issue (MCP orcgitlab).{bags} Ничего не правь. Скилл баг-тикета —
+mr_diff, mrs_for_ticket; связанные тикеты — jira_issue (MCP orcgitlab). Ссылки на Confluence из задачи и треда —
+открывай: confluence_page, confluence_attachments, confluence_download (флеймграфы SVG — flamegraph_top, сравнение
+двух — compare).{bags} Ничего не правь. Скилл баг-тикета —
 ticket-fix.
 
 # ЗАДАЧА {key} [{status}]: {summary}

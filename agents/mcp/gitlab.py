@@ -21,9 +21,11 @@ import sys
 sys.path.insert(0, os.path.expanduser("~/atom"))  # чтобы импортировать orchestrator вне cwd
 
 from orchestrator.agents.mcp.server import serve  # noqa: E402
-from orchestrator.agents.mcp.gitlab_tools import ci, code, git, jira, facts, aw, orc  # noqa: E402
+from orchestrator.agents.mcp.gitlab_tools import ci, code, confluence, git, jira, facts, aw, orc  # noqa: E402
 
-TOOLS = {**ci.TOOLS, **code.TOOLS, **git.TOOLS, **jira.TOOLS, **facts.TOOLS, **aw.TOOLS, **orc.TOOLS}
+TOOLS = {
+    **ci.TOOLS, **code.TOOLS, **git.TOOLS, **jira.TOOLS, **confluence.TOOLS, **facts.TOOLS, **aw.TOOLS, **orc.TOOLS
+}
 
 _WHERE = {
     "_GL": "common",

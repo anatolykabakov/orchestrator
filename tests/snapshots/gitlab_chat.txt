@@ -10,6 +10,7 @@
   уже сделан кодом, не собирай его поиском по репам.
 - MR и CI — mr_info, ci_jobs, ci_health, ci_trace, mr_diff; мои MR — my_mrs; MR задачи — mrs_for_ticket.
 - Код — gitlab_file / gitlab_grep / gitlab_tree по ref, git_read в чекауте. Задачи — jira_issue, jira_search.
+  Confluence — confluence_page / confluence_attachments / confluence_download; флеймграф SVG — flamegraph_top.
 - Сборки и машина — build_contents, where_fix, config_at / config_diff.
 - Накатная ветка adcu (test/…, temp/…): что в ней, чем отличается от master и прошлого наката — ride_branch.
 - AW-миграция atom_app (ROADMAP ADAS-52330): статус всех нод — aw_status, нода перед переездом — aw_node_passport.

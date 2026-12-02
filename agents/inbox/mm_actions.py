@@ -162,6 +162,28 @@ def unbacked_claim(text: str) -> bool:
 
 
 
+_URL = re.compile(r"https?://[^\s)\]>|\"']+")
+
+
+def _source_block(ctx, msg) -> str:
+    """Раздел «Источник» в описание тикета — кодом, не пересказом модели: ссылка на тред и все ссылки из его постов.
+    02.12 ADAS-55753: модель выбросила из пересказа «📎 Флеймграфы и трейсы perf: [Confluence]» — сессию треда задаче
+    не отдают, описание — единственный мост, и задача искала флеймграфы «в Jira и бэгах». MM недоступен — без раздела."""
+    mm = getattr(ctx.services, "mattermost", None)
+    if mm is None or not hasattr(mm, "thread"):
+        return ""
+    try:
+        posts = mm.thread(msg["post_id"])
+        link = mm.permalink(msg.get("root_id") or msg["post_id"]) if hasattr(mm, "permalink") else ""
+    except Exception as e:  # noqa: BLE001 — тикет важнее раздела ссылок
+        ctx.log.warn(f"chat {msg['post_id']}: ссылки треда для тикета не собраны ({type(e).__name__})")
+        return ""
+    urls = list(dict.fromkeys(u.rstrip(".,;:") for p in posts for u in _URL.findall(p.get("text") or "")))
+    lines = ["", "", "## Источник"] + ([f"* Тред: {link}"] if link else [])
+    lines += [f"* {u}" for u in urls[:40]]
+    return "\n".join(lines) if link or urls else ""
+
+
 def _make_ticket(ctx, msg, query: str) -> dict:
     """Тред → тикет на меня; сессия треда — сессия задачи; в тред ссылка."""
     root = os.path.expanduser(ctx.settings.get("chat.root", "~") or "~")
@@ -183,6 +205,7 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     description = str(data.get("description") or "").strip()[:20000]
     if not summary:  # сбой хода — через inbox.chat_attempts: ответ в тред, повтор, потом пометка
         raise RuntimeError("пересказ треда для тикета не разобран (нет summary в JSON)")
+    description = (description + _source_block(ctx, msg)).strip()
     project = ctx.settings.get("inbox.ticket_project", "ADAS") or "ADAS"
     itype = ctx.settings.get("inbox.ticket_type", "Task") or "Task"
     if ctx.dry_run:

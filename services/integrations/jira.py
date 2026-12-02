@@ -19,6 +19,24 @@ _SUITE_SRC = pathlib.Path.home() / "atom" / "atom_services_suite" / "src"
 _VIA = ("в работе", "in progress")
 
 
+def atlassian_cfg() -> dict:
+    """Конфиг atom_services_suite для Jira и Confluence: при пароле в env — вход формой Seraph (без браузера), suite
+    сам переполучает JSESSIONID, когда сессия протухла. Общий для JiraLive и ConfluenceLive."""
+    if _SUITE_SRC.is_dir() and str(_SUITE_SRC) not in sys.path:
+        sys.path.insert(0, str(_SUITE_SRC))
+    from atom_services_suite.config import ensure_config
+
+    cfg = ensure_config()
+    if os.environ.get("ATOM_ATLASSIAN_PASSWORD"):
+        login = cfg.setdefault("login", {})
+        login["enabled"] = True
+        # ВАЖНО: явное присваивание (не setdefault) — в конфиге username="" (ключ есть, но пустой), а
+        # build_password_source возвращает None при пустом username → suite падал в browser-refresh (нет Chromium в
+        # контейнере) → 401. Через `or` пустая строка заменяется дефолтом, и password-login строится.
+        login["username"] = login.get("username") or (cfg.get("user") or {}).get("jira_username") or identity.login()
+    return cfg
+
+
 class JiraLive:
     def __init__(self, jql: str = JIRA_JQL, limit: int = 40):
         self.jql = jql
@@ -30,24 +48,9 @@ class JiraLive:
 
     def _c(self):
         if self._client is None:
-            if _SUITE_SRC.is_dir() and str(_SUITE_SRC) not in sys.path:
-                sys.path.insert(0, str(_SUITE_SRC))
+            cfg = atlassian_cfg()  # до импорта suite: кладёт его src в sys.path
             from atom_services_suite.clients.factory import build_jira
-            from atom_services_suite.config import ensure_config
 
-            cfg = ensure_config()
-            if os.environ.get("ATOM_ATLASSIAN_PASSWORD"):
-                # headless password-login формой Seraph вместо протухающей SSO-cookie:
-                # suite переполучает JSESSIONID при 401 (пароль — из env, не токен).
-                login = cfg.setdefault("login", {})
-                login["enabled"] = True
-                # ВАЖНО: явное присваивание (не setdefault) — в конфиге username="" (ключ есть, но
-                # пустой), а build_password_source возвращает None при пустом username → suite падал
-                # в browser-refresh (нет Chromium в контейнере) → 401. Через `or` пустая строка
-                # заменяется дефолтом, и password-login (Seraph, пароль из env) строится.
-                login["username"] = (
-                    login.get("username") or (cfg.get("user") or {}).get("jira_username") or identity.login()
-                )
             self._client = build_jira(cfg)
         return self._client
 
