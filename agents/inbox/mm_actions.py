@@ -34,6 +34,23 @@ MAX_ACTIONS = 3
 
 
 
+# Обратная косая без допустимого JSON-продолжения — буквальная. \b и \f тоже: в ответе модели это \brief / \file
+# Doxygen, а не backspace. 02.12 adas-aw: «заведи задачу …doxygen» — модель вписала «\brief + \param»,
+# json.loads упал на \p, блок отбросили, в тред ушло «заведу задачу» без задачи.
+# Команды Doxygen, которые начинаются с допустимой escape-буквы (\return — не «\r» + «eturn»): в резервном разборе —
+# буквально. Одиночные \n \t \r — по-прежнему перенос и табуляция.
+_DOXY = "return|returns|retval|ref|remark|remarks|note|namespace|throw|throws|tparam|todo|test"
+_ESCAPE = re.compile(rf'\\(?:((?:{_DOXY})\b)|(["\\/nrt]|u[0-9a-fA-F]{{4}})|)')
+
+
+def _loads_lenient(raw: str):
+    r"""json.loads; не разобрался — ещё раз с буквальными обратными косыми (\brief, \param, пути Windows)."""
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return json.loads(_ESCAPE.sub(lambda m: m.group(0) if m.group(2) else "\\\\" + (m.group(1) or ""), raw))
+
+
 def actions(text: str) -> tuple[str, list[dict], bool]:
     """Ответ модели → (текст человеку, действия по порядку, блок битый).
     Действия — последний блок ```json {"actions": [{"ticket": …}, {"do": "KEY"|"new"}, {"background": …}]}```
@@ -45,7 +62,7 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
     for m in reversed(list(_ACT_BLOCK.finditer(text))):
         rest = (text[: m.start()] + text[m.end() :]).strip()
         try:
-            data = json.loads(m.group(1))
+            data = _loads_lenient(m.group(1))
         except ValueError:
             if '"actions"' in m.group(1):
                 return rest, [], True
@@ -134,6 +151,7 @@ _CLAIM = re.compile(
 
 
 UNBACKED_NOTE = "⚠️ _в этом ходе действий не выполнялось — то, что ниже названо сделанным, не сделано; попроси явно_\n\n"
+BROKEN_ACTIONS_NOTE = "⚠️ _блок действий не разобран — ничего из обещанного ниже не сделано; попроси ещё раз_\n\n"
 
 
 
