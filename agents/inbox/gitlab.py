@@ -22,10 +22,12 @@ mr#discussion#last_note_id; ответы помечены AGENT_MARK и не д�
 
 from __future__ import annotations
 
+import collections
 import json
 import os
 import re
 import time
+from dataclasses import dataclass, field
 
 from orchestrator.core import Filter, ForEach, Limit, Produce, registry
 from orchestrator.core.errors import SkipItem
@@ -65,18 +67,12 @@ ELSEWHERE = "elsewhere"  # замечание в этом MR, правки — �
 ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
 
 
-
-
 def _origin(mr, tid):
     return f"{mr['id']}#{tid}"
 
 
-
-
 def _seen_key(mr, t):
     return f"{mr['id']}#{t['id']}#{t.get('last_note_id', '')}"
-
-
 
 
 def _actionable(ctx, mr):
@@ -97,14 +93,10 @@ def _actionable(ctx, mr):
     return out
 
 
-
-
 _ACK = re.compile(
     r"(?i)^\W*(ок|ok|okay|lgtm|👍|✅|спасибо|thanks|thank you|thx|согласен|agreed|принято|понял|понятно|хорошо|"
     r"отлично|норм|супер|great|good|done|approve[d]?|апрув|resolved|решено)\b"
 )
-
-
 
 
 def _acknowledgement(t, me) -> bool:
@@ -114,9 +106,9 @@ def _acknowledgement(t, me) -> bool:
     body = str(last.get("body") or "").strip()
     if not body or last.get("author") == me or "?" in body or len(body) > 120:
         return False
-    return bool(_ACK.match(body)) and not re.search(r"(?i)\b(но|but|however|только|please|пожалуйста|надо|нужно)\b", body)
-
-
+    return bool(_ACK.match(body)) and not re.search(
+        r"(?i)\b(но|but|however|только|please|пожалуйста|надо|нужно)\b", body
+    )
 
 
 def _qwen_command(ctx, t, me) -> bool:
@@ -136,8 +128,6 @@ def _qwen_command(ctx, t, me) -> bool:
     return author == me and trig in str(body or "").lower()
 
 
-
-
 _COMMAND = re.compile(
     r"(?<![\w-])@?qwen\b|\?\s*$|^\s*(сделай|поправь|исправь|добавь|убери|удали|проверь|ответь|посмотри|перенеси|"
     r"переделай|верни|обнови|допиши|глянь|разберись)",
@@ -145,13 +135,9 @@ _COMMAND = re.compile(
 )
 
 
-
-
 def _to_bot(text: str) -> bool:
     """Реплика владельца — команда/вопрос боту (а не ответ ревьюеру)."""
     return bool(_COMMAND.search(text or ""))
-
-
 
 
 def _answered(t, me) -> bool:
@@ -174,12 +160,8 @@ def _answered(t, me) -> bool:
     return v.startswith("ai:") and v != "ai:review"
 
 
-
-
 def _reply(gl, mr, tid, text):
     return gl.reply_thread(mr["id"], tid, text, role="fix_comments")  # подпись и тег роли — mark()
-
-
 
 
 def _mark(ctx, mr, t):
@@ -187,12 +169,8 @@ def _mark(ctx, mr, t):
     core.mark(ctx, "fc_handled", _origin(mr, t["id"]))
 
 
-
-
 def _clean(text: str) -> str:
     return re.sub(r"\s*<!--.*?-->", "", text or "", flags=re.S).strip()  # служебные маркеры ботов
-
-
 
 
 def _say(author: str, text: str) -> str:
@@ -203,11 +181,7 @@ def _say(author: str, text: str) -> str:
     return f"{'ассистент' if is_ai(text or '') else author}: {plain(_clean(text))}"
 
 
-
-
 SNIPPET_LINES, SNIPPETS_CAP = 12, 12000
-
-
 
 
 def _snippet(root: str, path: str, line: int) -> str:
@@ -220,8 +194,6 @@ def _snippet(root: str, path: str, line: int) -> str:
         return ""
     a, b = max(1, line - SNIPPET_LINES), min(len(lines), line + SNIPPET_LINES)
     return "\n".join(f"      {i}{'>' if i == line else ':'} {lines[i - 1][:200]}" for i in range(a, b + 1))
-
-
 
 
 def render_threads(threads, root: str = "") -> str:
@@ -238,15 +210,11 @@ def render_threads(threads, root: str = "") -> str:
     return "\n".join(out)
 
 
-
-
 def _drop_desc_mentions(reply: str) -> str:
     """Фразы модели про описание MR («Описание привожу в соответствие») — вон: о правке описания
     пишет оркестратор, и только если она прошла."""
     parts = re.split(r"(?<=[.!?])\s+", reply.strip())
     return " ".join(x for x in parts if not re.search(r"описани[еяю]", x, re.I)).strip()
-
-
 
 
 _SUB = re.compile(r"(?:сабмодул|подмодул|submodule|gitlink)\w*\s+`?([\w./-]+)", re.I)
@@ -256,8 +224,6 @@ _SUB_MOVE = re.compile(r"перевест|поднят|подним|сдвин|�
 
 
 _CODE_FILE = re.compile(r"\.(?:cpp|cc|hpp|hh|h|c|py|cmake|txt|json|ya?ml|cfg|proto|md|sh)\b")
-
-
 
 
 def _git_op(task: str) -> str:
@@ -273,8 +239,6 @@ def _git_op(task: str) -> str:
         return ""
     path, sha = sub.group(1).rstrip(".,:;`"), shas[-1]
     return f"git: сабмодуль {path} → {sha[:9]} (fetch+checkout в нём, add, commit — правкой кода не сделать)"
-
-
 
 
 def _norm(item: dict) -> dict:
@@ -309,8 +273,6 @@ def _norm(item: dict) -> dict:
     return {"verdict": verdict, **out}
 
 
-
-
 def _policy(ctx, mr, t, v: dict) -> dict:
     """Вердикт триажа треда → общая политика (inbox/act: мой MR, рамки автономии core/autonomy). Чья просьба —
     по последней реплике треда (я / другие). Таблица по умолчанию вердикты не меняет (правка в моём MR и ответ —
@@ -331,24 +293,16 @@ def _policy(ctx, mr, t, v: dict) -> dict:
     return {**v, "verdict": verdict, "why": d.get("why", "") if verdict == HUMAN else ""}
 
 
-
-
 def _turn(ctx, prompt, *, sid, agent, tag, eng):
     data, sid = work.turn(ctx, eng, prompt, sid, agent, tag, finish_now=True)
     return (data if data is not None else {}), sid
 
 
-
-
 VERDICT_TTL = 24 * 3600  # решение триажа по треду живёт сутки (тред не менялся)
-
-
 
 
 def _verdict_key(mr, t) -> str:
     return f"fc.verdict.{_seen_key(mr, t)}"  # тред + его последняя реплика: новая реплика — новый триаж
-
-
 
 
 def _cached_verdicts(ctx, mr, threads):
@@ -365,8 +319,6 @@ def _cached_verdicts(ctx, mr, threads):
     return out
 
 
-
-
 def _store_verdicts(ctx, mr, threads, verdicts) -> None:
     if ctx.dry_run:
         return
@@ -374,16 +326,10 @@ def _store_verdicts(ctx, mr, threads, verdicts) -> None:
         ctx.ledger.set_state(_verdict_key(mr, t), json.dumps({"at": time.time(), "v": v}, ensure_ascii=False))
 
 
-
-
 DESC_CAP = 4000
 
 
-
-
 _DESC_PENDING: dict[str, tuple[str, str]] = {}
-
-
 
 
 def _desc_sent(ctx, sid_before: str, sid_after: str) -> None:
@@ -391,8 +337,6 @@ def _desc_sent(ctx, sid_before: str, sid_after: str) -> None:
     if got and sid_after and not ctx.dry_run:
         ctx.ledger.set_state(f"fc.desc_sent.{sid_after}", got[0])
         ctx.ledger.set_state(f"fc.desc_text.{sid_after}", got[1])
-
-
 
 
 def _desc_for_triage(ctx, mr, sid: str) -> str:
@@ -417,15 +361,20 @@ def _desc_for_triage(ctx, mr, sid: str) -> str:
         # 26.11 (ревью сессий 25.11, 52774): описание правит сам бот после фиксов — хеш другой, и в ходы 4, 8, 10
         # уходил весь текст (~4,8 тыс. с шапкой) ради пары строк. Прошлая версия уже в сессии — только изменения
         diff = [
-            ln for ln in difflib.unified_diff(prev.splitlines(), text.splitlines(), lineterm="", n=0)
+            ln
+            for ln in difflib.unified_diff(prev.splitlines(), text.splitlines(), lineterm="", n=0)
             if not ln.startswith(("---", "+++", "@@"))
         ]
         body = "\n".join(diff)
         if body and len(body) < len(text) // 2:
-            return f"(описание MR изменилось с прошлого хода этой сессии — изменения, «-» убрано, «+» добавлено):\n{body}"
-    return text if len(text) <= DESC_CAP else text[:DESC_CAP] + f"\n… (описание обрезано: {len(text)} знаков; целиком — mr_info)"
-
-
+            return (
+                f"(описание MR изменилось с прошлого хода этой сессии — изменения, «-» убрано, «+» добавлено):\n{body}"
+            )
+    return (
+        text
+        if len(text) <= DESC_CAP
+        else text[:DESC_CAP] + f"\n… (описание обрезано: {len(text)} знаков; целиком — mr_info)"
+    )
 
 
 def triage_turn(ctx, mr, threads, repo, sid, eng=None):
@@ -476,8 +425,6 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     return [by_n.get(n, empty) for n in range(1, len(threads) + 1)], sid
 
 
-
-
 def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
     eng = eng or ctx.services.opencode
     """Ход 2 (та же сессия): правки по fix → ({n: summary} addressed, {n: reason} skipped, sid)."""
@@ -501,8 +448,6 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
 
     done, skipped = work.parse_report(data)
     return {n: d["summary"] for n, d in done.items()}, skipped, sid
-
-
 
 
 def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (), eng=None) -> bool:
@@ -545,8 +490,6 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     )
 
 
-
-
 @registry.agent("gitlab_comments.select")
 def select_my_mrs(ctx, _p):
     """Полный обход моих MR раз в 2 ч; между ними — только MR с новыми репликами (watch: mr.note / mr.new)."""
@@ -565,15 +508,11 @@ def select_my_mrs(ctx, _p):
     return _by_id(ctx, gl, keys)
 
 
-
-
 def _wake_again(ctx, mr) -> None:
     """Работа по MR осталась на следующий прогон — разбудить gitlab-comments по нему (agents/care/wake)."""
     from orchestrator.agents.care.events import wake
 
     wake.poke(ctx, "gitlab-comments", mr.get("id", ""))
-
-
 
 
 def _by_id(ctx, gl, keys) -> list[dict]:
@@ -587,8 +526,6 @@ def _by_id(ctx, gl, keys) -> list[dict]:
     return out
 
 
-
-
 def _who(t, mr=None, note_id="") -> str:
     """«автор (path:line)»; с MR и id ноты — ссылкой на ноту (Mattermost: [текст](url#note_id))."""
     where = f" ({t['path']}:{t.get('line') or 0})" if t.get("path") else ""
@@ -598,14 +535,10 @@ def _who(t, mr=None, note_id="") -> str:
     return f"[{text}]({url}#note_{nid})" if url and nid else text
 
 
-
-
 def _thread_link(mr, t) -> str:
     """«[тред](url#note_…)» — ссылка на последнюю реплику треда; без web_url — «тред»."""
     nid, url = t.get("last_note_id", ""), (mr or {}).get("web_url", "")
     return f"[тред]({url}#note_{nid})" if url and nid else "тред"
-
-
 
 
 def _short(text: str, n: int = 160) -> str:
@@ -613,12 +546,8 @@ def _short(text: str, n: int = 160) -> str:
     return one[:n] + ("…" if len(one) > n else "")
 
 
-
-
 def _pending_key(mr) -> str:
     return f"fc.pending.{mr['id']}"
-
-
 
 
 def _flush_pending(ctx, mr, threads) -> list[dict]:
@@ -653,8 +582,6 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
     return rest
 
 
-
-
 @registry.agent("gitlab_comments.one_mr")
 def gitlab_comments_one(ctx, mr):
     """Треды MR, ждущие меня → триаж → правка → описание → ответы. Вся цепочка — под локом сессии задачи:
@@ -669,10 +596,22 @@ def gitlab_comments_one(ctx, mr):
         return _gitlab_comments_one(ctx, mr)
 
 
+@dataclass
+class _Landed:
+    """Итог правки MR за ход — общий вход описания, ответов по тредам и отчёта (n — номер треда с 1)."""
+
+    sha: str = ""
+    landed: bool = False  # правка реально в ветке (dry — зелёная)
+    addressed: dict = field(default_factory=dict)  # n → что поправлено
+    skipped: dict = field(default_factory=dict)  # n → почему кодер пропустил
+    postponed: set = field(default_factory=set)  # n сверх лимита правок за ход
+    splits: dict = field(default_factory=dict)  # n → итог разделения MR
+    coder_failed: bool = False
+    desc_done: bool = False
 
 
 def _gitlab_comments_one(ctx, mr):
-    gl, git = ctx.services.gitlab, ctx.services.git
+    git = ctx.services.git
     h = holds.active(ctx, mr)
     if h:
         raise SkipItem(f"{mr['id']}: на паузе по просьбе {h.get('who', '?')} — {h.get('why', '')[:80]}")
@@ -748,6 +687,7 @@ def _gitlab_comments_one(ctx, mr):
         if split_n and wt:
             if pushed:
                 wt.remote_sha = git.rev_parse(wt.path, "HEAD")  # lease — от нашей только что запушенной правки
+
             def fixer(files, log, sid0=sid):
                 prompt = prompts.render(
                     "gitlab_comments.split_fix", repo=repo, files="\n".join(f"- {f}" for f in files), log=log
@@ -758,164 +698,176 @@ def _gitlab_comments_one(ctx, mr):
             splits[split_n] = splitter.run(ctx, mr, wt, verdicts[split_n - 1], fixer=fixer)
             ctx.log.info(f"split {mr['id']}: {splits[split_n]}")
         if pushed and not ctx.dry_run:  # правка в ветке — ответы по ней переживут обрыв хода (_flush_pending)
-            ctx.ledger.set_state(
-                _pending_key(mr),
-                json.dumps(
-                    {
-                        "sha": sha,
-                        "items": {
-                            threads[n - 1]["id"]: f"Поправил в {sha}: {addressed[n].rstrip('.')}."
-                            for n in addressed
-                            if 0 < n <= len(threads)
-                        },
-                        "last": {
-                            threads[n - 1]["id"]: str(threads[n - 1].get("last_note_id", ""))
-                            for n in addressed
-                            if 0 < n <= len(threads)
-                        },
-                    },
-                    ensure_ascii=False,
-                ),
-            )
+            _save_pending(ctx, mr, threads, addressed, sha)
         if sid:
             if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
                 eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-fixcomments-{ctx.run_id}.md"))
-                ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
+                ctx.log.info(f"[dry] сессия {eng.name} {sid}")
             else:
                 save_session(ctx, key, sid, "fixcomments", eng)
             ctx.ledger.audit("gitlab_comments.session", mr["id"], "ok", sid, run_id=ctx.run_id)
+    r = _Landed(sha, pushed or (ctx.dry_run and bool(sha)), addressed, skipped, postponed, splits, coder_failed)
     # описание — до ответов: ответ упоминает правку описания, только если она реально прошла
-    landed = pushed or (ctx.dry_run and bool(sha))  # правка реально в ветке (dry — зелёная)
-    # описание правим только по тому, что реально в ветке: desc у fix — когда правка легла
-    # (иначе описание расходится с кодом), у answer/прочих — как есть
+    r.desc_done = _describe(ctx, mr, verdicts, r, sid, eng)
+    count, links = _reply_threads(ctx, mr, threads, verdicts, r)
+    if not ctx.dry_run:
+        ctx.ledger.set_state(_pending_key(mr), "")  # ответы разосланы
+    _report(ctx, mr, links, r)
+    ctx.log.info(
+        f"fix {mr['id']}: fix={count[FIX]} answer={count[ANSWER]} human={count[HUMAN]} ignore={count['skip']} "
+        f"ответов={count['posted']} push={'да' if pushed else 'нет'}"
+    )
+    return {
+        "mr": mr["id"],
+        "fixed": count[FIX],
+        "answered": count[ANSWER],
+        "human": count[HUMAN],
+        "skipped": count["skip"],
+        "pushed": pushed,
+        "replied": count["posted"],
+    }
+
+
+def _save_pending(ctx, mr, threads, addressed: dict, sha: str) -> None:
+    """Ответы по запушенной правке — в ledger до рассылки: обрыв хода не теряет их (_flush_pending)."""
+    done = {threads[n - 1]["id"]: (n, threads[n - 1]) for n in addressed if 0 < n <= len(threads)}
+    state = {
+        "sha": sha,
+        "items": {tid: f"Поправил в {sha}: {addressed[n].rstrip('.')}." for tid, (n, _) in done.items()},
+        "last": {tid: str(t.get("last_note_id", "")) for tid, (_, t) in done.items()},
+    }
+    ctx.ledger.set_state(_pending_key(mr), json.dumps(state, ensure_ascii=False))
+
+
+def _describe(ctx, mr, verdicts, r: _Landed, sid: str, eng) -> bool:
+    """Правка описания MR по тому, что реально в ветке: desc у fix — когда правка легла (иначе описание
+    расходится с кодом), у split — когда разделение вышло, у answer/прочих — как есть. → описание поправлено."""
     notes = [
         v["desc"]
         for n, v in enumerate(verdicts, 1)
         if v["desc"]
-        and n not in postponed
-        and (v["verdict"] != FIX or (landed and n in addressed))
-        and (v["verdict"] != SPLIT or (splits.get(n) or {}).get("ok"))
+        and n not in r.postponed
+        and (v["verdict"] != FIX or (r.landed and n in r.addressed))
+        and (v["verdict"] != SPLIT or (r.splits.get(n) or {}).get("ok"))
     ]
-    done = [addressed[n] for n in sorted(addressed)] if landed else []
-    desc_done = _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False
+    done = [r.addressed[n] for n in sorted(r.addressed)] if r.landed else []
+    return _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False
 
+
+def _final(ctx, mr, n: int, t: dict, v: dict, r: _Landed) -> tuple[str, str, dict] | None:
+    """Итоговый вердикт треда после правки и разделения → (вердикт, ответ, v); None — тред отложен на следующий
+    прогон (без ответа и дедупа). Правка не легла / разделение не вышло / «в другом MR» не нашлось — человеку."""
+    verdict, reply = v["verdict"], v["reply"]
+    where = _origin(mr, t["id"])
+    if n in r.postponed:  # сверх лимита правок
+        ctx.log.info(f"итог {where}: fix отложен (лимит правок за ход)")
+        return None
+    if verdict == FIX:
+        if n in r.addressed and r.landed:
+            reply = f"Поправил в {r.sha}: {r.addressed[n].rstrip('.')}."
+            if v["deferred"]:
+                reply += f"\n\nОстаётся (не закрыто этим MR, к обсуждению): {v['deferred']}"
+        elif r.coder_failed:  # ход кодера сорвался — не человеку: следующий прогон повторит
+            ctx.log.info(f"итог {where}: fix отложен (кодер не ответил)")
+            return None
+        else:  # кодер пропустил / правки нет / сборка красная
+            verdict = HUMAN
+    if verdict == SPLIT:
+        if n not in r.splits:  # одно разделение за прогон
+            ctx.log.info(f"итог {where}: split отложен (одно за прогон)")
+            return None
+        s = r.splits[n]
+        if s.get("ok"):
+            me_n = mr["id"].rsplit("!", 1)[-1]
+            how = (
+                " (в целевую ветку, собирается отдельно)"
+                if s["mode"] == "раздельно"
+                else f" (поверх !{me_n}, вливать после него)"
+            )
+            target = f"в {s['mr']}{how}" if s.get("mr") else "в отдельный MR"
+            reply = (
+                f"Разделил: {v.get('title') or 'вторая часть'} — {target}; здесь в {s['sha']} эти файлы "
+                f"({len(s['files'])}) вернул как в целевой ветке." + (f"\n\n{v['reply']}" if v["reply"] else "")
+            )
+        else:
+            v, verdict = {**v, "why": f"разделение не вышло: {s.get('why', '')}"}, HUMAN
+    if verdict == ELSEWHERE:
+        reply, why = _elsewhere(ctx, mr, t, v)
+        if not reply:
+            v, verdict = {**v, "why": why}, HUMAN
+    return verdict, reply, v
+
+
+def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.Counter, dict]:
+    """Ответы в треды MR (fix/answer/split/elsewhere), «человеку» — в ЛС, остальное — только дедуп.
+    → (счётчики по вердиктам + skip/posted, id нот ответов по вердиктам — для ссылок в уведомлении)."""
+    gl = ctx.services.gitlab
     me = gl.me()
     last = {t["id"]: _answered(t, me) for t in gl.unresolved_threads(mr["id"])}
-    n_fix = n_ans = n_human = n_skip = posted = 0
-    links = {FIX: [], ANSWER: [], SPLIT: [], ELSEWHERE: []}  # id нот ответов — строка уведомления со ссылками
+    count = collections.Counter()
+    links = {FIX: [], ANSWER: [], SPLIT: [], ELSEWHERE: []}
     for n, (t, v) in enumerate(zip(threads, verdicts), 1):
-        verdict, reply = v["verdict"], v["reply"]
-        if n in postponed:  # сверх лимита правок — не отвечаем и не в дедуп: возьмёт следующий прогон
-            ctx.log.info(f"итог {_origin(mr, t['id'])}: fix отложен (лимит правок за ход)")
+        final = _final(ctx, mr, n, t, v, r)
+        if final is None:
             continue
-        if verdict == FIX:
-            if n in addressed and (pushed or (ctx.dry_run and sha)):
-                reply = f"Поправил в {sha}: {addressed[n].rstrip('.')}."
-                if v["deferred"]:
-                    reply += f"\n\nОстаётся (не закрыто этим MR, к обсуждению): {v['deferred']}"
-            elif coder_failed:  # ход кодера сорвался — не человеку и не в дедуп: следующий прогон повторит
-                ctx.log.info(f"итог {_origin(mr, t['id'])}: fix отложен (кодер не ответил)")
-                continue
-            else:  # кодер пропустил / правки нет / сборка красная — человеку
-                verdict = HUMAN
-        if verdict == SPLIT:
-            if n not in splits:  # одно разделение за прогон — остальные следующим, без ответа и дедупа
-                ctx.log.info(f"итог {_origin(mr, t['id'])}: split отложен (одно за прогон)")
-                continue
-            r = splits[n]
-            if r.get("ok"):
-                me_n = mr["id"].rsplit("!", 1)[-1]
-                how = (
-                    " (в целевую ветку, собирается отдельно)"
-                    if r["mode"] == "раздельно"
-                    else f" (поверх !{me_n}, вливать после него)"
-                )
-                where = f"в {r['mr']}{how}" if r.get("mr") else "в отдельный MR"
-                reply = (
-                    f"Разделил: {v.get('title') or 'вторая часть'} — {where}; здесь в {r['sha']} эти файлы "
-                    f"({len(r['files'])}) вернул как в целевой ветке."
-                    + (f"\n\n{v['reply']}" if v["reply"] else "")
-                )
-            else:
-                v = {**v, "why": f"разделение не вышло: {r.get('why', '')}"}
-                verdict = HUMAN
-        if verdict == ELSEWHERE:
-            reply, why = _elsewhere(ctx, mr, t, v)
-            if not reply:
-                v, verdict = {**v, "why": why}, HUMAN
-        ctx.log.info(f"итог {_origin(mr, t['id'])}: {verdict}")
-        if verdict in (FIX, ANSWER, SPLIT, ELSEWHERE):
+        verdict, reply, v = final
+        where = _origin(mr, t["id"])
+        ctx.log.info(f"итог {where}: {verdict}")
+        if verdict in links:
             if v["desc"]:
                 reply = _drop_desc_mentions(reply)
-            if desc_done and v["desc"]:
-                reply += "\n\nОписание MR поправлено."  # desc — задание ходу описания, не текст
+                if r.desc_done:
+                    reply += "\n\nОписание MR поправлено."  # desc — задание ходу описания, не текст
             if last.get(t["id"]):  # уже ответили (гонка/повтор) — не дублируем
                 _mark(ctx, mr, t)
                 continue
             if ctx.dry_run:
-                ctx.log.info(f"[dry] ответ {_origin(mr, t['id'])}:\n{reply}")
+                ctx.log.info(f"[dry] ответ {where}:\n{reply}")
             nid = ctx.effect(
                 "reply thread",
-                _origin(mr, t["id"]),
+                where,
                 lambda t=t, reply=reply: _reply(gl, mr, t["id"], reply) or t.get("last_note_id", ""),
                 audit=f"gitlab_comments.{verdict}",
                 audit_target=mr["id"],
                 detail=reply[:80],
             )
             if nid is not None:
-                posted += 1
+                count["posted"] += 1
                 links[verdict].append(nid)
-            n_fix += verdict == FIX
-            n_ans += verdict == ANSWER
+            count[verdict] += 1
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("gitlab_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
             why = (
-                skipped.get(n)
+                r.skipped.get(n)
                 or v.get("why")
                 or (v["task"] and f"правка не легла: {v['task']}")
                 or v["reply"]
                 or "триаж: решать тебе"
             )
             core.to_human(
-                ctx,
-                mr,
-                _thread_link(mr, t),
-                _short(why, 100),
-                once=f"fc:{_origin(mr, t['id'])}:{t.get('last_note_id', '')}",
+                ctx, mr, _thread_link(mr, t), _short(why, 100), once=f"fc:{where}:{t.get('last_note_id', '')}"
             )
-            n_human += 1
+            count[HUMAN] += 1
         else:
-            n_skip += 1
+            count["skip"] += 1
         _mark(ctx, mr, t)
-    if not ctx.dry_run:
-        ctx.ledger.set_state(_pending_key(mr), "")  # ответы разосланы
-    parts = []
-    if links[FIX]:
-        parts.append(ctx.links(mr, links[FIX], "поправил", f" в {sha[:8]}"))
-    if links[ANSWER]:
-        parts.append(ctx.links(mr, links[ANSWER], "ответил"))
-    if links[ELSEWHERE]:
-        parts.append(ctx.links(mr, links[ELSEWHERE], "взял правки в другие MR"))
-    for r in splits.values():
-        if r.get("ok") and r.get("mr"):
-            parts.append(f"разделил по ревью → {r['mr']} ({r['mode']})")
+    return count, links
+
+
+def _report(ctx, mr, links: dict, r: _Landed) -> None:
+    """Строка «что сделал» по MR для уведомления: ссылки на ответы и разделения."""
+    parts = [
+        ctx.links(mr, links[verdict], label, after)
+        for verdict, label, after in (
+            (FIX, "поправил", f" в {r.sha[:8]}"),
+            (ANSWER, "ответил", ""),
+            (ELSEWHERE, "взял правки в другие MR", ""),
+        )
+        if links[verdict]
+    ]
+    parts += [f"разделил по ревью → {s['mr']} ({s['mode']})" for s in r.splits.values() if s.get("ok") and s.get("mr")]
     if parts:
         ctx.report(mr, "; ".join(parts))
-    ctx.log.info(
-        f"fix {mr['id']}: fix={n_fix} answer={n_ans} human={n_human} ignore={n_skip} "
-        f"ответов={posted} push={'да' if pushed else 'нет'}"
-    )
-    return {
-        "mr": mr["id"],
-        "fixed": n_fix,
-        "answered": n_ans,
-        "human": n_human,
-        "skipped": n_skip,
-        "pushed": pushed,
-        "replied": posted,
-    }
-
-
 
 
 def _hold(ctx, mr, t, v) -> dict:
@@ -933,8 +885,6 @@ def _hold(ctx, mr, t, v) -> dict:
     )
     _mark(ctx, mr, t)
     return {"mr": mr["id"], "fixed": 0, "answered": 0, "human": 1, "skipped": 0, "pushed": False, "replied": 0}
-
-
 
 
 def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
@@ -956,7 +906,10 @@ def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
             left.append(f"{f['task'][:120]} (это сам MR — правка здесь, не в другом)")
             continue
         pd = act.policy(
-            ctx, {"verdict": "fix", "task": f["task"], "reply": "", "why": "", "mr": ""}, owner=me, mr=tgt["mr"],
+            ctx,
+            {"verdict": "fix", "task": f["task"], "reply": "", "why": "", "mr": ""},
+            owner=me,
+            mr=tgt["mr"],
             ticket=tgt["ticket"],
         )
         if pd["verdict"] != "fix":
@@ -987,8 +940,6 @@ def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
     return reply, ""
 
 
-
-
 def _commit_msg(threads, addressed) -> str:
     """Сообщение коммита правок: заголовок + пункт на тред (где, кто — что сделано). Пункт целиком (до 600
     симв.), перенос по 72: обрезка на 100 давала «процесс, о которо…» — по истории не понять, что поменялось."""
@@ -1011,11 +962,7 @@ def _commit_msg(threads, addressed) -> str:
     return head + ("\n\n" + "\n".join(lines) if lines else "")
 
 
-
-
 _land = work.land  # посадка правки — общая (agents/work.py)
-
-
 
 
 @registry.agent("gitlab_comments.report")
@@ -1027,8 +974,6 @@ def report(ctx, results):
         f"человеку={s['human']} пропуск={s['skipped']}"
     )
     return {"mrs": len(results), **s, "details": results}
-
-
 
 
 gitlab_comments = registry.pipeline(

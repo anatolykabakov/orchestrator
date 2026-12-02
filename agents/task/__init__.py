@@ -179,8 +179,11 @@ def _task_one(ctx, ticket):
     # 26.11 (ревью сессий ADAS-55515): авто-шаг и «дождались» подавались как слова владельца — модель сузила объём
     # тикета «по указанию владельца», которого не было
     auto = isinstance(ticket, dict) and ticket.get("source") == "auto"
-    author = "оркестратор (авто-шаг, НЕ слова владельца; объём тикета не меняет)" if auto else (
-        "владелец задачи (Mattermost, сейчас)")
+    author = (
+        "оркестратор (авто-шаг, НЕ слова владельца; объём тикета не меняет)"
+        if auto
+        else ("владелец задачи (Mattermost, сейчас)")
+    )
     sig = _task_sig(tk)  # до просьбы из чата: она — повод продолжить, а не изменение задачи
     if request:  # просьба из чата («тег выпустил — продолжай») — свежее всех комментариев тикета
         tk = {
@@ -241,7 +244,7 @@ def _task_one(ctx, ticket):
     if sid:
         if ctx.dry_run:  # сессию с откатанной правкой в ledger не пишем — только транскрипт
             eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-task-{ctx.run_id}.md"))
-            ctx.log.info(f"[dry] сессия {getattr(eng, 'name', 'opencode')} {sid}")
+            ctx.log.info(f"[dry] сессия {eng.name} {sid}")
         else:
             save_session(ctx, skey, sid, "task", eng)
     if not ctx.dry_run and (sid or plan.get("continued")):
@@ -286,7 +289,14 @@ def _task_one(ctx, ticket):
         if r.get("repo") and any(
             w in st
             for w in (
-                "красн", "не удался", "не запушено", "нет чекаута", "не отчитался", "пропущен", "на паузе", "всё ещё",
+                "красн",
+                "не удался",
+                "не запушено",
+                "нет чекаута",
+                "не отчитался",
+                "пропущен",
+                "на паузе",
+                "всё ещё",
                 "ждём сборку",
             )
         ):

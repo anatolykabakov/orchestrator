@@ -490,150 +490,210 @@ def _mr(ref: str) -> tuple[str, int]:
     return proj, int(iid)
 
 
+# --- проверки пунктов по виду: (ctx, unit, пункт, вид, ref) → заметка «закрыт» или "" -----------------------
+def _mr_gone(gl, mid: str) -> str:
+    """MR уже влит или закрыт → «MR merged/closed» (пункт про его тред/CI/голову больше не ждёт)."""
+    st = gl.mr_state(*_mr(mid)) or {}
+    return f"MR {st['state']}" if st.get("state") in ("merged", "closed") else ""
+
+
+def _ride_round(ctx, unit, p, t, ref) -> str:
+    """Накат прошёл: бот уже объявил следующий или пост версии старше суток."""
+    from orchestrator.agents.care.ride import ride_bot
+
+    post = ride_bot.latest_post(ctx, max_age_h=20)
+    return f"накат {ref} прошёл" if not post or post.get("version") != ref else ""
+
+
+def _merge(ctx, unit, p, t, ref) -> str:
+    gl = ctx.services.gitlab
+    st = gl.mr_state(*_mr(ref)) or {}
+    if st.get("state") == "closed":
+        return UNMERGED
+    if st.get("state") != "merged":
+        return ""
+    if t == "merge":
+        return "влит"
+    tags = gl.tags_containing(_mr(ref)[0], st.get("merge_sha", "")) if st.get("merge_sha") else []
+    return f"выпущен: {sorted(tags)[0]}" if tags else ""
+
+
+def _manual(ctx, unit, p, t, ref) -> str:
+    """«Ждём мержа и тега …rc…» из needs, записанный до пункта build (dep_pin)."""
+    from orchestrator.agents.care.mr import dep_pin
+
+    return dep_pin.built_dependency(ctx, unit, p.get("what", ""))
+
+
+def _build(ctx, unit, p, t, ref) -> str:
+    """ref — «пакет@проект»: сборка MR пакета по этой задаче или выпущенный stable."""
+    from orchestrator.agents.care.mr import dep_pin
+
+    name, _, project = ref.partition("@")
+    mr = dep_pin.source_mr(ctx, unit, project)
+    if not mr:  # MR пакета уже не открыт (влит/закрыт): ждать нечего — дальше пин на stable решает задача
+        return "MR пакета больше не открыт (влит или закрыт)"
+    built = dep_pin.mr_build(ctx, mr, name)
+    return f"сборка {built}" if built else ""
+
+
+def _review(ctx, unit, p, t, ref) -> str:
+    gl = ctx.services.gitlab
+    sig = gl.mr_signals(gl.get_mr(ref))
+    if t == "review":
+        return "ревьюер назначен" if sig.get("reviewers") else ""
+    need = max(1, int(sig.get("approvals_required", 1) or 1))
+    return f"апрувов {sig['approved']}/{need}" if sig.get("approved", 0) >= need else ""
+
+
+def _ride(ctx, unit, p, t, ref) -> str:
+    """Заезд — бег, снятый на сборке с фиксом (коммит прошивки бега), а не «фикс есть в ветке заезда»."""
+    import datetime as dt
+
+    from orchestrator.services.bags import DEFAULT_API, catalog
+    from orchestrator.services.facts import ride_with_fix
+
+    today = dt.date.today()
+    since = today - dt.timedelta(days=int(ctx.settings.get("prereqs.ride_days", 14)))
+    bag = ride_with_fix(ctx.services.gitlab, ref, catalog(DEFAULT_API, since, today, limit=300))
+    return f"заезд со сборкой с фиксом: {bag}" if bag else ""
+
+
+def _answer(ctx, unit, p, t, ref) -> str:
+    from orchestrator.services.disclosure import role_of
+
+    who = (p.get("who") or "").lower()
+    got = [
+        c
+        for c in ctx.services.jira.comments_full(unit)
+        if c.get("at", 0) > p["since"]
+        and not role_of(c.get("body", ""))
+        and not c.get("mine")
+        and (not who or who in f"{c.get('author', '')} {c.get('login', '')}".lower())
+    ]
+    return f"ответ {got[-1].get('author') or got[-1].get('login')}" if got else ""
+
+
+def _thread(ctx, unit, p, t, ref) -> str:
+    gl = ctx.services.gitlab
+    mid, _, tid = ref.partition("#")
+    if gone := _mr_gone(gl, mid):
+        return gone
+    th = next((x for x in gl.unresolved_threads(mid) if x.get("id") == tid), None)
+    if th is None:
+        return "тред решён"
+    v = str(th.get("last_voice") or "")
+    return "ответил" if v == "me" or (v.startswith("ai:") and v != "ai:review") else ""
+
+
+def _mr_ci(ctx, unit, p, t, ref) -> str:
+    gl = ctx.services.gitlab
+    return _mr_gone(gl, ref) or ("CI не красный" if (gl.ci(ref) or {}).get("status") != "failed" else "")
+
+
+def _mr_head(ctx, unit, p, t, ref) -> str:
+    gl = ctx.services.gitlab
+    mid, _, sha = ref.partition("@")
+    st = gl.mr_state(*_mr(mid)) or {}
+    if st.get("state") in ("merged", "closed"):
+        return f"MR {st['state']}"
+    return "новый коммит" if sha and not str(st.get("sha", "")).startswith(sha) else ""
+
+
+def _review_gap(ctx, unit, p, t, ref) -> str:
+    rv = units.get(ctx.ledger, ref, "review")
+    return "ревью задачи: чисто" if rv.get("done") or not rv.get("gaps") else ""
+
+
+def _analysis(ctx, unit, p, t, ref) -> str:
+    ar = units.get(ctx.ledger, ref, "analysis")
+    return "выводы полные" if ar.get("complete") and not ar.get("missing") else ""
+
+
+def _ticket_done(ctx, unit, p, t, ref) -> str:
+    rows = ctx.services.jira.search(f"key = {ref}", limit=1)
+    return "тикет закрыт" if rows and rows[0].get("status_category") == "done" else ""
+
+
+def _job_green(ctx, unit, p, t, ref) -> str:
+    proj, _, job = ref.partition("|")
+    snap = ctx.ledger.get_state(f"ci.failing.{proj}", "") or ""
+    return "больше не падает у других" if snap and f'"{job}"' not in snap else ""
+
+
+def _jira_reply(ctx, unit, p, t, ref) -> str:
+    key, _, cid = ref.partition("#")
+    cs = ctx.services.jira.comments_full(key)
+    at = next((c.get("at", 0) for c in cs if str(c.get("id")) == cid), None)
+    return "ответил в тикете" if at is not None and any(c.get("at", 0) > at and c.get("mine") for c in cs) else ""
+
+
+def _ride_check(ctx, unit, p, t, ref) -> str:
+    """Разбор бэга по чек-листу (возможность ride_check) — запись полная."""
+    res = units.get(ctx.ledger, unit, "ride_result") or {}
+    if not res.get("ok"):
+        return ""
+    _clean_ride(ctx, unit, ref.split("#")[0], res)
+    return f"заезд разобран: {res.get('bag', '')}, запись полная"
+
+
+def _legacy_rm(ctx, unit, p, t, ref) -> str:
+    """Легаси удалён (после N чистых заездов)."""
+    return _aw_legacy_rm(ctx, unit, ref.split("#")[0])
+
+
+def _mention(ctx, unit, p, t, ref) -> str:
+    mm = ctx.services.mattermost
+    me = getattr(mm.me(), "username", "")
+    posts = mm.thread(ref)
+    at = next((x.get("at", 0) for x in posts if x.get("post_id") == ref), None)
+    mine = at is not None and any(x.get("at", 0) > at and x.get("author") == me for x in posts)
+    return "ответил в треде" if mine else ""
+
+
+CHECKS = {
+    "ride_round": _ride_round,
+    "merge": _merge,
+    "release": _merge,
+    "manual": _manual,
+    "build": _build,
+    "review": _review,
+    "approval": _review,
+    "ride": _ride,
+    "answer": _answer,
+    "thread": _thread,
+    "mr_ci": _mr_ci,
+    "mr_head": _mr_head,
+    "review_gap": _review_gap,
+    "analysis": _analysis,
+    "ticket_done": _ticket_done,
+    "job_green": _job_green,
+    "jira_reply": _jira_reply,
+    "aw_formula": _aw_check,  # ref — нода; гейт формулы по MR задачи (прежние виды — так же)
+    "aw_contract": _aw_check,
+    "aw_gate": _aw_check,
+    "ride_check": _ride_check,
+    "aw_legacy_rm": _legacy_rm,
+    "mention": _mention,
+}
+
+
 def check_one(ctx, unit: str, p: dict) -> str:
     """Закрыт → короткая заметка; нет / не проверить — ''."""
-    gl, jira = ctx.services.gitlab, ctx.services.jira
     t, ref = p["kind"], p["ref"]
     old = re.match(r"^ride:(\d{4}\.\d+\.\d+):", ref) if t == "note" else None
     if old:  # записанные до правила ride_round — note с ключом ride:<версия>:…
         t, ref = "ride_round", old.group(1)
-    try:
-        if t == "ride_round":  # накат прошёл: бот уже объявил следующий или пост версии старше суток
-            from orchestrator.agents.care.ride import ride_bot
-
-            post = ride_bot.latest_post(ctx, max_age_h=20)
-            if not post or post.get("version") != ref:
-                return f"накат {ref} прошёл"
+    check = CHECKS.get(t)
+    if check:
+        try:
+            return check(ctx, unit, p, t, ref)
+        except Exception:  # noqa: BLE001 — не проверилось — в следующий раз
             return ""
-        if t in ("merge", "release"):
-            st = gl.mr_state(*_mr(ref)) or {}
-            if st.get("state") == "closed":
-                return UNMERGED
-            if st.get("state") != "merged":
-                return ""
-            if t == "merge":
-                return "влит"
-            tags = gl.tags_containing(_mr(ref)[0], st.get("merge_sha", "")) if st.get("merge_sha") else []
-            return f"выпущен: {sorted(tags)[0]}" if tags else ""
-        if t == "manual":  # «ждём мержа и тега …rc…» из needs, записанный до пункта build (dep_pin)
-            from orchestrator.agents.care.mr import dep_pin
-
-            return dep_pin.built_dependency(ctx, unit, p.get("what", ""))
-        if t == "build":  # ref — «пакет@проект»: сборка MR пакета по этой задаче или выпущенный stable
-            from orchestrator.agents.care.mr import dep_pin
-
-            name, _, project = ref.partition("@")
-            mr = dep_pin.source_mr(ctx, unit, project)
-            built = dep_pin.mr_build(ctx, mr, name) if mr else ""
-            if built:
-                return f"сборка {built}"
-            if not mr:  # MR пакета уже не открыт (влит/закрыт): ждать нечего — дальше пин на stable решает задача
-                return "MR пакета больше не открыт (влит или закрыт)"
-            return ""
-        if t in ("review", "approval"):
-            sig = gl.mr_signals(gl.get_mr(ref))
-            if t == "review":
-                return "ревьюер назначен" if sig.get("reviewers") else ""
-            need = max(1, int(sig.get("approvals_required", 1) or 1))
-            return f"апрувов {sig['approved']}/{need}" if sig.get("approved", 0) >= need else ""
-        if t == "ride":
-            # заезд — бег, снятый на сборке с фиксом (коммит прошивки бега), а не «фикс есть в ветке заезда»
-            import datetime as dt
-
-            from orchestrator.services.bags import DEFAULT_API, catalog
-            from orchestrator.services.facts import ride_with_fix
-
-            today = dt.date.today()
-            since = today - dt.timedelta(days=int(ctx.settings.get("prereqs.ride_days", 14)))
-            bag = ride_with_fix(gl, ref, catalog(DEFAULT_API, since, today, limit=300))
-            return f"заезд со сборкой с фиксом: {bag}" if bag else ""
-        if t == "answer":
-            from orchestrator.services.disclosure import role_of
-
-            cs = jira.comments_full(unit)
-            who = (p.get("who") or "").lower()
-            got = [
-                c
-                for c in cs
-                if c.get("at", 0) > p["since"]
-                and not role_of(c.get("body", ""))
-                and not c.get("mine")
-                and (not who or who in f"{c.get('author', '')} {c.get('login', '')}".lower())
-            ]
-            return f"ответ {got[-1].get('author') or got[-1].get('login')}" if got else ""
-        if t == "thread":
-            mid, _, tid = ref.partition("#")
-            st = gl.mr_state(*_mr(mid)) or {}
-            if st.get("state") in ("merged", "closed"):
-                return f"MR {st['state']}"
-            th = next((x for x in gl.unresolved_threads(mid) if x.get("id") == tid), None)
-            if th is None:
-                return "тред решён"
-            v = str(th.get("last_voice") or "")
-            return "ответил" if v == "me" or (v.startswith("ai:") and v != "ai:review") else ""
-        if t == "mr_ci":
-            st = gl.mr_state(*_mr(ref)) or {}
-            if st.get("state") in ("merged", "closed"):
-                return f"MR {st['state']}"
-            return "CI не красный" if (gl.ci(ref) or {}).get("status") != "failed" else ""
-        if t == "mr_head":
-            mid, _, sha = ref.partition("@")
-            st = gl.mr_state(*_mr(mid)) or {}
-            if st.get("state") in ("merged", "closed"):
-                return f"MR {st['state']}"
-            return "новый коммит" if sha and not str(st.get("sha", "")).startswith(sha) else ""
-        if t == "review_gap":
-            rv = units.get(ctx.ledger, ref, "review")
-            return "ревью задачи: чисто" if rv.get("done") or not rv.get("gaps") else ""
-        if t == "analysis":
-            ar = units.get(ctx.ledger, ref, "analysis")
-            return "выводы полные" if ar.get("complete") and not ar.get("missing") else ""
-        if t == "ticket_done":
-            rows = jira.search(f"key = {ref}", limit=1)
-            return "тикет закрыт" if rows and rows[0].get("status_category") == "done" else ""
-        if t == "job_green":
-            proj, _, job = ref.partition("|")
-            snap = ctx.ledger.get_state(f"ci.failing.{proj}", "") or ""
-            return "больше не падает у других" if snap and f'"{job}"' not in snap else ""
-        if t == "jira_reply":
-            key, _, cid = ref.partition("#")
-            cs = jira.comments_full(key)
-            at = next((c.get("at", 0) for c in cs if str(c.get("id")) == cid), None)
-            return (
-                "ответил в тикете" if at is not None and any(c.get("at", 0) > at and c.get("mine") for c in cs) else ""
-            )
-        if t in (
-            "aw_formula",
-            "aw_contract",
-            "aw_gate",
-        ):  # ref — нода; гейт формулы по MR задачи (прежние виды — так же)
-            return _aw_check(ctx, unit, p, t, ref)
-        if t == "ride_check":  # разбор бэга по чек-листу (возможность ride_check) — запись полная
-            res = units.get(ctx.ledger, unit, "ride_result") or {}
-            if not res.get("ok"):
-                return ""
-            _clean_ride(ctx, unit, ref.split("#")[0], res)
-            return f"заезд разобран: {res.get('bag', '')}, запись полная"
-        if t == "aw_legacy_rm":  # легаси удалён (после N чистых заездов)
-            return _aw_legacy_rm(ctx, unit, ref.split("#")[0])
-        if t == "mention":
-            mm = ctx.services.mattermost
-            me = getattr(mm.me(), "username", "")
-            posts = mm.thread(ref)
-            at = next((x.get("at", 0) for x in posts if x.get("post_id") == ref), None)
-            return (
-                "ответил в треде"
-                if at is not None and any(x.get("at", 0) > at and x.get("author") == me for x in posts)
-                else ""
-            )
-    except Exception:  # noqa: BLE001 — не проверилось — в следующий раз
-        return ""
-    if (
-        t in ("note", "mention")
-        and time.time() - p["since"] > float(ctx.settings.get("open_items.expire_days", 14)) * 86400
-    ):
+    # своей проверки нет (note): висит до срока; package — событием mr.bump, step — close_plan
+    if t == "note" and time.time() - p["since"] > float(ctx.settings.get("open_items.expire_days", 14)) * 86400:
         return "истёк срок без проверки"
-    return ""  # package — событием mr.bump; manual — командой; step — close_plan
+    return ""
 
 
 # --- джоба ---------------------------------------------------------------------------------------------------
@@ -709,8 +769,11 @@ def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
         if done:
             ctx.report(unit, "дождались: " + "; ".join(done)[:300])
         return False
-    if any(w["kind"] in (RESUME_KIND, "task.run") and str(w["key"]).startswith(unit + "@")
-           for st in ("queued", "running") for w in ctx.ledger.work_items(st, limit=200)):
+    if any(
+        w["kind"] in (RESUME_KIND, "task.run") and str(w["key"]).startswith(unit + "@")
+        for st in ("queued", "running")
+        for w in ctx.ledger.work_items(st, limit=200)
+    ):
         # продолжение уже стоит/идёт (событие пайплайна и джоба open-items закрыли пункты одновременно) — второй
         # task.resume шёл бы полным планом (ревью 26.11)
         return False

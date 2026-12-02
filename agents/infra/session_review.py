@@ -78,6 +78,32 @@ def _args(inp: dict) -> str:
     return " ".join(code.split())[:120]
 
 
+def _call_line(c: dict, seen: collections.Counter) -> str:
+    """Один вызов инструмента → строка хронологии с пометками (ошибка, повтор, огромный/обрезанный/пустой ответ)."""
+    st = c.get("state") or {}
+    name, args = c.get("name", "?"), _args(st.get("input") or {})
+    out = audit._tool_out(st)
+    failed = st.get("status") == "error"
+    err = st.get("error") or {}
+    # 26.11: повтор — тот же вызов целиком; по сводке args «повтором» выходила каждая правка того же файла
+    # и каждый другой JS вокруг того же gitlab_file (у !130 — 47 пометок)
+    key = f"{name} {json.dumps(st.get('input') or {}, sort_keys=True, ensure_ascii=False)}"
+    seen[key] += 1
+    flags = [
+        flag
+        for flag, hit in (
+            (f"ОШИБКА {err.get('type', '')}: {str(err.get('message', ''))[:100]}", failed),
+            ("Unknown tool", "Unknown tool" in out[:200]),
+            (f"повтор ×{seen[key]}", seen[key] > 1),
+            ("ОГРОМНЫЙ ответ", len(out) > 20000),
+            ("обрезан — следующий read с offset дальше это продолжение, не повтор", "[обрезано" in out),
+            ("пусто", not failed and not out.strip()),
+        )
+        if hit
+    ]
+    return f"    {name} {args[:140]} → {len(out)} зн." + (f" [{'; '.join(flags)}]" if flags else "")
+
+
 def digest(export: dict, events: list[str] | None = None, lim: dict | None = None) -> str:
     """Экспорт сессии → компактная хронология для ревьюера."""
     lim = {**DEFAULTS, **(lim or {})}
@@ -128,29 +154,7 @@ def digest(export: dict, events: list[str] | None = None, lim: dict | None = Non
             if think >= 3000:
                 head += f", рассуждения {think} знаков"
             lines.append(head)
-            for c in calls:
-                st = c.get("state") or {}
-                name, args = c.get("name", "?"), _args(st.get("input") or {})
-                out = audit._tool_out(st)
-                flags = []
-                if st.get("status") == "error":
-                    err = st.get("error") or {}
-                    flags.append(f"ОШИБКА {err.get('type', '')}: {str(err.get('message', ''))[:100]}")
-                if "Unknown tool" in out[:200]:
-                    flags.append("Unknown tool")
-                # 26.11: повтор — тот же вызов целиком; по сводке args «повтором» выходила каждая правка того же файла
-                # и каждый другой JS вокруг того же gitlab_file (у !130 — 47 пометок)
-                key = f"{name} {json.dumps(st.get('input') or {}, sort_keys=True, ensure_ascii=False)}"
-                seen[key] += 1
-                if seen[key] > 1:
-                    flags.append(f"повтор ×{seen[key]}")
-                if len(out) > 20000:
-                    flags.append("ОГРОМНЫЙ ответ")
-                if "[обрезано" in out:
-                    flags.append("обрезан — следующий read с offset дальше это продолжение, не повтор")
-                if st.get("status") != "error" and not out.strip():
-                    flags.append("пусто")
-                lines.append(f"    {name} {args[:140]} → {len(out)} зн." + (f" [{'; '.join(flags)}]" if flags else ""))
+            lines += [_call_line(c, seen) for c in calls]
     if last_text:
         lines.append(f"  итог хода: {' '.join(last_text.split())[:600]}")
     if events:
@@ -210,7 +214,8 @@ def events(ctx, name: str, since: float, sid: str = "", until: float | None = No
     # Проекты — ещё и репы из checkouts, названные в строках audit (target или detail)
     text = " ".join(f"{r[2]} {r[4]}" for r in rows)
     projects |= {
-        p for p in (ctx.settings.get("checkouts") or {})
+        p
+        for p in (ctx.settings.get("checkouts") or {})
         if re.search(rf"(?<![\w/-]){re.escape(p)}(?![\w/-])", text)  # целым путём: adas/x — не adas/x_tools
     }
     projects |= {r[2].split("!", 1)[0] for r in rows if r[1] == "git.push" and "/" in str(r[2])}
@@ -412,10 +417,14 @@ def _detail(r: dict) -> str:
     """Отчёт по сессии как ревью MR: шапка-замер, затем замечания «где → что видно → как исправить (куда)»."""
     rows = [f"📏 {r['facts']}" if r.get("facts") else "", _cut(r.get("summary", ""), 400)]
     order = ["blocker", "major", "minor"]
-    for f in sorted(r["fs"], key=lambda f: order.index(f.get("severity", "minor")) if f.get("severity") in order else 2)[:8]:
+    for f in sorted(
+        r["fs"], key=lambda f: order.index(f.get("severity", "minor")) if f.get("severity") in order else 2
+    )[:8]:
         at = f" **{f['at']}** —" if f.get("at") else ""
         where = f" · `{_where(f.get('where', ''))}`" if _where(f.get("where", "")) else ""
-        rows.append(f"{_SEV.get(f.get('severity'), '⚪')}{at} {_cut(f.get('evidence', ''))}\n→ {_cut(f.get('fix', ''))}{where}")
+        rows.append(
+            f"{_SEV.get(f.get('severity'), '⚪')}{at} {_cut(f.get('evidence', ''))}\n→ {_cut(f.get('fix', ''))}{where}"
+        )
     return "\n\n".join(x for x in rows if x) + f"\n\n_полный отчёт: `{r['path']}`_"
 
 
