@@ -85,6 +85,68 @@ class TestDigestPipeline(unittest.TestCase):
         self.assertIn("counts", out.value)
 
 
+class TestDigestDegraded(unittest.TestCase):
+    """27–30.11: таймаут Jira / 401 GitLab ронял весь дайджест (за 14 дней дошёл 8 раз) — теперь выходит с пометкой."""
+
+    def run_digest(self, env):
+        out = Runner(env.ctx_factory, env.ledger).run(registry.resolve("digest"), dry_run=True)
+        self.assertEqual(out.status, "ok", out.detail)
+        return out.value["digest"]
+
+    def env(self):
+        return build_environment(tempfile.mkdtemp(prefix="dig_"), quiet=True)
+
+    @staticmethod
+    def boom(*a, **k):
+        raise TimeoutError("<urlopen error timed out>")
+
+    def test_jira_down_uses_ticket_cache(self):
+        import json
+        import time as _t
+
+        env = self.env()
+        at = _t.time() - 3600
+        cache = {"at": at, "tickets": [{"id": "ADAS-7", "title": "из кэша", "status": "In Progress", "messages": []}]}
+        env.ledger.set_state("my_tickets", json.dumps(cache))
+        env.settings._data.setdefault("jira_close", {})["tickets_cache_s"] = 0  # кэш «протух» — идём в Jira
+        env.services.jira.poll = self.boom
+        text = self.run_digest(env)
+        self.assertIn(
+            f"⚠ Jira недоступна (таймаут) — задачи из кэша от {_t.strftime('%d.%m %H:%M', _t.localtime(at))}", text
+        )
+        self.assertIn("ADAS-7", text)
+
+    def test_jira_down_without_cache(self):
+        env = self.env()
+        env.services.jira.poll = self.boom
+        self.assertIn("⚠ Jira недоступна (таймаут) — задачи не показаны", self.run_digest(env))
+
+    def test_gitlab_401_digest_without_mrs(self):
+        import urllib.error
+
+        def unauthorized(*a, **k):
+            raise urllib.error.HTTPError("https://gl/api/v4/merge_requests", 401, "Unauthorized", {}, None)
+
+        env = self.env()
+        env.services.gitlab.open_mrs = unauthorized
+        self.assertIn("⚠ GitLab недоступен (HTTP 401) — MR не показаны", self.run_digest(env))
+
+    def test_healthy_digest_has_no_warning(self):
+        self.assertNotIn("⚠ Jira", self.run_digest(self.env()))
+
+    def test_jira_hygiene_section_reads_ticket_cache(self):
+        # было `_ctx.ledger` — NameError глотал except, раздел не выходил ни разу (лог: «гигиена Jira не собралась»)
+        import json
+
+        env = self.env()
+        tk = {"id": "ADAS-8", "title": "t", "status": "Backlog", "messages": [{"text": "описание задачи " * 5}]}
+        env.ledger.set_state("my_tickets", json.dumps({"at": 0, "tickets": [tk]}))
+        from unittest import mock
+
+        with mock.patch("orchestrator.services.facts.jira_hygiene", return_value=["  ADAS-8 в «Backlog» — проверка"]):
+            self.assertIn("🗂 JIRA НЕ ПО ФАКТУ\n  ADAS-8 в «Backlog» — проверка", self.run_digest(env))
+
+
 class TestThreads(unittest.TestCase):
     def test_split_by_last_author(self):
         threads = [

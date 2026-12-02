@@ -336,12 +336,49 @@ def build_units(tickets: list[dict], mrs: list[dict]) -> list[dict]:
 
 
 # --- агенты ----------------------------------------------------------------
+# run_id → чего нет в дайджесте этого прогона (Jira/GitLab недоступны) — строка под шапкой compose
+_DEGRADED: dict[str, list[str]] = {}
+
+
+def _down(e: Exception) -> str:
+    """Причина недоступности сервиса коротко: «HTTP 401», «таймаут», иначе тип исключения."""
+    code = getattr(e, "code", None)
+    if code:
+        return f"HTTP {code}"
+    return "таймаут" if "timed out" in str(e) else type(e).__name__
+
+
+def _tickets(ctx) -> tuple[list[dict], str]:
+    """Мои тикеты; Jira недоступна — последний кэш my_tickets (опросы джоб обновляют его каждые минуты) и пометка.
+    27–30.11: таймаут поиска Jira ронял весь дайджест — за 14 дней дошёл 8 раз."""
+    try:
+        return my_tickets(ctx), ""
+    except Exception as e:  # noqa: BLE001 — дайджест без свежих тикетов лучше, чем никакого
+        try:
+            got = ctx.ledger.get_json("my_tickets", {}) or {}
+        except ValueError:
+            got = {}
+        at = float(got.get("at", 0) or 0)
+        why = f"Jira недоступна ({_down(e)})"
+        if not at:
+            return [], f"{why} — задачи не показаны"
+        return got.get("tickets") or [], f"{why} — задачи из кэша от {time.strftime('%d.%m %H:%M', time.localtime(at))}"
+
+
 def _collect(ctx) -> list[dict]:
     gl = ctx.services.gitlab
-    tickets = my_tickets(ctx)
-    me = gl.me()
+    tickets, note = _tickets(ctx)
+    notes = [note] if note else []
+    try:
+        me, opened = gl.me(), gl.open_mrs()
+    except Exception as e:  # noqa: BLE001 — 29.11: 401 GitLab весь день — дайджеста не было вовсе
+        me, opened = "", []
+        notes.append(f"GitLab недоступен ({_down(e)}) — MR не показаны")
+    if notes:
+        ctx.log.warn("digest: " + "; ".join(notes))
+        _DEGRADED[ctx.run_id] = notes
     mrs = []
-    for m in gl.open_mrs():
+    for m in opened:
         sig = gl.mr_signals(m)
         sig.update(thread_split(m.get("threads", []), me))
         sig["mr"] = m  # полный MR — для сессии задачи (ветка/sha/треды)
@@ -732,6 +769,7 @@ def compose(ctx, units):
         f"🔥 ждут тебя {you} · ⏳ ждут других {others} · "
         f"📝 драфты {counts.get('draft', 0)} · 💤 {counts.get('stale', 0)}"
     ]
+    out += [f"⚠ {n}" for n in _DEGRADED.pop(ctx.run_id, [])]
     for sec_key, _, title in sorted({v for v in _SECTION.values()}, key=lambda x: x[1]):
         sec_units = [u for u in units if _SECTION[u["bucket"]][0] == sec_key]
         if not sec_units:
@@ -794,11 +832,9 @@ def compose(ctx, units):
         if lines:
             out += ["\n" + title] + lines
     try:  # гигиена Jira по кэшам (без запросов): статус не по факту, без описания
-        import json as _json
-
         from orchestrator.services.facts import jira_hygiene
 
-        tickets = _ctx.ledger.get_json("my_tickets", {}).get("tickets") or []
+        tickets = ctx.ledger.get_json("my_tickets", {}).get("tickets") or []
         from orchestrator.services import units as unitstore
 
         tm = {
