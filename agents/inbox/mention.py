@@ -95,7 +95,7 @@ def session_turn(ctx, eng, tgt: dict, prompt_fn, tag: str):
         stream_path=os.path.join(tracedir, f"oc-{tag}-{ctx.run_id}.jsonl"),
         **({"fork": True} if sid else {}),
     )
-    if sid and fsid and fsid != sid and hasattr(eng, "delete_session"):
+    if sid and fsid and fsid != sid:
         eng.delete_session(fsid, workspace(ctx))  # форк решения — одноразовый (ревью 26.11: форки не удалялись)
     return (data if isinstance(data, dict) else None), fsid
 

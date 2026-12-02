@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 
 from orchestrator.core.slots import model_turn
+from orchestrator.services.engines.base import EngineBase
 
 
 def _bin() -> str:
@@ -73,7 +74,7 @@ def _env(cwd: str | None = None) -> dict:
     return env
 
 
-class OpencodeService:
+class OpencodeService(EngineBase):
     name = "opencode"
 
     def __init__(
@@ -413,7 +414,7 @@ class OpencodeService:
             return ""
 
 
-class FakeOpencode:
+class FakeOpencode(EngineBase):
     """Заглушка движка для офлайна/тестов (ctx.services.opencode без реального opencode)."""
 
     name = "opencode"

@@ -563,11 +563,7 @@ def _code_fix_locked(ctx, mr, actions):
     wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
     if not wt:
         raise SkipItem(f"{mr['id']}: не удалось подготовить чекаут для фикса")
-    job = {}
-    if hasattr(gl, "failed_trace"):  # имя и стадия упавшей джобы — модель не угадывает, что именно упало (аудит 21.11)
-        job, raw = gl.failed_trace(mr["id"])
-    else:
-        raw = gl.trace(mr["id"]) or ""
+    job, raw = gl.failed_trace(mr["id"])  # имя и стадия упавшей джобы — модель не угадывает, что упало (аудит 21.11)
     # цельный трейс не влазит в окно — отфильтрованные строки ошибок.
     trace = trace_errors(raw) if raw else "(трейс пуст)"
     if job:

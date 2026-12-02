@@ -138,7 +138,7 @@ class TestIsolatedCheckout(unittest.TestCase):
         os.makedirs(os.path.join(user, "depend", "sdk"))
         os.makedirs(os.path.join(user, "mine"))
         open(os.path.join(user, "mine", "x"), "w").write("ручное")
-        gl = SimpleNamespace(host=lambda: "gl.invalid", token=lambda: "tok")
+        gl = SimpleNamespace(live=True, host=lambda: "gl.invalid", token=lambda: "tok")  # боевой GitLab — флаг live
         st = {"workspace": ws, "checkouts": {"g/proj": user}, "checkout_links": {"g/proj": ["depend/*"]}}
         wt = ensure_repo(st, gl, "g/proj", "feature")
         self.assertEqual(wt, daemon_path(st, "g/proj"))

@@ -13,6 +13,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
+from orchestrator.services.engines.base import EngineBase
 
 DESC = (
     "Результат\n- Вердикт по А: какое изменение между мостом 2.6.5 и мостом 2.7.0 даёт осцилляции.\n"
@@ -20,7 +21,7 @@ DESC = (
 )
 
 
-class Eng:
+class Eng(EngineBase):
     def __init__(self, data):
         self.data, self.prompts = data, []
 

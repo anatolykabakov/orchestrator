@@ -12,6 +12,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab
+from orchestrator.services.engines.base import EngineBase
 
 DESC = "Шаг 2 контракта. Сделано: convert.cpp заполняет поле horizon_segment. " * 3
 
@@ -35,7 +36,7 @@ TRIAGE = {
 FIX = {"addressed": [{"n": 1, "summary": "сегмент только на кадрах с замером (lane_tracking.cpp:1531)"}], "skipped": []}
 
 
-class DevOpencode:
+class DevOpencode(EngineBase):
     def __init__(self, triage=TRIAGE, fix=FIX, description=DESC.replace("convert.cpp заполняет", "позже заполнит")):
         self.triage, self.fix, self.description, self.runs = triage, fix, description, []
 

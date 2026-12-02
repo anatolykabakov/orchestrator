@@ -12,6 +12,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
+from orchestrator.services.engines.base import EngineBase
 
 DESC = (
     "Что сделать:\n* актуализировать существующую доку по appware: параметр менеджер\n"
@@ -32,7 +33,7 @@ def _mr(iid, state, sha="aaa"):
     }
 
 
-class Eng:
+class Eng(EngineBase):
     def __init__(self, data):
         self.data, self.prompts = data, []
 

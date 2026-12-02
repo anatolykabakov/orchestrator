@@ -239,7 +239,7 @@ def _verify(ctx, eng, wt, sid: str, mr, findings: list[dict]) -> list[dict]:
     except Exception as e:  # noqa: BLE001 — проверка не состоялась: замечания остаются как есть
         ctx.log.info(f"{mr['id']}: проверка замечаний не состоялась ({type(e).__name__})")
         return findings
-    if fork_id and fork_id != sid and hasattr(eng, "delete_session"):
+    if fork_id and fork_id != sid:
         eng.delete_session(fork_id, wt)  # одноразовый форк: 26.11 форки — 25% базы opencode, не удалялись
     data = _extract_json(final) if final else None
     if not (isinstance(data, dict) and isinstance(data.get("findings"), list)) and final:

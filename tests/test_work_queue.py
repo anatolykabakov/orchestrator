@@ -14,6 +14,7 @@ from orchestrator.agents.inbox import queue as Q
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings, parse_yaml
+from orchestrator.services.engines.base import EngineBase
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORDS = {}
@@ -38,7 +39,7 @@ class TestLedgerQueue(unittest.TestCase):
         self.assertEqual(lg.work_requeue(), 0)
 
 
-class Oc:
+class Oc(EngineBase):
     """Свободный ход: отвечает по очереди из outs (последний — для всех следующих)."""
 
     def __init__(self, outs=("итог анализа",), fail=0):
@@ -205,7 +206,7 @@ class TestTicketFromThread(unittest.TestCase):
     ):
         seen = self.seen
 
-        class Oc:
+        class Oc(EngineBase):
             def run(self, prompt, **kw):  # ход чата: модель поняла просьбу завести задачу
                 return turn, "ses_thread"
 
@@ -389,7 +390,7 @@ class TestTaskFromChat(unittest.TestCase):
         )
 
     def ctx(self, out='```json\n{"actions": [{"do": "ADAS-54775"}]}\n```', dry=False):
-        class Oc:
+        class Oc(EngineBase):
             def run(self, prompt, **kw):
                 return out, "ses_t"
 

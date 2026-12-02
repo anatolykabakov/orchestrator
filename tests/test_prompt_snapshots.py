@@ -18,6 +18,7 @@ from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
 from orchestrator.tests._task_patch import patch_task
 from orchestrator.tests._mm_patch import patch_mm
+from orchestrator.services.engines.base import EngineBase
 
 SNAP = os.path.join(os.path.dirname(__file__), "snapshots")
 T0 = 1794470400.0  # 12.11.2026 — фиксированное время для детерминированных промптов
@@ -177,7 +178,7 @@ class TestGitlabChatPrompts(Snap):
         os.makedirs(os.path.join(tmp, "traces"))
         seen = []
 
-        class Oc:
+        class Oc(EngineBase):
             def run(self, prompt, **kw):
                 seen.append(prompt)
                 return "ответ", "ses_t"
@@ -223,7 +224,7 @@ class TestChatPrompts(Snap):
         os.makedirs(os.path.join(tmp, "traces"))
         seen = []
 
-        class Oc:
+        class Oc(EngineBase):
             def run(self, prompt, **kw):
                 seen.append(prompt)
                 return "ответ", "ses_c"
@@ -253,7 +254,7 @@ class TestInboxTicketPrompts(Snap):
         os.makedirs(os.path.join(tmp, "traces"))
         seen = []
 
-        class Oc:
+        class Oc(EngineBase):
             def run(self, prompt, **kw):  # ход чата: модель поняла просьбу завести задачу
                 return '```json\n{"actions": [{"ticket": "гейт скачка полосы"}]}\n```', "ses_c"
 
@@ -408,7 +409,7 @@ class _FPGit:
         self.ops.append(("merge_abort",))
 
 
-class _FPEng:
+class _FPEng(EngineBase):
     name = "opencode"
 
     def __init__(self, final):

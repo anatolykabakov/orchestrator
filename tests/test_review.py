@@ -13,6 +13,7 @@ from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab
+from orchestrator.services.engines.base import EngineBase
 
 DIFF = """--- a/src/x.cpp
 +++ b/src/x.cpp
@@ -25,7 +26,7 @@ DIFF = """--- a/src/x.cpp
 """
 
 
-class Eng:
+class Eng(EngineBase):
     name = "opencode"
 
     def __init__(self, run_out="", ask_out=""):

@@ -164,8 +164,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
     """Рабочее дерево репы на ветке MR в состоянии origin — в своём клоне демона (daemon_path).
     Клона нет — локальный клон ручного чекаута (объекты жёсткими ссылками) или, если ручного нет,
     клон с GitLab; дальше fetch + checkout ветки, чистка дерева (тёплый кэш сборки между MR)."""
-    # live = боевой GitlabLive (есть host/token); fake = офлайн-тест (git не трогаем)
-    live = hasattr(gitlab, "host") and hasattr(gitlab, "token")
+    live = getattr(gitlab, "live", False)  # боевой GitlabLive; FakeGitlab и тестовые заглушки — git не трогаем
     user = checkout_path(settings, project)
     dest = daemon_path(settings, project)
     if not live:
@@ -240,7 +239,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
 
 def fresh_worktree(settings, gitlab, project: str, base: str, new_branch: str, log=None) -> str | None:
     """Клон target-репо на дефолтной ветке + НОВАЯ ветка — для кросс-репо правки (task.work)."""
-    live = hasattr(gitlab, "host") and hasattr(gitlab, "token")
+    live = getattr(gitlab, "live", False)  # боевой GitlabLive; FakeGitlab и тестовые заглушки — git не трогаем
     if not live:
         return None  # офлайн-фейк кросс-репо MR не делает
     wt = ensure_repo(settings, gitlab, project, base, log)  # клон/чекаут базовой ветки

@@ -102,6 +102,8 @@ def parse_ref(ref: str) -> tuple[str, int]:
 class GitlabBase:
     """Общая основа GitlabLive: клиент self.cli, кто я, кодирование проекта, дискуссии, кэш."""
 
+    live = True  # есть сырой API (self.cli); у FakeGitlab — False
+
     # --- helpers ---------------------------------------------------------
     def me(self) -> str:
         if self._me is None:

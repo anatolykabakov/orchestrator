@@ -5,6 +5,7 @@ import unittest
 from orchestrator.agents import editor
 from orchestrator.core.settings import Settings
 from orchestrator.services import disclosure
+from orchestrator.services.engines.base import EngineBase
 
 SRC = (
     "Ход починки: сборка красная — упали тесты: gnss_full_cycle_aw (лог: /workspace/atom/orchestrator/var/traces/"
@@ -13,7 +14,7 @@ SRC = (
 )
 
 
-class Eng:
+class Eng(EngineBase):
     def __init__(self, out):
         self.out, self.calls = out, 0
 

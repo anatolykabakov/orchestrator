@@ -14,9 +14,10 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeJira
+from orchestrator.services.engines.base import EngineBase
 
 
-class Eng:
+class Eng(EngineBase):
     """Первый ход — предложения, следующие — проверки (по очереди из checks, по умолчанию ok)."""
 
     def __init__(self, data, checks=()):

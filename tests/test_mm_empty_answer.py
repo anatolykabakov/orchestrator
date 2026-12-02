@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from orchestrator.tests._stubs import StubEngine
 from orchestrator.agents.inbox import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -14,7 +15,7 @@ from orchestrator.core.settings import Settings
 class TestEmptyAnswer(unittest.TestCase):
     def test_empty_model_answer_raises(self):
         tmp = tempfile.mkdtemp()
-        oc = SimpleNamespace(run=lambda prompt, **kw: ("", "ses1"))
+        oc = StubEngine(run=lambda prompt, **kw: ("", "ses1"))
         ctx = Context(
             Settings({"chat": {"root": tmp}}),
             SimpleNamespace(opencode=oc),

@@ -338,7 +338,7 @@ def label_session(ctx, key: str, sid: str, eng=None) -> None:
     """Префикс заголовка сессии по задаче/MR — один раз на сессию (заголовок появляется после первого хода)."""
     eng = _eng(ctx, eng)
     label = session_label(key)
-    if not label or getattr(ctx, "dry_run", False) or not hasattr(eng, "label_session"):
+    if not label or getattr(ctx, "dry_run", False):
         return
     mark = f"session.labeled.{sid}"
     if ctx.ledger.get_state(mark, ""):

@@ -12,6 +12,7 @@ from orchestrator.agents.inbox import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
+from orchestrator.services.engines.base import EngineBase
 
 MR = {
     "id": "adas/infra/smoke!33",
@@ -32,7 +33,7 @@ MSG = {
 }
 
 
-class _Eng:
+class _Eng(EngineBase):
     def __init__(self, answers):
         self.answers, self.prompts = list(answers), []
 

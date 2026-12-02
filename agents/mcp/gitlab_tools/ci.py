@@ -20,13 +20,8 @@ def _ci_trace(a):
     from orchestrator.services.gitlab_api.live import trace_errors
 
     gl = C._gl()
-    if not hasattr(gl, "failed_trace"):
-        return trace_errors(gl.trace(a["mr"]) or "") or "(трейс пуст)"
     why: dict = {}
-    try:
-        job, raw = gl.failed_trace(a["mr"], str(a.get("job") or ""), why)
-    except TypeError:  # фейк/старый клиент без job/why
-        job, raw = gl.failed_trace(a["mr"])
+    job, raw = gl.failed_trace(a["mr"], str(a.get("job") or ""), why)
     if not raw:
         return f"(трейса нет: {why.get('reason') or 'упавших джоб нет или трейс пуст'})"
     errs = trace_errors(raw) or ""

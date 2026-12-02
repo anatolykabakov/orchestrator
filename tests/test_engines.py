@@ -13,9 +13,10 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services.engines.claude_code import ClaudeCodeService, _project_dir
+from orchestrator.services.engines.base import EngineBase
 
 
-class Eng:
+class Eng(EngineBase):
     def __init__(self, name, known=()):
         self.name, self.known = name, set(known)
 

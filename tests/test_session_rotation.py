@@ -12,9 +12,10 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services.engines import opencode as OC
 from orchestrator.services import units
+from orchestrator.services.engines.base import EngineBase
 
 
-class Eng:
+class Eng(EngineBase):
     name = "opencode"
 
     def __init__(self):

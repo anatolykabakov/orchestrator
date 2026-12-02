@@ -13,6 +13,7 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, FakeJira
 from orchestrator.tests._task_patch import patch_task
+from orchestrator.services.engines.base import EngineBase
 
 TICKET = {
     "id": "ADAS-1",
@@ -29,7 +30,7 @@ def _new_head():
     return lambda wt, *a: f"sha{next(n)}" if a[:1] == ("rev-parse",) else "sha"
 
 
-class Oc:
+class Oc(EngineBase):
     """analyze → plan; implement → done. Записывает промпты и агентов."""
 
     def __init__(self, plan, done=True):
@@ -256,7 +257,7 @@ class TestTask(unittest.TestCase):
         self.assertEqual(st, ["запушено", "запушено", "пропущен: нет поля в спеке"])
 
 
-class Seq:
+class Seq(EngineBase):
     """Ответы по очереди (план, решение, доводка…); пишет промпты, агентов, resume."""
 
     def __init__(self, *answers):

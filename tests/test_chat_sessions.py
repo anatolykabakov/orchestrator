@@ -9,6 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import StubEngine
 from orchestrator.agents.inbox import act, core
 from orchestrator.agents.inbox import mention as MN
 from orchestrator.agents.inbox import mm as MM
@@ -19,6 +20,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import units
+from orchestrator.services.engines.base import EngineBase
 
 MR = {
     "id": "adas/mw/adcu/adcu_soc_sw!2830",
@@ -64,7 +66,7 @@ class _Base(unittest.TestCase):
     def ctx(self, oc=None, settings=None):
         c = Context(
             Settings({"workspace": self.tmp, **(settings or {})}),
-            SimpleNamespace(opencode=oc, mattermost=self.mm, gitlab=self.gl, jira=self.jira),
+            SimpleNamespace(opencode=oc or StubEngine(), mattermost=self.mm, gitlab=self.gl, jira=self.jira),
             self.ledger,
             Logger(quiet=True),
             dry_run=False,
@@ -165,7 +167,7 @@ class TestPolicy(_Base):
 class TestMentionTask(_Base):
     def test_task_on_my_ticket_queued_with_request(self):
         answers = [{"help": True, "session": "task:ADAS-7"}, {"verdict": "task", "task": "добавить шаг потребителя"}]
-        oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
+        oc = StubEngine(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
         msg = {
             "post_id": "p1",
             "channel_id": "c1",
@@ -212,7 +214,7 @@ class TestMentionFixes(_Base):
                 "human": "добавить Ивана в ревьюеры nav!418",
             },
         ]
-        oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
+        oc = StubEngine(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
         ctx = self.ctx(oc, settings={"autonomy": {"fix_my_mr": {"other": "notify"}}})
         with (
             mock.patch.object(act, "open_task_session", return_value=("s0", "")),
@@ -234,14 +236,14 @@ class TestMentionFixes(_Base):
 
     def test_gitlab_down_defers_instead_of_guessing(self):
         self.gl.open_mrs = lambda: (_ for _ in ()).throw(TimeoutError("timed out"))
-        oc = SimpleNamespace(run_json=lambda prompt, **kw: ({"help": True, "session": ""}, "s1"))
+        oc = StubEngine(run_json=lambda prompt, **kw: ({"help": True, "session": ""}, "s1"))
         with self.assertRaises(RuntimeError):
             from orchestrator.agents.inbox import mention
 
             mention.handle(self.ctx(oc), dict(self.MSG), self.MSG["text"], "")
 
 
-class _Oc:
+class _Oc(EngineBase):
     def __init__(self, text="ответ", route=None):
         self.text, self.route, self.calls = text, route, []
 
@@ -454,7 +456,7 @@ class TestCards(_Base):
         from orchestrator.services import units
 
         answers = [{"help": True, "session": "mr:adas/infra/smoke!33"}, {"verdict": "answer", "reply": "уже в 33e3dc8"}]
-        oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
+        oc = StubEngine(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
         msg = {
             "post_id": "p1",
             "channel_id": "c1",
@@ -547,7 +549,7 @@ class TestFollow(_Base):
             },
             {"help": False, "why": "DMS — не моя работа"},
         ]
-        oc = SimpleNamespace(run_json=lambda prompt, **kw: (answers.pop(0), "s"))
+        oc = StubEngine(run_json=lambda prompt, **kw: (answers.pop(0), "s"))
         ctx = self.ctx(oc)
         items = F.select(ctx, None)
         self.assertEqual([i["root"] for i in items], ["r1"])  # сводка демона (d1) — не тред о работе
@@ -703,7 +705,7 @@ class TestDirectMessages(_Base):
                 "s1",
             )
 
-        ctx = self.ctx(SimpleNamespace(run_json=run_json))
+        ctx = self.ctx(StubEngine(run_json=run_json))
         from orchestrator.agents.inbox import mention as MN2
 
         msgs = MN2.poll(ctx)

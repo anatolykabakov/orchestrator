@@ -81,7 +81,7 @@ class FakeGitlab:
                 t["resolved"] = True
         self.resolved.append((mr_id, thread_id))
 
-    def set_description(self, mr_id: str, body: str):
+    def set_description(self, mr_id: str, body: str, role: str = "fix_comments"):
         self.descriptions[mr_id] = body
 
     # --- CI / rebase (fix_pipeline) --------------------------------------
@@ -97,7 +97,7 @@ class FakeGitlab:
     def is_empty(self, mr_id: str) -> bool:
         return bool((self.get_mr(mr_id) or {}).get("empty"))
 
-    def rebase(self, mr_id: str) -> str:
+    def rebase(self, mr_id: str, wait: float = 180.0, poll: float = 3.0) -> str:
         m = self.get_mr(mr_id)
         if m and m.get("rebase_error"):  # серверный rebase падает (конфликт по коммитам)
             return m["rebase_error"]
@@ -115,7 +115,7 @@ class FakeGitlab:
             if j["id"] == job_id:
                 j["status"] = "pending"
 
-    def retry_pipeline(self, mr_id: str):
+    def retry_pipeline(self, mr_id: str, pipeline_id=None):
         m = self.get_mr(mr_id)
         if m and "ci" in m:
             m["ci"] = {**m["ci"], "status": "passed"}  # флейк прошёл на ретрае
@@ -187,6 +187,168 @@ class FakeGitlab:
             "mine": mr.get("mine", False),
         }
 
+    # --- остальной интерфейс GitlabLive (тест паритета: tests/test_fakes_parity.py) — офлайн-ответы «пусто» -------
+    live = False  # сырого API (cli) нет — агенты, которым он нужен, проверяют gl.live, а не hasattr(gl, "cli")
+
+    def changes(self, mr_id: str) -> list[dict]:
+        return []
+
+    def create_mr(self, project: str, source: str, target: str, title: str, description: str = "", role: str = "task"):
+        iid = 900 + len(self.created)
+        self.created.append({"project": project, "source": source, "target": target, "title": title, "iid": iid})
+        return f"{project}!{iid}"
+
+    def default_branch(self, project: str) -> str:
+        return "master"
+
+    def edit_note(self, mr_id: str, note_id: str, text: str, role: str = "chat"):
+        self.edited.append((mr_id, note_id, text))
+
+    def failed_trace(self, mr_id: str, job: str = "", why: dict | None = None) -> tuple[dict, str]:
+        """Как у GitlabLive: (упавшая джоба {name, stage, id}, трейс). Джоба — из jobs MR со статусом failed (если
+        есть), трейс — trace(mr): офлайн-ответ тот же, что раньше давал gl.trace."""
+        failed = [j for j in self.jobs(mr_id) if j.get("status") == "failed"]
+        if job:
+            failed = [j for j in failed if str(j.get("id")) == str(job) or j.get("name") == job]
+        hit = failed[0] if failed else {}
+        info = {"name": hit.get("name", ""), "stage": hit.get("stage", ""), "id": hit.get("id")} if hit else {}
+        raw = self.trace(mr_id)
+        if why is not None and not raw:
+            why["reason"] = "трейс пуст"
+        return info, raw
+
+    def file(self, project: str, path: str, ref: str = "HEAD", start: int = 1, end: int = 0, max_chars: int = 0) -> str:
+        return self.raw_file(project, path, ref)
+
+    def grep(self, project: str, query: str, ref: str | None = None, limit: int = 100) -> list[tuple]:
+        return []
+
+    def group_grep(self, group: str, query: str, limit: int = 300, budget_s: float = 0, stats: dict | None = None):
+        return []
+
+    def group_projects(self, group: str, limit: int = 300, search: str = "") -> list[str]:
+        return sorted({m["project"] for m in self.mrs if m["project"].startswith(group)})
+
+    def host(self) -> str:
+        return "gitlab.fake"
+
+    def job_artifact(self, mr_id: str, job_id, path: str) -> str:
+        return ""
+
+    def me(self) -> str:
+        return "me"
+
+    def mr_notes(self, mr_id: str) -> list[dict]:
+        return []
+
+    def mrs_of_branch(self, project: str, branch: str) -> list[dict] | None:
+        return [m for m in self.mrs if m["project"] == project and m.get("branch") == branch]
+
+    def my_id(self) -> int | None:
+        return None
+
+    def qwen_threads(self, trigger: str = "@qwen", limit: int = 10) -> list[dict]:
+        return []
+
+    def react_note(self, mr_id: str, note_id: str, emoji: str):
+        self.reactions.append((mr_id, note_id, emoji))
+
+    def unreact_note(self, mr_id: str, note_id: str, emoji: str):
+        self.reactions.append((mr_id, note_id, f"-{emoji}"))
+
+    def review_queue(self, projects=None) -> list[dict]:
+        return [m for m in self.open_mrs(projects) if not m.get("mine")]
+
+    def token(self) -> str:
+        return ""
+
+    def tree(self, project: str, path: str = "", ref: str = "HEAD", limit: int = 2000) -> list[str]:
+        return []
+
+    def __getattr__(self, name: str):
+        # списки записей заводятся при первом обращении (created, edited, reactions) — без правки __init__ у тестов,
+        # которые наследуют FakeGitlab со своим __init__
+        if name in ("created", "edited", "reactions"):
+            setattr(self, name, [])
+            return getattr(self, name)
+        raise AttributeError(name)
+
+
+class FakeMattermost:
+    """Mattermost офлайн: опросы — пусто, отправки записываются (posted/replies/edits/reactions/deleted)."""
+
+    def __init__(self, threads: dict[str, list[dict]] | None = None):
+        self.threads = threads or {}
+        self.posted: list[dict] = []
+        self.replies: list[tuple] = []
+        self.edits: list[tuple] = []
+        self.reactions: list[tuple] = []
+        self.deleted: list[str] = []
+        self.search_error = ""  # как у MattermostLive: последняя ошибка поиска @qwen
+        self._n = 0
+
+    def _id(self) -> str:
+        self._n += 1
+        return f"fakepost{self._n}"
+
+    def team_id(self) -> str:
+        return "team"
+
+    def me(self):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(id="me-id", username="me")
+
+    def search(self, terms: str, limit: int = 30) -> list[dict]:
+        return []
+
+    def channel_posts(self, channel_id: str, since_s: float, pages: int = 5) -> list[dict]:
+        return []
+
+    def permalink(self, post_id: str) -> str:
+        return f"https://mm.fake/pl/{post_id}"
+
+    def thread(self, post_id: str) -> list[dict]:
+        return list(self.threads.get(post_id, []))
+
+    def post(self, target: str, text: str):
+        pid = self._id()
+        self.posted.append({"id": pid, "channel": target, "text": text})
+        return pid
+
+    def post_thread(self, target: str, text: str, root_id: str | None = None) -> str:
+        pid = self._id()
+        self.posted.append({"id": pid, "channel": target, "text": text, "root": root_id})
+        return pid
+
+    def delete(self, post_id: str) -> None:
+        self.deleted.append(post_id)
+
+    def update_post(self, post_id: str, text: str) -> None:
+        self.edits.append((post_id, text))
+
+    def reply(self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat"):
+        self.replies.append((root_id, text))
+        return self._id()
+
+    def edit(self, post_id: str, text: str, role: str = "chat") -> None:
+        self.edits.append((post_id, text))
+
+    def react(self, post_id: str, emoji: str) -> None:
+        self.reactions.append((post_id, emoji))
+
+    def unreact(self, post_id: str, emoji: str) -> None:
+        self.reactions.append((post_id, f"-{emoji}"))
+
+    def poll_mentions_of_me(self, limit: int = 20, max_age_s: int = 21600) -> list[dict]:
+        return []
+
+    def poll_dms_to_me(self, max_age_s: int = 21600, channels: int = 20, context: int = 12) -> list[dict]:
+        return []
+
+    def poll_mentions(self, trigger: str = "@qwen", limit: int = 20, channel_max_age_s: int = 86400) -> list[dict]:
+        return []
+
 
 class FakeJira:
     """Минимальная Jira: тикеты + переходы статуса."""
@@ -223,11 +385,13 @@ class FakeJira:
         return to_status
 
     def create(
-        self, project: str, issue_type: str, summary: str, description: str = "", extra: dict | None = None
+        self, project: str, issue_type: str, summary: str, description: str = "", extra: dict | None = None,
+        epic: str = "",
     ) -> str:
         key = f"{project}-{900 + len(self.tickets)}"
         self.tickets.append(
-            {"id": key, "title": summary, "description": description, "type": issue_type, "extra": dict(extra or {})}
+            {"id": key, "title": summary, "description": description, "type": issue_type, "extra": dict(extra or {}),
+             "epic": epic}
         )
         return key
 

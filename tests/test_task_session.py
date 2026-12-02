@@ -15,9 +15,10 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeGitlab, ensure_repo
+from orchestrator.services.engines.base import EngineBase
 
 
-class RecOpencode:
+class RecOpencode(EngineBase):
     """Пишет вызовы; «знает» сессии, которые сам выдал или которые переданы в known."""
 
     def __init__(self, known=(), json_data=None, on_run=None):
@@ -257,7 +258,7 @@ class TestDryForks(unittest.TestCase):
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings
 
-        class Eng:
+        class Eng(EngineBase):
             name = "opencode"
 
             def __init__(self):

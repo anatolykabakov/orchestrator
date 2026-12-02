@@ -16,6 +16,7 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.services import FakeJira
 from orchestrator.services.disclosure import mark
+from orchestrator.services.engines.base import EngineBase
 
 NOW = time.time()
 
@@ -24,7 +25,7 @@ def _c(i, login, body, ago_h=1):
     return {"id": str(i), "author": login.title(), "login": login, "at": NOW - ago_h * 3600, "body": body}
 
 
-class Eng:
+class Eng(EngineBase):
     def __init__(self, items, work=None):
         self.items, self.work, self.prompts, self.agents = items, work, [], []
 

@@ -19,6 +19,7 @@ import tempfile
 from pathlib import Path
 
 from orchestrator.core.slots import model_turn
+from orchestrator.services.engines.base import EngineBase
 from orchestrator.services.engines.opencode import _extract_json
 
 _HERE = Path(paths.ROOT) / "services" / "mcp"  # MCP-серверы (запуск файлом)
@@ -84,7 +85,7 @@ def _project_dir(cwd: str) -> Path:
     return Path.home() / ".claude" / "projects" / slug
 
 
-class ClaudeCodeService:
+class ClaudeCodeService(EngineBase):
     name = "claude"
 
     def __init__(self, model: str | None = None, timeout: int = 3000, log=None, bin: str = "claude"):
