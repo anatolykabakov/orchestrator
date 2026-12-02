@@ -26,11 +26,12 @@ def normalize(d: dict) -> dict:
     """Ответ модели → {verdict, reply, task, why}; прежние формы: work + kind fix|read / work + mr → fix."""
     v = str(d.get("verdict") or "").strip()
     if v == "work":
-        v = (
-            "fix"
-            if d.get("kind") == "fix" or (d.get("mr") and d.get("kind") != "read")
-            else "task" if d.get("kind") == "task" else "read"
-        )
+        if d.get("kind") == "fix" or (d.get("mr") and d.get("kind") != "read"):
+            v = "fix"
+        elif d.get("kind") == "task":
+            v = "task"
+        else:
+            v = "read"
     return {
         "verdict": v if v in VERDICTS else "",
         "reply": str(d.get("reply") or "").strip(),
@@ -70,7 +71,7 @@ def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work:
         d.update(verdict="human", why=d.get("why") or why)
         return d
 
-    if v == "answer" and not d["reply"] or v in ("fix", "read", "task", "ticket") and not d["task"]:
+    if (v == "answer" and not d["reply"]) or (v in ("fix", "read", "task", "ticket") and not d["task"]):
         return to_human("модель не дала текста")
     if v in ("fix", "read", "task") and not can_work:
         return to_human("режим «только ответы»")
@@ -96,9 +97,7 @@ def policy(ctx, d: dict, *, owner: bool, mr: dict | None, ticket: str, can_work:
 def mine_ticket(ctx, key: str) -> bool:
     jira = ctx.services.jira
     try:
-        return (
-            bool(jira.search(f"key = {key} AND assignee = currentUser()", limit=1))
-        )
+        return bool(jira.search(f"key = {key} AND assignee = currentUser()", limit=1))
     except Exception:  # noqa: BLE001
         return False
 
@@ -243,11 +242,12 @@ def _draft_to_owner(ctx, to: dict, text: str, mr: dict | None) -> None:
 
     26.11 ADAS-51624: модель написала итог как черновик («в Jira не публиковал (нужен твой OK), текст ответа ниже»),
     а _reply опубликовал его Даниилу как ответ — комментарий, противоречащий сам себе."""
-    where = (
-        f"Jira {to['jira']['key']}" if "jira" in to
-        else f"тред {to['gl']['mr']}" if "gl" in to
-        else "тред MM"
-    )
+    if "jira" in to:
+        where = f"Jira {to['jira']['key']}"
+    elif "gl" in to:
+        where = f"тред {to['gl']['mr']}"
+    else:
+        where = "тред MM"
     mm = ctx.services.mattermost
     ctx.effect(
         "draft to owner",
@@ -345,8 +345,8 @@ def _ci_followup(ctx, ev) -> str:
         if f.get("told") == head:
             return ""
         what = ", ".join(failed) or status
-        text = (f"CI на `{head}`{ours} красный: {what}" + (f" — [пайплайн]({link})" if link else "")
-                + ". Разбираюсь; сам флаги и тесты из запроса не откатываю — если чинить нечем, скажу.")
+        text = f"CI на `{head}`{ours} красный: {what}" + (f" — [пайплайн]({link})" if link else "")
+        text += ". Разбираюсь; сам флаги и тесты из запроса не откатываю — если чинить нечем, скажу."
         if not ctx.dry_run:
             _say(ctx, f["to"], text)
             ctx.ledger.set_state(key, json.dumps({**f, "told": head}))

@@ -101,7 +101,7 @@ def discover(ctx, index: dict) -> int:
             continue
         for p in posts:
             text = p.get("text") or ""
-            if need not in text and not (key.startswith("mr:") and f"{t['mr']['id'].rsplit('/', 1)[-1]}" in text):
+            if need not in text and not (key.startswith("mr:") and t["mr"]["id"].rsplit("/", 1)[-1] in text):
                 continue
             if _from_daemon(text) or not p.get("root_id"):
                 continue
@@ -239,8 +239,7 @@ def check(ctx, item: dict) -> dict:
         _set(ctx, root, state)
         return {"root": root, "new": len(todo), "skipped": "не разобран"}
     counts = {"info": 0, "ask": 0, "noise": 0}
-    for it in core.by_n(data).items():
-        n, v = it
+    for n, v in core.by_n(data).items():
         if not 1 <= n <= len(todo):
             continue
         p, kind = todo[n - 1], str(v.get("kind") or "noise")
@@ -294,7 +293,7 @@ def _ask(ctx, p: dict, root: str, item: dict) -> None:
             ctx,
             item["unit"],
             "вопрос в треде",
-            f"{p.get('author')}: {p.get('text', '')[:120]} " f"(не разобрал: {type(e).__name__})",
+            f"{p.get('author')}: {p.get('text', '')[:120]} (не разобрал: {type(e).__name__})",
             once=f"follow-ask:{p['post_id']}",
         )
 

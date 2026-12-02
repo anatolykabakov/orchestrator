@@ -13,7 +13,6 @@ from orchestrator.agents.inbox.mm_base import (  # noqa: F401
 )
 
 
-
 def _posts_text(ctx, posts: list[dict]) -> str:
     """Посты → «автор: текст» (ассистент — «ассистент»), с потолком chat.thread_chars с конца."""
     from orchestrator.services.disclosure import is_ai
@@ -23,8 +22,6 @@ def _posts_text(ctx, posts: list[dict]) -> str:
     )
     cap = int(ctx.settings.get("chat.thread_chars", 8000))
     return "…" + text[-cap:] if len(text) > cap else text
-
-
 
 
 def _channel_block(ctx, msg, mm) -> str:
@@ -48,8 +45,6 @@ def _channel_block(ctx, msg, mm) -> str:
     return prompts.block(prompts.render("chat.channel", posts=text)) if text else ""
 
 
-
-
 def _thread_block(ctx, msg) -> str:
     """Тред, где позвали (сообщения до вызова): «что тут решили / по мотивам треда» — раньше модель видела
     только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена."""
@@ -67,25 +62,17 @@ def _thread_block(ctx, msg) -> str:
     return prompts.block(prompts.render("chat.thread", posts=text)) if text else ""
 
 
-
-
 HISTORY_Q = re.compile(
     r"(?i)почему|зачем|с какой стати|на каком основании|что (ты )?(сделал|поменял|правил|делал|менял)|как ты|"
     r"объясни|откуда (взял|это)|что было|по какой причине"
 )
 
 
-
-
 def _card(ctx, tgt: dict, ticket: str) -> str:
     """Карточка работы от кода (units.render: контекст, открытые пункты, события, треды) — вместо истории сессии."""
-    from orchestrator.services import units
-
     u = ticket or units.unit(tgt.get("mr"))
     lines = units.render(ctx.ledger, u) if u else []
     return prompts.block(f"# КАРТОЧКА РАБОТЫ {u}\n" + "\n".join(lines)) if lines else ""
-
-
 
 
 def _ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
@@ -94,7 +81,7 @@ def _ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
     from orchestrator.agents.care.ride import ride_pin
 
     branch = ride_pin.branch_of(*texts)
-    if branch or root_of(msg) == msg["post_id"] and root_only:
+    if branch or (root_only and root_of(msg) == msg["post_id"]):
         return branch
     mm = ctx.services.mattermost
     try:
@@ -103,8 +90,6 @@ def _ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
         ctx.log.info(f"chat: тред {root_of(msg)} не прочитан ({type(e).__name__})")
         posts = []
     return ride_pin.branch_of(*texts, *[p["text"] for p in (posts[:1] if root_only else posts)])
-
-
 
 
 def _ride_facts(ctx, msg, query: str) -> str:
@@ -124,8 +109,6 @@ def _ride_facts(ctx, msg, query: str) -> str:
         return ""
 
 
-
-
 def _target(ctx, msg, query: str) -> dict:
     """Сессия для @qwen: ссылка в сообщении/треде → привязка треда → ход по каталогу (chat.route, по умолч. вкл).
     → {key, skey, mr, ticket, label, where, warm}. Холодная сессия задачи (ещё не открыта) — ход в треде с
@@ -140,44 +123,35 @@ def _target(ctx, msg, query: str) -> dict:
         key = sessions.resolve(ctx, msg, mention.thread_posts(ctx, msg), index, bind=False)
         b = sessions.bound(ctx, msg.get("root_id") or msg["post_id"])
         b = b if b in index else ""
-        if not key and not (index and ctx.settings.get("chat.route", True)):
-            key = b
+        if not key and index and ctx.settings.get("chat.route", True):
+            route = sessions.route(
+                ctx,
+                ctx.services.opencode,
+                who="владелец",
+                thread=_thread_block(ctx, msg),
+                query=query,
+                cat=cat,
+                owner=True,
+                bound_to=b,
+            )
+            key = str(route.get("session") or "").strip()
         elif not key:
-            key = str(
-                sessions.route(
-                    ctx,
-                    ctx.services.opencode,
-                    who="владелец",
-                    thread=_thread_block(ctx, msg),
-                    query=query,
-                    cat=cat,
-                    owner=True,
-                    bound_to=b,
-                ).get("session")
-                or ""
-            ).strip()
+            key = b
     except Exception as e:  # noqa: BLE001 — без выбора сессии отвечаем в треде, как раньше
         ctx.log.info(f"chat: сессия не выбрана ({type(e).__name__}: {e})"[:200])
         index, key = {}, ""
     tgt = sessions.target(index, key, msg)
     mr, ticket = tgt["mr"], tgt["ticket"]
     tgt["warm"] = bool(tgt["key"]) and bool(ctx.ledger.get_state(tgt["skey"], ""))
+    tgt["where"] = ""
     if mr or ticket:
-        tgt["where"] = prompts.render(
-            "chat.where",
-            what=(
-                f"MR {mr['id']} «{mr.get('title', '')}» (ветка " f"{mr.get('branch', '')})"
-                if mr
-                else f"задача {ticket}"
-            )
-            + (f", тикет {ticket}" if mr and ticket else ""),
-            warm="" if tgt["warm"] else " " + prompts.text("chat.where_cold").strip(),
-        )
-    else:
-        tgt["where"] = ""
+        what = f"MR {mr['id']} «{mr.get('title', '')}» (ветка {mr.get('branch', '')})" if mr else f"задача {ticket}"
+        if mr and ticket:
+            what += f", тикет {ticket}"
+        warm = "" if tgt["warm"] else " " + prompts.text("chat.where_cold").strip()
+        tgt["where"] = prompts.render("chat.where", what=what, warm=warm)
     sessions.remember_thread(ctx, root, text=_query(ctx, msg), session=tgt["key"] or f"thread:{root}")
     if mr or ticket:  # тред по моей работе — слежу за ним (inbox/follow): что пишут без @ — в карточку
-        from orchestrator.services import units
         from orchestrator.agents.inbox import follow
 
         follow.follow(ctx, root, units.unit(mr, ticket), msg.get("channel_id", ""))

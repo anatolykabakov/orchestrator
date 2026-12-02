@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 from orchestrator.services import identity
 
 from orchestrator.agents.inbox import queue
@@ -23,8 +22,6 @@ DESCRIBE_KIND = "chat.describe"
 DIGEST_KIND = "chat.digest"
 
 
-
-
 @queue.handler(DESCRIBE_KIND)
 def run_describe(ctx, msg) -> dict:
     from orchestrator.agents.care.mr.precheck import describe
@@ -32,8 +29,6 @@ def run_describe(ctx, msg) -> dict:
     text = describe(ctx, msg["mr"])
     _reply(ctx, msg, text)
     return {"post": msg["post_id"]}
-
-
 
 
 @queue.handler(DIGEST_KIND)
@@ -44,8 +39,6 @@ def run_digest(ctx, msg) -> dict:
     text, _ = compose(ctx, narrate(ctx, _collect(ctx)))
     _reply(ctx, msg, text)
     return {"post": msg["post_id"], "chars": len(text)}
-
-
 
 
 def _request_with_thread(ctx, msg) -> str:
@@ -67,17 +60,13 @@ def _request_with_thread(ctx, msg) -> str:
         for p in posts
         if p["at"] > t0 and (not me or p.get("author") == me) and not is_ai(p["text"]) and "@qwen" not in p["text"]
     ]
-    return query + (
-        "\n\nУточнения владельца в треде (после просьбы):\n" + "\n".join(f"- {x}" for x in extra) if extra else ""
-    )
-
-
+    if not extra:
+        return query
+    return query + "\n\nУточнения владельца в треде (после просьбы):\n" + "\n".join(f"- {x}" for x in extra)
 
 
 def _done(r: dict) -> bool:
     return bool(r.get("mr")) or str(r.get("status") or "").startswith(("запушено", "dry"))
-
-
 
 
 def _task_summary(key: str, details: list[dict], commented: bool = True) -> str:
@@ -92,11 +81,10 @@ def _task_summary(key: str, details: list[dict], commented: bool = True) -> str:
         elif r.get("repo") and not _done(r):
             skipped += 1
             why.setdefault(r["repo"].rsplit("/", 1)[-1], str(r.get("status") or "не сделан")[:140])
-    head = (
-        f"{key} — MR: " + ", ".join(f"{_mr_link(m)} ({n} {_plural(n)})" for m, n in mrs.items())
-        if mrs
-        else f"{key} — MR не открыты"
-    )
+    if mrs:
+        head = f"{key} — MR: " + ", ".join(f"{_mr_link(m)} ({n} {_plural(n)})" for m, n in mrs.items())
+    else:
+        head = f"{key} — MR не открыты"
     if not skipped:
         return head
     reasons = "; ".join(f"{repo} — {st}" for repo, st in why.items())
@@ -104,16 +92,12 @@ def _task_summary(key: str, details: list[dict], commented: bool = True) -> str:
     return head + f"; не сделано: {skipped} — {reasons}{link}"
 
 
-
-
 def _plural(n: int) -> str:
-    return (
-        "правка"
-        if n % 10 == 1 and n % 100 != 11
-        else "правки" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "правок"
-    )
-
-
+    if n % 10 == 1 and n % 100 != 11:
+        return "правка"
+    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+        return "правки"
+    return "правок"
 
 
 @queue.handler(TASK_KIND)

@@ -12,13 +12,9 @@ CHAT_AGENT = "orc-chat"  # deploy/opencode-agents.json: чтение + MCP, bash
 WORK_KIND = "mm.chat"
 
 
-
-
 # 26.11 (ревью сессий): корни тредов notify (📣/📋/🧵/📈/🧐 …) без подписи ИИ — чат принял корень дневного треда
 # с подсказкой «@qwen …» за команду владельца и выдал pin с owner=True
 _DAEMON_POST = re.compile(r"^\s*(\*\*[\w .-]+\*\*|СТАТУС ·|📣|📋|🧵|📈|🧐|🩺|📊|🗓|📝)")  # 📝 — черновик мне в ЛС
-
-
 
 
 def _from_daemon(text: str) -> bool:
@@ -27,12 +23,8 @@ def _from_daemon(text: str) -> bool:
     return bool(_DAEMON_POST.match(text)) or is_ai(text)
 
 
-
-
 def _query(ctx, msg) -> str:
     return msg["text"].replace(ctx.settings.get("chat.trigger", "@qwen"), "").strip()
-
-
 
 
 def root_of(msg) -> str:
@@ -40,13 +32,9 @@ def root_of(msg) -> str:
     return msg.get("thread") or msg.get("root_id") or msg["post_id"]
 
 
-
-
 def thread_key(msg) -> str:
     """Сессия треда MM (ключ в ledger прежний); у лички — одна на канал."""
     return f"opencode.session.thread-{root_of(msg)}"
-
-
 
 
 def _short(text: str, n: int = 120) -> str:
@@ -54,22 +42,16 @@ def _short(text: str, n: int = 120) -> str:
     return one[:n] + ("…" if len(one) > n else "")
 
 
-
-
 def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
     """Свободный ход → текст ответа (как есть, без отправки). С целью (MR / задача из inbox/sessions) — ход в
     ФОРКЕ её сессии: видит историю работы, а основная сессия остаётся для действий (чат её не засоряет). Форк —
     свой у треда: следующие сообщения треда продолжают его (беседа не теряется). Без цели — сессия треда."""
     from orchestrator.agents.inbox import sessions
-    from orchestrator.agents.taskctx import workspace
+    from orchestrator.agents.taskctx import ROTATE_TOKENS, _remember_size, _size, label_session, workspace
 
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     root = root_of(msg)
     skey = (tgt or {}).get("skey") or thread_key(msg)
-    from orchestrator.agents.taskctx import _remember_size, _size
-
-    from orchestrator.agents.taskctx import ROTATE_TOKENS
-
     limit = int(ctx.settings.get("session.rotate_tokens", ROTATE_TOKENS) or 0)
 
     def big(sid: str) -> bool:  # 26.11 (ревью сессий): ходы чата начинались с 206–255 тыс. токенов — у предела окна
@@ -83,7 +65,8 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
             ctx.log.info(f"chat: форк треда {root[:8]} разросся — новый форк от сессии {skey}")
             own = ""
         resume = own or (ctx.ledger.get_state(skey, "") or "")
-        fork_flag, cwd = bool(resume) and (not own or ctx.dry_run), workspace(ctx)
+        fork_flag = bool(resume) and (not own or ctx.dry_run)
+        cwd = workspace(ctx)
     else:
         resume = ctx.ledger.get_state(skey, "") or ""
         if big(resume):
@@ -102,8 +85,6 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
     )
     if sid and not ctx.dry_run:
         _remember_size(ctx, sid, ctx.services.opencode)  # размер контекста — для ротации следующим сообщением
-        from ..taskctx import label_session
-
         if skey != thread_key(msg):
             sessions.thread_fork(ctx, root, of=skey, sid=sid)  # основную сессию задачи не трогаем
         else:
@@ -129,8 +110,6 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
     return text
 
 
-
-
 def _send(ctx, msg, text: str) -> None:
     """Ответ в тред Mattermost — через шлюз эффекта (dry → лог, live → отправка → audit mm.reply). Во время хода
     по запросу (inbox/status) строка не публикуется, а уходит в общий ответ хода — одно сообщение на запрос."""
@@ -145,8 +124,6 @@ def _send(ctx, msg, text: str) -> None:
         audit="mm.reply",
         detail=text[:80],
     )
-
-
 
 
 def _reply(ctx, msg, text: str) -> int:

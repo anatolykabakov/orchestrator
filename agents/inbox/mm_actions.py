@@ -25,13 +25,10 @@ from orchestrator.agents.inbox.mm_context import (  # noqa: F401
 )
 
 
-
 _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 
 
 MAX_ACTIONS = 3
-
-
 
 
 # Обратная косая без допустимого JSON-продолжения — буквальная. \b и \f тоже: в ответе модели это \brief / \file
@@ -81,8 +78,6 @@ def actions(text: str) -> tuple[str, list[dict], bool]:
     return text, [], False
 
 
-
-
 def _run_actions(
     ctx, msg, query: str, text: str, acts: list[dict], tgt: dict | None = None, said: str | None = None
 ) -> dict:
@@ -125,8 +120,6 @@ def _run_actions(
     return out
 
 
-
-
 def _do(ctx, c) -> dict:
     """«do»: задача Jira в работу; «new» — тикет, заведённый этим же блоком."""
     key = c.new if c.arg.lower() == "new" else c.arg
@@ -137,8 +130,6 @@ def _do(ctx, c) -> dict:
         return {"dry_take": "new"}
     _send(ctx, c.msg, "не беру: тикет этим ходом не заведён — не знаю, какую задачу")
     return {"refused": c.arg}
-
-
 
 
 # 23.11 appware!376: «Снял паузу — задача снова в работе демона» — ход чата ничего не вызвал (инструмента паузы не
@@ -153,13 +144,9 @@ _CLAIM = re.compile(
 UNBACKED_NOTE = "⚠️ _в этом ходе действий не выполнялось — то, что ниже названо сделанным, не сделано; попроси явно_\n\n"
 
 
-
-
 def unbacked_claim(text: str) -> bool:
     """Ответ без действий заявляет сделанное над оркестратором/GitLab (снял паузу, закрыл тикет…)."""
     return bool(_CLAIM.search(text or ""))
-
-
 
 
 _URL = re.compile(r"https?://[^\s)\]>|\"']+")
@@ -215,11 +202,10 @@ def _make_ticket(ctx, msg, query: str) -> dict:
         return {"post": msg["post_id"], "draft": summary}
     jira = ctx.services.jira
     extra = ctx.settings.get("inbox.ticket_fields", {}) or {}  # обязательные поля проекта (ADAS: Team)
-    key = (
-        jira.create(project, itype, summary, description, extra=extra)
-        if extra
-        else jira.create(project, itype, summary, description)
-    )
+    if extra:
+        key = jira.create(project, itype, summary, description, extra=extra)
+    else:
+        key = jira.create(project, itype, summary, description)
     if not key:
         raise RuntimeError("Jira не вернула ключ тикета")
     core.mark(ctx, "chat", msg["post_id"])  # тикет заведён — повтор не должен завести второй
@@ -239,12 +225,9 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     return {"post": msg["post_id"], "ticket": key}
 
 
-
-
 def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict:
     """«ждём …» — пререквизит задачи разговора (care/open_items: тип по тексту — MR, релиз, пакет, заезд, ответ);
     «дождались …» — закрыть подходящий (или единственный открытый) и, если больше нечего ждать, продолжить задачу."""
-    from orchestrator.services import units
     from orchestrator.agents.care.tickets import open_items as OI
 
     unit = new or tgt.get("ticket") or (units.unit(tgt["mr"]) if tgt.get("mr") else "")
@@ -253,11 +236,10 @@ def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict
         return {"refused": what}
     if add:
         rows = OI.from_needs(ctx, unit, what, source="chat")
-        _send(
-            ctx,
-            msg,
-            f"записал в {unit}: ждём — " + "; ".join(r["what"] for r in rows) if rows else f"в {unit} это уже ждём",
-        )
+        if rows:
+            _send(ctx, msg, f"записал в {unit}: ждём — " + "; ".join(r["what"] for r in rows))
+        else:
+            _send(ctx, msg, f"в {unit} это уже ждём")
         return {"unit": unit, "added": len(rows)}
     opened = OI.open_list(ctx.ledger, unit, OI.OTHERS)
     words = {w for w in what.lower().split() if len(w) > 3}
@@ -269,16 +251,11 @@ def _take_wait(ctx, msg, what: str, tgt: dict, add: bool, new: str = "") -> dict
     for p in hit:
         OI.close(ctx, unit, p["id"], f"по твоей отметке: {what[:80]}")
     resumed = OI.maybe_resume(ctx, unit, [p["what"] for p in hit])
-    _send(
-        ctx,
-        msg,
-        f"отметил в {unit}: дождались — "
-        + "; ".join(p["what"] for p in hit)
-        + (" — продолжение задачи в очереди" if resumed else ""),
-    )
+    text = f"отметил в {unit}: дождались — " + "; ".join(p["what"] for p in hit)
+    if resumed:
+        text += " — продолжение задачи в очереди"
+    _send(ctx, msg, text)
     return {"unit": unit, "closed": len(hit), "resumed": resumed}
-
-
 
 
 def _fix_mr(ctx, msg, what: str, tgt: dict) -> dict | None:
@@ -300,8 +277,6 @@ def _fix_mr(ctx, msg, what: str, tgt: dict) -> dict | None:
     return mrs[0] if len(mrs) == 1 else None
 
 
-
-
 def _take_hold(ctx, msg, what: str, tgt: dict, on: bool) -> dict:
     """«pause» / «resume»: пауза на мой MR — gitlab-comments и fix-pipeline его не трогают, пока не сниму.
     MR — из текста (!N, ссылка) среди моих, иначе MR разговора / единственный MR задачи."""
@@ -319,24 +294,18 @@ def _take_hold(ctx, msg, what: str, tgt: dict, on: bool) -> dict:
         _send(ctx, msg, f"поставил на паузу {name}: {why} — комменты и пайплайн не трогаю, пока не снимешь")
     else:
         was = hold.resume(ctx, mr["id"])
-        _send(
-            ctx,
-            msg,
-            f"снял паузу с {name} (была: {was.get('who') or '?'} — {was.get('why') or '?'})"
-            if was
-            else f"на {name} паузы нет",
-        )
+        if was:
+            _send(ctx, msg, f"снял паузу с {name} (была: {was.get('who') or '?'} — {was.get('why') or '?'})")
+        else:
+            _send(ctx, msg, f"на {name} паузы нет")
     core.mark(ctx, "chat", msg["post_id"])
     return {"hold": mr["id"], "on": on}
 
 
-
-
 def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     """«fix»: правка в моём MR этого разговора — очередь work (сборка, push), итог «Сделал: … коммит» в тред."""
-    from orchestrator.agents.inbox import act
-
     from orchestrator.agents.care.ride import ride_pin
+    from orchestrator.agents.inbox import act
 
     ride = ride_pin.branch_of(what, msg.get("text", ""))
     if ride and not re.search(r"![0-9]+|merge_requests/[0-9]+", what):
@@ -358,8 +327,6 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
         _send(ctx, msg, f"взял правку в {mr['id'].rsplit('/', 1)[-1]}: {_short(what)} — коммит пришлю сюда")
     core.mark(ctx, "chat", msg["post_id"])
     return {"post": msg["post_id"], "fix": mr["id"], "queued": wid}
-
-
 
 
 def _take_pin(ctx, msg, what: str) -> dict:
@@ -386,8 +353,6 @@ def _take_pin(ctx, msg, what: str) -> dict:
     return {"post": msg["post_id"], "pin": branch, **{k: v for k, v in r.items() if k != "done"}}
 
 
-
-
 def _take_ride_update(ctx, msg, what: str) -> dict:
     """«ride_update»: влить master в накатную ветку (ride_pin.update); ветка — из действия, сообщения или треда."""
     from orchestrator.agents.care.ride import ride_pin
@@ -402,11 +367,7 @@ def _take_ride_update(ctx, msg, what: str) -> dict:
     return {"post": msg["post_id"], "ride_update": branch, **{k: v for k, v in r.items() if k != "kept"}}
 
 
-
-
 WHEN_READY = re.compile(r"когда\s+(?:будет\s+|станет\s+)?готов|как\s+(?:только\s+)?(?:будет\s+)?готов|после\s+гейта", re.I)
-
-
 
 
 def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
@@ -452,8 +413,6 @@ def _take_ride_merge(ctx, msg, what: str, tgt: dict) -> dict:
     return {"post": msg["post_id"], "ride_want": key}
 
 
-
-
 def _ride_mr(ctx, text: str, tgt: dict) -> dict | None:
     """Мой открытый MR adcu: !N из текста, MR разговора или единственный MR adcu тикета (fail-closed: mine)."""
     from orchestrator.agents.care.ride import ride_pin
@@ -479,8 +438,6 @@ def _ride_mr(ctx, text: str, tgt: dict) -> dict | None:
     return mrs[0] if len(mrs) == 1 else None
 
 
-
-
 def queue_task(ctx, msg, key: str, request: str):
     """Задание task.run по тикету с готовым запросом (упоминание: «<автор> в треде просит: …»); итог — в тред."""
     return queue.enqueue(
@@ -491,14 +448,10 @@ def queue_task(ctx, msg, key: str, request: str):
     )
 
 
-
-
 _WRITE = re.compile(
     r"(?i)\b(почини|исправь|поправь|закоммить|запушь|перезапусти|рестарт|опубликуй|напиши в (тикет|jira|mr)|"
     r"(добавь|оставь) комментари|внеси правк|правк[ау] в\b|в импорт)"
 )
-
-
 
 
 def _take_work(ctx, msg, task: str) -> dict:
@@ -523,11 +476,7 @@ def _take_work(ctx, msg, task: str) -> dict:
     return {"post": msg["post_id"], "queued": wid}
 
 
-
-
 _KEY = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
-
-
 
 
 def _take_task(ctx, msg, todo: str, change: bool = False, said: str = "") -> dict:
@@ -540,12 +489,10 @@ def _take_task(ctx, msg, todo: str, change: bool = False, said: str = "") -> dic
     jira = ctx.services.jira
     rows = jira.search(f"key = {key} AND assignee = currentUser()", limit=1) if key and jira else []
     if not rows:
-        text = (
-            f"не беру: {key} не найдена или назначена не на тебя"
-            if key
-            else f"не беру: не понял, какую задачу ({_short(todo, 80)})"
-        )
-        _send(ctx, msg, text)
+        if key:
+            _send(ctx, msg, f"не беру: {key} не найдена или назначена не на тебя")
+        else:
+            _send(ctx, msg, f"не беру: не понял, какую задачу ({_short(todo, 80)})")
         core.mark(ctx, "chat", msg["post_id"])
         return {"post": msg["post_id"], "refused": key or todo}
     from orchestrator.agents.inbox import act
@@ -553,18 +500,14 @@ def _take_task(ctx, msg, todo: str, change: bool = False, said: str = "") -> dic
     busy = act.task_busy(ctx, key)
     payload = {**msg, "ticket": key, **({"change": True} if change else {})}
     wid = None if busy else queue.enqueue(ctx, TASK_KIND, f"{key}#{msg['post_id']}", payload)
-    text = (
-        f"{key} уже в работе — итог напишу в её тред"
-        if busy
-        else f"взял: {key} — {rows[0].get('summary', '')}. Делаю: анализ, правки, MR по репам; ссылки пришлю сюда"
-    )
-    if busy or (wid and not re.search(rf"(?<![\w-]){re.escape(key)}(?!\d)", said or "")):
-        _send(ctx, msg, text)
+    if busy:
+        _send(ctx, msg, f"{key} уже в работе — итог напишу в её тред")
+    elif wid and not re.search(rf"(?<![\w-]){re.escape(key)}(?!\d)", said or ""):
+        summary = rows[0].get("summary", "")
+        _send(ctx, msg, f"взял: {key} — {summary}. Делаю: анализ, правки, MR по репам; ссылки пришлю сюда")
     core.mark(ctx, "chat", msg["post_id"])
     ctx.ledger.audit("chat.task", msg["post_id"], "ok" if not ctx.dry_run else "dry", key, run_id=ctx.run_id)
     return {"post": msg["post_id"], "task": key, "queued": wid}
-
-
 
 
 def _mr_link(ref: str) -> str:
@@ -572,11 +515,7 @@ def _mr_link(ref: str) -> str:
     return f"[{ref.rsplit('/', 1)[-1]}]({identity.gitlab_url()}/{proj}/-/merge_requests/{iid})" if iid else ref
 
 
-
-
 _ASK_TICKET = re.compile(r"завед|завест|заводи|оформ|тикет|задач[уиа]\b|в\s+jira|в\s+жир", re.I)
-
-
 
 
 def _ticket_asked(ctx, c) -> str:
@@ -585,8 +524,6 @@ def _ticket_asked(ctx, c) -> str:
     if _ASK_TICKET.search(c.query or ""):
         return ""
     return "задачу не завожу — в сообщении не просили; нужна — напиши «заведи задачу»"
-
-
 
 
 # --- возможности чата (agents/capabilities): порядок регистрации = порядок строк в промпте chat.mm -------------------------
@@ -659,8 +596,6 @@ def _register() -> None:
     caps.register(S("answer", "answer"))  # ответ фактами (политика act: answer) — не действие блока
 
 
-
-
 def _restore():
     from orchestrator.agents.inbox import restore
 
@@ -673,14 +608,10 @@ def _aw():
     return aw
 
 
-
-
 def _gitlab():
     from orchestrator.agents.inbox import gitlab
 
     return gitlab
-
-
 
 
 _register()

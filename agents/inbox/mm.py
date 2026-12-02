@@ -96,7 +96,6 @@ from orchestrator.agents.inbox.mm_work import (  # noqa: F401 — реэкспо
 )
 
 
-
 @registry.agent("chat.poll")
 def poll(ctx, _params):
     mm = ctx.services.mattermost
@@ -122,15 +121,7 @@ def poll(ctx, _params):
     return fresh + others
 
 
-
-
-
-
-
-
 CLOSE_CMD = re.compile(r"^\s*(?:закр(?:ой|ыть|ывай)|close)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
-
-
 
 
 FAST_CMD = re.compile(
@@ -156,8 +147,6 @@ REVIEW_CMD = re.compile(
 )
 
 
-
-
 _MR_REF = r"(?:mr\s+|мр\s+)?(\S*![0-9]+|https?://\S+/merge_requests/\d+)"
 
 
@@ -175,19 +164,13 @@ RESUME_CMD = re.compile(
 )
 
 
-
-
-def answer(ctx, msg, query: str) -> dict:
-    """Ход chat.mm в сессии нужной работы: ответ — в тред; блок действий (ticket / do / fix / background) —
-    исполнители по порядку (_run_actions)."""
+def _by_command(ctx, msg, query: str) -> dict | None:
+    """Команды, которые решает код, а не модель (дайджест, «мои задачи», уроки, ревью, пауза, закрытие).
+    None — не команда: дальше ход модели."""
     if DIGEST_CMD.match(query):  # «digest» — сам юзкейс дайджеста (ходы сессий задач — долго): в очередь work
         wid = queue.enqueue(ctx, DIGEST_KIND, msg["post_id"], dict(msg))
-        return {
-            "post": msg["post_id"],
-            "chars": _reply(
-                ctx, msg, "собираю дайджест — пришлю сюда через пару минут" if wid else "дайджест уже собирается"
-            ),
-        }
+        text = "собираю дайджест — пришлю сюда через пару минут" if wid else "дайджест уже собирается"
+        return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
     fast = FAST_CMD.match(query)
     if fast:  # «мои задачи / мои MR / что ждёт меня» — фактами из кода за секунды, без хода модели
         from orchestrator.services import facts
@@ -206,12 +189,8 @@ def answer(ctx, msg, query: str) -> dict:
     desc = DESCRIBE_CMD.match(query)
     if desc:  # «опиши <MR>» — черновик описания моего MR (ход модели — в очереди work)
         wid = queue.enqueue(ctx, DESCRIBE_KIND, msg["post_id"], {**msg, "mr": desc.group(1)})
-        return {
-            "post": msg["post_id"],
-            "chars": _reply(
-                ctx, msg, "пишу описание по диффу и тикету — отвечу сюда" if wid else "описание уже пишется"
-            ),
-        }
+        text = "пишу описание по диффу и тикету — отвечу сюда" if wid else "описание уже пишется"
+        return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
     rej = REJECT_LESSONS_CMD.match(query)
     if rej:  # «отклони уроки ADAS-N» / «отклони урок ADAS-N 2» — вето на автоподтверждение уроков
         from orchestrator.agents.care.tickets.lessons import reject
@@ -238,6 +217,15 @@ def answer(ctx, msg, query: str) -> dict:
         from orchestrator.agents.care.tickets.close import close_by_command
 
         return {"post": msg["post_id"], "chars": _reply(ctx, msg, close_by_command(ctx, close.group(1).upper()))}
+    return None
+
+
+def answer(ctx, msg, query: str) -> dict:
+    """Ход chat.mm в сессии нужной работы: ответ — в тред; блок действий (ticket / do / fix / background) —
+    исполнители по порядку (_run_actions). Команды, которые решает код, — без хода модели (_by_command)."""
+    out = _by_command(ctx, msg, query)
+    if out is not None:
+        return out
     from orchestrator.agents import capabilities as caps
 
     tgt = _target(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу
@@ -271,44 +259,52 @@ def answer(ctx, msg, query: str) -> dict:
     return {"post": msg["post_id"], "chars": _reply(ctx, msg, text or "(пустой ответ — переспроси)")}
 
 
+def _mention_reply(ctx, msg) -> dict:
+    """Ход по упоминанию (inbox/mention); сорвался — копленные строки хода не публикуем."""
+    from orchestrator.agents.inbox import mention, status
+
+    if msg.get("dm") and msg.get("context"):  # личка: её последние сообщения
+        thread = prompts.block(prompts.render("chat.thread", posts="\n".join(msg["context"])))
+    else:
+        thread = _thread_block(ctx, msg)
+    try:
+        return mention.handle(ctx, msg, msg["text"].strip(), thread)
+    except BaseException:
+        status.drop(msg)  # копленное не публикуем: повтор / пометка решат ниже
+        raise
+
+
+def _handle_mention(ctx, msg) -> dict:
+    """Меня упомянул другой — отвечаю, только если явно помогу. Сбой — повтор (inbox.chat_attempts), потом
+    пометка и «❗ к тебе»."""
+    from orchestrator.agents.inbox import act, sessions
+
+    try:
+        return _mention_reply(ctx, msg)
+    except sessions.GitlabDown as e:
+        # 27.11 (ревью): сеть лежит ~09–13 каждый день — не попытка; иначе через 3 мин пост помечался без ответа и ❗
+        raise SkipItem(f"{msg['post_id']}: {e}") from e
+    except Exception as e:  # noqa: BLE001 — не крутим ход каждую минуту: chat_attempts, потом пометка
+        n = int(ctx.ledger.get_state(f"chat.attempts.{msg['post_id']}", "0") or 0) + 1
+        if not ctx.dry_run:
+            ctx.ledger.set_state(f"chat.attempts.{msg['post_id']}", str(n))
+            if n >= int(ctx.settings.get("inbox.chat_attempts", 3)):
+                core.mark(ctx, "chat", msg["post_id"])
+                # не теряем молча: упоминание коллеги / личка — к тебе (как follow._ask)
+                core.to_human(
+                    ctx,
+                    "упоминание",
+                    act.thread_link(ctx, msg),
+                    f"{_short(msg.get('text', ''), 120)} (не разобрал: {type(e).__name__})",
+                    once=f"mention:{msg['post_id']}",
+                )
+        raise SkipItem(f"{msg['post_id']}: упоминание не разобрано ({type(e).__name__}: {e})"[:200]) from e
 
 
 @registry.agent("chat.handle_one")
 def handle_one(ctx, msg):
-    if msg.get("from_other"):  # меня упомянул другой — отвечаю, только если явно помогу (inbox/mention)
-        from orchestrator.agents.inbox import act, mention, sessions
-
-        try:
-            ctxt = (
-                prompts.block(prompts.render("chat.thread", posts="\n".join(msg["context"])))
-                if msg.get("dm") and msg.get("context")
-                else _thread_block(ctx, msg)
-            )  # личка: её последние сообщения
-            try:
-                return mention.handle(ctx, msg, msg["text"].strip(), ctxt)
-            except BaseException:
-                from orchestrator.agents.inbox import status
-
-                status.drop(msg)  # копленное не публикуем: повтор / пометка решат ниже
-                raise
-        except sessions.GitlabDown as e:
-            # 27.11 (ревью): сеть лежит ~09–13 каждый день — не попытка; иначе через 3 мин пост помечался без ответа и ❗
-            raise SkipItem(f"{msg['post_id']}: {e}") from e
-        except Exception as e:  # noqa: BLE001 — не крутим ход каждую минуту: chat_attempts, потом пометка
-            n = int(ctx.ledger.get_state(f"chat.attempts.{msg['post_id']}", "0") or 0) + 1
-            if not ctx.dry_run:
-                ctx.ledger.set_state(f"chat.attempts.{msg['post_id']}", str(n))
-                if n >= int(ctx.settings.get("inbox.chat_attempts", 3)):
-                    core.mark(ctx, "chat", msg["post_id"])
-                    # не теряем молча: упоминание коллеги / личка — к тебе (как follow._ask)
-                    core.to_human(
-                        ctx,
-                        "упоминание",
-                        act.thread_link(ctx, msg),
-                        f"{_short(msg.get('text', ''), 120)} (не разобрал: {type(e).__name__})",
-                        once=f"mention:{msg['post_id']}",
-                    )
-            raise SkipItem(f"{msg['post_id']}: упоминание не разобрано ({type(e).__name__}: {e})"[:200]) from e
+    if msg.get("from_other"):  # меня упомянул другой (inbox/mention)
+        return _handle_mention(ctx, msg)
     query = _query(ctx, msg)
     if not query:
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
@@ -334,8 +330,6 @@ def handle_one(ctx, msg):
     return out
 
 
-
-
 def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
     """Сбой на сообщении — сразу в тред (молчать нельзя: «@qwen» ждёт ответа). Первый сбой: ошибка и «попробую
     ещё раз» (следующий тик повторит); после inbox.chat_attempts (3) — сообщение помечено, итоговая ошибка.
@@ -354,8 +348,6 @@ def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
         status.finish(ctx, msg, f"не получилось ({n} попытки): {why}", ok=False)
 
 
-
-
 @queue.handler(WORK_KIND)
 def run_queued(ctx, msg) -> dict:
     """Ход из очереди work: фоновая задача (chat.mm_background) в той же сессии треда, итог — в тред."""
@@ -366,15 +358,11 @@ def run_queued(ctx, msg) -> dict:
     return {"post": msg["post_id"], "chars": chars}
 
 
-
-
 @registry.agent("chat.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"chat готово: ответов={len(results)}")
     return {"handled": len(results), "details": results}
-
-
 
 
 chat = registry.pipeline(

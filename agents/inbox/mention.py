@@ -113,12 +113,11 @@ def _asks_owner(msg: dict, query: str) -> bool:
 
 def handle(ctx, msg, query: str, thread: str) -> dict:
     """Помогу ли → сессия → решение в ней → исполнитель. Сбой разбора — исключение (повтор, потом пометка)."""
-    from orchestrator.agents.inbox.mm import _send, queue_task, root_of
+    from orchestrator.agents.inbox.mm import root_of
 
     posts = [] if msg.get("dm") else thread_posts(ctx, msg)  # личка: «не ответил» уже проверил опрос
-    if posts and answered(
-        ctx, msg, posts
-    ):  # после упоминания в треде уже писал я или ассистент — второй ответ не нужен
+    # после упоминания в треде уже писал я или ассистент — второй ответ не нужен
+    if posts and answered(ctx, msg, posts):
         ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — в треде уже ответили")
         core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
         return {"post": msg["post_id"], "mention": "answered"}
@@ -128,29 +127,19 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         raise sessions.GitlabDown("GitLab не ответил — разберу упоминание, когда вернётся")
     route = sessions.route(ctx, eng, who=msg.get("author", "?"), thread=thread, query=query, cat=cat, owner=False)
     if not route.get("help"):
-        ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — молчу: {route.get('why', '')}"[:300])
-        ctx.ledger.audit("chat.mention", msg["post_id"], "skip", str(route.get("why") or "")[:80], run_id=ctx.run_id)
-        if _asks_owner(msg, query):
-            # 02.12 (Елизаров про SteadyNow, motion-planning!322): вопрос прямо ко мне сочтён «чужой работой» — промолчал
-            # и не сказал мне. Молчать в треде можно, терять вопрос — нет: строка «к тебе».
-            core.to_human(
-                ctx, "упоминание", act.thread_link(ctx, msg),
-                f"вопрос от {msg.get('author', '?')} без ответа ({str(route.get('why') or '')[:120]}): {query[:160]}",
-                once=f"mention:{msg['post_id']}",
-            )
-        core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
-        return {"post": msg["post_id"], "mention": "skip"}
+        return _stay_silent(ctx, msg, query, route)
     from orchestrator.agents.inbox import status
 
     status.begin(ctx, msg)  # помогу — 👀; строки ниже (_send) — одним сообщением в конце (inbox/status)
     key = sessions.resolve(ctx, msg, posts, index) or str(route.get("session") or "").strip()
     tgt = sessions.target(index, key, msg)
     mr, ticket = tgt["mr"], tgt["ticket"]
-    where = (
-        f"MR {mr['id']} «{mr.get('title', '')}» (ветка {mr.get('branch', '')})"
-        if mr
-        else (f"задача {ticket}" if ticket else "без сессии задачи")
-    )
+    if mr:
+        where = f"MR {mr['id']} «{mr.get('title', '')}» (ветка {mr.get('branch', '')})"
+    elif ticket:
+        where = f"задача {ticket}"
+    else:
+        where = "без сессии задачи"
     can_work = mode(ctx) == "all"
     data, _ = session_turn(
         ctx,
@@ -171,32 +160,8 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     if not d["verdict"]:
         raise RuntimeError("решение по упоминанию не разобрано")
     d = act.policy(ctx, d, owner=False, mr=mr, ticket=ticket, can_work=can_work)
-    v = d["verdict"]
     root = root_of(msg)
-    if v == "answer":
-        _send(ctx, msg, act.with_label(d["reply"], tgt["label"]))
-        sessions.remember_thread(ctx, root, session=tgt["key"])
-    elif v in ("fix", "read"):
-        act.queue_work(
-            ctx,
-            msg["post_id"],
-            [{"n": 1, "task": d["task"], "to": act.to_mm(msg)}],
-            skey=tgt["skey"],
-            ticket=ticket,
-            mr=mr if v == "fix" else None,
-        )
-        sessions.remember_thread(ctx, root, session=tgt["key"])
-    elif v == "task":
-        request = f"{act.thread_link(ctx, msg)} просит: {d['task']}"
-        if queue_task(ctx, msg, ticket, request):
-            _send(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
-        sessions.remember_thread(ctx, root, session=tgt["key"])
-    elif v == "fixes":
-        v = _fixes(ctx, msg, d, index, can_work)
-    elif v == "human":
-        core.to_human(
-            ctx, "упоминание", act.thread_link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}"
-        )
+    v = _carry_out(ctx, msg, query, d, tgt, index, can_work)
     if d.get("notify") and v in ("fix", "read", "task"):  # рамки автономии: сделал сам — строка мне
         ctx.report(
             "упоминание", f"по просьбе {msg.get('author', '?')} ({act.thread_link(ctx, msg)}): {v} — {d['task'][:120]}"
@@ -226,13 +191,64 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     return {"post": msg["post_id"], "mention": v, "session": tgt["skey"]}
 
 
+def _stay_silent(ctx, msg, query: str, route: dict) -> dict:
+    """Помочь не могу — в тред молчу; вопрос прямо ко мне — строкой «к тебе»."""
+    ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — молчу: {route.get('why', '')}"[:300])
+    ctx.ledger.audit("chat.mention", msg["post_id"], "skip", str(route.get("why") or "")[:80], run_id=ctx.run_id)
+    if _asks_owner(msg, query):
+        # 02.12 (Елизаров про SteadyNow, motion-planning!322): вопрос прямо ко мне сочтён «чужой работой» — промолчал
+        # и не сказал мне. Молчать в треде можно, терять вопрос — нет: строка «к тебе».
+        core.to_human(
+            ctx,
+            "упоминание",
+            act.thread_link(ctx, msg),
+            f"вопрос от {msg.get('author', '?')} без ответа ({str(route.get('why') or '')[:120]}): {query[:160]}",
+            once=f"mention:{msg['post_id']}",
+        )
+    core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
+    return {"post": msg["post_id"], "mention": "skip"}
+
+
+def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: bool) -> str:
+    """Исполнитель разрешённого решения (answer / fix / read / task / fixes / human). → итоговый вердикт для журнала."""
+    from orchestrator.agents.inbox.mm import _send, queue_task, root_of
+
+    v, root, mr, ticket = d["verdict"], root_of(msg), tgt["mr"], tgt["ticket"]
+    if v == "answer":
+        _send(ctx, msg, act.with_label(d["reply"], tgt["label"]))
+        sessions.remember_thread(ctx, root, session=tgt["key"])
+    elif v in ("fix", "read"):
+        act.queue_work(
+            ctx,
+            msg["post_id"],
+            [{"n": 1, "task": d["task"], "to": act.to_mm(msg)}],
+            skey=tgt["skey"],
+            ticket=ticket,
+            mr=mr if v == "fix" else None,
+        )
+        sessions.remember_thread(ctx, root, session=tgt["key"])
+    elif v == "task":
+        request = f"{act.thread_link(ctx, msg)} просит: {d['task']}"
+        if queue_task(ctx, msg, ticket, request):
+            _send(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
+        sessions.remember_thread(ctx, root, session=tgt["key"])
+    elif v == "fixes":
+        v = _fixes(ctx, msg, d, index, can_work)
+    elif v == "human":
+        core.to_human(
+            ctx, "упоминание", act.thread_link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}"
+        )
+    return v
+
+
 def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
     """Ревью с явными правками по нескольким моим MR: каждая — правка в своём MR по рамке fix_my_mr (сессия этого
     MR, очередь work); что не правка (мерж, ревьюеры, решения) или MR не нашёлся — одной строкой ко мне.
     Автору — какие правки взял. → итоговый вердикт для журнала."""
     from orchestrator.agents.inbox.mm import _send
 
-    taken, left = [], [d["human"]] if d.get("human") else []
+    taken = []
+    left = [d["human"]] if d.get("human") else []
     for n, f in enumerate(d["fixes"], 1):
         key = sessions.match(index, f["mr"])
         tgt = sessions.target(index, key, msg) if key.startswith("mr:") else None
@@ -260,10 +276,12 @@ def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
         )
         taken.append((tgt["label"], f["task"], pd.get("notify")))
     if taken:
-        _send(ctx, msg, "взял правки: " + "; ".join(f"{lbl} — {t[:90]}" for lbl, t, _ in taken) + " — пришлю, как запушу")
+        took = "; ".join(f"{lbl} — {t[:90]}" for lbl, t, _ in taken)
+        _send(ctx, msg, f"взял правки: {took} — пришлю, как запушу")
         notify = [f"{lbl}: {t[:90]}" for lbl, t, nt in taken if nt]
         if notify:
-            ctx.report("упоминание", f"по ревью {msg.get('author', '?')} ({act.thread_link(ctx, msg)}) правлю: " + "; ".join(notify))
+            who = f"{msg.get('author', '?')} ({act.thread_link(ctx, msg)})"
+            ctx.report("упоминание", f"по ревью {who} правлю: " + "; ".join(notify))
     if left:
         core.to_human(
             ctx, "упоминание", act.thread_link(ctx, msg), "; ".join(left)[:300], once=f"mention:{msg['post_id']}"

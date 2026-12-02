@@ -107,18 +107,14 @@ def catalog(ctx) -> tuple[str, dict]:
     index: dict[str, dict] = {}
     gl, jira = ctx.services.gitlab, ctx.services.jira
     try:
-        mrs = [
-            m for m in (gl.open_mrs()) if m.get("mine") is True
-        ]
+        mrs = [m for m in gl.open_mrs() if m.get("mine") is True]
     except Exception:  # noqa: BLE001
         mrs = []
         # без списка моих MR решение по упоминанию строится на старых копиях реп (20.11: ревью Даниила по шести MR
         # разобрано с выдуманной веткой и кейсами) — пусть адаптер отложит, а не решает вслепую
         index[GITLAB_DOWN] = {}
     try:
-        tickets = (
-            jira.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", limit=30)
-        )
+        tickets = jira.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", limit=30)
     except Exception:  # noqa: BLE001
         tickets = []
     last = _last_actions(ctx, {m["id"] for m in mrs} | {t.get("key") or t.get("id") or "" for t in tickets})
@@ -195,8 +191,8 @@ def match(index: dict, text: str) -> str:
     for t in _TICKET.findall(text):
         hits = [f"task:{t}"] if f"task:{t}" in index else [k for k, v in index.items() if v.get("ticket") == t][:1]
         found += hits
-    units = {index[k].get("ticket") or k for k in found}  # MR тикета и сам тикет — одна работа
-    if len(units) != 1:
+    works = {index[k].get("ticket") or k for k in found}  # MR тикета и сам тикет — одна работа
+    if len(works) != 1:
         return ""
     return next((k for k in found if k.startswith("task:")), found[0])
 
@@ -223,17 +219,11 @@ def resolve(ctx, msg: dict, posts: list[dict], index: dict, bind: bool = True) -
 def route(ctx, eng, *, who: str, thread: str, query: str, cat: str, owner: bool, bound_to: str = "") -> dict:
     """Шаг 4: ход модели по каталогу → {"session": ключ|'', "help": bool, "why"}. Для меня (owner) help — всегда."""
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    prompt = (
-        prompts.render(
-            "chat.route_owner",
-            thread=thread,
-            query=query,
-            sessions=cat,
-            bound=prompts.render("chat.route_bound", key=bound_to) if bound_to else "",
-        )
-        if owner
-        else prompts.render("chat.mention_route", who=who, thread=thread, query=query, sessions=cat)
-    )
+    if owner:
+        hint = prompts.render("chat.route_bound", key=bound_to) if bound_to else ""
+        prompt = prompts.render("chat.route_owner", thread=thread, query=query, sessions=cat, bound=hint)
+    else:
+        prompt = prompts.render("chat.mention_route", who=who, thread=thread, query=query, sessions=cat)
     data, _ = eng.run_json(
         prompt, cwd=workspace(ctx), agent=READER, stream_path=os.path.join(tracedir, f"oc-route-{ctx.run_id}.jsonl")
     )
@@ -253,5 +243,7 @@ def target(index: dict, key: str, msg: dict) -> dict:
         label = mr["id"].rsplit("/", 1)[-1] if mr else ticket
     else:
         root = thread or msg.get("thread") or msg.get("root_id") or msg.get("post_id", "")
-        skey, label, key = f"opencode.session.thread-{root}", "", key if thread else ""
+        skey, label = f"opencode.session.thread-{root}", ""
+        if not thread:
+            key = ""
     return {"key": key if key in index else "", "skey": skey, "mr": mr, "ticket": ticket, "label": label}
