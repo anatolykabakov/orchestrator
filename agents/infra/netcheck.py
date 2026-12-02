@@ -68,7 +68,7 @@ def _now() -> str:
 
 
 def _post(ctx, text: str) -> bool:
-    mm = getattr(ctx.services, "mattermost", None)
+    mm = ctx.services.mattermost
     target = ctx.settings.get("notify.channel")
     if ctx.dry_run or not mm or not target:
         ctx.log.info(f"[netcheck] {text}")

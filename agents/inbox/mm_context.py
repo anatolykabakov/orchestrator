@@ -31,7 +31,7 @@ def _channel_block(ctx, msg, mm) -> str:
     """Вызов — отдельное сообщение в канале («проанализируй проблему в чате»): контекст — лента канала до него
     (сообщения верхнего уровня за chat.channel_hours). 20.11: без неё бот выбрал сессию по каталогу (свой MR)
     вместо motion_planning из сообщений Даниила прямо над вызовом."""
-    if not hasattr(mm, "channel_posts") or not msg.get("channel_id") or msg.get("dm"):
+    if not msg.get("channel_id") or msg.get("dm"):
         return ""
     ts = float(msg.get("ts") or 0)
     at = ts / 1000.0 if ts > 1e11 else ts
@@ -54,11 +54,11 @@ def _thread_block(ctx, msg) -> str:
     """Тред, где позвали (сообщения до вызова): «что тут решили / по мотивам треда» — раньше модель видела
     только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена."""
     root = root_of(msg)
-    mm = getattr(ctx.services, "mattermost", None)
+    mm = ctx.services.mattermost
     if root == msg["post_id"]:
         return _channel_block(ctx, msg, mm)
     try:
-        posts = mm.thread(root) if hasattr(mm, "thread") else []
+        posts = mm.thread(root)
     except Exception as e:  # noqa: BLE001 — без треда ответ всё равно возможен
         ctx.log.info(f"chat: тред {root} не прочитан ({type(e).__name__})")
         return ""
@@ -96,9 +96,9 @@ def _ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
     branch = ride_pin.branch_of(*texts)
     if branch or root_of(msg) == msg["post_id"] and root_only:
         return branch
-    mm = getattr(ctx.services, "mattermost", None)
+    mm = ctx.services.mattermost
     try:
-        posts = mm.thread(root_of(msg)) if hasattr(mm, "thread") else []
+        posts = mm.thread(root_of(msg))
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"chat: тред {root_of(msg)} не прочитан ({type(e).__name__})")
         posts = []

@@ -30,7 +30,7 @@ def unanswered_mentions(mm, hours: int = 24, limit: int = 40) -> list[str]:
             thread = []
         if any(t.get("author") == me and t["at"] > p["at"] for t in thread):
             continue
-        link = mm.permalink(p["post_id"]) if hasattr(mm, "permalink") else ""
+        link = mm.permalink(p["post_id"])
         text = " ".join(p["text"].split())[:110]
         out.append(
             f"  {time.strftime('%d.%m %H:%M', time.localtime(p['at']))} {p['author']}: "

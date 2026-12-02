@@ -68,9 +68,7 @@ def minutes_left(post_ts: float, deadline: str, now: dt.datetime | None = None) 
 
 def latest_post(ctx, max_age_h: float = 20) -> dict | None:
     """Последний пост бота в канале сборок за max_age_h: {post_id, channel_id, ts, version, branch, deadline}."""
-    mm = getattr(ctx.services, "mattermost", None)
-    if not hasattr(mm, "channel_posts"):
-        return None
+    mm = ctx.services.mattermost
     channel = str(ctx.settings.get("ride_bot.channel", "g5bff5uztffy3fxw4zprordu7y"))
     author = str(ctx.settings.get("ride_bot.author", "cp_adasbot-bot"))
     best = None

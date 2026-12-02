@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from .core import Context, Ledger, Logger, Settings
 from .core import registry
-from orchestrator.services.fakes import FakeGitlab, FakeJira
+from orchestrator.services.fakes import FakeGitlab, FakeJira, FakeMattermost
 from orchestrator.services.runbooks import Runbooks
 from orchestrator.services.engines.opencode import FakeOpencode
 
@@ -96,7 +96,7 @@ def build_environment(
     else:
         gitlab = gitlab or FakeGitlab()
         jira = jira or FakeJira()
-        mattermost = None
+        mattermost = FakeMattermost()  # офлайн: опросы пусто, отправки записываются — джобам не нужно проверять None
         opencode = opencode or FakeOpencode()
         git = None
         claude = None

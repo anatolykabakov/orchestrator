@@ -76,8 +76,6 @@ def _set(ctx, root: str, d: dict) -> None:
 def discover(ctx, index: dict) -> int:
     """Треды со ссылкой на мою работу за последние сутки → слежение. Не чаще chat.follow_discover_min."""
     mm = ctx.services.mattermost
-    if not hasattr(mm, "search"):
-        return 0
     period = int(ctx.settings.get("chat.follow_discover_min", 10)) * 60
     last = float(ctx.ledger.get_state("mm.follow_discover.at", "0") or 0)
     if time.time() - last < period:
@@ -116,7 +114,7 @@ def discover(ctx, index: dict) -> int:
 @registry.agent("mm_follow.select")
 def select(ctx, _p):
     """Отслеживаемые треды: давно не проверенные первыми; заодно — обнаружение новых и снятие закрытых."""
-    if not on(ctx) or getattr(ctx.services, "mattermost", None) is None:
+    if not on(ctx) or ctx.services.mattermost is None:
         return []
     _, index = sessions.catalog(ctx)
     found = discover(ctx, index)
@@ -143,7 +141,7 @@ def select(ctx, _p):
 def _me(ctx) -> str:
     mm = ctx.services.mattermost
     try:
-        return getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""
+        return getattr(mm.me(), "username", "")
     except Exception:  # noqa: BLE001
         return ""
 
@@ -152,7 +150,7 @@ def _owner(ctx, me: str) -> str:
     """«Анатолий Кабаков (@anatoly.kabakov)» — кого модель считает владельцем (иначе «вопрос ко мне» = любой вопрос)."""
     mm = ctx.services.mattermost
     try:
-        u = mm.me() if hasattr(mm, "me") else None
+        u = mm.me()
         name = f"{getattr(u, 'first_name', '') or ''} {getattr(u, 'last_name', '') or ''}".strip()
     except Exception:  # noqa: BLE001
         name = ""
@@ -168,7 +166,7 @@ def _marks(ctx, unit: str, me: str) -> list[str]:
         out.append(unit.lower())
     mm = ctx.services.mattermost
     try:
-        first = (getattr(mm.me(), "first_name", "") or "").lower() if hasattr(mm, "me") else ""
+        first = (getattr(mm.me(), "first_name", "") or "").lower()
     except Exception:  # noqa: BLE001
         first = ""
     if len(first) >= 4:
@@ -246,7 +244,7 @@ def check(ctx, item: dict) -> dict:
         if not 1 <= n <= len(todo):
             continue
         p, kind = todo[n - 1], str(v.get("kind") or "noise")
-        link = mm.permalink(p["post_id"]) if hasattr(mm, "permalink") else ""
+        link = mm.permalink(p["post_id"])
         if kind == "info" and str(v.get("fact") or "").strip():
             fact = " ".join(str(v["fact"]).split())[:240]
             units.event(ctx.ledger, unit, "MM", f"{p.get('author', '?')}: {fact}", link, dry=ctx.dry_run)

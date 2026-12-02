@@ -427,8 +427,8 @@ def report(ctx, results):
     res = [r for r in results or [] if r]
     ctx.log.info(f"session_review: сессий {len(res)}, замечаний {sum(r['findings'] for r in res)}")
     hot = [r for r in res if r.get("fs")]
-    mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
-    if not hot or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
+    mm, target = ctx.services.mattermost, ctx.settings.get("notify.channel")
+    if not hot or ctx.dry_run or not target:
         return {"reviewed": len(res)}
     from orchestrator.runtime import notify
 

@@ -11,7 +11,7 @@ from orchestrator.agents import work as W
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab, FakeJira
+from orchestrator.services import FakeGitlab, FakeJira, FakeMattermost
 from orchestrator.tests._task_patch import patch_task
 from orchestrator.services.engines.base import EngineBase
 
@@ -393,7 +393,7 @@ class TestTaskPipeline(unittest.TestCase):
         from orchestrator.runtime import Runner
 
         oc = Oc({"analysis": "a", "steps": [], "needs": "", "jira_comment": "ответ"})
-        services = SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=jira)
+        services = SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=jira, mattermost=FakeMattermost())
         st = Settings({"workspace": self.tmp, **settings})
         runner = Runner(
             lambda run_id, dry: Context(st, services, self.ledger, Logger(quiet=True), dry_run=dry, run_id=run_id),

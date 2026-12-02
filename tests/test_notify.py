@@ -11,10 +11,14 @@ from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.runtime.runner import Runner
 from orchestrator.services import FakeGitlab
+from orchestrator.services.fakes import FakeMattermost
 
 
-class MM:
+class MM(FakeMattermost):
+    """Плоский режим уведомлений (notify.threads: false) — проверяем посты в канал, не треды."""
+
     def __init__(self):
+        super().__init__()
         self.sent = []
 
     def post(self, target, text):
@@ -46,7 +50,7 @@ class TestNotify(unittest.TestCase):
         self.ledger = Ledger(os.path.join(self.tmp, "ledger.sqlite3"))
         self.mm, self.gl = MM(), FakeGitlab([dict(MR)])
         self.st = Settings(
-            {"workspace": self.tmp, "state_dir": self.tmp, "notify": {"channel": "chan", "skip_jobs": ["chat"]}}
+            {"workspace": self.tmp, "state_dir": self.tmp, "notify": {"channel": "chan", "skip_jobs": ["chat"], "threads": False}}
         )
 
     def _runner(self):
@@ -189,8 +193,9 @@ class TestOnceAfterDelivery(unittest.TestCase):
         from orchestrator.core.settings import Settings
         from orchestrator.runtime import runner as RN
 
-        class MM:
+        class MM(FakeMattermost):
             def __init__(self, fail):
+                super().__init__()
                 self.fail, self.sent = fail, []
 
             def post(self, target, msg):
@@ -202,7 +207,7 @@ class TestOnceAfterDelivery(unittest.TestCase):
         for fail, marked in ((True, False), (False, True)):
             mm = MM(fail)
             ctx = Context(
-                Settings({"notify": {"channel": "c"}}),
+                Settings({"notify": {"channel": "c", "threads": False}}),
                 SimpleNamespace(mattermost=mm),
                 led,
                 Logger(quiet=True),

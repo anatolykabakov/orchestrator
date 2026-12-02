@@ -15,7 +15,7 @@ from unittest import mock
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab, FakeJira
+from orchestrator.services import FakeGitlab, FakeJira, FakeMattermost
 from orchestrator.tests._task_patch import patch_task
 from orchestrator.tests._mm_patch import patch_mm
 from orchestrator.services.engines.base import EngineBase
@@ -264,7 +264,7 @@ class TestInboxTicketPrompts(Snap):
 
         ctx = Context(
             Settings({"workspace": tmp}),
-            SimpleNamespace(opencode=Oc(), jira=FakeJira([])),
+            SimpleNamespace(opencode=Oc(), jira=FakeJira([]), mattermost=FakeMattermost()),
             Ledger(os.path.join(tmp, "l.sqlite3")),
             Logger(quiet=True),
             dry_run=True,

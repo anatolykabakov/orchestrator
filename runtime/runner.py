@@ -55,14 +55,14 @@ def _notify(ctx, job: str, name: str, dry_run: bool):
         return
     st = ctx.settings
     target = st.get("notify.channel")
-    mm = getattr(ctx.services, "mattermost", None)
+    mm = ctx.services.mattermost
     if not target or not mm or job in (st.get("notify.skip_jobs", []) or []):
         _mark_once(ctx)  # доставлять некуда по конфигу — не повторять каждый тик
         return
     head = f"**{job if job != '-' else name}**"
     items = getattr(ctx, "report_items", None) or []
     try:
-        if hasattr(mm, "post_thread") and st.get("notify.threads", True) and len(items) == len(lines):
+        if st.get("notify.threads", True) and len(items) == len(lines):
             from . import notify  # уровни: лог / тред единицы работы / канал
 
             notify.deliver(ctx, job if job != "-" else name, items, mm, target, _chunks)

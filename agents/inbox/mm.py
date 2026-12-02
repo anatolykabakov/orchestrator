@@ -100,12 +100,8 @@ from orchestrator.agents.inbox.mm_work import (  # noqa: F401 — реэкспо
 @registry.agent("chat.poll")
 def poll(ctx, _params):
     mm = ctx.services.mattermost
-    if mm is None or not hasattr(mm, "poll_mentions"):
-        ctx.log.info("chat: mattermost недоступен — пропуск")
-        return []
     trigger = ctx.settings.get("chat.trigger", "@qwen")
-    if hasattr(mm, "search_error"):
-        mm.search_error = ""
+    mm.search_error = ""
     msgs = mm.poll_mentions(
         trigger,
         limit=ctx.settings.get("chat.poll_limit", 20),

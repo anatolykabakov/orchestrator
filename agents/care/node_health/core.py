@@ -469,8 +469,8 @@ def report(ctx, results):
 
     new = [r for r in results or [] if r and r.get("reqs") is not None]
     ctx.log.info(f"node_health: измерено {len(new)}")
-    mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
-    if not new or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
+    mm, target = ctx.services.mattermost, ctx.settings.get("notify.channel")
+    if not new or ctx.dry_run or not target:
         return {"measured": len(new)}
     start = time.mktime(time.strptime(notify.today(), "%Y-%m-%d"))
     all_runs = {n: runs_of(ctx, n) for n in NODES}

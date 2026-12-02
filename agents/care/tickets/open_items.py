@@ -618,8 +618,8 @@ def check_one(ctx, unit: str, p: dict) -> str:
             return _aw_legacy_rm(ctx, unit, ref.split("#")[0])
         if t == "mention":
             mm = ctx.services.mattermost
-            me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""
-            posts = mm.thread(ref) if hasattr(mm, "thread") else []
+            me = getattr(mm.me(), "username", "")
+            posts = mm.thread(ref)
             at = next((x.get("at", 0) for x in posts if x.get("post_id") == ref), None)
             return (
                 "ответил в треде"

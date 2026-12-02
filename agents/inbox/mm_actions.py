@@ -169,12 +169,10 @@ def _source_block(ctx, msg) -> str:
     """Раздел «Источник» в описание тикета — кодом, не пересказом модели: ссылка на тред и все ссылки из его постов.
     02.12 ADAS-55753: модель выбросила из пересказа «📎 Флеймграфы и трейсы perf: [Confluence]» — сессию треда задаче
     не отдают, описание — единственный мост, и задача искала флеймграфы «в Jira и бэгах». MM недоступен — без раздела."""
-    mm = getattr(ctx.services, "mattermost", None)
-    if mm is None or not hasattr(mm, "thread"):
-        return ""
+    mm = ctx.services.mattermost
     try:
         posts = mm.thread(msg["post_id"])
-        link = mm.permalink(msg.get("root_id") or msg["post_id"]) if hasattr(mm, "permalink") else ""
+        link = mm.permalink(msg.get("root_id") or msg["post_id"])
     except Exception as e:  # noqa: BLE001 — тикет важнее раздела ссылок
         ctx.log.warn(f"chat {msg['post_id']}: ссылки треда для тикета не собраны ({type(e).__name__})")
         return ""

@@ -11,6 +11,7 @@ import importlib
 _LAZY = {  # только то, что импортируют (27.11, ревью: 15 из 22 имён не звал никто)
     "FakeGitlab": ".fakes",
     "FakeJira": ".fakes",
+    "FakeMattermost": ".fakes",
     "GitlabLive": ".gitlab_api.live",
     "precommit_fix": ".vcs.repo",
     "ensure_repo": ".vcs.repo",

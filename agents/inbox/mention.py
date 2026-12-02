@@ -60,7 +60,7 @@ def poll(ctx) -> list[dict]:
 def thread_posts(ctx, msg) -> list[dict]:
     mm = ctx.services.mattermost
     try:
-        return mm.thread(msg.get("root_id") or msg["post_id"]) if hasattr(mm, "thread") and not msg.get("dm") else []
+        return mm.thread(msg.get("root_id") or msg["post_id"]) if not msg.get("dm") else []
     except Exception:  # noqa: BLE001
         return []
 
@@ -70,7 +70,7 @@ def answered(ctx, msg, posts: list[dict] | None = None) -> bool:
     mm = ctx.services.mattermost
     posts = thread_posts(ctx, msg) if posts is None else posts
     try:
-        me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""
+        me = getattr(mm.me(), "username", "")
     except Exception:  # noqa: BLE001 — не узнали — решит модель
         return False
     t0 = next((p.get("at", 0) for p in posts if p["post_id"] == msg["post_id"]), None)
@@ -218,7 +218,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         "MM",
         f"{msg.get('author', '?')}: {query[:160]} → {v}"
         + (f": {d['task'][:80]}" if d["task"] and v != "answer" else ""),
-        ctx.services.mattermost.permalink(msg["post_id"]) if hasattr(ctx.services.mattermost, "permalink") else "",
+        ctx.services.mattermost.permalink(msg["post_id"]),
         dry=ctx.dry_run,
     )
     status.finish(ctx, msg, "", quiet=True)  # одно сообщение: ответ / «взял»; нечего — молча (👀 до итога работы)

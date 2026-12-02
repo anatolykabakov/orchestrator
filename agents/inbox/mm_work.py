@@ -52,15 +52,15 @@ def _request_with_thread(ctx, msg) -> str:
     """Просьба + мои уточнения в том же треде ПОСЛЕ неё (до старта/повтора хода): «тут предлагаю переводить
     tsr/tlr на контейнер…» без @qwen раньше не доходило до задачи (ADAS-52487)."""
     query = _query(ctx, msg)
-    mm = getattr(ctx.services, "mattermost", None)
+    mm = ctx.services.mattermost
     root = root_of(msg)
     try:
-        posts = mm.thread(root) if hasattr(mm, "thread") else []
+        posts = mm.thread(root)
     except Exception:  # noqa: BLE001
         return query
     from orchestrator.services.disclosure import is_ai
 
-    me = getattr(mm.me(), "username", "") if hasattr(mm, "me") else ""
+    me = getattr(mm.me(), "username", "")
     t0 = next((p["at"] for p in posts if p["post_id"] == msg["post_id"]), 0)
     extra = [
         p["text"].strip()

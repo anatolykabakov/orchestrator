@@ -297,8 +297,8 @@ def label(ctx, name: str) -> str:
         return f"[{name}]({base}/browse/{name}){tail}"
     if name.startswith("thread-"):
         pid = name[7:]
-        mm = getattr(ctx.services, "mattermost", None)
-        url = mm.permalink(pid) if hasattr(mm, "permalink") else f"https://time.e-kama.com/atom/pl/{pid}"
+        mm = ctx.services.mattermost
+        url = mm.permalink(pid)
         return f"[тред в чате]({url}){tail}"
     if name.startswith("mr-"):
         mr = _mr_of_slug(ctx, name[3:])
@@ -338,8 +338,8 @@ def report(ctx, results):
     res = [r for r in results or [] if r]
     hot = sorted((r for r in res if r.get("fs")), key=lambda r: -r["total"])
     ctx.log.info(f"session_audit: сессий {len(res)}, с новыми находками {len(hot)}")
-    mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
-    if not hot or ctx.dry_run or not target or not hasattr(mm, "post_thread"):
+    mm, target = ctx.services.mattermost, ctx.settings.get("notify.channel")
+    if not hot or ctx.dry_run or not target:
         return {"audited": len(res), "reported": 0}
     lines = [f"🔎 **Аудит сессий** — {len(hot)} с перерасходом контекста"]
     lines += [f"- {label(ctx, r['name'])} — {_k(r['total'])} знаков, ходов: {r['m']['turns']}" for r in hot]

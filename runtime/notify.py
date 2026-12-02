@@ -113,7 +113,7 @@ def _title(ctx, mm, unit: str, ref: str) -> str:
     if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", unit):  # тикет — по нему, а не по первому попавшемуся MR
         base = str(ctx.settings.get("jira.url", "https://jira.e-kama.com")).rstrip("/")
         return f"[{unit}]({base}/browse/{unit})"
-    if unit.startswith("mm:") and hasattr(mm, "permalink"):
+    if unit.startswith("mm:"):
         return f"[тред MM]({mm.permalink(unit[3:])})"
     return ref or unit
 
@@ -142,8 +142,6 @@ def _thread_root_locked(ctx, mm, target: str, unit: str, ref: str) -> str:
 
 def _flag_root(ctx, mm, unit: str, root: str, text: str) -> None:
     """Вопрос ко мне в треде — пометка в корневом посте (правка, канал не засоряется): видно в списке тредов."""
-    if not hasattr(mm, "update_post"):
-        return
     title = ctx.ledger.get_state(f"notify.title.{unit}", "") or f"🧵 **{unit}** — журнал работы"
     short = _no_mention(_LINK.sub(r"\1", text).removeprefix("❗ к тебе:").strip())[:140]
     try:
@@ -182,7 +180,7 @@ def _daily_root_locked(ctx, mm, target: str, kind: str, title: str) -> str:
 def daily_update(ctx, mm, kind: str, text: str) -> None:
     """Переписать корень дневного треда (сводка дня растёт, новых корней нет)."""
     root = ctx.ledger.get_state(f"notify.daily.{kind}.{today()}", "") or ""
-    if root and hasattr(mm, "update_post"):
+    if root:
         try:
             mm.update_post(root, text)
             ctx.ledger.set_state(f"notify.daily_title.{kind}.{today()}", text)
@@ -207,7 +205,7 @@ def _daily_flag_locked(ctx, mm, kind: str, text: str, keep: int = 5) -> None:
     ctx.ledger.set_state(k, "\n".join(flags))
     base = (ctx.ledger.get_state(f"notify.daily_title.{kind}.{today()}", "") or "").split("\n❗")[0]
     root = ctx.ledger.get_state(f"notify.daily.{kind}.{today()}", "") or ""
-    if root and hasattr(mm, "update_post"):
+    if root:
         try:
             mm.update_post(root, base + "\n" + "\n".join(flags))
         except Exception:  # noqa: BLE001

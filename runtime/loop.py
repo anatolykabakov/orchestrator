@@ -222,7 +222,7 @@ class Scheduler:
             self.log.warn(f"loop: {text}")
             try:
                 ctx = self.runner.ctx_factory("hung", False)
-                mm, target = getattr(ctx.services, "mattermost", None), ctx.settings.get("notify.channel")
+                mm, target = ctx.services.mattermost, ctx.settings.get("notify.channel")
                 if mm and target:
                     mm.post(target, text)
             except Exception as e:  # noqa: BLE001 — предупреждение вторично

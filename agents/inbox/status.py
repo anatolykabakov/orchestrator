@@ -24,7 +24,7 @@ def _pid(msg: dict) -> str:
 
 
 def _mm(ctx):
-    return getattr(ctx.services, "mattermost", None)
+    return ctx.services.mattermost
 
 
 def _courtesy(ctx, what: str, fn):
@@ -69,7 +69,7 @@ def begin(ctx, msg: dict) -> None:
         return
     _TURN[pid] = {"notes": [], "pending": False}
     mm = _mm(ctx)
-    if ctx.dry_run or mm is None or not hasattr(mm, "react") or _state(ctx, pid).get("eyes"):
+    if ctx.dry_run or _state(ctx, pid).get("eyes"):
         return
     _courtesy(ctx, f"👀 на {pid}", lambda: mm.react(pid, EYES))
     _save(ctx, pid, {**_state(ctx, pid), "eyes": True})
@@ -126,12 +126,12 @@ def finish(ctx, msg: dict, text: str, ok: bool = True, quiet: bool = False) -> i
             _save(ctx, pid, {**st, "ack": new})
         return len(body)
     edited = False
-    if st.get("ack") and not ctx.dry_run and hasattr(mm, "edit"):
+    if st.get("ack") and not ctx.dry_run:
         edited = bool(_courtesy(ctx, "«взял» → итог", lambda: mm.edit(st["ack"], body) or True))
     if not edited:
         _post(ctx, msg, body)
     if st and not ctx.dry_run:
-        if st.get("eyes") and hasattr(mm, "react"):
+        if st.get("eyes"):
             _courtesy(ctx, "итог-реакция", lambda: mm.react(pid, DONE if ok else FAIL))
             _courtesy(ctx, "снять 👀", lambda: mm.unreact(pid, EYES))
         _save(ctx, pid, {})

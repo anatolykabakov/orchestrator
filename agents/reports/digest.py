@@ -111,7 +111,7 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
     посты MM с ключом тикета и новые ответы в MM-тредах, на которые ссылаются MR/Jira."""
     gl = ctx.services.gitlab
     jira = ctx.services.jira
-    mm = getattr(ctx.services, "mattermost", None)
+    mm = ctx.services.mattermost
     me = getattr(gl, "me", lambda: "")() if gl else ""
     ev: list[tuple[float, str]] = []
     link_texts: list[str] = []
@@ -152,28 +152,27 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
             ev.append((time.time(), f"[Jira] статус: {prev} → {cur}"))
         if cur and not ctx.dry_run:
             ctx.ledger.set_state(sk, cur)
-    if mm is not None and hasattr(mm, "search"):
-        posts = []
-        try:  # поиск MM режет «ADAS-52774» на слова — берём только посты, где ключ есть дословно
-            posts += [p for p in (mm.search(f'"{key}"') if key else []) if key in p["text"]]
+    posts = []
+    try:  # поиск MM режет «ADAS-52774» на слова — берём только посты, где ключ есть дословно
+        posts += [p for p in (mm.search(f'"{key}"') if key else []) if key in p["text"]]
+    except Exception as e:  # noqa: BLE001
+        ctx.log.warn(f"digest events mm search {key}: {type(e).__name__}")
+        u["events_partial"] = True
+    for pid in sorted(set(_PERMALINK.findall("\n".join(link_texts)))):
+        try:
+            posts += [{**p, "linked": True} for p in mm.thread(pid)]
         except Exception as e:  # noqa: BLE001
-            ctx.log.warn(f"digest events mm search {key}: {type(e).__name__}")
+            ctx.log.warn(f"digest events mm thread {pid}: {type(e).__name__}")
             u["events_partial"] = True
-        for pid in sorted(set(_PERMALINK.findall("\n".join(link_texts)))):
-            try:
-                posts += [{**p, "linked": True} for p in mm.thread(pid)]
-            except Exception as e:  # noqa: BLE001
-                ctx.log.warn(f"digest events mm thread {pid}: {type(e).__name__}")
-                u["events_partial"] = True
-        seen = set()
-        for p in posts:
-            if p["post_id"] in seen or p["at"] <= since:
-                continue
-            seen.add(p["post_id"])
-            if len(set(re.findall(r"ADAS-\d+", p["text"]))) > 2:  # сводки/дайджесты — не обсуждение
-                continue
-            tag = "MM тред" if p.get("linked") else "MM"
-            ev.append((p["at"], f"[{tag}] {p['author']}: {_clip(p['text'])}"))
+    seen = set()
+    for p in posts:
+        if p["post_id"] in seen or p["at"] <= since:
+            continue
+        seen.add(p["post_id"])
+        if len(set(re.findall(r"ADAS-\d+", p["text"]))) > 2:  # сводки/дайджесты — не обсуждение
+            continue
+        tag = "MM тред" if p.get("linked") else "MM"
+        ev.append((p["at"], f"[{tag}] {p['author']}: {_clip(p['text'])}"))
     ev.sort(key=lambda x: x[0])
     return [f"- {_when(at)} {line}" for at, line in ev][-EVENTS_LIMIT:]
 
@@ -705,7 +704,7 @@ def render(ctx, units):
     text, counts = compose(ctx, units)
     # опциональная доставка в Mattermost (под acting-гейтом)
     target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
-    mm = getattr(ctx.services, "mattermost", None)
+    mm = ctx.services.mattermost
     if target and mm:
         from orchestrator.runtime.runner import _chunks
 
@@ -717,7 +716,7 @@ def render(ctx, units):
             # 22.11: дайджест перерос лимит поста MM — режем по строкам; 24.11: в тред дня «📋 Статус · ДД.ММ» (корень —
             # строка счётчиков последней выдачи, правится), а не корнями в канал по 2 поста на выдачу
             head = f"📋 **Статус · {notify.day_label()}** — {time.strftime('%H:%M')}: " + (lines[0] if lines else "")
-            root = notify.daily_root(ctx, mm, target, "status", head) if hasattr(mm, "post_thread") else ""
+            root = notify.daily_root(ctx, mm, target, "status", head)
             notify.daily_update(ctx, mm, "status", head)
             for m in _chunks(lines[0] if lines else "", lines[1:]):
                 mm.post_thread(target, m, root) if root else mm.post(target, m)
@@ -773,8 +772,8 @@ def compose(ctx, units):
     try:  # меня упомянули, ответа нет (план, D4)
         from orchestrator.services.integrations.mm_facts import unanswered_mentions
 
-        mm = getattr(ctx.services, "mattermost", None)
-        ment = unanswered_mentions(mm) if mm is not None and hasattr(mm, "search") else []
+        mm = ctx.services.mattermost
+        ment = unanswered_mentions(mm)
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"digest: упоминания не собрались ({type(e).__name__})")
         ment = []

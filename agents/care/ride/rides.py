@@ -14,9 +14,7 @@ from orchestrator.core import ForEach, Limit, Produce, registry
 
 @registry.agent("rides.select")
 def select(ctx, _p):
-    mm = getattr(ctx.services, "mattermost", None)
-    if mm is None or not hasattr(mm, "search"):
-        return []
+    mm = ctx.services.mattermost
     from orchestrator.services.integrations.mm_facts import recent_bags
 
     try:
@@ -39,7 +37,7 @@ def one(ctx, item: dict):
     )
     text = smoke(env_root(), item["bag"], repo)
     mm = ctx.services.mattermost
-    link = mm.permalink(item["post_id"]) if hasattr(mm, "permalink") else ""
+    link = mm.permalink(item["post_id"])
     lines = [ln.lstrip("- ") for ln in text.splitlines()[1:]]
     ctx.report(item["bag"], f"заезд — [{item['author']} в треде]({link}):\n    " + "\n    ".join(lines))
     if not ctx.dry_run:

@@ -220,7 +220,7 @@ def with_label(text: str, label: str) -> str:
 def thread_link(ctx, msg: dict) -> str:
     """«[автор в треде](permalink)» — ссылка на сообщение MM для отчётов мне."""
     mm = ctx.services.mattermost
-    url = mm.permalink(msg["post_id"]) if hasattr(mm, "permalink") and msg.get("post_id") else ""
+    url = mm.permalink(msg["post_id"]) if msg.get("post_id") else ""
     who = msg.get("author") or "?"  # ключ есть, значение None — «[None в треде]» (ревью 26.11)
     return f"[{who} в треде]({url})" if url else f"{who} в треде"
 
