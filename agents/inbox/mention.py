@@ -47,7 +47,7 @@ def poll(ctx) -> list[dict]:
             {"max_age_s": max_age},
         ),
     ):
-        if not on or not hasattr(mm, name):
+        if not on:
             continue
         try:
             msgs += getattr(mm, name)(**kw)

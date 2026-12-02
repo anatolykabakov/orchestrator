@@ -114,7 +114,7 @@ def discover(ctx, index: dict) -> int:
 @registry.agent("mm_follow.select")
 def select(ctx, _p):
     """Отслеживаемые треды: давно не проверенные первыми; заодно — обнаружение новых и снятие закрытых."""
-    if not on(ctx) or ctx.services.mattermost is None:
+    if not on(ctx):
         return []
     _, index = sessions.catalog(ctx)
     found = discover(ctx, index)
