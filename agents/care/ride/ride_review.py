@@ -316,7 +316,7 @@ def _newer_than_ride(ctx, mrs: list[dict], passport: str) -> dict:
     for m in mrs:
         iid = m.get("iid") or str(m["id"]).rsplit("!", 1)[-1]
         hit = re.search(rf"-g([0-9a-f]{{7,40}})@atom/mr-{iid}\b", passport or "")
-        if not hit or not getattr(gl, "live", False):
+        if not hit or not gl.live:
             continue
         rode = hit.group(1)
         try:

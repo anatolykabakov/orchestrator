@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.tests._stubs import gitlab as stub_gitlab
+from orchestrator.tests._stubs import gitlab as stub_gitlab, services as stub_services
 from orchestrator.agents import task as T
 from orchestrator.agents import work as W
 from orchestrator.core.context import Context, Logger
@@ -505,7 +505,7 @@ class TestForeignRecent(unittest.TestCase):
         ctx = SimpleNamespace(
             ledger=led,
             dry_run=False,
-            services=SimpleNamespace(gitlab=SimpleNamespace(cli=SimpleNamespace(json=lambda *a, **k: rows))),
+            services=SimpleNamespace(gitlab=SimpleNamespace(live=True, cli=SimpleNamespace(json=lambda *a, **k: rows))),
         )
         W.remember_push(ctx, "b" * 40)
         out = W.foreign_recent(ctx, {"id": "g/replay!70"})
@@ -590,7 +590,8 @@ class TestEmptyPlanAndThread(unittest.TestCase):
         from orchestrator.agents import task as T
 
         ctx = SimpleNamespace(
-            settings=SimpleNamespace(get=lambda k, d=None: d), log=SimpleNamespace(info=lambda *a: None)
+            settings=SimpleNamespace(get=lambda k, d=None: d), log=SimpleNamespace(info=lambda *a: None),
+            services=stub_services(),
         )
         with (
             patch_task("_turn", return_value=({}, "ses")),
@@ -723,7 +724,7 @@ class TestStackedChain(unittest.TestCase):
         gl = stub_gitlab(
             get_mr=lambda ref: mrs.get(ref), default_branch=lambda r: "master", mrs_for_ticket=lambda k, r: []
         )
-        return SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True), settings=None), gl
+        return SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True), settings={}), gl
 
     def test_stack_base_valid_and_rejected(self):
         mrs = {
@@ -762,6 +763,7 @@ class TestStackedChain(unittest.TestCase):
             log=SimpleNamespace(info=lambda *a: None),
             effect=lambda action, target, fn, **kw: fn(),
             dry_run=False,
+            ledger=SimpleNamespace(set_state=lambda *a: None),
         )
         with (
             mock.patch.object(W, "stage_all"),

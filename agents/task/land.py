@@ -45,7 +45,7 @@ def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
 def repo_style(ctx, repo: str) -> dict:
     """Формат коммита/MR и ветки по правилам репы (settings repo_style.<репа>: commit, branch) — appware требует
     `[ADAS-N]: …` и ветку `ADAS-N/topic` (docs/code-style.md), демон писал всем `ADAS-N: …` и `orc/ADAS-N`."""
-    style = ((getattr(ctx, "settings", None) or {}).get("repo_style", {}) or {}).get(repo) or {}
+    style = (ctx.settings.get("repo_style", {}) or {}).get(repo) or {}
     return {"commit": style.get("commit") or "{key}: {title}", "branch": style.get("branch") or "orc/{key}"}
 
 
@@ -470,7 +470,7 @@ def overlaps(ctx, key: str, steps: list[dict], bases: dict | None = None) -> lis
     """Файлы из шагов плана, которые уже меняет мой открытый MR той же репы (кроме MR этой задачи и базы, поверх
     которой задача и так строится) — кодом, не надеясь на модель: ADAS-52713 и LMB !150 оба переписывали
     ToPodHostLane в cpp/node/src/convert.cpp, хотя !150 был в блоке «ОТКРЫТЫЕ MR» промпта плана."""
-    gl = getattr(getattr(ctx, "services", None), "gitlab", None)
+    gl = ctx.services.gitlab
     try:
         mrs = gl.open_mrs()
     except Exception:  # noqa: BLE001 — без списка правка идёт как раньше

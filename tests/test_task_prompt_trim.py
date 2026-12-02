@@ -61,7 +61,7 @@ class TestMrBranchNote(unittest.TestCase):
 
         mr = {"id": "g/nav!5", "title": "ADAS-1: x", "branch": "orc/ADAS-1"}
         ctx = SimpleNamespace(
-            services=SimpleNamespace(gitlab=SimpleNamespace(open_mrs=lambda: [mr])),
+            services=SimpleNamespace(gitlab=SimpleNamespace(open_mrs=lambda: [mr], live=False)),
             dry_run=False, log=SimpleNamespace(info=lambda *a: None), settings={},
         )
 

@@ -112,7 +112,7 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
     gl = ctx.services.gitlab
     jira = ctx.services.jira
     mm = ctx.services.mattermost
-    me = getattr(gl, "me", lambda: "")() if gl else ""
+    me = gl.me() if gl else ""
     ev: list[tuple[float, str]] = []
     link_texts: list[str] = []
     for r in u["mrs"]:
@@ -339,7 +339,7 @@ def build_units(tickets: list[dict], mrs: list[dict]) -> list[dict]:
 def _collect(ctx) -> list[dict]:
     gl = ctx.services.gitlab
     tickets = my_tickets(ctx)
-    me = getattr(gl, "me", lambda: "")()
+    me = gl.me()
     mrs = []
     for m in gl.open_mrs():
         sig = gl.mr_signals(m)
@@ -684,7 +684,7 @@ def pending_commands(ctx) -> list[str]:
                 at = float(_load(os.path.join(d, f)).get("at") or 0)
                 left = (
                     at
-                    + float((getattr(ctx, "settings", None) or {}).get("lessons.auto_accept_h", 24)) * 3600
+                    + float(ctx.settings.get("lessons.auto_accept_h", 24)) * 3600
                     - time.time()
                 )
                 when = f", приму сам через {max(left, 0) / 3600:.0f} ч (вето: `отклони уроки {key}`)"
@@ -758,7 +758,7 @@ def compose(ctx, units):
     try:  # уборка моих MR: брошенные черновики, без движения, дубли (план, D2)
         from orchestrator.services.facts import cleanup
 
-        tidy = cleanup(ctx.services.gitlab) if getattr(ctx.services.gitlab, "live", False) else []
+        tidy = cleanup(ctx.services.gitlab) if ctx.services.gitlab.live else []
     except Exception as e:  # noqa: BLE001 — дайджест без уборки, но не без дайджеста
         ctx.log.info(f"digest: уборка MR не собралась ({type(e).__name__})")
         tidy = []
@@ -785,7 +785,7 @@ def compose(ctx, units):
         ),
     ):
         try:
-            lines = fn(ctx.services.gitlab) if getattr(ctx.services.gitlab, "live", False) else []
+            lines = fn(ctx.services.gitlab) if ctx.services.gitlab.live else []
         except Exception as e:  # noqa: BLE001
             ctx.log.info(f"digest: {title} не собрался ({type(e).__name__})")
             lines = []

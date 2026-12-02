@@ -5,6 +5,8 @@ from __future__ import annotations
 
 
 class EngineBase:
+    name = "opencode"  # ключ сессий в ledger и резюме; Claude Code переопределяет ("claude")
+
     def label_session(self, session_id: str, label: str) -> bool:
         """Подпись сессии в списке движка; движок без списка сессий — нет (False)."""
         return False

@@ -129,14 +129,10 @@ def _item_error(ctx, e: Exception) -> None:
     ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
     tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))
     try:
-        ctx.ledger.audit(
-            "foreach.error", getattr(ctx, "agent", "-"), "error", tb[-3000:], run_id=getattr(ctx, "run_id", None)
-        )
+        ctx.ledger.audit("foreach.error", ctx.agent, "error", tb[-3000:], run_id=ctx.run_id)
     except Exception:  # noqa: BLE001 — диагностика не роняет проход
         pass
-    errs = getattr(ctx, "item_errors", None)
-    if isinstance(errs, list):
-        errs.append(f"{type(e).__name__}: {str(e)[:200]}")
+    ctx.item_errors.append(f"{type(e).__name__}: {str(e)[:200]}")
 
 
 class Filter(Agent):

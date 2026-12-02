@@ -11,7 +11,7 @@ def git_authurl(gitlab, project: str) -> str | None:
     """HTTPS+PAT-remote для git-операций из контейнера. origin постоянных чекаутов — SSH
     (`git@gitlab.int`), а контейнер SSH не умеет (nc/ключей нет); fetch/rebase/push через
     origin падали молча. Отдаём эфемерный URL (PAT в конфиг чекаута НЕ пишем)."""
-    if getattr(gitlab, "live", False):  # боевой GitlabLive (у заглушек host/token — не настоящие)
+    if gitlab.live:  # боевой GitlabLive (у заглушек host/token — не настоящие)
         return f"https://oauth2:{gitlab.token()}@{gitlab.host()}/{project}.git"
     return None
 

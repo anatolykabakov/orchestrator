@@ -539,12 +539,12 @@ def _approve(ctx, gl, mr, *, findings: int, delta_kind: str, first: bool) -> str
 def select_queue(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
-    queue = getattr(gl, "review_queue", gl.open_mrs)  # прод: MR где я ревьюер; fake: все
+    queue = gl.review_queue  # прод: MR где я ревьюер; fake: все
     from orchestrator.agents.inbox import hold
     from orchestrator.agents.inbox.gitlab import _by_id
     from orchestrator.agents.care.events import wake
 
-    if getattr(gl, "targets", None):
+    if gl.targets:
         found = queue(projects or None)
     else:
         # полный обход очереди раз в 3 ч; между ними — MR с новым head / репликой (watch: mr.review)
@@ -677,7 +677,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
         base = _git(wt, "merge-base", f"origin/{target}", "HEAD").stdout.strip()[:12] or f"origin/{target}"
         slash = (
             f"/code-review {ctx.settings.get('review.effort', 'high')}\n\n"
-            if getattr(eng, "name", "") == "claude"
+            if eng.name == "claude"
             else ""
         )
         rbox: dict = {}

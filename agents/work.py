@@ -227,9 +227,8 @@ FOREIGN_WINDOW_S = 2 * 3600
 def remember_push(ctx, sha: str):
     """Коммит, который запушил демон: по ним автоправка отличает свою ветку от той, где сейчас работает
     человек или другая сессия (foreign_recent)."""
-    led = getattr(ctx, "ledger", None)
-    if sha and not getattr(ctx, "dry_run", False) and hasattr(led, "set_state"):
-        led.set_state(f"pushed.{sha[:40]}", "1")
+    if sha and not ctx.dry_run:
+        ctx.ledger.set_state(f"pushed.{sha[:40]}", "1")
 
 
 def foreign_commits(ctx, mr_id: str, window_s: float, per_page: int = 20) -> list[dict]:
@@ -238,12 +237,12 @@ def foreign_commits(ctx, mr_id: str, window_s: float, per_page: int = 20) -> lis
     import datetime as dt
     import urllib.parse as up
 
-    cli = getattr(ctx.services.gitlab, "cli", None)
+    gl = ctx.services.gitlab
     proj, _, iid = str(mr_id or "").rpartition("!")
-    if cli is None or not proj or not iid:
+    if not gl.live or not proj or not iid:
         return []
     try:
-        rows = cli.json(
+        rows = gl.cli.json(
             "GET", f"/api/v4/projects/{up.quote(proj, safe='')}/merge_requests/{iid}/commits?per_page={per_page}"
         ) or []
     except Exception:  # noqa: BLE001 — не знаем — не мешаем

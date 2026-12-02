@@ -132,7 +132,7 @@ class TestOncePerSession(unittest.TestCase):
         from types import SimpleNamespace
         from orchestrator.core.ledger import Ledger
 
-        return SimpleNamespace(ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")))
+        return SimpleNamespace(ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")), dry_run=False)
 
     def test_rules_once_then_ref_then_refresh(self):
         ctx = self._ctx()
@@ -174,7 +174,7 @@ class TestDecisions(unittest.TestCase):
         from types import SimpleNamespace
         from orchestrator.core.ledger import Ledger
 
-        return SimpleNamespace(ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")))
+        return SimpleNamespace(ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")), dry_run=False)
 
     LOG = [
         {

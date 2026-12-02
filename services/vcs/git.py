@@ -282,7 +282,7 @@ class GitService:
         ours, theirs = stages.get("2", ""), stages.get("3", "")
         proj = self._submodule_project(wt, path)
         gl = self.gitlab
-        if not (ours and theirs and proj and getattr(gl, "is_ancestor", None)):
+        if not (ours and theirs and proj):
             return ""
         if gl.is_ancestor(proj, ours, theirs):
             pick = theirs

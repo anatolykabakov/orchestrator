@@ -188,7 +188,8 @@ class FakeGitlab:
         }
 
     # --- остальной интерфейс GitlabLive (тест паритета: tests/test_fakes_parity.py) — офлайн-ответы «пусто» -------
-    live = False  # сырого API (cli) нет — агенты, которым он нужен, проверяют gl.live, а не hasattr(gl, "cli")
+    live = False  # сырого API (cli) нет — агенты, которым он нужен, проверяют gl.live
+    targets: list = []  # как у GitlabLive: явные --mr (офлайн — нет)
 
     def changes(self, mr_id: str) -> list[dict]:
         """Как у GitlabLive: [{old_path, new_path, diff}] — из диффа MR, по заголовкам «--- a/ / +++ b/»."""

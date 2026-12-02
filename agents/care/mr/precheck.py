@@ -106,7 +106,7 @@ def select(ctx, _p):
     me = gl.me()
     rows = (
         gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=100") or []
-        if getattr(gl, "live", False)
+        if gl.live
         else []
     )
     out = []

@@ -100,13 +100,12 @@ from orchestrator.agents.inbox.mm_work import (  # noqa: F401 — реэкспо
 def poll(ctx, _params):
     mm = ctx.services.mattermost
     trigger = ctx.settings.get("chat.trigger", "@qwen")
-    mm.search_error = ""
     msgs = mm.poll_mentions(
         trigger,
         limit=ctx.settings.get("chat.poll_limit", 20),
         channel_max_age_s=int(ctx.settings.get("chat.channel_max_age_h", 24)) * 3600,
     )
-    if getattr(mm, "search_error", ""):
+    if mm.search_error:
         ctx.log.warn(f"chat: поиск @qwen по каналам не прошёл ({mm.search_error}) — видны только ЛС")
     # посты самого демона (уведомления «**джоба**», дайджест, ответы с подписью ИИ) идут под моим аккаунтом и
     # бывают с «@qwen» в подсказке команды — это не мои запросы: без фильтра чат отвечал бы сам себе

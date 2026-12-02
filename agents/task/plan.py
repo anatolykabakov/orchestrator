@@ -199,7 +199,7 @@ def _mr_branch_note(ctx, key: str, project: str) -> str:
     """Мой открытый MR задачи в этой репе → его ветка подтянута в клон демона без checkout + как её читать.
     28.11 (ревью сессий 27.11, ADAS-51624/53850): клон стоял на ветке другой задачи, и модель читала код MR через
     gitlab_file/gitlab_grep (по 7–11 тыс. знаков). Клон общий — переключать его на время долгого хода нельзя."""
-    gl = getattr(getattr(ctx, "services", None), "gitlab", None)
+    gl = ctx.services.gitlab
     try:
         mrs = gl.open_mrs()
     except Exception:  # noqa: BLE001 — без заметки план строится как раньше
@@ -409,7 +409,7 @@ def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], st
 def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:
     """Мои открытые MR (кроме MR этой задачи): ключ, заголовок, ветка, изменённые файлы — чтобы план не делал
     заново то, что уже лежит в невлитом MR (ADAS-54818 создавал scripts/build_with.sh, а он в replay!68)."""
-    gl = getattr(getattr(ctx, "services", None), "gitlab", None)
+    gl = ctx.services.gitlab
     try:
         mrs = gl.open_mrs()
     except Exception as e:  # noqa: BLE001 — без списка план всё равно строится

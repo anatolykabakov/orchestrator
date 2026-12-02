@@ -82,7 +82,7 @@ def _seen_key(mr, t):
 def _actionable(ctx, mr):
     """Треды, ждущие меня: открыт, последний коммент не мой, вердикт на этом состоянии не вынесен."""
     gl = ctx.services.gitlab
-    me = getattr(gl, "me", lambda: "")()
+    me = gl.me()
     out = []
     for t in gl.unresolved_threads(mr["id"]):
         if _answered(t, me) or core.seen(ctx, "fc_seen", _seen_key(mr, t)) or _qwen_command(ctx, t, me):
@@ -553,7 +553,7 @@ def select_my_mrs(ctx, _p):
     from orchestrator.agents.care.events import wake
 
     gl = ctx.services.gitlab
-    if getattr(gl, "targets", None):  # явный --mr
+    if gl.targets:  # явный --mr
         return gl.open_mrs()
     g = wake.gate(ctx, "gitlab-comments")
     if g is None:
@@ -799,7 +799,7 @@ def _gitlab_comments_one(ctx, mr):
     done = [addressed[n] for n in sorted(addressed)] if landed else []
     desc_done = _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False
 
-    me = getattr(gl, "me", lambda: "")()
+    me = gl.me()
     last = {t["id"]: _answered(t, me) for t in gl.unresolved_threads(mr["id"])}
     n_fix = n_ans = n_human = n_skip = posted = 0
     links = {FIX: [], ANSWER: [], SPLIT: [], ELSEWHERE: []}  # id нот ответов — строка уведомления со ссылками

@@ -9,6 +9,7 @@ from unittest import mock
 
 from orchestrator.core.settings import Settings
 from orchestrator.services.vcs import git as G
+from orchestrator.services.fakes import FakeGitlab
 
 
 def sh(cwd, *a):
@@ -24,7 +25,7 @@ class TestCommitAll(unittest.TestCase):
         open(os.path.join(self.d, "a.txt"), "w").write("1\n")
         sh(self.d, "add", "a.txt")
         sh(self.d, "commit", "-qm", "first")
-        self.svc = G.GitService(Settings({}), None)
+        self.svc = G.GitService(Settings({}), FakeGitlab([]))
         self.wt = G.Worktree(path=self.d, branch="b", repo=self.d)
 
     def test_commit_returns_changed_files(self):
@@ -84,7 +85,7 @@ class _Remote(unittest.TestCase):
         sh(self.seed, "push", "-q", "origin", "HEAD:feat")
         self.wt_path = self._clone("wt")
         sh(self.wt_path, "checkout", "-q", "feat")
-        self.svc = G.GitService(Settings({}), None)
+        self.svc = G.GitService(Settings({}), FakeGitlab([]))
         self.wt = G.Worktree(
             path=self.wt_path,
             branch="feat",

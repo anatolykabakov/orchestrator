@@ -103,7 +103,7 @@ def lockdir(ctx) -> str:
 def _fresh_requested(ctx, key: str) -> bool:
     if not (os.environ.get("ORC_SESSION_FRESH") == "1" or ctx.settings.get("session.fresh")):
         return False
-    mark = (getattr(ctx, "run_id", ""), key)
+    mark = (ctx.run_id, key)
     if mark in _FRESHENED:
         return False  # уже начали заново в этом прогоне — дальше резюмим новую
     _FRESHENED.add(mark)
@@ -121,15 +121,20 @@ def _eng(ctx, eng):
     return eng if eng is not None else ctx.services.opencode
 
 
+def _name(eng) -> str:
+    """Имя движка; None — движок по умолчанию (ctx.services.opencode, см. _eng)."""
+    return "opencode" if eng is None else eng.name
+
+
 def ekey(eng, key: str) -> str:
     """Ключ сессии в ledger у движка: opencode.session.X → claude.session.X (сессии не смешиваются)."""
-    name = getattr(eng, "name", "opencode")
+    name = _name(eng)
     return key if name == "opencode" else key.replace("opencode.session.", f"{name}.session.", 1)
 
 
 def resumed(eng, sid: str) -> str:
     """sid для пометки «инструменты при резюме»: нужна только opencode (артефакт Code Mode)."""
-    return sid if getattr(eng, "name", "opencode") == "opencode" else ""
+    return sid if _name(eng) == "opencode" else ""
 
 
 # 80% окна модели (262 144, opencode.json): 27.11 — 130 тыс. (51%) ротировало рано, сессия теряла рабочий контекст
@@ -312,7 +317,7 @@ def save_session(ctx, key: str, sid: str, tag: str, eng=None) -> None:
     if not sid:
         return
     eng = _eng(ctx, eng)
-    if getattr(ctx, "dry_run", False):  # dry: только транскрипт — sid (часто форк) в ledger не пишем (H6)
+    if ctx.dry_run:  # dry: только транскрипт — sid (часто форк) в ledger не пишем (H6)
         eng.dump_session(sid, workspace(ctx), os.path.join(tracedir(ctx), f"oc-{tag}-{ctx.run_id}.md"))
         return
     ctx.ledger.set_state(ekey(eng, key), sid)
@@ -338,7 +343,7 @@ def label_session(ctx, key: str, sid: str, eng=None) -> None:
     """Префикс заголовка сессии по задаче/MR — один раз на сессию (заголовок появляется после первого хода)."""
     eng = _eng(ctx, eng)
     label = session_label(key)
-    if not label or getattr(ctx, "dry_run", False):
+    if not label or ctx.dry_run:
         return
     mark = f"session.labeled.{sid}"
     if ctx.ledger.get_state(mark, ""):
@@ -358,7 +363,7 @@ def _remember_size(ctx, sid: str, eng) -> None:
     from orchestrator.services.engines import opencode as oc_mod
 
     u = getattr(oc_mod, "USAGE", {}).get(sid)
-    if not u or getattr(eng, "name", "opencode") != "opencode":
+    if not u or _name(eng) != "opencode":
         return
     prev = _size(ctx, sid)
     cur = {

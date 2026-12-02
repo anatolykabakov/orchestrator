@@ -69,7 +69,7 @@ def _cpp(gl, project: str) -> bool:
 
 
 def _scan_project(gl, project: str) -> dict | None:
-    if getattr(gl, "live", False) and not _cpp(gl, project):
+    if gl.live and not _cpp(gl, project):
         return None
     if not _hits(gl, project, PROBE) and not _hits(gl, project, "AccessibleMqttPublish"):
         return None

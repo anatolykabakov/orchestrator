@@ -61,17 +61,16 @@ def fresh_packages(ctx) -> list[dict]:
     gl = ctx.services.gitlab
     names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
     out = []
-    if getattr(gl, "published", None):
-        for m in gl.open_mrs(None):
-            if not m.get("mine", True):
-                continue
-            key = f"bump.pub.{m['id']}@{m.get('sha', '')[:12]}"
-            cached = ctx.ledger.get_state(key, "") if hasattr(ctx.ledger, "get_state") else ""
-            pubs = json.loads(cached) if cached else gl.published(m["id"], names)
-            if pubs and not cached and not ctx.dry_run:
-                ctx.ledger.set_state(key, json.dumps(pubs))
-            for p in pubs:
-                out.append({**p, "producer": m})
+    for m in gl.open_mrs(None):
+        if not m.get("mine", True):
+            continue
+        key = f"bump.pub.{m['id']}@{m.get('sha', '')[:12]}"
+        cached = ctx.ledger.get_state(key, "") if hasattr(ctx.ledger, "get_state") else ""
+        pubs = json.loads(cached) if cached else gl.published(m["id"], names)
+        if pubs and not cached and not ctx.dry_run:
+            ctx.ledger.set_state(key, json.dumps(pubs))
+        for p in pubs:
+            out.append({**p, "producer": m})
     _RUN_CACHE.clear()
     _RUN_CACHE[ctx.run_id] = out
     return out
@@ -80,7 +79,7 @@ def fresh_packages(ctx) -> list[dict]:
 def _conanfile(ctx, mr) -> tuple[str, str]:
     gl = ctx.services.gitlab
     for path in CONANFILES:
-        txt = gl.raw_file(mr["project"], path, mr.get("branch", "")) if getattr(gl, "raw_file", None) else ""
+        txt = gl.raw_file(mr["project"], path, mr.get("branch", ""))
         if txt:
             return path, txt
     return "", ""
@@ -111,7 +110,7 @@ def _head_build(ctx, p: dict, ver: str) -> bool:
     """Публикация p — с текущего head открытого MR-производителя (тогда она актуальна, что бы ни говорил номер)."""
     gl = ctx.services.gitlab
     proj, _, iid = str((p.get("producer") or {}).get("id", "")).rpartition("!")
-    if not proj or not iid.isdigit() or not getattr(gl, "mr_state", None):
+    if not proj or not iid.isdigit():
         return False
     try:
         st = gl.mr_state(proj, int(iid)) or {}
@@ -126,8 +125,6 @@ def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
     пайплайн тега запускает человек — пока пакета нет, одна строка в канал и ждём."""
     gl = ctx.services.gitlab
     packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
-    if not getattr(gl, "mr_state", None):
-        return []
     names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
     out = []
     for name, project in packages.items():
@@ -196,8 +193,8 @@ def _changed(ctx, mr, path: str, text: str) -> set:
     """Пакеты, чьи пины этот MR поменял в conanfile — относительно точки ответвления от target (как дифф
     MR в GitLab), а не текущего target: отставший MR иначе «меняет» всё, что ушло вперёд в target (!2751)."""
     gl = ctx.services.gitlab
-    ref = (gl.mr_base_sha(mr["id"]) if getattr(gl, "mr_base_sha", None) else "") or mr.get("target") or ""
-    base = gl.raw_file(mr["project"], path, ref) if ref and getattr(gl, "raw_file", None) else ""
+    ref = gl.mr_base_sha(mr["id"]) or mr.get("target") or ""
+    base = gl.raw_file(mr["project"], path, ref) if ref else ""
     packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
     return {n for n in packages if pins(text, n) != pins(base or "", n)}
 
@@ -281,7 +278,7 @@ def _released_builds(ctx, mr, path: str, text: str, changed: set, taken: set) ->
             shas = [m.group(1)]
             # ветку MR переписали перед вливанием (navigation!394): коммита сборки в теге нет — берём
             # merge-коммит влитого MR, в который сборка входила
-            if not any(gl.tags_containing(project, x) for x in shas) and getattr(gl, "commit_mrs", None):
+            if not any(gl.tags_containing(project, x) for x in shas):
                 shas += [
                     c["merge_sha"]
                     for c in gl.commit_mrs(project, m.group(1))
@@ -327,8 +324,6 @@ def _release(ctx, mr, path: str, text: str, taken: set) -> list[dict]:
     (`v2.7.0` / `2.7.0`) вышел и пайплайн тега опубликовал `<пакет>/2.7.0@<тот же канал>`. Тег и его
     пайплайн — человек; пока пакета нет — ждём молча, упала публикация — одна строка в канал."""
     gl = ctx.services.gitlab
-    if not getattr(gl, "tag_published", None):
-        return []
     packages = ctx.settings.get("fix_pipeline.packages", {}) or {}
     names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
     out = []
@@ -429,7 +424,7 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
     виднее. Назад и вбок не двигаем: новая голова — потомок текущей ссылки."""
     allowed = set(ctx.settings.get("fix_pipeline.submodules", []) or [])
     gl = ctx.services.gitlab
-    if not allowed or not getattr(gl, "submodules", None):
+    if not allowed:
         return []
     out = []
     # указатели на базе MR (точка ответвления от target): что MR не менял — унаследовано от target, не его.
@@ -441,7 +436,7 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
         """Указатель на базе MR — лениво (запрос только если до сравнения дошло) и без падения прохода."""
         if "_" not in _before:
             try:
-                base = gl.mr_base_sha(mr["id"]) if getattr(gl, "mr_base_sha", None) else ""
+                base = gl.mr_base_sha(mr["id"])
                 _before.update({s["path"]: s["sha"] for s in gl.submodules(mr["project"], base)} if base else {})
             except Exception as e:  # noqa: BLE001 — нет базы: решаем как раньше (без проверки наследования)
                 ctx.log.info(f"bump_deps {mr['id']}: сабмодули базы не прочитаны ({type(e).__name__})")
@@ -461,7 +456,7 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
             want = mr.get("branch", "")
         tip = ""
         for br in [b for b in (want, mr.get("branch", "")) if b]:
-            tip = gl.branch_sha(sm["project"], br) if getattr(gl, "branch_sha", None) else ""
+            tip = gl.branch_sha(sm["project"], br)
             if tip:
                 sm_branch = br
                 break
@@ -496,7 +491,7 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
         # тот находил MR, нацеленный в удалённую ветку (!334 — чужой для этого MR)
         merged = [
             c
-            for c in (gl.commit_mrs(sm["project"], cur) if getattr(gl, "commit_mrs", None) else [])
+            for c in gl.commit_mrs(sm["project"], cur)
             if c["state"] == "merged" and c["merge_sha"]
         ]
         if merged:
@@ -529,7 +524,7 @@ def _submodules(ctx, mr, taken: set) -> list[dict]:
                 continue
             if gl.is_ancestor(sm["project"], cur, m["sha"]) and not gl.is_ancestor(sm["project"], cur, m["target"]):
                 cands.append(m)
-        if not cands and getattr(gl, "commit_mrs", None):
+        if not cands:
             # ветку MR сабмодуля переребейзили (fix_pipeline сам ребейзит мои MR): текущего коммита в ней нет,
             # потомков нет — находим MR, в который коммит входил, и идём на его новую голову (atom_addon!328)
             heads = {m["iid"]: m for m in gl.project_mrs(sm["project"])}

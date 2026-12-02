@@ -88,7 +88,7 @@ def _to_play(ctx, mr) -> list[dict]:
     rules = ctx.settings.get("fix_pipeline.play_manual", {}) or {}
     names = {n for pat, ns in rules.items() if fnmatch.fnmatch(mr["project"], pat) for n in ns or []}
     gl = ctx.services.gitlab
-    if not names or not getattr(gl, "manual_jobs", None):
+    if not names:
         return []
     sha = mr.get("sha", "")[:12]
     return [
@@ -226,7 +226,7 @@ def _need_retry(ctx, gl, mr):
     (head, имя джобы)."""
     rules = ctx.settings.get("fix_pipeline.retry_jobs", {}) or {}
     pats = [p for proj, ps in rules.items() if fnmatch.fnmatch(mr["project"], proj) for p in ps or []]
-    if not pats or not getattr(gl, "jobs", None):
+    if not pats:
         return None
     jobs = gl.jobs(mr["id"])
     limit = int(ctx.settings.get("fix_pipeline.max_job_retries", 2))
@@ -348,7 +348,7 @@ def _lock_update(ctx, gl, mr, lock_failed):
     pat = ctx.settings.get("fix_pipeline.lock_update_job", "*lock-update*")
     upd = [
         j
-        for j in (gl.manual_jobs(mr["id"]) if getattr(gl, "manual_jobs", None) else [])
+        for j in gl.manual_jobs(mr["id"])
         if fnmatch.fnmatch(j["name"], pat)
     ]
     if not upd:
@@ -508,7 +508,7 @@ def _held(ctx, mr) -> bool:
 def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
-    targeted = bool(getattr(gl, "targets", None))  # явный --mr: чиним и чужой MR (не требуем авторства)
+    targeted = bool(gl.targets)  # явный --mr: чиним и чужой MR (не требуем авторства)
     if targeted:
         mrs = gl.open_mrs(projects or None)
     else:
@@ -535,7 +535,7 @@ def fix_pipeline_one(ctx, mr):
     """Первый нужный шаг из STEPS; после него ход по MR закончен (CI перезапустится на новом head)."""
     gl = ctx.services.gitlab
     # пустой MR (ветка совпала с target): ребейзить и чинить нечего — пуш только гонял бы CI
-    if getattr(gl, "is_empty", None) and gl.is_empty(mr["id"]):
+    if gl.is_empty(mr["id"]):
         raise SkipItem(f"{mr['id']}: в MR нет изменений — пропуск (закрыть или наполнить — человеку)")
     for name, need, do in STEPS:
         arg = need(ctx, gl, mr)

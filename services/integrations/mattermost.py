@@ -299,6 +299,7 @@ class MattermostLive:
         в team-поиск НЕ попадают). Фильтр from:me — бот реагирует только на мои
         запросы. root_id = тред (сам пост, если это корень).
         """
+        self.search_error = ""  # причина, если team-поиск этого опроса не прошёл (видны только ЛС)
         c = self._c()
         me = self.me()
         tl = trigger.lower()

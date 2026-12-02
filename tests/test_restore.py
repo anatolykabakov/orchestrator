@@ -52,7 +52,7 @@ class TestRestore(unittest.TestCase):
         led = Ledger(os.path.join(d, "l.sqlite3"))
         ctx = SimpleNamespace(
             ledger=led, settings={}, log=SimpleNamespace(info=lambda *a: None, warn=lambda *a: None),
-            services=SimpleNamespace(gitlab=SimpleNamespace()),
+            services=SimpleNamespace(gitlab=SimpleNamespace(live=False)),
             effect=lambda action, target, fn, **kw: fn(),
         )
         mr = {"id": "g/p!1", "project": "g/p", "branch": "orc/ADAS-1", "target": "master", "mine": True}

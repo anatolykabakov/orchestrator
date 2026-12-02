@@ -43,7 +43,7 @@ def works(ctx, conanfile: str, include_blocked: bool = False) -> dict[str, dict]
             continue
         dep = m["project"].rsplit("/", 1)[-1] in pinned  # репа пакета, который adcu пинует (navigation, LMB, …)
         refs = []
-        if status in ("success", "manual") and getattr(gl, "published", None):
+        if status in ("success", "manual"):
             refs = [p["ref"] for p in gl.published(m["id"], names) if ride_pin._name(p["ref"]) in pinned]
         if refs:
             w["pkgs"].append({"mr": m, "refs": refs})

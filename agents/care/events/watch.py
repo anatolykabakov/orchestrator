@@ -191,7 +191,7 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
 def _watch_review(ctx, gl) -> int:
     """MR, где я ревьюер, — одним списочным запросом (sha, число реплик): новый head / реплика → mr.review
     (mr-review берёт только эти MR, а не всю очередь)."""
-    if not getattr(gl, "live", False):
+    if not gl.live:
         return 0
     rows = gl.cli.json(
         "GET", f"/api/v4/merge_requests?reviewer_username={gl.me()}&state=opened&scope=all&per_page=100"

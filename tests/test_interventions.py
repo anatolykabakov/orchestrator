@@ -30,7 +30,7 @@ class TestInterventions(unittest.TestCase):
         ]
         led.set_state("pushed." + "b" * 40, "1")
         gl = SimpleNamespace(
-            cli=SimpleNamespace(json=lambda m, p: commits), open_mrs=lambda: [{"id": "g/adcu!2830", "mine": True}]
+            live=True, cli=SimpleNamespace(json=lambda m, p: commits), open_mrs=lambda: [{"id": "g/adcu!2830", "mine": True}]
         )
         jira = SimpleNamespace(
             search=lambda jql, limit=30: [{"key": "ADAS-1"}],

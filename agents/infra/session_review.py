@@ -210,7 +210,7 @@ def events(ctx, name: str, since: float, sid: str = "", until: float | None = No
     # Проекты — ещё и репы из checkouts, названные в строках audit (target или detail)
     text = " ".join(f"{r[2]} {r[4]}" for r in rows)
     projects |= {
-        p for p in ((getattr(ctx, "settings", None) or {}).get("checkouts") or {})
+        p for p in (ctx.settings.get("checkouts") or {})
         if re.search(rf"(?<![\w/-]){re.escape(p)}(?![\w/-])", text)  # целым путём: adas/x — не adas/x_tools
     }
     projects |= {r[2].split("!", 1)[0] for r in rows if r[1] == "git.push" and "/" in str(r[2])}
@@ -222,7 +222,7 @@ _GATE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[\w+\] (?:\[job:[\w-]+\]
 
 
 def _log_path(ctx) -> str:
-    fh = getattr(getattr(ctx, "log", None), "_fh", None)
+    fh = ctx.log._fh
     return getattr(fh, "name", "") or os.path.join(os.path.dirname(REPORTS), "..", "orchestrator.log")
 
 

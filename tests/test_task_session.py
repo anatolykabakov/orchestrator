@@ -236,7 +236,7 @@ class TaskSessionTest(unittest.TestCase):
         _git(repo, "branch", "fix/ADAS-1")
         with open(os.path.join(repo, "src.txt"), "w") as f:
             f.write("value = manual\n")  # ручная работа на master
-        gl = SimpleNamespace(host=lambda: "gl", token=lambda: "pat")
+        gl = SimpleNamespace(host=lambda: "gl", token=lambda: "pat", live=False)
         ensure_repo(self.settings, gl, "g/lmb", "fix/ADAS-1")  # демон — в своём клоне .orc/lmb
         with open(os.path.join(repo, "src.txt")) as f:
             self.assertEqual(f.read(), "value = manual\n")

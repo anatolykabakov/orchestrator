@@ -34,6 +34,8 @@ class TestAwInventory(unittest.TestCase):
         from orchestrator.services.aw import inventory as inv
 
         class G:
+            live = False
+
             def grep(self, project, query, ref, limit):
                 data = {
                     "CreatePublisher": [
@@ -49,7 +51,7 @@ class TestAwInventory(unittest.TestCase):
         self.assertEqual(row["src"], {"legacy": 2, "typed": 1, "mqtt": 1})
         self.assertEqual(row["tests"], {"legacy": 1})
         self.assertEqual(row["where"], ["src/node.cpp:10"])
-        self.assertIsNone(inv.scan_project(type("E", (), {"grep": lambda *a: []})(), "g/empty"))
+        self.assertIsNone(inv.scan_project(type("E", (), {"grep": lambda *a: [], "live": False})(), "g/empty"))
         self.assertIn("g/sfs | 2 | 1 | 1 | 0 | 1 | src/node.cpp:10", inv.render({"rows": [row], "groups": ["g"]}))
 
 

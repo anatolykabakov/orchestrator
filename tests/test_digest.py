@@ -20,6 +20,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.runtime import Runner
+from orchestrator.services.engines.base import EngineBase
 
 
 def _sig(**kw):
@@ -104,7 +105,7 @@ class TestThreads(unittest.TestCase):
         self.assertEqual(parse_status("без блока"), "")
 
 
-class StatusOpencode:
+class StatusOpencode(EngineBase):
     """Сессия ADAS-1 тёплая; статус-ход отвечает блоком; батч — строкой `N) …`."""
 
     def __init__(self, status="=== status ===\nЖдём Никиту (2).\nСпорное: тред про сброс."):
@@ -392,7 +393,7 @@ class TestPipelineState(unittest.TestCase):
         led.mark("notify", "analysis_review:ADAS-2:sig:ok")
         os.makedirs(os.path.join(tmp, "lessons"))
         open(os.path.join(tmp, "lessons", "ADAS-4.json"), "w").write("[]")
-        ctx = SimpleNamespace(ledger=led)
+        ctx = SimpleNamespace(ledger=led, settings={})
         self.assertEqual(Dg.pipeline_line(ctx, "ADAS-1").strip(), "⚙ MR смержено 1 из 2; ревью задачи: пробелов 1")
         self.assertIn("противоречий в выводах 1", Dg.pipeline_line(ctx, "ADAS-2"))
         self.assertEqual(Dg.pipeline_line(ctx, "ADAS-9"), "")

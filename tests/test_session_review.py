@@ -103,7 +103,7 @@ class TestSessionReview(unittest.TestCase):
     def test_events_include_rows_of_the_sessions_mr(self):
         """26.11 ADAS-55526: git.push записан целью-MR без ключа задачи — ревьюер решил, что пуша не было."""
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.db"))
-        ctx = SimpleNamespace(ledger=led)
+        ctx = SimpleNamespace(ledger=led, settings={}, log=SimpleNamespace(_fh=None))
         led.audit("act.work", "ADAS-55526", detail="#1 done (MR !430)")
         led.audit("gitlab_comments.session", "adas/software/navigation/navigation!430", detail="ses_abc")
         led.audit("git.push", "adas/software/navigation/navigation!430", detail="aw/typed-publishers-dev")
@@ -126,7 +126,7 @@ class TestSessionReview(unittest.TestCase):
                 "2026-11-26 02:08:00 [info] [job:fix-pipeline] build-gate adas/software/navigation/navigation: зелёный\n"
                 "2026-11-26 02:08:30 [info] [job:fix-pipeline] build-gate adas/other/repo: зелёный\n"
             )
-        ctx = SimpleNamespace(ledger=led, log=SimpleNamespace(_fh=SimpleNamespace(name=log)))
+        ctx = SimpleNamespace(ledger=led, settings={}, log=SimpleNamespace(_fh=SimpleNamespace(name=log)))
         led.audit("gitlab_comments.session", "adas/software/navigation/navigation!430", detail="ses_abc")
         led.audit("git.push", "adas/software/navigation/navigation!430", detail="aw/typed-publishers-dev")
         import datetime as dt
@@ -145,7 +145,7 @@ class TestSessionReview(unittest.TestCase):
         log = os.path.join(tmp, "orchestrator.log")
         with open(log, "w") as f:
             f.write("2026-11-26 13:04:55 [info] [job:work] build-gate adas/software/navigation/navigation: зелёный\n")
-        ctx = SimpleNamespace(ledger=led, log=SimpleNamespace(_fh=SimpleNamespace(name=log)))
+        ctx = SimpleNamespace(ledger=led, settings={}, log=SimpleNamespace(_fh=SimpleNamespace(name=log)))
         led.audit("git.push", "adas/software/navigation/navigation", detail="orc/ADAS-53850 → deaa5f0f")
         import datetime as dt
 

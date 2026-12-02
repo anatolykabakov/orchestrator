@@ -28,7 +28,7 @@ def my_commits(ctx) -> list[str]:
     from orchestrator.agents.work import foreign_commits
 
     gl = ctx.services.gitlab
-    if getattr(gl, "cli", None) is None:
+    if not gl.live:
         return []
     try:
         mrs = [m for m in gl.open_mrs() if m.get("mine")]

@@ -383,8 +383,7 @@ def run_merge(ctx, p: dict) -> dict:
     )
     if r.get("ok"):  # MR в ветку наката (сами не пушим, 18.11): описание — тот же короткий текст
         gl = ctx.services.gitlab
-        host_of = getattr(gl, "host", None)  # метод GitlabBase.host(); 19.11 в пост ушёл «<bound method …>»
-        host = (host_of() if callable(host_of) else str(host_of or "")).rstrip("/")
+        host = gl.host().rstrip("/")
         r["host"] = f"https://{host}" if host and "://" not in host else host
         what = _without_key(p.get("desc") or w.get("title") or mr.get("title", ""), key)
         title = f"{key}: {what} → накат {post['version']}"[:250]

@@ -489,7 +489,7 @@ class TestRideBot(unittest.TestCase):
         # 18.11: в ветку наката сами не пушим — MR в неё; описание и тред бота: что меняется, конфликты, совмещено
         created = []
         gl = stub_gitlab(
-            host="https://gl",
+            host=lambda: "https://gl",
             create_mr=lambda project, src, target, title, desc: created.append((src, target, title, desc)) or f"{project}!77",
         )
         ctx = self.ctx()
