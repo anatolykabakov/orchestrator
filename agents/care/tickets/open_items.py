@@ -531,7 +531,7 @@ def check_one(ctx, unit: str, p: dict) -> str:
                 return "MR пакета больше не открыт (влит или закрыт)"
             return ""
         if t in ("review", "approval"):
-            sig = gl.mr_signals(gl.get_mr(ref)) if hasattr(gl, "mr_signals") else {}
+            sig = gl.mr_signals(gl.get_mr(ref))
             if t == "review":
                 return "ревьюер назначен" if sig.get("reviewers") else ""
             need = max(1, int(sig.get("approvals_required", 1) or 1))

@@ -201,7 +201,7 @@ def _mr_branch_note(ctx, key: str, project: str) -> str:
     gitlab_file/gitlab_grep (по 7–11 тыс. знаков). Клон общий — переключать его на время долгого хода нельзя."""
     gl = getattr(getattr(ctx, "services", None), "gitlab", None)
     try:
-        mrs = gl.open_mrs() if hasattr(gl, "open_mrs") else []
+        mrs = gl.open_mrs()
     except Exception:  # noqa: BLE001 — без заметки план строится как раньше
         return ""
     mr = next(
@@ -411,7 +411,7 @@ def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:
     заново то, что уже лежит в невлитом MR (ADAS-54818 создавал scripts/build_with.sh, а он в replay!68)."""
     gl = getattr(getattr(ctx, "services", None), "gitlab", None)
     try:
-        mrs = gl.open_mrs() if hasattr(gl, "open_mrs") else []
+        mrs = gl.open_mrs()
     except Exception as e:  # noqa: BLE001 — без списка план всё равно строится
         ctx.log.info(f"task {key}: открытые MR не прочитаны ({type(e).__name__})")
         return "(не удалось прочитать)"
@@ -444,7 +444,7 @@ def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:
             out.append(f"… ещё {len(mrs) - i} MR: {', '.join(x['id'] for x in mrs[i:])} (файлы — mr_diff)")
             break
         try:
-            files = gl.changed_files(m["id"]) if hasattr(gl, "changed_files") else []
+            files = gl.changed_files(m["id"])
         except Exception:  # noqa: BLE001
             files = []
         more = f" (+{len(files) - files_max})" if len(files) > files_max else ""

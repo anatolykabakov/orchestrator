@@ -68,7 +68,7 @@ def ride_with_fix(gl, ref: str, rows: list[dict]) -> str:
     fixes = []
     for m in mrs:
         proj = m.get("project") or m["id"].split("!")[0]
-        st = gl.mr_state(proj, int(m["id"].split("!")[1])) if hasattr(gl, "mr_state") else {}
+        st = gl.mr_state(proj, int(m["id"].split("!")[1]))
         if st.get("merge_sha"):
             tags = sorted((t for t in gl.tags_containing(proj, st["merge_sha"]) if _ver(t)), key=_ver) if proj != ADCU else []
             fixes.append((proj, st["merge_sha"], st.get("merged_at") or "", tags[0] if tags else ""))
@@ -121,7 +121,7 @@ def where_fix(gl, ref: str, jira=None) -> str:
     out = [head]
     for m in mrs:
         proj = m.get("project") or m["id"].split("!")[0]
-        st = gl.mr_state(proj, int(m["id"].split("!")[1])) if hasattr(gl, "mr_state") else {}
+        st = gl.mr_state(proj, int(m["id"].split("!")[1]))
         fix = st.get("merge_sha") or ""
         pkg = pk.get(proj, "")
         line = f"- {m['id'].split('/')[-1]} «{m.get('title', '')[:60]}»"

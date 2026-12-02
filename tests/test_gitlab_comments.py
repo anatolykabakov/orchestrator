@@ -7,6 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import services as stub_services
 from orchestrator.agents.inbox.gitlab import _norm, gitlab_comments_one, render_threads
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -212,7 +213,7 @@ class TestFlow(unittest.TestCase):
     def _run(self, oc, git=None, dry=False):
         gl = FakeGitlab([_mr()])
         gl.me = lambda: "me"
-        services = SimpleNamespace(opencode=oc, gitlab=gl, git=git, jira=None)
+        services = stub_services(opencode=oc, gitlab=gl, git=git)
         ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry)
         with mock.patch("orchestrator.agents.work.land_check", return_value=""):
             return gitlab_comments_one(ctx, gl.mrs[0]), gl
@@ -235,7 +236,7 @@ class TestFlow(unittest.TestCase):
             gl.me = lambda: "me"
             ctx = Context(
                 self.settings,
-                SimpleNamespace(opencode=oc, gitlab=gl, git=git, jira=None),
+                stub_services(opencode=oc, gitlab=gl, git=git),
                 self.ledger,
                 Logger(quiet=True),
                 dry_run=False,
@@ -257,7 +258,7 @@ class TestFlow(unittest.TestCase):
         from orchestrator.agents.inbox import hold
         from orchestrator.core.context import Context, Logger
 
-        ctx = Context(self.settings, SimpleNamespace(gitlab=None), self.ledger, Logger(quiet=True), dry_run=False)
+        ctx = Context(self.settings, stub_services(), self.ledger, Logger(quiet=True), dry_run=False)
         hold.put_manual(ctx, "g/x!1", "план Б")
         self.assertEqual(hold.active(ctx, {"id": "g/x!1"})["why"], "план Б")
         hold.clear(ctx, "g/x!1")

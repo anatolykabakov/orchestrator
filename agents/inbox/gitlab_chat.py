@@ -30,9 +30,6 @@ def _chat_key(item) -> str:
 @registry.agent("gitlab_chat.poll")
 def chat_poll(ctx, _params):
     gl = ctx.services.gitlab
-    if not hasattr(gl, "qwen_threads"):
-        ctx.log.info("gitlab_chat: gitlab недоступен — пропуск")
-        return []
     trigger = ctx.settings.get("chat.trigger", "@qwen")
     found = gl.qwen_threads(trigger, limit=ctx.settings.get("gitlab_chat.poll_limit", 10))
     fresh = [m for m in found if not core.seen(ctx, "glc", _chat_key(m))]

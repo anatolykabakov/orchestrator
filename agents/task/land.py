@@ -33,7 +33,7 @@ def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
         return {}
     gl = ctx.services.gitlab
     try:
-        m = gl.get_mr(ref) if hasattr(gl, "get_mr") else None
+        m = gl.get_mr(ref)
     except Exception:  # noqa: BLE001
         m = None
     if not m or m.get("project") != repo or not m.get("mine", True) or m.get("state", "opened") != "opened":
@@ -64,7 +64,7 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "",
     # (docs/safety.md; ревью кода, H5) — тогда своя ветка orc/<тикет>
     existing = [
         m
-        for m in (gl.mrs_for_ticket(key, repo) if hasattr(gl, "mrs_for_ticket") else [])
+        for m in (gl.mrs_for_ticket(key, repo))
         if m.get("mine", True) and m.get("state", "opened") == "opened"
     ]
     main_branch = repo_style(ctx, repo)["branch"].format(
@@ -93,8 +93,8 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "",
     # аудит 28.11: ветка orc/<KEY> уже есть на GitLab, а открытого MR нет — новая ветка от базы с тем же именем
     # отвергалась push'ем каждый прогон. Ветка без единого MR (push прошёл, create_mr упал) — продолжаем её, MR создаст
     # push_branch_mr; у ветки был MR (влит/закрыт) — её коммиты не наши: новое имя с суффиксом
-    if hasattr(gl, "branch_sha") and gl.branch_sha(repo, branch):
-        history = gl.mrs_of_branch(repo, branch) if hasattr(gl, "mrs_of_branch") else None
+    if gl.branch_sha(repo, branch):
+        history = gl.mrs_of_branch(repo, branch)
         if history == []:
             return ensure_repo(ctx.settings, gl, repo, branch, ctx.log), branch, ""
         base_name = branch
@@ -472,7 +472,7 @@ def overlaps(ctx, key: str, steps: list[dict], bases: dict | None = None) -> lis
     ToPodHostLane в cpp/node/src/convert.cpp, хотя !150 был в блоке «ОТКРЫТЫЕ MR» промпта плана."""
     gl = getattr(getattr(ctx, "services", None), "gitlab", None)
     try:
-        mrs = gl.open_mrs() if gl is not None and hasattr(gl, "open_mrs") else []
+        mrs = gl.open_mrs()
     except Exception:  # noqa: BLE001 — без списка правка идёт как раньше
         return []
     out = []
@@ -494,7 +494,7 @@ def overlaps(ctx, key: str, steps: list[dict], bases: dict | None = None) -> lis
             ):
                 continue
             try:
-                files = set(gl.changed_files(mid)) if hasattr(gl, "changed_files") else set()
+                files = set(gl.changed_files(mid))
             except Exception:  # noqa: BLE001
                 files = set()
             both = sorted(f for f in files if f in want or any(f.endswith("/" + w) for w in want))

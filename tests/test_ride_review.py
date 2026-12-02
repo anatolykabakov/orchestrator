@@ -47,6 +47,7 @@ class TestRideReview(unittest.TestCase):
             Settings({}),
             services(
                 gitlab=SimpleNamespace(
+                    live=True,
                     mr_state=lambda proj, iid: {"state": self.state.get(str(iid), "opened")},
                     raw_file=lambda project, path, ref: self.files.get(path, ""),
                     open_mrs=lambda projects: self.open,
@@ -236,7 +237,7 @@ class TestRideVersions(unittest.TestCase):
         def boom(*a, **k):
             raise RuntimeError("HTTP Error 404: Not Found")
 
-        gl = SimpleNamespace(cli=SimpleNamespace(json=boom))
+        gl = SimpleNamespace(live=True, cli=SimpleNamespace(json=boom))
         ctx = SimpleNamespace(services=services(gitlab=gl), log=Logger(quiet=True))
         self.assertIsNone(RR.ride_versions(ctx, "BAG_2026_11_27_08_45_42", "6862326d640e"))
         gl.cli.json = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("HTTP Error 502"))

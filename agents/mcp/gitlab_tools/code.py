@@ -37,7 +37,7 @@ def _mr_diff(a):
     умолчанию без tests/docs/lock (они перечислены внизу, all=1 — целиком). Аудит сессий 21.11: дифф на 41 тыс. —
     тесты 14, доки 13, lock 2; 52% вызовов mr_diff повторяли уже полученное целиком."""
     gl = C._gl()
-    ch = gl.changes(a["mr"]) if hasattr(gl, "changes") else None
+    ch = gl.changes(a["mr"])
     if ch is None:
         return gl.diff(a["mr"]) or "(дифф пуст)"
 

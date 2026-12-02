@@ -58,7 +58,7 @@ class TestGitlabCommentsPrompts(Snap):
         oc = TG.DevOpencode()
         ctx = Context(
             Settings({"workspace": tmp, "builds": {"g/lmb": "true"}}),
-            SimpleNamespace(opencode=oc, gitlab=gl, jira=FakeJira([]), git=TG.FakeGit(os.path.join(tmp, "lmb"))),
+            SimpleNamespace(opencode=oc, gitlab=gl, jira=FakeJira([]), git=TG.FakeGit(os.path.join(tmp, "lmb")), runbooks=SimpleNamespace(item=lambda n: ("", "", "", ""))),
             ledger,
             Logger(quiet=True),
             dry_run=False,
@@ -124,7 +124,7 @@ class TestJiraCommentsPrompts(Snap):
             SimpleNamespace(
                 jira=jira,
                 opencode=eng,
-                gitlab=None,
+                gitlab=FakeGitlab([]),
                 git=SimpleNamespace(
                     prepared_checkout=lambda p, b: SimpleNamespace(path=os.path.join(tmp, "lmb"), project=p),
                     dirty=lambda p: False,
@@ -610,7 +610,7 @@ class TestDigestPrompts(Snap):
         ]
         ctx = Context(
             Settings({"workspace": tmp}),
-            SimpleNamespace(opencode=oc, gitlab=None, jira=None, mattermost=None),
+            SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), jira=FakeJira([]), mattermost=FakeMattermost()),
             ledger,
             Logger(quiet=True),
             dry_run=True,

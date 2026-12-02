@@ -238,8 +238,8 @@ def _export(ctx, sid: str) -> dict:
     from orchestrator.services.engines.opencode import OpencodeService
     from orchestrator.agents.taskctx import workspace
 
-    eng = getattr(ctx.services, "opencode", None)
-    eng = eng if hasattr(eng, "export_session") else OpencodeService()
+    eng = ctx.services.opencode
+    eng = eng if hasattr(eng, "export_session") else OpencodeService()  # тестовый движок без экспорта — формат opencode
     return eng.export_session(sid, workspace(ctx)) or {}
 
 

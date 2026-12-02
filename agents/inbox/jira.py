@@ -112,11 +112,9 @@ def _new_bag_passports(ctx, comments) -> str:
 def _ticket_mrs(ctx, key: str) -> list[dict]:
     """Мои открытые MR задачи (по ключу в заголовке/ветке) — куда можно класть правки."""
     gl = ctx.services.gitlab
-    if gl is None or not hasattr(gl, "mrs_for_ticket"):
-        return []
     out = []
     for m in gl.mrs_for_ticket(key):
-        full = gl.get_mr(m["id"]) if hasattr(gl, "get_mr") else m
+        full = gl.get_mr(m["id"])
         if full and full.get("mine"):
             out.append(full)
     return out

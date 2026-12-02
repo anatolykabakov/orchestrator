@@ -432,8 +432,8 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     """Ход 1: вердикт по каждому треду → ([norm по порядку тредов], sid)."""
     eng = eng or ctx.services.opencode
     ticket = parent_ticket(mr)
-    rb = getattr(ctx.services, "runbooks", None)  # карта кода проекта — быстрее ориентироваться
-    runbook, sent = prompts.runbooks_once(ctx, sid, [rb.item(mr["project"])] if rb else [])
+    # карта кода проекта — быстрее ориентироваться
+    runbook, sent = prompts.runbooks_once(ctx, sid, [ctx.services.runbooks.item(mr["project"])])
     rules, sent2 = prompts.rules(ctx, sid, "gitlab_comments.triage_rules", "Правила триажа тредов")
     decisions, sent3 = prompts.decisions_once(
         ctx, sid, mr.get("resolved_log") or [], [t.get("path", "") for t in threads]
@@ -510,7 +510,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     notes — что поправить по замечаниям; done — что правка этого хода изменила в коде."""
     gl = ctx.services.gitlab
     body = (mr.get("description") or "").strip()
-    if not (notes or done) or not body or not hasattr(gl, "set_description"):
+    if not (notes or done) or not body:
         return False
     lst = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (нет)"  # noqa: E731
     # чистая сессия: всё нужное (замечания, что сделано, тело) — в промпте; история задачи ему не нужна

@@ -191,7 +191,21 @@ class FakeGitlab:
     live = False  # сырого API (cli) нет — агенты, которым он нужен, проверяют gl.live, а не hasattr(gl, "cli")
 
     def changes(self, mr_id: str) -> list[dict]:
-        return []
+        """Как у GitlabLive: [{old_path, new_path, diff}] — из диффа MR, по заголовкам «--- a/ / +++ b/»."""
+        out, cur = [], None
+        for ln in self.diff(mr_id).splitlines():
+            if ln.startswith("--- "):
+                cur = {"old_path": ln[4:].removeprefix("a/"), "new_path": "", "diff": ""}
+                out.append(cur)
+            elif ln.startswith("+++ "):
+                if cur is None:
+                    cur = {"old_path": "", "new_path": "", "diff": ""}
+                    out.append(cur)
+                cur["new_path"] = ln[4:].removeprefix("b/")
+                cur["old_path"] = cur["old_path"] or cur["new_path"]
+            elif cur is not None:
+                cur["diff"] += ln + "\n"
+        return out
 
     def create_mr(self, project: str, source: str, target: str, title: str, description: str = "", role: str = "task"):
         iid = 900 + len(self.created)
@@ -255,6 +269,14 @@ class FakeGitlab:
 
     def unreact_note(self, mr_id: str, note_id: str, emoji: str):
         self.reactions.append((mr_id, note_id, f"-{emoji}"))
+
+    def _discussions(self, proj: str, iid: int) -> list[dict]:
+        """Как у GitlabBase: дискуссии MR (сырой формат) — офлайн из threads MR."""
+        m = self.get_mr(f"{proj}!{iid}") or {}
+        return [
+            {"id": t.get("id"), "notes": t.get("notes") or [{"body": t.get("body", ""), "system": False}]}
+            for t in m.get("threads", [])
+        ]
 
     def review_queue(self, projects=None) -> list[dict]:
         return [m for m in self.open_mrs(projects) if not m.get("mine")]

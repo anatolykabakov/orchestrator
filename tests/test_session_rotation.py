@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from orchestrator.tests._stubs import services
 from orchestrator.agents import taskctx as T
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -39,7 +40,7 @@ class TestRotation(unittest.TestCase):
         self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.db"))
         self.ctx = Context(
             Settings({"workspace": tempfile.mkdtemp()}),
-            SimpleNamespace(),
+            services(),
             self.led,
             Logger(quiet=True),
             dry_run=False,

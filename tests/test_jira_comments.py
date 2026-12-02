@@ -8,6 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import gitlab as stub_gitlab
 from orchestrator.agents.inbox import act
 from orchestrator.agents.inbox import jira as JC
 from orchestrator.agents.inbox import queue as Q
@@ -69,7 +70,7 @@ class TestJiraComments(unittest.TestCase):
         self.jira = FakeJira([{"id": "ADAS-1", "title": "Порог", "comments_full": comments}])
 
     def _ctx(self, eng, settings=None):
-        services = SimpleNamespace(jira=self.jira, opencode=eng, gitlab=None)
+        services = SimpleNamespace(jira=self.jira, opencode=eng, gitlab=stub_gitlab())
         return Context(
             Settings({"workspace": self.tmp, **(settings or {})}),
             services,

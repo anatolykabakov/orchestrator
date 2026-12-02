@@ -270,8 +270,6 @@ def facts_block(ctx, query: str) -> str:
             if isinstance(card, dict) and card.get("node") == n["var"]:
                 mrs = (
                     gl.mrs_for_ticket(key, repo=aw_migration.PROJECT, state="all")
-                    if hasattr(gl, "mrs_for_ticket")
-                    else []
                 )
                 mr = "; ".join(f"{m['id'].rsplit('/', 1)[-1]} {m.get('state', '?')}" for m in mrs) or "MR нет"
                 lines.append(

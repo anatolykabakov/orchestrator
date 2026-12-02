@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import gitlab as stub_gitlab
 from orchestrator.agents import task as T
 from orchestrator.agents import work as W
 from orchestrator.core.context import Context, Logger
@@ -462,7 +463,7 @@ class TestTaskReviewUnlanded(unittest.TestCase):
 
 class TestOverlaps(unittest.TestCase):
     def test_plan_files_changed_by_my_open_mr(self):
-        gl = SimpleNamespace(
+        gl = stub_gitlab(
             open_mrs=lambda: [
                 {"id": "x/lmb!150", "title": "ADAS-52774: horizon", "branch": "fix/ADAS-52774", "mine": True},
                 {"id": "x/lmb!7", "title": "ADAS-1: this task", "branch": "orc/ADAS-1", "mine": True},
@@ -700,7 +701,7 @@ class TestOpenMrsBlock(unittest.TestCase):
             },
             {"id": "g/x!1", "title": "чужой", "branch": "b", "target": "master", "mine": False},
         ]
-        gl = SimpleNamespace(
+        gl = stub_gitlab(
             open_mrs=lambda: mrs, changed_files=lambda mid: ["scripts/build_with.sh", "scripts/pin_requires.py"]
         )
         ctx = SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True))
@@ -719,7 +720,7 @@ class TestStackedChain(unittest.TestCase):
         from types import SimpleNamespace
         from orchestrator.core.context import Logger
 
-        gl = SimpleNamespace(
+        gl = stub_gitlab(
             get_mr=lambda ref: mrs.get(ref), default_branch=lambda r: "master", mrs_for_ticket=lambda k, r: []
         )
         return SimpleNamespace(services=SimpleNamespace(gitlab=gl), log=Logger(quiet=True), settings=None), gl
@@ -752,7 +753,7 @@ class TestStackedChain(unittest.TestCase):
         from types import SimpleNamespace
 
         created = {}
-        gl = SimpleNamespace(
+        gl = stub_gitlab(
             create_mr=lambda repo, src, tgt, title, body: created.update(tgt=tgt) or "g/replay!70",
             default_branch=lambda r: "master",
         )
@@ -787,7 +788,7 @@ class CheckoutNewMrAndHold(unittest.TestCase):
         led = Ledger(os.path.join(_tf.mkdtemp(prefix="co_"), "l.sqlite3"))
         if held:
             led.set_state(f"mr.hold.{mrs[0]['id']}", _json.dumps({"thread": "", "why": "план Б"}))
-        gl = NS(mrs_for_ticket=lambda k, r: mrs, default_branch=lambda r: "master")
+        gl = stub_gitlab(mrs_for_ticket=lambda k, r: mrs, default_branch=lambda r: "master")
         return NS(services=NS(gitlab=gl), ledger=led, settings={}, log=NS(info=lambda *a: None), dry_run=False)
 
     def test_paused_mr_is_not_touched(self):

@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import gitlab as stub_gitlab
 from orchestrator.agents.inbox import act
 from orchestrator.agents.inbox import mention as MN
 from orchestrator.agents.inbox import mm as MM
@@ -54,7 +55,7 @@ class TestMention(unittest.TestCase):
             poll_mentions_of_me=lambda **kw: [dict(MSG, from_other=None)],
             thread=lambda r: [],
         )
-        self.gl = SimpleNamespace(open_mrs=lambda: [MR])
+        self.gl = stub_gitlab(open_mrs=lambda: [MR])
         self.jira = SimpleNamespace(
             search=lambda jql, limit=30: [{"key": "ADAS-7", "summary": "LMB", "status": "In Progress"}]
         )
@@ -199,7 +200,7 @@ class TestMention(unittest.TestCase):
 
     def test_gitlab_down_is_not_an_attempt(self):
         """27.11 (ревью): сеть лежит — упоминание ждёт её возврата, не помечается после 3 тиков без ответа."""
-        self.gl = SimpleNamespace(open_mrs=mock.Mock(side_effect=OSError("timed out")))
+        self.gl = stub_gitlab(open_mrs=mock.Mock(side_effect=OSError("timed out")))
         ctx = self.ctx([])
         for _ in range(5):
             with self.assertRaises(Exception):

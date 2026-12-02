@@ -49,7 +49,7 @@ def restore_in_thread(ctx, c) -> dict:
 
     mr, gl = c.mr, ctx.services.gitlab
     paths, ref = parse(c.arg)
-    ref = ref or mr.get("target") or (gl.default_branch(mr["project"]) if hasattr(gl, "default_branch") else "master")
+    ref = ref or mr.get("target") or (gl.default_branch(mr["project"]))
     branch = mr.get("branch", "")
     try:
         with repo_lock(lockdir(ctx), mr["project"], wait=False):

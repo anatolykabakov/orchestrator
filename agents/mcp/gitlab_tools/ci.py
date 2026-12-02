@@ -26,7 +26,7 @@ def _ci_trace(a):
         return f"(трейса нет: {why.get('reason') or 'упавших джоб нет или трейс пуст'})"
     errs = trace_errors(raw) or ""
     head = f"джоба {job.get('name', '?')} (стадия {job.get('stage', '?')}, id {job.get('id')})"
-    if _re.search(r"\*\*\*(Failed|Exception|Timeout)|tests failed out of", raw) and hasattr(gl, "job_artifact"):
+    if _re.search(r"\*\*\*(Failed|Exception|Timeout)|tests failed out of", raw):
         # трейс тестовой джобы — только сводка ctest; подробности упавших тестов — в артефакте полного лога
         from orchestrator.services.vcs.repo import red_excerpt
         from orchestrator.services import identity as _id

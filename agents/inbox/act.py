@@ -331,11 +331,11 @@ def _ci_followup(ctx, ev) -> str:
         ctx.ledger.del_state(key)
         return ""
     gl = ctx.services.gitlab
-    ci = gl.ci(mr["id"]) if hasattr(gl, "ci") else {}
+    ci = gl.ci(mr["id"])
     status, failed = ci.get("status", ""), ci.get("failed") or []
     if status in _CI_RUNNING:
         return ""
-    if status == "manual" and not failed and hasattr(gl, "jobs"):  # manual — ещё идут джобы DAG? ждём
+    if status == "manual" and not failed:  # manual — ещё идут джобы DAG? ждём
         if any(j.get("status") in _CI_RUNNING for j in gl.jobs(mr["id"])):
             return ""
     head = (mr.get("sha") or f["sha"])[:9]
@@ -406,7 +406,7 @@ def run_work(ctx, p) -> dict:
     if src:
         ride_mr, mr = mr, src
     queued = (mr or {}).get("sha", "")  # head на момент постановки — для «уже сделано предыдущим ходом»
-    if mr and hasattr(ctx.services.gitlab, "get_mr"):
+    if mr:
         # head на момент постановки устарел (свой пуш прошлым ходом) — дальше всё по текущему MR
         now = ctx.services.gitlab.get_mr(mr["id"]) or {}
         if now.get("sha") and now["sha"] != mr.get("sha"):
@@ -442,7 +442,7 @@ def run_work(ctx, p) -> dict:
         # команда @qwen); первый ход запушил e3802f4, второй нашёл всё сделанным, отчитался «addressed» без правок —
         # и ушло «к тебе: не сделал». Ветка ушла вперёд с постановки — значит, сделано там: «уже в <sha>».
         gl = ctx.services.gitlab
-        now = (gl.get_mr(mr["id"]) or {}).get("sha", "") if hasattr(gl, "get_mr") else ""
+        now = (gl.get_mr(mr["id"]) or {}).get("sha", "")
         if queued and now and now != queued:
             sha, pushed = now, True
             ctx.log.info(f"{mr['id']}: правок нет — уже в ветке ({queued[:8]} → {now[:8]})")

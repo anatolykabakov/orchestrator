@@ -103,10 +103,10 @@ def select(ctx, _p):
     gl = ctx.services.gitlab
     if wake.gate(ctx, "precheck") is None:  # новый head / MR — событие watch; без них — не ходим в GitLab
         return []
-    me = gl.me() if hasattr(gl, "me") else ""
+    me = gl.me()
     rows = (
         gl.cli.json("GET", f"/api/v4/merge_requests?author_username={me}&state=opened&scope=all&per_page=100") or []
-        if hasattr(gl, "cli")
+        if getattr(gl, "live", False)
         else []
     )
     out = []

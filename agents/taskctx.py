@@ -43,7 +43,7 @@ def resolve_ticket(ctx, text: str, mr: dict | None = None) -> str:
         return m.group(0)
     gl = ctx.services.gitlab
     ref = _MR_URL.search(text or "") or _MR_REF.search(text or "")
-    if ref and hasattr(gl, "get_mr"):
+    if ref:
         try:
             got = gl.get_mr(ref.group(0))
             if got:
@@ -213,8 +213,8 @@ def facts_now(ctx, key: str) -> str:
     его HEAD относительно head MR."""
     from orchestrator.services.vcs.repo import daemon_path
 
-    gl = getattr(ctx.services, "gitlab", None)
-    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", _tk(key)) or not hasattr(gl, "mrs_for_ticket"):
+    gl = ctx.services.gitlab
+    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", _tk(key)):
         return ""
     try:
         try:
@@ -240,7 +240,7 @@ def facts_now(ctx, key: str) -> str:
 
 def _mr_ci(gl, mr_id: str) -> str:
     try:
-        c = gl.ci(mr_id) if hasattr(gl, "ci") else {}
+        c = gl.ci(mr_id)
     except Exception:  # noqa: BLE001
         return ""
     st = (c or {}).get("status") or ""
@@ -252,7 +252,7 @@ def _mr_ci(gl, mr_id: str) -> str:
 
 def _mr_files(gl, mr_id: str) -> str:
     try:
-        files = gl.changed_files(mr_id) if hasattr(gl, "changed_files") else None
+        files = gl.changed_files(mr_id)
     except Exception:  # noqa: BLE001
         return ""
     return f"; в диффе файлов {len(files)}" if files is not None else ""

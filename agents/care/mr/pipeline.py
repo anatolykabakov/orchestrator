@@ -605,7 +605,7 @@ def _code_fix_locked(ctx, mr, actions):
         _human(ctx, mr, "CI красный, кодер не дал правок")
     precommit_fix(wt.path, files, ctx.log, amend=True)  # стиль репы, не блокирует
     try:
-        undone = reverted_own(gl.diff(mr["id"]) if hasattr(gl, "diff") else "", run_git(wt.path, "diff", "HEAD~1", "HEAD").stdout)
+        undone = reverted_own(gl.diff(mr["id"]), run_git(wt.path, "diff", "HEAD~1", "HEAD").stdout)
     except Exception:  # noqa: BLE001 — проверка вспомогательная
         undone = []
     if undone:  # чинит CI, откатывая сам MR, — решать человеку, не пушим

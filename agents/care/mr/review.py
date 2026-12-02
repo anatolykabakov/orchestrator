@@ -494,7 +494,7 @@ def blockers(ctx, gl, mr, *, findings: int, delta_kind: str) -> list[str]:
         out.append(f"пайплайн {pl.get('status') or 'нет'}")
     elif pl.get("sha") and mr.get("sha") and pl["sha"] != mr["sha"]:
         out.append("пайплайн зелёный не на текущем head")
-    a = gl.approvals(mr["id"]) if hasattr(gl, "approvals") else {}
+    a = gl.approvals(mr["id"])
     if not a:
         out.append("не прочитал состояние апрувов")
     elif a.get("user_has_approved"):
@@ -583,7 +583,7 @@ def _cap(ctx):
 @registry.agent("review.one_mr")
 def review_one(ctx, mr):
     gl = ctx.services.gitlab
-    me = gl.me() if hasattr(gl, "me") else "me"
+    me = gl.me()
     st = _state(ctx, mr)
     sha = mr.get("sha", "")
     open_mine = [t for t in mr.get("my_threads", []) if not t.get("resolved")]

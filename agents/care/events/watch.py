@@ -44,7 +44,7 @@ def poll(ctx, _p) -> dict:
     gl, jira = ctx.services.gitlab, ctx.services.jira
     n = 0
     try:
-        mrs = [m for m in (gl.open_mrs() if gl is not None and hasattr(gl, "open_mrs") else []) if m.get("mine")]
+        mrs = [m for m in (gl.open_mrs()) if m.get("mine")]
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"watch: MR не прочитаны ({type(e).__name__})")
         mrs = None
@@ -191,7 +191,7 @@ def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
 def _watch_review(ctx, gl) -> int:
     """MR, где я ревьюер, — одним списочным запросом (sha, число реплик): новый head / реплика → mr.review
     (mr-review берёт только эти MR, а не всю очередь)."""
-    if gl is None or not hasattr(gl, "cli") or not hasattr(gl, "me"):
+    if not getattr(gl, "live", False):
         return 0
     rows = gl.cli.json(
         "GET", f"/api/v4/merge_requests?reviewer_username={gl.me()}&state=opened&scope=all&per_page=100"

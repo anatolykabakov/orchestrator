@@ -12,6 +12,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import gitlab as stub_gitlab
 from orchestrator.agents.care.tickets import close as CL
 from orchestrator.agents.care.tickets import open_items as OI
 from orchestrator.agents.care.ride import ride_bot as RB
@@ -237,7 +238,7 @@ class TestRideWork(unittest.TestCase):
         led = Ledger(os.path.join(self.tmp, "l.sqlite3"))
         return Context(
             Settings({}),
-            SimpleNamespace(git=git, gitlab=SimpleNamespace()),
+            SimpleNamespace(git=git, gitlab=stub_gitlab()),
             led,
             Logger(quiet=True),
             dry_run=False,
@@ -450,7 +451,7 @@ class TestRideBot(unittest.TestCase):
     def ctx(self, settings=None):
         c = Context(
             Settings(settings or {}),
-            SimpleNamespace(mattermost=self.mm),
+            SimpleNamespace(mattermost=self.mm, gitlab=stub_gitlab()),
             self.led,
             Logger(quiet=True),
             dry_run=False,
@@ -487,7 +488,7 @@ class TestRideBot(unittest.TestCase):
     def test_merge_opens_mr_with_short_note(self):
         # 18.11: в ветку наката сами не пушим — MR в неё; описание и тред бота: что меняется, конфликты, совмещено
         created = []
-        gl = SimpleNamespace(
+        gl = stub_gitlab(
             host="https://gl",
             create_mr=lambda project, src, target, title, desc: created.append((src, target, title, desc)) or f"{project}!77",
         )
@@ -587,7 +588,7 @@ class TestChecklist(unittest.TestCase):
 class TestGateItem(unittest.TestCase):
     def setUp(self):
         self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
-        gl = SimpleNamespace(
+        gl = stub_gitlab(
             mrs_for_ticket=lambda key, repo=None: [{"id": "adas/mw/adcu/adcu_soc_sw!3000", "mine": True, "title": "RC"}]
         )
         self.ctx = Context(
@@ -852,7 +853,7 @@ class TestMigrateEpic(unittest.TestCase):
                 [{"key": "ADAS-52366", "type": "Epic"}] if "52366" in jql else [{"key": "ADAS-9", "type": "Task"}]
             )
         )
-        ctx = Context(Settings({}), SimpleNamespace(jira=jira), led, Logger(quiet=True), dry_run=False, run_id="r")
+        ctx = Context(Settings({}), SimpleNamespace(jira=jira, gitlab=stub_gitlab()), led, Logger(quiet=True), dry_run=False, run_id="r")
         OI.add(ctx, "ADAS-52366", "aw_gate", "rc_node", "старый гейт", owner=OI.DAEMON)
         sent, queued = [], []
         pas = {
@@ -904,7 +905,7 @@ class TestMigrateEpic(unittest.TestCase):
         jira = SimpleNamespace(
             search=lambda jql, limit=1: [{"key": "ADAS-9", "type": "Task", "status_category": "new"}]
         )
-        ctx = Context(Settings({}), SimpleNamespace(jira=jira), led, Logger(quiet=True), dry_run=False, run_id="r")
+        ctx = Context(Settings({}), SimpleNamespace(jira=jira, gitlab=stub_gitlab()), led, Logger(quiet=True), dry_run=False, run_id="r")
         pas = {
             "var": "rc_node",
             "class": "rc::RCNode",
@@ -1010,7 +1011,7 @@ class TestAwTaskRetry(unittest.TestCase):
 
         jira = SimpleNamespace(create=create, assign=lambda *a: None, search=lambda *a, **k: [])
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
-        ctx = Context(Settings({}), SimpleNamespace(jira=jira), led, Logger(quiet=True), dry_run=False)
+        ctx = Context(Settings({}), SimpleNamespace(jira=jira, gitlab=stub_gitlab()), led, Logger(quiet=True), dry_run=False)
         sent = []
         passport = {"var": "rc_node", "class": "atom::RcNode"}
         with (

@@ -36,9 +36,9 @@ def _names(ctx) -> list[str]:
 def _released(gl, project: str, ver: str, names) -> bool:
     """Версия выпущена: есть тег (v<ver> или <ver>) или пайплайн тега её опубликовал. Только по пайплайну нельзя:
     у старых тегов пайплайны удалены по сроку — 26.11 ldw 0.2.1, tsr 2.3.6 и ещё шесть выпущенных сочлись невыпущенными."""
-    if hasattr(gl, "has_tag") and (gl.has_tag(project, f"v{ver}") or gl.has_tag(project, ver)):
+    if (gl.has_tag(project, f"v{ver}") or gl.has_tag(project, ver)):
         return True
-    pub = gl.tag_published(project, f"v{ver}", names) if hasattr(gl, "tag_published") else {}
+    pub = gl.tag_published(project, f"v{ver}", names)
     return (pub or {}).get("status") == "success"
 
 
@@ -73,7 +73,7 @@ def unreleased(ctx, wt: str) -> list[Unreleased]:
 def source_mr(ctx, key: str, project: str) -> str:
     """Мой открытый MR пакета по задаче (ключ тикета в заголовке или ветке) → id или ''."""
     gl = ctx.services.gitlab
-    for m in (gl.open_mrs([project]) if hasattr(gl, "open_mrs") else None) or []:
+    for m in (gl.open_mrs([project])) or []:
         if m.get("project") == project and re.search(rf"(?<![\w-]){re.escape(key)}(?!\d)",
                                                       f"{m.get('title', '')} {m.get('branch', '')}"):
             return m["id"]

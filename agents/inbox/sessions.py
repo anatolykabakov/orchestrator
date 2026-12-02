@@ -108,7 +108,7 @@ def catalog(ctx) -> tuple[str, dict]:
     gl, jira = ctx.services.gitlab, ctx.services.jira
     try:
         mrs = [
-            m for m in (gl.open_mrs() if gl is not None and hasattr(gl, "open_mrs") else []) if m.get("mine") is True
+            m for m in (gl.open_mrs()) if m.get("mine") is True
         ]
     except Exception:  # noqa: BLE001
         mrs = []

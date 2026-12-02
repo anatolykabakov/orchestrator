@@ -24,7 +24,7 @@ def gitlinks_changed(changes: list[dict]) -> list[str]:
 
 
 def need(ctx, gl, mr) -> list[str]:
-    if not mr.get("mine") or not hasattr(gl, "changes"):
+    if not mr.get("mine"):
         return []
     try:
         return gitlinks_changed(gl.changes(mr["id"]))

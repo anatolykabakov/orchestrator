@@ -9,6 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.tests._stubs import gitlab as stub_gitlab
 from orchestrator.tests._stubs import StubEngine
 from orchestrator.agents.inbox import act, core
 from orchestrator.agents.inbox import mention as MN
@@ -53,7 +54,7 @@ class _Base(unittest.TestCase):
             thread=lambda r: list(self.posts),
             me=lambda: SimpleNamespace(username="me"),
         )
-        self.gl = SimpleNamespace(open_mrs=lambda: [MR, MR33])
+        self.gl = stub_gitlab(open_mrs=lambda: [MR, MR33])
         self.mine = {"ADAS-7"}
         self.jira = SimpleNamespace(search=self._search)
 

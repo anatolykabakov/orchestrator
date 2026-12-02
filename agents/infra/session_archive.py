@@ -64,7 +64,7 @@ def run(ctx, items):
     tickets = [it["suffix"] for it in items if _TICKET.match(it["suffix"])]
     closed = _closed_tickets(ctx, tickets)
     try:
-        open_ids = {m["id"] for m in (gl.open_mrs() if gl is not None and hasattr(gl, "open_mrs") else [])}
+        open_ids = {m["id"] for m in (gl.open_mrs())}
     except Exception:  # noqa: BLE001
         return {"archived": 0, "error": "open_mrs недоступен"}
     archived = []

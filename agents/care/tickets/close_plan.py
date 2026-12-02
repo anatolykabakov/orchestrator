@@ -56,8 +56,6 @@ def select(ctx, _p):
 def mr_steps(ctx, key: str) -> tuple[list[dict], int]:
     """Шаги по MR задачи (открытые) → (шаги, сколько MR открыто)."""
     gl = ctx.services.gitlab
-    if gl is None or not hasattr(gl, "mrs_for_ticket"):
-        return [], 0
     try:
         mrs = [m for m in gl.mrs_for_ticket(key)]
     except Exception:  # noqa: BLE001
@@ -65,8 +63,8 @@ def mr_steps(ctx, key: str) -> tuple[list[dict], int]:
     steps = []
     for m in mrs:
         try:
-            full = gl.get_mr(m["id"]) if hasattr(gl, "get_mr") else m
-            sig = gl.mr_signals(full) if hasattr(gl, "mr_signals") else {}
+            full = gl.get_mr(m["id"])
+            sig = gl.mr_signals(full)
         except Exception:  # noqa: BLE001
             continue
         short = m["id"].rsplit("/", 1)[-1]
@@ -127,7 +125,7 @@ def _is_common(ctx, gl, mr: dict) -> bool:
     from orchestrator.agents.care.mr.scenarios import failing_elsewhere
 
     try:
-        names = (gl.ci(mr["id"]) or {}).get("failed") or [] if hasattr(gl, "ci") else []
+        names = (gl.ci(mr["id"]) or {}).get("failed") or []
         hits = failing_elsewhere(ctx, gl, mr, names)
     except Exception:  # noqa: BLE001
         return False

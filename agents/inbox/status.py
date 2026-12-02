@@ -157,7 +157,7 @@ def begin_gl(ctx, mr_id: str, thread: str, note_id) -> None:
     key = gl_key(mr_id, thread)
     _TURN[key] = {"notes": [], "pending": False}
     gl = ctx.services.gitlab
-    if ctx.dry_run or not note_id or not hasattr(gl, "react_note") or _state(ctx, key).get("eyes"):
+    if ctx.dry_run or not note_id or _state(ctx, key).get("eyes"):
         return
     if _courtesy(ctx, f"👀 на {key}", lambda: gl.react_note(mr_id, str(note_id), EYES) or True):
         _save(ctx, key, {**_state(ctx, key), "note": str(note_id), "eyes": True})
@@ -197,12 +197,12 @@ def finish_gl(ctx, mr_id: str, thread: str, text: str, ok: bool = True) -> int:
             _save(ctx, key, {**st, "ack": new})
         return len(body)
     edited = False
-    if st.get("ack") and not ctx.dry_run and hasattr(gl, "edit_note"):
+    if st.get("ack") and not ctx.dry_run:
         edited = bool(_courtesy(ctx, "«взял» → итог", lambda: gl.edit_note(mr_id, st["ack"], out, role="chat") or True))
     if not edited:
         post()
     if st and not ctx.dry_run:
-        if st.get("eyes") and st.get("note") and hasattr(gl, "react_note"):
+        if st.get("eyes") and st.get("note"):
             _courtesy(ctx, "итог-реакция", lambda: gl.react_note(mr_id, st["note"], DONE if ok else FAIL))
             _courtesy(ctx, "снять 👀", lambda: gl.unreact_note(mr_id, st["note"], EYES))
         _save(ctx, key, {})

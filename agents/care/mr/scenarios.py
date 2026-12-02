@@ -26,7 +26,7 @@ COMMON_TTL = 30 * 60
 def failing_elsewhere(ctx, gl, mr: dict, names: list[str]) -> dict[str, list[str]]:
     """Джобы из names, красные в последних пайплайнах других открытых MR проекта (не моих) → {джоба: [MR]}.
     Снимок по проекту кешируется в ledger на COMMON_TTL (на тик fix_pipeline — не десятки запросов)."""
-    if not names or not hasattr(gl, "project_mrs") or not hasattr(gl, "jobs"):
+    if not names:
         return {}
     key = f"ci.failing.{mr['project']}"
     try:
@@ -79,8 +79,6 @@ def common_failure(ctx, gl, mr: dict, failed: list[str]) -> str:
 # --- 1. откат пина сабмодуля ----------------------------------------------------------------------------------
 def pin_rollbacks(ctx, gl, mr: dict) -> list[dict]:
     """Сабмодули, gitlink которых MR меняет на коммит СТАРШЕ, чем в target → [{path, project, mr_sha, target_sha}]."""
-    if not hasattr(gl, "submodules") or not hasattr(gl, "changed_files"):
-        return []
     try:
         changed = set(gl.changed_files(mr["id"]))
         if not changed:

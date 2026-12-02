@@ -117,8 +117,6 @@ def collect_events(ctx, u: dict, since: float) -> list[str]:
     link_texts: list[str] = []
     for r in u["mrs"]:
         link_texts.append((r.get("mr") or {}).get("description", ""))
-        if not hasattr(gl, "mr_notes"):
-            continue
         try:
             notes = gl.mr_notes(r["id"])
         except Exception as e:  # noqa: BLE001 — источник недоступен: без его событий
@@ -440,8 +438,8 @@ def narrate(ctx, units):
         except Exception as e:  # noqa: BLE001
             ctx.log.warn(f"digest events {u['key']}: {type(e).__name__}: {e}")
             u["events"], u["events_partial"] = [], True
-    oc = getattr(ctx.services, "opencode", None)
-    if oc is not None and ctx.settings.get("digest.sessions", True):
+    oc = ctx.services.opencode
+    if ctx.settings.get("digest.sessions", True):
         budget = {"cold": ctx.settings.get("digest.max_cold_starts")}
         for u in units:
             if u["bucket"] == "stale" or not u["mrs"]:
@@ -487,10 +485,7 @@ def narrate(ctx, units):
         "Формат строго `N) текст`.\n\n" + "\n".join(lines)
     )
     try:
-        oc = getattr(ctx.services, "opencode", None)
-        if oc is None:  # офлайн/тест без движка — без нарратива
-            raise RuntimeError("opencode недоступен")
-        out = oc.ask(prompt)
+        out = ctx.services.opencode.ask(prompt)
         notes = {}
         for ln in out.splitlines():
             m = re.match(r"\s*(\d+)\)\s*(.+)", ln)
@@ -763,7 +758,7 @@ def compose(ctx, units):
     try:  # уборка моих MR: брошенные черновики, без движения, дубли (план, D2)
         from orchestrator.services.facts import cleanup
 
-        tidy = cleanup(ctx.services.gitlab) if hasattr(ctx.services.gitlab, "cli") else []
+        tidy = cleanup(ctx.services.gitlab) if getattr(ctx.services.gitlab, "live", False) else []
     except Exception as e:  # noqa: BLE001 — дайджест без уборки, но не без дайджеста
         ctx.log.info(f"digest: уборка MR не собралась ({type(e).__name__})")
         tidy = []
@@ -790,7 +785,7 @@ def compose(ctx, units):
         ),
     ):
         try:
-            lines = fn(ctx.services.gitlab) if hasattr(ctx.services.gitlab, "cli") else []
+            lines = fn(ctx.services.gitlab) if getattr(ctx.services.gitlab, "live", False) else []
         except Exception as e:  # noqa: BLE001
             ctx.log.info(f"digest: {title} не собрался ({type(e).__name__})")
             lines = []

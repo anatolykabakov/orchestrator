@@ -225,22 +225,20 @@ def _diff_file(ctx, key: str, mrs: list[dict]) -> str:
     lock = re.compile(r"\.lock$|package-lock\.json$")
     for m in mrs:
         try:
-            if hasattr(gl, "changes"):  # оглавление (файл +/−) и без lock-файлов — читать диапазонами (аудит 21.11)
-                ch = gl.changes(m["id"])
-                for c in ch:
-                    ls = (c.get("diff") or "").splitlines()
-                    index.append(
-                        f"{m['id'].rsplit('/', 1)[-1]}  {c['new_path']}  "
-                        f"+{sum(x.startswith('+') for x in ls)} -{sum(x.startswith('-') for x in ls)}"
-                        + ("  (lock — не показан)" if lock.search(c["new_path"]) else "")
-                    )
-                d = "\n".join(
-                    f"--- {c['old_path']}\n+++ {c['new_path']}\n{c.get('diff', '')}"
-                    for c in ch
-                    if not lock.search(c["new_path"])
+            # оглавление (файл +/−) и без lock-файлов — читать диапазонами (аудит 21.11)
+            ch = gl.changes(m["id"])
+            for c in ch:
+                ls = (c.get("diff") or "").splitlines()
+                index.append(
+                    f"{m['id'].rsplit('/', 1)[-1]}  {c['new_path']}  "
+                    f"+{sum(x.startswith('+') for x in ls)} -{sum(x.startswith('-') for x in ls)}"
+                    + ("  (lock — не показан)" if lock.search(c["new_path"]) else "")
                 )
-            else:
-                d = gl.diff(m["id"]) or ""
+            d = "\n".join(
+                f"--- {c['old_path']}\n+++ {c['new_path']}\n{c.get('diff', '')}"
+                for c in ch
+                if not lock.search(c["new_path"])
+            )
         except Exception as e:  # noqa: BLE001
             d = f"(дифф не получен: {type(e).__name__})"
         parts.append(
@@ -271,7 +269,7 @@ def _agreed(ctx, mrs: list[dict]) -> str:
             full = gl.get_mr(m["id"]) or {}
             proj, iid = m["id"].split("!")
             notes = []
-            for d in gl._discussions(proj, int(iid)) if hasattr(gl, "_discussions") else []:
+            for d in gl._discussions(proj, int(iid)):
                 for n in d.get("notes") or []:
                     body = (n.get("body") or "").strip()
                     if n.get("system") or not body or is_ai(body):
@@ -369,7 +367,7 @@ def _mine_open(ctx, mrs: list[dict]) -> list[dict]:
     for m in mrs:
         if m.get("state") not in ("opened", "locked"):
             continue
-        full = gl.get_mr(m["id"]) if hasattr(gl, "get_mr") else m
+        full = gl.get_mr(m["id"])
         if full and full.get("mine"):
             out.append({**m, **full})
     return out
@@ -507,7 +505,7 @@ def _run_queued(ctx, p) -> dict:
     key, mr = p["ticket"], p["mr"]
     works = [(int(n), v) for n, v in p["tasks"]]
     gl = ctx.services.gitlab
-    now = gl.get_mr(mr["id"]) if hasattr(gl, "get_mr") else None
+    now = gl.get_mr(mr["id"])
     if now and mr.get("sha") and now.get("sha") and now["sha"] != mr["sha"]:
         # 22.11 (ревью сессий ADAS-55324): пробелы считались на head в момент постановки в очередь, к запуску
         # MR ушёл вперёд — модель весь ход сверяла устаревшее задание с кодом. Пересчитает следующее ревью задачи.
