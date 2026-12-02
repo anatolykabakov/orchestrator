@@ -113,6 +113,22 @@ class TestMention(unittest.TestCase):
         self.assertTrue(self.ledger.done("chat", "p1"))
         self.assertEqual(len(self.eng.prompts), 1)  # триаж в сессии не звали
 
+    def test_no_help_on_direct_question_tells_owner(self):
+        # 02.12: Елизаров спросил меня прямо («решает ли SteadyNow()?») — маршрут счёл «чужой работой»; молчим в треде,
+        # но вопрос не теряем — «к тебе»
+        msg = dict(MSG, post_id="p9", text="@anatoly.kabakov а не решается ли всё переходом на SteadyNow()?")
+        with (
+            mock.patch("orchestrator.services.identity.login", return_value="anatoly.kabakov"),
+            mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
+            mock.patch.object(act, "save_session"),
+        ):
+            out = MM.handle_one(self.ctx([{"help": False, "why": "чужая работа"}]), msg)
+        self.assertEqual(out["mention"], "skip")
+        self.assertEqual(self.sent, [])  # в тред — тишина
+        self.assertEqual(len(self.reports), 1)
+        self.assertIn("❗ к тебе", self.reports[0])
+        self.assertIn("вопрос от daniil без ответа (чужая работа)", self.reports[0])
+
     def test_answer_in_mr_session(self):
         out = self.run_one(
             self.ctx(

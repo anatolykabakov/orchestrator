@@ -100,6 +100,17 @@ def session_turn(ctx, eng, tgt: dict, prompt_fn, tag: str):
     return (data if isinstance(data, dict) else None), fsid
 
 
+def _asks_owner(msg: dict, query: str) -> bool:
+    """Вопрос прямо ко мне: личка или @мой_логин в сообщении — и в нём вопрос (?). «спасибо @я», «для сведения @я» —
+    не вопрос; упоминание в списке адресатов без вопроса — тоже."""
+    from orchestrator.services import identity
+
+    text = f"{msg.get('text') or ''}\n{query}"
+    login = identity.login()
+    direct = bool(msg.get("dm")) or (bool(login) and f"@{login}" in text)
+    return direct and "?" in text
+
+
 def handle(ctx, msg, query: str, thread: str) -> dict:
     """Помогу ли → сессия → решение в ней → исполнитель. Сбой разбора — исключение (повтор, потом пометка)."""
     from orchestrator.agents.inbox.mm import _send, queue_task, root_of
@@ -119,6 +130,14 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     if not route.get("help"):
         ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — молчу: {route.get('why', '')}"[:300])
         ctx.ledger.audit("chat.mention", msg["post_id"], "skip", str(route.get("why") or "")[:80], run_id=ctx.run_id)
+        if _asks_owner(msg, query):
+            # 02.12 (Елизаров про SteadyNow, motion-planning!322): вопрос прямо ко мне сочтён «чужой работой» — промолчал
+            # и не сказал мне. Молчать в треде можно, терять вопрос — нет: строка «к тебе».
+            core.to_human(
+                ctx, "упоминание", act.thread_link(ctx, msg),
+                f"вопрос от {msg.get('author', '?')} без ответа ({str(route.get('why') or '')[:120]}): {query[:160]}",
+                once=f"mention:{msg['post_id']}",
+            )
         core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
         return {"post": msg["post_id"], "mention": "skip"}
     from orchestrator.agents.inbox import status
