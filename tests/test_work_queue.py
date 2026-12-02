@@ -83,6 +83,20 @@ class TestMmQueue(unittest.TestCase):
         self.assertEqual(self.ledger.work_items(), [])
         self.assertTrue(self.ledger.done("chat", "p1"))
 
+    def test_broken_action_block_retried_then_failed_not_promised(self):
+        # 02.12 adas-aw: блок действий не разобрался — в тред ушло «заведу задачу» без задачи. Теперь: обещание не
+        # уходит, ход повторяется, исчерпали попытки — «не получилось (N попытки): …»
+        oc = Oc(['Заведу задачу на тебя.\n\n```json\n{"actions": [{"ticket": "x" "y"}]}\n```'])
+        settings = {**WORDS, "inbox": {"chat_attempts": 2}}
+        for _ in range(2):
+            with self.assertRaises(ValueError), patch_mm("resolve_ticket", return_value=""):
+                MM.handle_one(self.ctx(oc, settings=settings), {**self.MSG, "text": "@qwen заведи задачу"})
+        self.assertEqual(len(oc.prompts), 2)  # ход повторён
+        self.assertFalse(any("Заведу задачу" in t for _, t in self.replies), self.replies)
+        self.assertIn("не получилось (2 попытки)", self.replies[-1][1])
+        self.assertIn("блок действий не разобран", self.replies[-1][1])
+        self.assertTrue(self.ledger.done("chat", "p1"))
+
     def test_model_sends_to_background(self):
         """Модель сама: действие background → «взял», задача в очереди, итог — ходом mm_background."""
         oc = Oc(

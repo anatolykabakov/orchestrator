@@ -54,7 +54,6 @@ from orchestrator.agents.inbox.mm_context import (  # noqa: F401 — реэкс�
 )
 from orchestrator.agents.inbox.mm_actions import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
     MAX_ACTIONS,
-    BROKEN_ACTIONS_NOTE,
     UNBACKED_NOTE,
     WHEN_READY,
     _ACT_BLOCK,
@@ -261,8 +260,9 @@ def answer(ctx, msg, query: str) -> dict:
     )
     text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if history else None))
     if broken:
-        ctx.log.warn(f"chat {msg['post_id']}: блок действий не разобран (битый JSON) — только текст")
-        text = BROKEN_ACTIONS_NOTE + text  # обещание без действия не уходит молча (02.12, adas-aw)
+        # 02.12 adas-aw: в тред ушло «заведу задачу» без задачи. Битый блок — сбой хода, как любой другой: текст с
+        # обещанием не шлём, повтор хода (inbox.chat_attempts), исчерпали — «не получилось (N попытки): …» в тред
+        raise ValueError("блок действий не разобран (битый JSON) — действие не выполнено")
     from orchestrator.agents.inbox import act
 
     said = text  # слова модели — до метки «по работе» (27.11: метка с ключом задачи глушила кодовое «взял»)
