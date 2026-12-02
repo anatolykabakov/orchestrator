@@ -14,14 +14,12 @@ from __future__ import annotations
 import re
 import time
 
-import pathlib
-import sys
 
 
 def _suite_on_path():
-    src = pathlib.Path.home() / "atom" / "atom_services_suite" / "src"
-    if src.is_dir() and str(src) not in sys.path:
-        sys.path.insert(0, str(src))
+    from orchestrator.services.integrations.suite import ensure_on_path
+
+    ensure_on_path()
 
 
 _REL_LINK = re.compile(r"\[([^\]\n]+)\]\((?!https?://|mailto:|#)([^)\s]+)\)")

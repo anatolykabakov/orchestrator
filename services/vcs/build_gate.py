@@ -84,9 +84,9 @@ def build_ok(settings, project: str, wt: str, log=None, require: bool = False, t
             + (f" (verify {origin})" if origin.startswith("по умолч") else "")
             + (f" (тесты по фильтру {test_filter!r})" if test_filter else "")
         )
-    limit = int((settings.get("build_timeout_s") if settings else None) or 7200)
-    retries = int((settings.get("build_infra_retries") if settings else None) or 2)
-    pause = float((settings.get("build_infra_pause_s") if settings else None) or 60)
+    limit = int(settings.get("build_timeout_s") or 7200)
+    retries = int(settings.get("build_infra_retries") or 2)
+    pause = float(settings.get("build_infra_pause_s") or 60)
     from orchestrator.services.vcs.heavy import slot
 
     _LAST_INFRA.pop(project, None)

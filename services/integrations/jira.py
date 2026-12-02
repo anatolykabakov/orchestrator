@@ -9,11 +9,9 @@ from __future__ import annotations
 import os
 
 from orchestrator.services import identity
-import pathlib
 import sys
 
 JIRA_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
-_SUITE_SRC = pathlib.Path.home() / "atom" / "atom_services_suite" / "src"
 
 
 _VIA = ("в работе", "in progress")
@@ -22,8 +20,9 @@ _VIA = ("в работе", "in progress")
 def atlassian_cfg() -> dict:
     """Конфиг atom_services_suite для Jira и Confluence: при пароле в env — вход формой Seraph (без браузера), suite
     сам переполучает JSESSIONID, когда сессия протухла. Общий для JiraLive и ConfluenceLive."""
-    if _SUITE_SRC.is_dir() and str(_SUITE_SRC) not in sys.path:
-        sys.path.insert(0, str(_SUITE_SRC))
+    from orchestrator.services.integrations.suite import ensure_on_path
+
+    ensure_on_path()
     from atom_services_suite.config import ensure_config
 
     cfg = ensure_config()
