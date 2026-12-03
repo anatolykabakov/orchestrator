@@ -447,6 +447,18 @@ def _read(path: str) -> str:
         return ""
 
 
+def sub_paths(ctx) -> dict[str, str]:
+    """Сабмодули adcu, правки которых катаем сдвигом ссылки (`fix_pipeline.submodules`): {проект: путь}."""
+    allowed = set(ctx.settings.get("fix_pipeline.submodules", []) or [])
+    if not allowed:
+        return {}
+    try:
+        subs = ctx.services.gitlab.submodules(PROJECT, "master")
+    except Exception:  # noqa: BLE001 — без .gitmodules — как раньше, сабмодули не катаем
+        return {}
+    return {s["project"]: s["path"] for s in subs or [] if s.get("project") in allowed}
+
+
 def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=None, supersede=None) -> dict:
     """Работа (тикет: MR adcu + MR пакетов) — одним коммитом прямо в накатную ветку бота, одна сборка.
 
@@ -465,7 +477,8 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
         return {"refused": "нет git-сервиса"}
     adcu = work.get("adcu")
     refs = [r for p in work.get("pkgs") or [] for r in p["refs"]]
-    mrs = ([adcu] if adcu else []) + [p["mr"] for p in work.get("pkgs") or []]
+    subs = work.get("subs") or []  # MR сабмодулей adcu (atom_addon): ссылка сабмодуля → голова MR
+    mrs = ([adcu] if adcu else []) + [p["mr"] for p in work.get("pkgs") or []] + [s["mr"] for s in subs]
     names = [m["id"].rsplit("/", 1)[-1] for m in mrs]
     with repo_lock(lockdir(ctx), PROJECT):
         wt = git.prepared_checkout(PROJECT, branch)
@@ -481,10 +494,17 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
             }
 
         before, head0 = version("HEAD"), _git(wt.path, "rev-parse", "HEAD").stdout.strip()
+        sub_orig: dict[str, str] = {}  # сабмодуль → коммит до работы: reset --hard рабочее дерево сабмодуля не вернёт
+
+        def restore_subs() -> None:
+            for path, sha in sub_orig.items():
+                if sha:
+                    _git(os.path.join(wt.path, path), "checkout", "-q", "-f", sha)
 
         def back(why: str) -> dict:
             _git(wt.path, "merge", "--abort")
             _git(wt.path, "reset", "-q", "--hard", head0)
+            restore_subs()
             return {"refused": why}
 
         touched, conflicted, mr_base, mr_head = [], [], before, before
@@ -535,6 +555,15 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
                 return back("пины: " + r["refused"])
             pins_done = r.get("done", [])
             touched.append(CONANFILE)
+        for s in subs:
+            # 03.12 atom_addon!346 (пулы DA): правка аддона едет сдвигом ссылки сабмодуля на голову MR — сборка ниже
+            # идёт уже с ней (чекаут сабмодуля, а не только gitlink)
+            m, path = s["mr"], s["path"]
+            sub_orig.setdefault(path, _git(os.path.join(wt.path, path), "rev-parse", "HEAD").stdout.strip())
+            head = m.get("sha") or "FETCH_HEAD"
+            if not git.set_submodule(wt, path, m["project"], f"refs/merge-requests/{m['iid']}/head", head):
+                return back(f"сабмодуль {path}: голову {m['id'].rsplit('/', 1)[-1]} не получил")
+            touched.append(path)
         _git(wt.path, "add", "-A")
         changed = _git(wt.path, "diff", "--cached", "--name-only", "HEAD").stdout.split()
         extra = [f for f in changed if f not in touched and f not in conflicted and f != LOCK]
@@ -572,6 +601,7 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
             "combined": supersede or {},
         }
         _git(wt.path, "reset", "-q", "--hard", head0)  # в ветку наката сами не пушим (18.11): MR в неё
+        restore_subs()
         if ctx.dry_run:
             return {"dry": True, **out}
         # своя ветка под MR в накат: перезаписываем (+) — она только наша и только под этот MR

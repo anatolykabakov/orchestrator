@@ -24,6 +24,7 @@ def works(ctx, conanfile: str, include_blocked: bool = False) -> dict[str, dict]
     gl = ctx.services.gitlab
     names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
     pinned = ride_pin.pinned(conanfile)
+    subs: dict[str, str] | None = None  # сабмодули adcu — лениво, только если среди MR есть не-adcu
     out: dict[str, dict] = {}
     for m in gl.open_mrs(None) or []:
         if m.get("mine") is not True or m.get("draft") or m.get("has_conflicts"):
@@ -41,6 +42,15 @@ def works(ctx, conanfile: str, include_blocked: bool = False) -> dict[str, dict]
                     "гейт формулы не зелёный" if aw and aw.get("gate") != "green" else f"пайплайн {status or '—'}"
                 )
             continue
+        if subs is None:
+            subs = ride_pin.sub_paths(ctx)
+        if m["project"] in subs:  # сабмодуль adcu (atom_addon): едет сдвигом ссылки на голову MR
+            if status == "success":
+                w.setdefault("subs", []).append({"mr": m, "path": subs[m["project"]]})
+                w["title"] = w["title"] or m.get("title", "")
+            else:
+                w["blocked"] = f"{m['id'].rsplit('/', 1)[-1]}: пайплайн {status or '—'}"
+            continue
         dep = m["project"].rsplit("/", 1)[-1] in pinned  # репа пакета, который adcu пинует (navigation, LMB, …)
         refs = []
         if status in ("success", "manual"):
@@ -51,11 +61,19 @@ def works(ctx, conanfile: str, include_blocked: bool = False) -> dict[str, dict]
         elif dep:  # MR пакета работы ещё без сборки — без него работа неполная (navigation!418, 18.11)
             w["blocked"] = f"{m['id'].rsplit('/', 1)[-1]}: пакет MR ещё не опубликован (пайплайн {status or '—'})"
     # работа без готового — не работа; MR adcu не готов — вся работа ждёт (пины без кода ноды не катаем)
-    return {k: w for k, w in out.items() if (w["adcu"] or w["pkgs"]) and (include_blocked or not w.get("blocked"))}
+    return {
+        k: w
+        for k, w in out.items()
+        if (w["adcu"] or w["pkgs"] or w.get("subs")) and (include_blocked or not w.get("blocked"))
+    }
 
 
 def mrs_of(w: dict) -> list[dict]:
-    return ([w["adcu"]] if w.get("adcu") else []) + [p["mr"] for p in w.get("pkgs") or []]
+    return (
+        ([w["adcu"]] if w.get("adcu") else [])
+        + [p["mr"] for p in w.get("pkgs") or []]
+        + [s["mr"] for s in w.get("subs") or []]
+    )
 
 
 def refs_of(w: dict) -> list[str]:

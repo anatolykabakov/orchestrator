@@ -370,6 +370,50 @@ class TestRideWork(unittest.TestCase):
         self.assertIn("конфликт пинов", r["refused"])
         self.assertEqual(called, [])
 
+    def test_submodule_work_bumps_gitlink(self):
+        """03.12 atom_addon!346: работа из MR сабмодуля — ссылка depend/atom_addon на голову MR, сборка с ней, один
+        коммит; ветка наката не тронута."""
+        sub = os.path.join(self.wt, "depend", "atom_addon")
+        seen = {}
+
+        def set_submodule(wt, path, project, branch, sha):
+            seen.update(path=path, project=project, branch=branch, sha=sha)
+            os.makedirs(sub, exist_ok=True)
+            _git(sub, "init", "-q", "-b", "master")
+            with open(os.path.join(sub, "config.atom_app.cfg"), "w") as f:
+                f.write('da_thread_parameters = "threads=1"\n')
+            _git(sub, "add", "-A")
+            _git(sub, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "пулы DA")
+            _git(wt.path, "add", "--", path)
+            return True
+
+        ctx = self._ctx()
+        ctx.services.git.set_submodule = set_submodule
+        mr = {
+            "id": "adas/mw/adcu/ft_project_atom_addon!346",
+            "iid": 346,
+            "project": "adas/mw/adcu/ft_project_atom_addon",
+        }
+        work = {"adcu": None, "pkgs": [], "subs": [{"mr": mr, "path": "depend/atom_addon"}], "title": "ADAS-9: пулы DA"}
+        with (
+            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True) as build,
+            mock.patch("orchestrator.agents.work.push", return_value=True),
+        ):
+            r = RP.ride_work(ctx, "test/2026.48.2", work, "ADAS-9")
+        self.assertTrue(r.get("ok"), r)
+        build.assert_called_once()
+        self.assertEqual(
+            (seen["path"], seen["branch"], seen["sha"]),
+            ("depend/atom_addon", "refs/merge-requests/346/head", "FETCH_HEAD"),
+        )
+        tree = _git(self.origin, "ls-tree", self._src("ADAS-9"), "--", "depend/atom_addon").split()
+        self.assertEqual(tree[:3], ["160000", "commit", _git(sub, "rev-parse", "HEAD").strip()])
+        self.assertEqual(
+            _git(self.origin, "log", "-1", "--format=%s", self._src("ADAS-9")).strip(),
+            "ADAS-9: пулы DA (ft_project_atom_addon!346)",
+        )
+        self._ride_untouched()
+
     def test_package_only_work_pins(self):
         # работа только из MR пакетов (LMB + adas-spec): пины в conanfile ветки наката, lock по её графу, один коммит
         def pins(path, refs):

@@ -71,10 +71,14 @@ def _say(ctx, text: str, root: str = "") -> str:
 # --- гейт ---------------------------------------------------------------------------------------------------------
 def gate(ctx, mr_id: str) -> tuple[dict | None, str]:
     """MR из треда → (MR, '') или (None|MR, причина отказа)."""
+    from orchestrator.agents.care.ride.ride_pin import sub_paths
+
     gl = ctx.services.gitlab
     proj, _, iid = mr_id.rpartition("!")
-    if proj not in (APPWARE, _adcu()):
-        return None, "в накат AW беру MR appware и adcu"
+    # 03.12 atom_addon!346 (пулы DA — конфиг AW): «не беру» — сабмодуль adcu едет сдвигом ссылки в MR наката adcu
+    sub = "" if proj in (APPWARE, _adcu()) else sub_paths(ctx).get(proj, "")
+    if proj not in (APPWARE, _adcu()) and not sub:
+        return None, "в накат AW беру MR appware, adcu и его сабмодулей (atom_addon)"
     enc = gl._enc(proj)
     m = gl.cli.json("GET", f"/api/v4/projects/{enc}/merge_requests/{iid}") or {}
     if not m:
@@ -89,12 +93,15 @@ def gate(ctx, mr_id: str) -> tuple[dict | None, str]:
         "target": m.get("target_branch", ""),
         "web_url": m.get("web_url", ""),
         "author": (m.get("author") or {}).get("username", ""),
+        **({"sub_path": sub} if sub else {}),
     }
     if m.get("state") == "merged" and m.get("target_branch") == "master":
         # 24.11 appware!374: «не беру — MR merged». Ветка наката appware — от master, влитое в неё и так попадает:
         # берём без сквоша; adcu-ветка наката тоже от master — там влитое уже есть
         if proj == APPWARE:
             return {**mr, "in_master": True}, ""
+        if sub:
+            return mr, f"уже влит в master {proj.rsplit('/', 1)[-1]} — нужен сдвиг сабмодуля в adcu (MR adcu)"
         return mr, "уже влит в master adcu — в ветке наката он и так есть"
     if m.get("state") != "opened":
         return mr, f"MR {m.get('state')}"
@@ -443,10 +450,16 @@ def _queue_adcu(ctx, v: str, st: dict, ref: str) -> None:
             continue
         k = _KEY.search(mr["title"])
         key = k.group(0) if k else f"AW-{mr['iid']}"
-        work_ = {"adcu": mr, "pkgs": [], "title": mr["title"]}
+        if mr.get("sub_path"):  # сабмодуль adcu: ссылка на голову MR в ветке наката
+            work_ = {"adcu": None, "pkgs": [], "subs": [{"mr": mr, "path": mr["sub_path"]}], "title": mr["title"]}
+        else:
+            work_ = {"adcu": mr, "pkgs": [], "title": mr["title"]}
         ride_bot.queue_merge(ctx, post, {"key": key, "mr": mr, "desc": mr["title"], "work": work_}, reply_to)
     lines = ([f"appware: пакет {ref}"] if ref else []) + [
-        f"adcu: {x['mr']['id'].rsplit('/', 1)[-1]}" for x in taken if x["mr"]["project"] != APPWARE
+        (f"adcu, сабмодуль {x['mr']['sub_path']}: " if x["mr"].get("sub_path") else "adcu: ")
+        + x["mr"]["id"].rsplit("/", 1)[-1]
+        for x in taken
+        if x["mr"]["project"] != APPWARE
     ]
     _say(
         ctx,

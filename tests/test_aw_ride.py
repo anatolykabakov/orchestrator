@@ -103,7 +103,24 @@ class TestGate(_Base):
         self.mr(5)
         self.gl.approvals["5"] = {"approved_by": [], "approvals_left": 1}
         self.assertEqual(AW.gate(self.ctx(), f"{ADCU}!5")[1], "нет апрувов")
-        self.assertIn("appware и adcu", AW.gate(self.ctx(), "adas/other!1")[1])
+        self.assertIn("appware, adcu и его сабмодулей", AW.gate(self.ctx(), "adas/other!1")[1])
+
+    def test_submodule_mr_rides_as_submodule_bump(self):
+        """03.12 atom_addon!346 (пулы DA): «не беру — беру MR appware и adcu»; сабмодуль adcu — берём, в накат adcu
+        едет работой subs (сдвиг ссылки на голову MR), а не squash в adcu."""
+        addon = "adas/mw/adcu/ft_project_atom_addon"
+        self.mr(346, title="ADAS-55840: пулы DA")
+        with mock.patch("orchestrator.agents.care.ride.ride_pin.sub_paths", return_value={addon: "depend/atom_addon"}):
+            mr, why = AW.gate(self.ctx(), f"{addon}!346")
+        self.assertEqual((why, mr["sub_path"]), ("", "depend/atom_addon"))
+        st = {"post": POST, "post_id": "p", "links": {mr["id"]: {"ok": True, "mr": mr, "by": "me"}}}
+        with mock.patch.object(ride_bot, "queue_merge") as q, mock.patch.object(AW, "_say") as say:
+            AW._queue_adcu(self.ctx(), "2026.47.4", st, ref="")
+        c = q.call_args[0][2]
+        self.assertEqual(c["key"], "ADAS-55840")
+        self.assertEqual(c["work"]["adcu"], None)
+        self.assertEqual(c["work"]["subs"], [{"mr": mr, "path": "depend/atom_addon"}])
+        self.assertIn("сабмодуль depend/atom_addon: ft_project_atom_addon!346", say.call_args[0][1])
 
     def test_appware_public_headers_go_through_abi(self):
         self.mr(7)
@@ -248,3 +265,46 @@ class MergedAppwareGate(unittest.TestCase):
         mr, why = A.gate(self._ctx("merged"), f"{A.APPWARE}!374")
         self.assertEqual(why, "")
         self.assertTrue(mr["in_master"])
+
+
+class TestRideWorksSubmodule(unittest.TestCase):
+    """Обычный накат: MR сабмодуля adcu (atom_addon) — в работу тикета как subs, вместе с MR adcu того же ключа."""
+
+    ADDON = "adas/mw/adcu/ft_project_atom_addon"
+
+    def _ctx(self, mrs):
+        gl = SimpleNamespace(
+            open_mrs=lambda _=None: mrs,
+            published=lambda mid, names: [],
+            submodules=lambda project, ref: [{"path": "depend/atom_addon", "project": self.ADDON, "sha": "s"}],
+        )
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        settings = Settings({"fix_pipeline": {"submodules": [self.ADDON]}})
+        return Context(settings, SimpleNamespace(gitlab=gl), led, Logger(quiet=True), dry_run=False, run_id="r")
+
+    def _mr(self, project, iid, status="success"):
+        return {
+            "id": f"{project}!{iid}",
+            "project": project,
+            "iid": iid,
+            "title": "ADAS-55840: пулы DA",
+            "branch": "orc/ADAS-55840",
+            "mine": True,
+            "pipeline": {"status": status},
+        }
+
+    def test_addon_and_adcu_mr_one_work(self):
+        from orchestrator.agents.care.ride import ride_works as RW
+
+        addon, adcu = self._mr(self.ADDON, 346), self._mr(ADCU, 2950)
+        w = RW.works(self._ctx([addon, adcu]), "")["ADAS-55840"]
+        self.assertEqual((w["adcu"], w["subs"]), (adcu, [{"mr": addon, "path": "depend/atom_addon"}]))
+        self.assertEqual(RW.mrs_of(w), [adcu, addon])
+
+    def test_red_addon_blocks_work(self):
+        from orchestrator.agents.care.ride import ride_works as RW
+
+        # MR adcu готов, аддон красный — ждёт вся работа (иначе в накат ушла бы её часть)
+        ctx = self._ctx([self._mr(self.ADDON, 346, status="failed"), self._mr(ADCU, 2950)])
+        self.assertEqual(RW.works(ctx, ""), {})
+        self.assertIn("пайплайн failed", RW.works(ctx, "", include_blocked=True)["ADAS-55840"]["blocked"])
