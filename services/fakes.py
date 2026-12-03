@@ -308,6 +308,7 @@ class FakeMattermost:
         self.reactions: list[tuple] = []
         self.deleted: list[str] = []
         self.search_error = ""  # как у MattermostLive: последняя ошибка поиска @qwen
+        self.downloads: dict[str, str] = {}  # file_id → локальный путь (download офлайн)
         self._n = 0
 
     def _id(self) -> str:
@@ -333,6 +334,22 @@ class FakeMattermost:
 
     def thread(self, post_id: str) -> list[dict]:
         return list(self.threads.get(post_id, []))
+
+    def files(self, post_id: str, thread: bool = True) -> list[dict]:
+        """Вложения постов треда (поле files в threads); thread=False — только этого поста."""
+        posts = [p for p in self.thread(post_id) if thread or p.get("post_id") == post_id]
+        return [
+            {**f, "post_id": p.get("post_id"), "author": p.get("author"), "at": p.get("at")}
+            for p in posts
+            for f in p.get("files") or []
+        ]
+
+    def download(self, file_id: str) -> str:
+        """Офлайн: путь из downloads[file_id] (тест кладёт туда файл), иначе — нет такого вложения."""
+        path = self.downloads.get(file_id)
+        if not path:
+            raise LookupError(f"вложения {file_id} нет")
+        return path
 
     def post(self, target: str, text: str):
         pid = self._id()

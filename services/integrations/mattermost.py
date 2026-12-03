@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import time
 
@@ -40,6 +41,23 @@ def mm_links(text: str) -> str:
 
 
 _CODE = re.compile(r"(```.*?```|`[^`\n]*`)", re.S)
+
+DOWNLOAD_MAX = 500 << 20  # вложение Mattermost (перф-трейсы — десятки МБ)
+
+
+def _files(p) -> list[dict]:
+    """Вложения поста из ответа API (metadata.files — без лишних запросов): [{id, name, size, mime}]."""
+    raw = getattr(p, "raw", None) or {}
+    return [
+        {
+            "id": f.get("id", ""),
+            "name": f.get("name", ""),
+            "size": int(f.get("size") or 0),
+            "mime": f.get("mime_type", ""),
+        }
+        for f in ((raw.get("metadata") or {}).get("files") or [])
+        if f.get("id")
+    ]
 
 
 class MattermostLive:
@@ -104,6 +122,7 @@ class MattermostLive:
             "author": author,
             "at": (p.create_at or 0) / 1000.0,
             "text": p.message or "",
+            "files": _files(p),
         }
 
     def search(self, terms: str, limit: int = 30) -> list[dict]:
@@ -142,6 +161,29 @@ class MattermostLive:
         c = self._c()
         root = c.get_post(post_id).root_id or post_id
         return sorted((self._post_dict(p) for p in c.get_thread(root).posts), key=lambda x: x["at"])
+
+    def files(self, post_id: str, thread: bool = True) -> list[dict]:
+        """Вложения поста (thread — всего его треда), хронологически: [{id, name, size, mime, post_id, author, at}]."""
+        posts = self.thread(post_id) if thread else [self._post_dict(self._c().get_post(post_id))]
+        return [{**f, "post_id": p["post_id"], "author": p["author"], "at": p["at"]} for p in posts for f in p["files"]]
+
+    def download(self, file_id: str) -> str:
+        """Вложение в var/mm_files/<file_id>/<имя> (до DOWNLOAD_MAX; уже скачанное не качается) → путь."""
+        from orchestrator import paths
+
+        info = self._c().get_file_info(file_id)
+        name = os.path.basename(getattr(info, "name", "") or file_id)
+        size = int(getattr(info, "size", 0) or 0)
+        if size > DOWNLOAD_MAX:
+            raise ValueError(f"{name}: {size >> 20} МБ — больше {DOWNLOAD_MAX >> 20} МБ, не качаю")
+        dest_dir = os.path.join(paths.ROOT, "var", "mm_files", file_id)
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, name)
+        if os.path.exists(dest) and os.path.getsize(dest) == size:
+            return dest
+        self._c().download_file(file_id, dest + ".part")
+        os.replace(dest + ".part", dest)
+        return dest
 
     # --- доставка --------------------------------------------------------
     def post(self, target: str, text: str):
@@ -227,6 +269,7 @@ class MattermostLive:
                     "text": text,
                     "ts": p.create_at,
                     "author": author,
+                    "files": _files(p),
                 }
             )
         return sorted(out, key=lambda x: x["ts"], reverse=True)
@@ -312,6 +355,7 @@ class MattermostLive:
                     "text": p.message,
                     "root_id": p.root_id or p.id,
                     "ts": p.create_at,
+                    "files": _files(p),
                 }
 
         # каналы команды (team_id из конфига или автоопределение): только свежие посты — иначе

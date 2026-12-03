@@ -165,6 +165,10 @@
           "/home/gmktec/atom/orchestrator/config/skills/**": "allow",
           "/workspace/atom/orchestrator/var/traces/**": "allow",
           "/home/gmktec/atom/orchestrator/var/traces/**": "allow",
+          "/workspace/atom/orchestrator/var/mm_files/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/mm_files/**": "allow",
+          "/workspace/atom/orchestrator/var/confluence/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/confluence/**": "allow",
           "/workspace/.conan2/**": "allow"
         }
       }
@@ -326,6 +330,10 @@
           "/home/gmktec/atom/orchestrator/config/skills/**": "allow",
           "/workspace/atom/orchestrator/var/traces/**": "allow",
           "/home/gmktec/atom/orchestrator/var/traces/**": "allow",
+          "/workspace/atom/orchestrator/var/mm_files/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/mm_files/**": "allow",
+          "/workspace/atom/orchestrator/var/confluence/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/confluence/**": "allow",
           "/workspace/.conan2/**": "allow"
         },
         "read": {
@@ -518,6 +526,10 @@
           "/home/gmktec/atom/orchestrator/config/skills/**": "allow",
           "/workspace/atom/orchestrator/var/traces/**": "allow",
           "/home/gmktec/atom/orchestrator/var/traces/**": "allow",
+          "/workspace/atom/orchestrator/var/mm_files/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/mm_files/**": "allow",
+          "/workspace/atom/orchestrator/var/confluence/**": "allow",
+          "/home/gmktec/atom/orchestrator/var/confluence/**": "allow",
           "/workspace/.conan2/**": "allow"
         }
       }

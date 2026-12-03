@@ -19,10 +19,19 @@ def _posts_text(ctx, posts: list[dict]) -> str:
 
     text = "\n".join(
         f"{'ассистент' if is_ai(p['text']) else p.get('author', '?')}: {' '.join(p['text'].split())[:800]}"
+        + _attached(p)
         for p in posts
     )
     cap = int(ctx.settings.get("chat.thread_chars", 8000))
     return "…" + text[-cap:] if len(text) > cap else text
+
+
+def _attached(p: dict) -> str:
+    """Вложения поста → « 📎 имя (размер, id …)»: модель видит, что приложили, и качает mm_download (03.12 —
+    архив перф-трейсов Тимура в треде модель не видела вовсе)."""
+    from orchestrator.services.files import _size
+
+    return "".join(f" 📎 {f['name']} ({_size(f['size'])}, id {f['id']})" for f in p.get("files") or [])
 
 
 def _channel_block(ctx, msg, mm) -> str:
@@ -48,7 +57,12 @@ def _channel_block(ctx, msg, mm) -> str:
 
 def _thread_block(ctx, msg) -> str:
     """Тред, где позвали (сообщения до вызова): «что тут решили / по мотивам треда» — раньше модель видела
-    только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена."""
+    только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена. + вложения самого запроса."""
+    own = _attached(msg)
+    return _thread_posts(ctx, msg) + (prompts.block(f"Вложения запроса (скачать: mm_download):{own}") if own else "")
+
+
+def _thread_posts(ctx, msg) -> str:
     root = root_of(msg)
     mm = ctx.services.mattermost
     if root == msg["post_id"]:

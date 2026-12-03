@@ -64,6 +64,19 @@ def _confluence():
     return _CONFLUENCE
 
 
+_MM = None
+
+
+def _mm():
+    global _MM
+    if _MM is None:
+        from orchestrator.services.integrations.mattermost import MattermostLive
+
+        _load_secrets()  # токены — в ~/.services_data_cache (TokenStore); пароль — на случай перелогина
+        _MM = MattermostLive()
+    return _MM
+
+
 _STR = {"type": "string"}
 
 
