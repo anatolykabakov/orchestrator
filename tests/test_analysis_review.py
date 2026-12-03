@@ -86,7 +86,6 @@ class TestAnalysisReview(unittest.TestCase):
             ctx = self._ctx(eng)
             A.review_one(ctx, A.select(ctx, None)[0])
         self.assertTrue(any("`в ревью ADAS-9`" in r for r in ctx.reports))
-        self.assertEqual(MM.REVIEW_CMD.match("в ревью adas-9").group(1), "adas-9")
         self.assertIn("переведена в In Review", A.review_by_command(ctx, "ADAS-9"))
         self.assertEqual(self.jira.transitions, [("ADAS-9", "In Review")])
         self.assertIn("регресса нет", self.jira.commented[-1][1])

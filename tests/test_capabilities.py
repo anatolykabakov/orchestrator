@@ -48,6 +48,11 @@ class TestRegistry(unittest.TestCase):
                 "unwait",
                 "pause",
                 "resume",
+                "close",
+                "to_review",
+                "lessons",
+                "describe",
+                "digest",
                 "background",
             ),
         )

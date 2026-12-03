@@ -142,7 +142,8 @@ def _do(ctx, c) -> dict:
 # было), пауза осталась. Чат сам состояние оркестратора не меняет: заявление о сделанном без блока actions — ложное
 _CLAIM = re.compile(
     r"(?:^|[\s(«—–-])(?:снял|сняла|поставил|поставила|закрыл|закрыла|смержил|влил|запушил|перезапустил|"
-    r"возобновил|запустил|отменил|удалил)\b[^.\n]{0,60}?(?:пауз|задач|тикет|MR|мр|!\d|очеред|работ|ветк|пайплайн)",
+    r"возобновил|запустил|отменил|удалил|перевёл|перевел|принял|отклонил)\b[^.\n]{0,60}?"
+    r"(?:пауз|задач|тикет|MR|мр|!\d|очеред|работ|ветк|пайплайн|урок|ревью|[A-Z][A-Z0-9]+-\d)",
     re.I,
 )
 
@@ -539,6 +540,86 @@ def _ticket_asked(ctx, c) -> str:
     return "задачу не завожу — в сообщении не просили; нужна — напиши «заведи задачу»"
 
 
+# --- команды, которые раньше ловил регэксп до модели (03.12): решение — модель (блок actions), исполнение — код ---------
+# «закрой задачу» без ключа, «мои MR статус» мимо шаблона ^…$ уходили модели, у которой этих действий не было.
+_MR_TEXT = re.compile(r"\S*![0-9]+|https?://\S+/merge_requests/\d+")
+
+
+def _ticket_of(c) -> str:
+    """Ключ задачи: из аргумента действия, иначе — задача разговора (тред задачи / MR задачи)."""
+    m = _KEY.search((c.arg or "").upper())
+    return m.group(1) if m else (c.tgt or {}).get("ticket", "")
+
+
+def _need_ticket(ctx, c) -> str:
+    return "" if _ticket_of(c) else "не понял, какую задачу — назови ключ (ADAS-N)"
+
+
+def _done_text(ctx, c, kind: str, text: str) -> dict:
+    """Итог исполнителя — строкой в тред (факт от кода рядом со словами модели)."""
+    _send(ctx, c.msg, text)
+    core.mark(ctx, "chat", c.msg["post_id"])
+    return {kind: text[:200]}
+
+
+def _take_close(ctx, c) -> dict:
+    """«close»: закрыть задачу, если все MR по ключу смержены (свежий поиск); открыт — отказ с MR."""
+    from orchestrator.agents.care.tickets.close import close_by_command
+
+    return _done_text(ctx, c, "close", close_by_command(ctx, _ticket_of(c)))
+
+
+def _take_to_review(ctx, c) -> dict:
+    """«to_review»: задача в In Review (jira_close.review_status) с коротким комментарием."""
+    from orchestrator.agents.care.tickets.analysis_review import review_by_command
+
+    return _done_text(ctx, c, "to_review", review_by_command(ctx, _ticket_of(c)))
+
+
+def _lessons_arg(arg: str) -> tuple[str, int | None]:
+    """«ADAS-N accept» | «ADAS-N reject [номер]» → (accept|reject, номер)."""
+    low = (arg or "").lower()
+    if re.search(r"\breject\b|отклон", low):
+        n = re.search(r"(?:reject|отклон\w*)\D*?(\d{1,2})\s*$", low)
+        return "reject", int(n.group(1)) if n else None
+    return "accept", None
+
+
+def _take_lessons(ctx, c) -> dict:
+    """«lessons»: принять предложенные уроки задачи (дописать в SKILL.md, коммит) или отклонить все / один."""
+    from orchestrator.agents.care.tickets import lessons
+
+    how, n = _lessons_arg(c.arg)
+    key = _ticket_of(c)
+    text = lessons.reject(ctx, key, n) if how == "reject" else lessons.accept(ctx, key)
+    return _done_text(ctx, c, "lessons", text)
+
+
+def _describe_mr(c) -> str:
+    m = _MR_TEXT.search(c.arg or "")
+    return m.group(0) if m else ((c.tgt or {}).get("mr") or {}).get("id", "")
+
+
+def _take_describe(ctx, c) -> dict:
+    """«describe»: черновик описания MR по диффу и тикету — ход модели в очереди work, итог — в тред."""
+    from orchestrator.agents.inbox.mm_work import DESCRIBE_KIND
+
+    wid = queue.enqueue(ctx, DESCRIBE_KIND, c.msg["post_id"], {**c.msg, "mr": _describe_mr(c)})
+    return _done_text(
+        ctx, c, "describe", "пишу описание по диффу и тикету — отвечу сюда" if wid else "описание уже пишется"
+    )
+
+
+def _take_digest(ctx, c) -> dict:
+    """«digest»: тот же дайджест, что утром, ответом в тред (ходы по сессиям задач — долго: в очередь work)."""
+    from orchestrator.agents.inbox.mm_work import DIGEST_KIND
+
+    wid = queue.enqueue(ctx, DIGEST_KIND, c.msg["post_id"], dict(c.msg))
+    return _done_text(
+        ctx, c, "digest", "собираю дайджест — пришлю сюда через пару минут" if wid else "дайджест уже собирается"
+    )
+
+
 # --- возможности чата (agents/capabilities): порядок регистрации = порядок строк в промпте chat.mm -------------------------
 def _register() -> None:
     """Возможности чата. Строки промпта — config/prompts/actions.md (секция = имя возможности, step_<имя> — для
@@ -605,6 +686,18 @@ def _register() -> None:
     caps.register(S("unwait", "answer", {mm: lambda ctx, c: _take_wait(ctx, c.msg, c.arg, c.tgt, False, c.new)}))
     caps.register(S("pause", "mr_hold", {mm: lambda ctx, c: _take_hold(ctx, c.msg, c.arg, c.tgt, True)}))
     caps.register(S("resume", "mr_hold", {mm: lambda ctx, c: _take_hold(ctx, c.msg, c.arg, c.tgt, False)}))
+    caps.register(S("close", "close_ticket", {mm: _take_close}, check=_need_ticket))
+    caps.register(S("to_review", "ticket_status", {mm: _take_to_review}, check=_need_ticket))
+    caps.register(S("lessons", "lessons", {mm: _take_lessons}, check=_need_ticket))
+    caps.register(
+        S(
+            "describe",
+            "read",
+            {mm: _take_describe},
+            check=lambda ctx, c: "" if _describe_mr(c) else "не понял, какой MR описать — назови !N",
+        )
+    )
+    caps.register(S("digest", "read", {mm: _take_digest}))
     caps.register(S("background", "read", {mm: lambda ctx, c: _take_work(ctx, c.msg, c.arg)}))
     caps.register(S("answer", "answer"))  # ответ фактами (политика act: answer) — не действие блока
 

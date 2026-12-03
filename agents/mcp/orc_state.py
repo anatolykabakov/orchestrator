@@ -76,6 +76,10 @@ def status(ticket: str = "", led=None) -> str:
             out.append(f"- {tlink(key)} [{t.get('status', '')}] {t.get('title', '')[:70]}" + (f" — {pl}" if pl else ""))
         pend = pending_commands(ctx)
         out += ["", "Ждут твоей команды:"] + (pend or ["  нет"])
+        from orchestrator.agents.care.tickets.open_items import lines as open_lines
+
+        # «что висит» — раньше отдельная команда чата по регэкспу (до 03.12); теперь модель отвечает отсюда
+        out += ["", "Висит (дн. · чей ход · что):"] + (open_lines(led, 30) or ["  ничего"])
         from orchestrator.core import autonomy
 
         try:

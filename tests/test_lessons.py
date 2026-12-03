@@ -95,7 +95,6 @@ class TestLessons(unittest.TestCase):
         self.assertIn("`прими уроки ADAS-9`", ctx.reports[-1])
         self.assertIn("приму сам через 24 ч", ctx.reports[-1])
         self.assertNotIn("ADAS-9", L.select(ctx, None))
-        self.assertEqual(MM.LESSONS_CMD.match("прими уроки adas-9").group(1), "adas-9")
         self.assertIn("дописал в bag-analysis (1), коммит abc123", L.accept(ctx, "ADAS-9"))
         text = open(os.path.join(self.skills, "bag-analysis", "SKILL.md")).read()
         self.assertIn("## Грабли из задач", text)
@@ -137,8 +136,6 @@ class TestLessons(unittest.TestCase):
         self.assertIn("не беру", ctx.reports[-1])
         self.assertIn("Lockfile правит CI", ctx.reports[-1])
         # вето одного — остался один; не истекло — не принимается
-        m = MM.REJECT_LESSONS_CMD.match("отклони урок ADAS-9 2")
-        self.assertEqual((m.group(1), m.group(2)), ("ADAS-9", "2"))
         self.assertIn("отклонил №2; осталось 1", L.reject(ctx, "ADAS-9", 2))
         self.assertEqual(L.auto_accept(ctx), [])
         # окно истекло — принят с коммитом
@@ -149,7 +146,6 @@ class TestLessons(unittest.TestCase):
         self.assertEqual(L.auto_accept(ctx), ["ADAS-9"])
         self.assertIn("(ADAS-9)", open(os.path.join(self.skills, "runbook-navigation", "SKILL.md")).read())
         self.assertIn("коммит abc123", ctx.reports[-1])
-        self.assertTrue(MM.REJECT_LESSONS_CMD.match("отклони уроки ADAS-9"))
 
 
 if __name__ == "__main__":

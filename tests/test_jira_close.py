@@ -128,8 +128,6 @@ class TestJiraClose(unittest.TestCase):
         self.assertEqual(ctx.reports, [])
 
     def test_close_command(self):
-        self.assertEqual(MM.CLOSE_CMD.match("закрой adas-7").group(1), "adas-7")
-        self.assertIsNone(MM.CLOSE_CMD.match("почему не закрыли ADAS-7?"))
         self.gl.ticket_mrs = {"ADAS-7": [_mr("a/ldw", 1, "merged"), _mr("a/nav", 2, "opened")]}
         self.assertIn("не закрываю", C.close_by_command(self._ctx(), "ADAS-7"))
         self.gl.ticket_mrs["ADAS-7"][1]["state"] = "merged"

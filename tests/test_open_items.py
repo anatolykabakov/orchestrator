@@ -184,13 +184,15 @@ class TestOpenItems(unittest.TestCase):
         OI.check(ctx, {"unit": "ADAS-7"})
         self.assertEqual(self.led.work_items("queued"), [])
 
-    def test_fast_command_what_hangs(self):
-        from orchestrator.agents.inbox import mm as MM
+    def test_what_hangs_in_orc_status(self):
+        """«что висит» — модель отвечает по MCP orc_status (команды-регэкспа нет с 03.12)."""
+        from orchestrator.agents.mcp.orc_state import status
 
-        self.assertTrue(MM.FAST_CMD.match("что висит?"))
         self.ctx.report("ADAS-1", "❗ к тебе: ответить Даниилу", once="mention:abc")
         self.assertIn("ответить Даниилу", "\n".join(OI.lines(self.led)))
-        self.assertTrue(time.time())
+        out = status("", self.led)
+        self.assertIn("Висит (дн. · чей ход · что):", out)
+        self.assertIn("ответить Даниилу", out.split("Висит (дн.")[1])
 
 
 if __name__ == "__main__":

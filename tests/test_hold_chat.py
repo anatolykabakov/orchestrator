@@ -1,5 +1,5 @@
 """Пауза MR по просьбе в чате (inbox/hold + mm pause/resume): поставить, снять, «паузы нет», чужой MR — отказ,
-быстрые команды без хода модели."""
+решение — блок действий модели."""
 
 import os
 import tempfile
@@ -74,16 +74,14 @@ class TestHoldChat(unittest.TestCase):
         self.assertIn("refused", r)
         self.assertTrue(self.sent[-1].startswith("не понял, какой мой MR"))
 
-    def test_fast_commands_skip_model(self):
-        with patch_mm("_turn", side_effect=AssertionError("ход модели не нужен")):
-            MM.answer(self.ctx, MSG, "пауза !376 — план Б")
-            self.assertEqual(hold.active(self.ctx, MINE)["why"], "план Б")
-            MM.answer(self.ctx, MSG, "сними паузу с !376")
-            self.assertEqual(hold.active(self.ctx, MINE), {})
-            MM.answer(self.ctx, MSG, "поставь !376 на паузу")
-            self.assertEqual(hold.active(self.ctx, MINE)["why"], "по просьбе")
-            MM.answer(self.ctx, MSG, "сними !376 с паузы")
-            self.assertEqual(hold.active(self.ctx, MINE), {})
+    def test_pause_by_model_block(self):
+        """Решение — модель (блок actions), исполнение — код; фраза любая (регэкспов команд нет с 03.12)."""
+        for block, why in (('{"pause": "!376 план Б"}', "план Б"), ('{"resume": "!376"}', None)):
+            text, acts, broken = MM.actions(f'ок\n```json\n{{"actions": [{block}]}}\n```')
+            self.assertFalse(broken)
+            MM._run_actions(self.ctx, MSG, "не трогай пока, жду Тимура", text, acts)
+            self.assertEqual(hold.active(self.ctx, MINE).get("why"), why)
+        self.assertFalse(hasattr(MM, "_by_command"))
 
     def test_owner_only_by_autonomy(self):
         call = caps.Call(arg="!376", owner=False, msg=MSG)

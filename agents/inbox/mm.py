@@ -19,11 +19,9 @@ inbox/jira в ней же) → в тред ссылка. dry: тикет не з
 
 from __future__ import annotations
 
-import re
-
 from orchestrator.core import ForEach, Limit, Produce, registry
 from orchestrator.core.errors import SkipItem
-from orchestrator.services import identity
+from orchestrator.services import identity  # noqa: F401 — тесты патчат mm.identity
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import resolve_ticket
 
@@ -120,111 +118,11 @@ def poll(ctx, _params):
     return fresh + others
 
 
-CLOSE_CMD = re.compile(r"^\s*(?:закр(?:ой|ыть|ывай)|close)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
-
-
-FAST_CMD = re.compile(
-    r"^\s*(мои\s+задачи|мои\s+(?:mr|мр|мры|мр-ы)|что\s+ждёт\s+меня|что\s+ждет\s+меня|что\s+висит)\s*[?.!]?\s*$",
-    re.I,
-)
-
-
-DESCRIBE_CMD = re.compile(r"^\s*опиши\s+(?:mr\s+|мр\s+)?(\S+![0-9]+|https?://\S+/merge_requests/\d+)\s*[.!]?\s*$", re.I)
-
-
-DIGEST_CMD = re.compile(r"^\s*(?:digest|дайджест|статус)\s*[.!]?\s*$", re.I)
-
-
-LESSONS_CMD = re.compile(r"^\s*прими\s+уроки\s+([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I)
-
-
-REJECT_LESSONS_CMD = re.compile(r"^\s*отклони\s+урок(?:и)?\s+([A-Z][A-Z0-9]+-\d+)(?:\s+(\d+))?\s*[.!]?\s*$", re.I)
-
-
-REVIEW_CMD = re.compile(
-    r"^\s*(?:в\s+ревью|переведи\s+в\s+ревью|to\s+review)\s+(?:задачу\s+)?([A-Z][A-Z0-9]+-\d+)\s*[.!]?\s*$", re.I
-)
-
-
-_MR_REF = r"(?:mr\s+|мр\s+)?(\S*![0-9]+|https?://\S+/merge_requests/\d+)"
-
-
-# «пауза !N [— почему]» / «поставь (на) паузу !N» / «поставь !N на паузу»; «сними паузу (с) !N» / «сними !N с паузы»
-PAUSE_CMD = re.compile(
-    r"^\s*(?:(?:пауза|поставь\s+(?:на\s+)?паузу)\s+(?:на\s+)?" + _MR_REF + r"|поставь\s+" + _MR_REF + r"\s+на\s+паузу)"
-    r"\s*(?:[:—–-]\s*(.*?))?\s*[.!]?\s*$",
-    re.I | re.S,
-)
-
-
-RESUME_CMD = re.compile(
-    r"^\s*(?:(?:сними|убери)\s+паузу\s+(?:с\s+)?" + _MR_REF + r"|сними\s+" + _MR_REF + r"\s+с\s+паузы)\s*[.!]?\s*$",
-    re.I,
-)
-
-
-def _by_command(ctx, msg, query: str) -> dict | None:
-    """Команды, которые решает код, а не модель (дайджест, «мои задачи», уроки, ревью, пауза, закрытие).
-    None — не команда: дальше ход модели."""
-    if DIGEST_CMD.match(query):  # «digest» — сам юзкейс дайджеста (ходы сессий задач — долго): в очередь work
-        wid = queue.enqueue(ctx, DIGEST_KIND, msg["post_id"], dict(msg))
-        text = "собираю дайджест — пришлю сюда через пару минут" if wid else "дайджест уже собирается"
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
-    fast = FAST_CMD.match(query)
-    if fast:  # «мои задачи / мои MR / что ждёт меня» — фактами из кода за секунды, без хода модели
-        from orchestrator.services import facts
-
-        if re.search(r"(?i)висит", fast.group(1)):  # открытые пункты всех работ (care/open_items)
-            from orchestrator.agents.care.tickets.open_items import lines as open_lines
-
-            text = "\n".join(["Висит (дн. · чей ход · что):"] + (open_lines(ctx.ledger, 30) or ["ничего"]))
-        elif re.search(r"(?i)mr|мр", fast.group(1)):
-            text = facts.my_mrs(ctx.services.gitlab)
-        else:
-            from orchestrator.agents.mcp.orc_state import status as orc_status
-
-            text = orc_status("", ctx.ledger)
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
-    desc = DESCRIBE_CMD.match(query)
-    if desc:  # «опиши <MR>» — черновик описания моего MR (ход модели — в очереди work)
-        wid = queue.enqueue(ctx, DESCRIBE_KIND, msg["post_id"], {**msg, "mr": desc.group(1)})
-        text = "пишу описание по диффу и тикету — отвечу сюда" if wid else "описание уже пишется"
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, text)}
-    rej = REJECT_LESSONS_CMD.match(query)
-    if rej:  # «отклони уроки ADAS-N» / «отклони урок ADAS-N 2» — вето на автоподтверждение уроков
-        from orchestrator.agents.care.tickets.lessons import reject
-
-        n = int(rej.group(2)) if rej.group(2) else None
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, reject(ctx, rej.group(1).upper(), n))}
-    lessons = LESSONS_CMD.match(query)
-    if lessons:  # «прими уроки ADAS-N» — дописать предложения джобы lessons в скиллы
-        from orchestrator.agents.care.tickets.lessons import accept
-
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, accept(ctx, lessons.group(1).upper()))}
-    to_review = REVIEW_CMD.match(query)
-    if to_review:  # «в ревью ADAS-N» — ответ на вопрос analysis_review: решает код, не модель
-        from orchestrator.agents.care.tickets.analysis_review import review_by_command
-
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, review_by_command(ctx, to_review.group(1).upper()))}
-    held = PAUSE_CMD.match(query) or RESUME_CMD.match(query)
-    if held:  # «пауза !N» / «сними паузу !N» — пауза MR для gitlab-comments и fix-pipeline: решает код, не модель
-        ref = next(g for g in held.groups()[:2] if g)
-        why = (held.group(3) or "") if held.re is PAUSE_CMD else ""
-        return {"post": msg["post_id"], **_take_hold(ctx, msg, f"{ref} {why}".strip(), {}, held.re is PAUSE_CMD)}
-    close = CLOSE_CMD.match(query)
-    if close:  # «закрой ADAS-N» — ответ на вопрос jira_close «закрыть?»: решает код, не модель
-        from orchestrator.agents.care.tickets.close import close_by_command
-
-        return {"post": msg["post_id"], "chars": _reply(ctx, msg, close_by_command(ctx, close.group(1).upper()))}
-    return None
-
-
 def answer(ctx, msg, query: str) -> dict:
-    """Ход chat.mm в сессии нужной работы: ответ — в тред; блок действий (ticket / do / fix / background) —
-    исполнители по порядку (_run_actions). Команды, которые решает код, — без хода модели (_by_command)."""
-    out = _by_command(ctx, msg, query)
-    if out is not None:
-        return out
+    """Ход chat.mm в сессии нужной работы: ответ — в тред; блок действий (ticket / do / fix / close / pause …) —
+    проверка и рамки кодом, исполнители по порядку (_run_actions). Намерение решает модель, не шаблон фразы: до 03.12
+    9 команд ловил регэксп ^…$ до модели — «закрой задачу» без ключа и «мои MR статус» мимо шаблона уходили модели,
+    у которой этих действий не было."""
     from orchestrator.agents import capabilities as caps
 
     tgt = _target(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу

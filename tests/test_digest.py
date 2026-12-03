@@ -487,7 +487,7 @@ class TestLinksAndChat(unittest.TestCase):
         )
         self.assertEqual(Dg.mlink({"id": "a/b/nav!5"}), "nav!5")
 
-    def test_chat_skips_daemon_posts_and_digest_cmd(self):
+    def test_chat_skips_daemon_posts(self):
         from orchestrator.agents.inbox import mm as MM
         from orchestrator.services.disclosure import mark
 
@@ -495,9 +495,6 @@ class TestLinksAndChat(unittest.TestCase):
         self.assertTrue(MM._from_daemon("СТАТУС · 12 задач/MR"))
         self.assertTrue(MM._from_daemon(mark("Дайджест … @qwen закрой ADAS-52486", "chat", where="mm")))
         self.assertFalse(MM._from_daemon("@qwen digest"))
-        self.assertTrue(MM.DIGEST_CMD.match("digest"))
-        self.assertTrue(MM.DIGEST_CMD.match("Дайджест"))
-        self.assertIsNone(MM.DIGEST_CMD.match("сделай дайджест по ADAS-1"))
 
 
 class TestChatThread(unittest.TestCase):
