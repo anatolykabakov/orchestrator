@@ -176,13 +176,16 @@ def _task_one(ctx, ticket):
         raise ConnectionError(f"{key}: тикет не прочитан ({tk['_unread']}) — задачу не планирую вслепую")
     request = (ticket.get("request") or "").strip() if isinstance(ticket, dict) else ""
     change = bool(ticket.get("change")) if isinstance(ticket, dict) else False
+    thread = (ticket.get("thread") or "").strip() if isinstance(ticket, dict) else ""
     # 26.11 (ревью сессий ADAS-55515): авто-шаг и «дождались» подавались как слова владельца — модель сузила объём
     # тикета «по указанию владельца», которого не было
     auto = isinstance(ticket, dict) and ticket.get("source") == "auto"
     author = (
         "оркестратор (авто-шаг, НЕ слова владельца; объём тикета не меняет)"
         if auto
-        else ("владелец задачи (Mattermost, сейчас)")
+        # 03.12 ADAS-55753: просьба «проанализируй новые результаты» шла последней строкой после трёх прошлых выводов
+        # оркестратора — модель повторила вчерашний разбор. Просьба и тред новее: прошлые выводы — не ответ
+        else "владелец задачи (Mattermost, сейчас — новее всех комментариев выше, включая прошлые выводы оркестратора)"
     )
     sig = _task_sig(tk)  # до просьбы из чата: она — повод продолжить, а не изменение задачи
     if request:  # просьба из чата («тег выпустил — продолжай») — свежее всех комментариев тикета
@@ -193,6 +196,8 @@ def _task_one(ctx, ticket):
                 {"author": author, "body": request},
             ],
         }
+    if thread and not auto:
+        tk = {**tk, "thread": thread}
     skey = session_key(ticket=key)
     eng = engine(ctx, "task")
     tk = {**tk, "bag_passports": _bag_passports(ctx, _prefetch_bags(ctx, tk))}
@@ -212,6 +217,8 @@ def _task_one(ctx, ticket):
         if request:
             who = "Авто-шаг оркестратора (не просьба владельца)" if auto else "Просьба владельца сейчас"
             plan["context"] = f"{plan.get('context') or ''}\n{who}: {request}".strip()
+            if tk.get("thread"):
+                plan["context"] += "\n" + prompts.render("task.thread", thread=tk["thread"]).strip()
         ctx.log.info(
             f"task {key}: продолжение без нового плана — шагов {len(plan['steps'])}"
             + (f", заблокировано {len(blocked)}: {blocked[0]['status']}" if blocked else "")

@@ -433,6 +433,7 @@ class TestTaskFromChat(unittest.TestCase):
         task.assert_called_once()
         self.assertEqual(task.call_args[0][1]["id"], "ADAS-54775")
         self.assertEqual(task.call_args[0][1]["request"], self.MSG["text"].replace("@qwen", "").strip())
+        self.assertIn("thread", task.call_args[0][1])  # тред до просьбы — в задачу (03.12 ADAS-55753)
         self.assertEqual(res["done"], 1)
         last = self.replies[-1][1]
         self.assertIn("[adas-spec!160](https://g/adas/adas-spec/-/merge_requests/160)", last)

@@ -321,7 +321,29 @@ class TestTaskPlanSolve(unittest.TestCase):
         ctx, _ = self._ctx(oc)
         T.task_one(ctx, {"id": "ADAS-1", "request": "155 смержен, тег 1.26.5, продолжай"})
         plan = oc.runs[0]["prompt"]
-        self.assertIn("--- владелец задачи (Mattermost, сейчас):\n155 смержен, тег 1.26.5, продолжай", plan)
+        self.assertIn("--- владелец задачи (Mattermost, сейчас — новее всех комментариев", plan)
+        self.assertIn("прошлые выводы оркестратора):\n155 смержен, тег 1.26.5, продолжай", plan)
+        self.assertNotIn("# ТРЕД MATTERMOST", plan)  # треда нет — раздела нет
+
+    def test_thread_reaches_plan_with_priority(self):
+        """03.12 ADAS-55753: данные Тимура были в треде выше просьбы — теперь тред в плане отдельным разделом,
+        с правилом «новее прошлых выводов» и вложениями для mm_download."""
+        oc = Seq(
+            PLAN,
+            {
+                "steps": [{"n": 1, "result": "r", "evidence": "e"}, {"n": 2, "result": "r", "evidence": "e"}],
+                "verdict": "v",
+                "jira_comment": "c",
+            },
+        )
+        ctx, _ = self._ctx(oc)
+        thread = "timur: вот перф трейсы 📎 perf.tar.xz (30.8 МБ, id chifzboxu38zdgxo5jiz5rbf3c)"
+        T.task_one(ctx, {"id": "ADAS-1", "request": "проанализируй результаты тимура", "thread": thread})
+        plan = oc.runs[0]["prompt"]
+        self.assertIn("# ТРЕД MATTERMOST, ГДЕ ПРОСЬБА", plan)
+        self.assertIn(thread, plan)
+        self.assertIn("mm_download({file: id})", plan)
+        self.assertLess(plan.index("# КОММЕНТАРИИ"), plan.index("# ТРЕД MATTERMOST"))
 
     def test_unclosed_step_nudged_once_then_reported(self):
         solve = {

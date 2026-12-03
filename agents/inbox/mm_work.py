@@ -65,6 +65,37 @@ def _request_with_thread(ctx, msg) -> str:
     return query + "\n\nУточнения владельца в треде (после просьбы):\n" + "\n".join(f"- {x}" for x in extra)
 
 
+def _thread_before(ctx, msg) -> str:
+    """Тред ДО просьбы — всех участников, с вложениями («📎 имя (размер, id)» — скачать: mm_download), последние
+    сообщения в пределах task.thread_chars. 03.12 ADAS-55753: «проанализируй результаты тимура» — таблица, архив
+    perf и флеймграфы Тимура были в треде выше просьбы, а задача получила одну строку просьбы и пересчитала старые
+    замеры 17.11/24.11 из тикета: «замеров после дедупликации нет»."""
+    from orchestrator.agents.inbox.mm_context import _attached
+    from orchestrator.services.disclosure import is_ai
+
+    root = root_of(msg)
+    if not root or root == msg.get("post_id"):
+        return ""
+    try:
+        posts = ctx.services.mattermost.thread(root)
+    except Exception as e:  # noqa: BLE001 — без треда задача всё равно идёт по просьбе
+        ctx.log.info(f"task: тред {root} не прочитан ({type(e).__name__})")
+        return ""
+    t0 = next((p["at"] for p in posts if p["post_id"] == msg["post_id"]), None)
+    before = [p for p in posts if p["post_id"] != msg["post_id"] and (t0 is None or p["at"] < t0)]
+    before = before[-int(ctx.settings.get("task.thread_posts", 40)) :]
+    per = int(ctx.settings.get("task.thread_post_chars", 3000))
+    rows = []
+    for p in before:
+        text = (p.get("text") or "").strip()
+        who = "ассистент" if is_ai(text) else p.get("author", "?")
+        body = text if len(text) <= per else text[:per] + f" …[обрезано: {per} из {len(text)}]"
+        rows.append(f"{who}: {body}{_attached(p)}")
+    out = "\n\n".join(rows)
+    cap = int(ctx.settings.get("task.thread_chars", 15000))
+    return "…" + out[-cap:] if len(out) > cap else out
+
+
 def _done(r: dict) -> bool:
     return bool(r.get("mr")) or str(r.get("status") or "").startswith(("запушено", "dry"))
 
@@ -108,7 +139,8 @@ def run_task(ctx, msg) -> dict:
 
     key = msg["ticket"]
     req = msg.get("request") or _request_with_thread(ctx, msg)
-    out = task_one(ctx, {"id": key, "request": req, "change": bool(msg.get("change"))}) or {}
+    task = {"id": key, "request": req, "change": bool(msg.get("change")), "thread": _thread_before(ctx, msg)}
+    out = task_one(ctx, task) or {}
     details = out.get("details") or []
     if any(r.get("repo") for r in details):
         text = _task_summary(key, details, bool(out.get("commented")))

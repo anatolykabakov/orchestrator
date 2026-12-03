@@ -169,6 +169,52 @@ class MmToolsTest(unittest.TestCase):
             self.tools._perf({"dir": os.path.join(self.var, "..", "..", "..")})
 
 
+class TaskThreadTest(unittest.TestCase):
+    """Тред до просьбы → в задачу (03.12 ADAS-55753: данные Тимура выше просьбы до задачи не доходили)."""
+
+    def _ctx(self, posts, **settings):
+        from types import SimpleNamespace
+
+        from orchestrator.core.context import Logger
+        from orchestrator.core.settings import Settings
+
+        mm = FakeMattermost(threads={"root": posts})
+        return SimpleNamespace(
+            settings=Settings(settings), services=SimpleNamespace(mattermost=mm), log=Logger(quiet=True)
+        )
+
+    def test_before_request_with_attachments(self):
+        from orchestrator.agents.inbox.mm_work import _thread_before
+
+        posts = [
+            {"post_id": "root", "author": "anatoly", "at": 1.0, "text": "ADAS-55753 замеры", "files": []},
+            {
+                "post_id": "p2",
+                "author": "timur",
+                "at": 2.0,
+                "text": "вот перф трейсы",
+                "files": [{"id": "fid", "name": "perf.tar.xz", "size": 30_800_000}],
+            },
+            {"post_id": "p3", "author": "timur", "at": 3.0, "text": "x" * 5000, "files": []},
+            {"post_id": "req", "author": "anatoly", "at": 4.0, "text": "@qwen проанализируй", "files": []},
+            {"post_id": "p5", "author": "timur", "at": 5.0, "text": "после просьбы", "files": []},
+        ]
+        msg = {"post_id": "req", "root_id": "root"}
+        out = _thread_before(self._ctx(posts), msg)
+        self.assertIn("timur: вот перф трейсы 📎 perf.tar.xz (30.8 МБ, id fid)", out)
+        self.assertIn("anatoly: ADAS-55753 замеры", out)
+        self.assertIn("…[обрезано: 3000 из 5000]", out)
+        self.assertNotIn("проанализируй", out)
+        self.assertNotIn("после просьбы", out)
+        capped = _thread_before(self._ctx(posts, task={"thread_chars": 100}), msg)
+        self.assertTrue(capped.startswith("…") and capped.endswith("[обрезано: 3000 из 5000]"))
+
+    def test_no_thread(self):
+        from orchestrator.agents.inbox.mm_work import _thread_before
+
+        self.assertEqual(_thread_before(self._ctx([]), {"post_id": "req", "root_id": ""}), "")
+
+
 class ThreadContextTest(unittest.TestCase):
     def test_attachment_line(self):
         from orchestrator.agents.inbox.mm_context import _attached

@@ -258,6 +258,7 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
             tk.get("summary", ""),
             tk.get("description", "") or "",
             *[(c.get("body") or "") for c in tk.get("comments") or []],
+            tk.get("thread", ""),
         ]
     )
     bagged = bool(_BAG.search(txt) or re.search(r"(?i)\bbag|бэг|проезд", txt))
@@ -273,6 +274,7 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
             summary=tk.get("summary", ""),
             description=_wiki((tk.get("description") or "(пусто)").strip()),
             comments=_comments(tk),
+            thread=prompts.block(prompts.render("task.thread", thread=tk["thread"])) if tk.get("thread") else "",
             ws=workspace(ctx),
             repos=repos or "- (см. каталоги cwd)",
             bags=(prompts.text("task.plan_bags") if bagged else "")
