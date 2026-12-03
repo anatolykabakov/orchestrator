@@ -296,6 +296,22 @@ class TestTicketFromThread(unittest.TestCase):
         self.assertLess(text.index(f"Завёл задачу [{key}]"), text.index("взял:"))
         self.assertTrue(self.ledger.done("chat", "p1"))
 
+    def test_change_request_without_ticket_words_takes_new_ticket(self):
+        """03.12: «сделай правки в аддоне, создай мр» — слов «задача/тикет» нет, но тикет тем же блоком берут в работу:
+        заводится и встаёт в очередь (раньше — «задачу не завожу — не просили» и «не беру»)."""
+        self.MSG = {**self.MSG, "text": "@qwen сделай правки в аддоне, создай мр в адцу и скинь сюда ссылку на мр"}
+        out = self._live('```json\n{"actions": [{"ticket": "пулы DA в аддоне"}, {"do": "new"}]}\n```')
+        key = out["actions"][0]["ticket"]["ticket"]
+        self.assertEqual([r["key"] for r in self.ledger.work_items("queued")], [f"{key}#p1"])
+        self.assertNotIn("не завожу", self.replies[-1][1])
+
+    def test_ticket_alone_still_needs_ask(self):
+        self.MSG = {**self.MSG, "text": "@qwen разбери проблему из этого треда и предложи решение"}
+        before = len(self.jira.tickets)
+        self._live('```json\n{"actions": [{"ticket": "разбор"}]}\n```')
+        self.assertEqual(len(self.jira.tickets), before)
+        self.assertIn("не завожу", self.replies[-1][1])
+
     def test_text_and_background(self):
         out = self._live(
             'Тикет назначен на Даниила, беги разберу.\n```json\n{"actions": [{"background": "разбор бегов"}]}\n```'

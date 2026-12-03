@@ -87,6 +87,7 @@ def _run_actions(
 
     out = {"post": msg["post_id"], "actions": []}
     new = ""
+    takes_new = any(str(a.get("do", "")).lower() == "new" for a in acts)
     for a in acts:
         k, v = next(iter(a.items()))
         call = caps.Call(
@@ -99,6 +100,7 @@ def _run_actions(
             out=out,
             change=bool(a.get("change")),
             said=text if said is None else said,
+            takes_new=takes_new,
         )
         mode, why = caps.can(ctx, k, call, "mm")
         if mode in ("ask", "off"):  # рамки автономии: это действие решаешь ты сам
@@ -534,8 +536,10 @@ _ASK_TICKET = re.compile(r"завед|завест|заводи|оформ|ти�
 
 def _ticket_asked(ctx, c) -> str:
     """Тикет — только по явной просьбе в сообщении. 20.11: «разбери и предложи решение» дважды кончилось задачами
-    ADAS-55318/55322 на меня — модель сама дописала ticket в блок действий вопреки промпту."""
-    if _ASK_TICKET.search(c.query or ""):
+    ADAS-55318/55322 на меня — модель сама дописала ticket в блок действий вопреки промпту.
+    03.12: «сделай правки в аддоне, создай мр» — тикет отклонён (слов «задача» нет), do: new остался без тикета, правка
+    не пошла. Тикет, который тем же блоком берут в работу, — носитель правок, о которых просили: пропускаем."""
+    if getattr(c, "takes_new", False) or _ASK_TICKET.search(c.query or ""):
         return ""
     return "задачу не завожу — в сообщении не просили; нужна — напиши «заведи задачу»"
 

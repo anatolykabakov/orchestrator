@@ -65,3 +65,15 @@ class TestOrcState(unittest.TestCase):
         q = S.queue(S._RO(self.path))
         self.assertIn("work queued: 1", q)
         self.assertIn("task-review: error", q)
+
+    def test_overview_with_pending_lessons(self):
+        """03.12: предложения уроков рядом с ledger — pending_commands читал ctx.settings, которого не было."""
+        import time
+
+        d = os.path.join(os.path.dirname(self.path), "lessons")
+        os.makedirs(d)
+        with open(os.path.join(d, "ADAS-3.json"), "w", encoding="utf-8") as f:
+            json.dump({"at": time.time(), "items": []}, f)
+        out = S.status("", S._RO(self.path))
+        self.assertIn("`прими уроки ADAS-3`", out)
+        self.assertIn("приму сам через", out)

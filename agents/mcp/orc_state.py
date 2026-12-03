@@ -62,8 +62,17 @@ def _j(led, key) -> dict:
 def status(ticket: str = "", led=None) -> str:
     from orchestrator.agents.reports.digest import mlink, pending_commands, pipeline_line, tlink
 
+    from orchestrator.core.settings import Settings
+
     led = led or _RO(ledger_path())
-    ctx = SimpleNamespace(ledger=led)
+    try:
+        from orchestrator.services.identity import settings as _settings
+
+        st = _settings()  # с settings.local.yaml (ревью 26.11: рамки автономии без локальных правок)
+    except Exception:  # noqa: BLE001 — без настроек — умолчания
+        st = None
+    # 03.12: без settings в ctx pending_commands падал на ctx.settings (есть var/lessons/*.json) — и весь orc_status
+    ctx = SimpleNamespace(ledger=led, settings=st or Settings())
     if not ticket:
         tickets = _j(led, "my_tickets").get("tickets") or []
         if not tickets:  # кэша ещё нет (после старта) — тикеты, о которых демон что-то знает
@@ -83,16 +92,15 @@ def status(ticket: str = "", led=None) -> str:
         from orchestrator.core import autonomy
 
         try:
-            from orchestrator.services.identity import settings as _settings
-
-            st = _settings()  # с settings.local.yaml (ревью 26.11: рамки автономии без локальных правок)
+            if st is None:
+                raise ValueError("нет настроек")
             out += ["", "Рамки автономии (auto — сам, notify — сам + отчёт, ask — спросить):"] + [
-                "  " + ln for ln in autonomy.table(SimpleNamespace(settings=st))
+                "  " + ln for ln in autonomy.table(ctx)
             ]
             from orchestrator.agents import capabilities as caps
 
             out += ["", "Возможности по просьбе (вход: mm — чат, gl — тред MR, step — шаг до закрытия):"] + [
-                "  " + ln for ln in caps.table(SimpleNamespace(settings=st))
+                "  " + ln for ln in caps.table(ctx)
             ]
         except Exception:  # noqa: BLE001 — без настроек — таблица по умолчанию
             out += ["", "Рамки автономии:"] + ["  " + ln for ln in autonomy.table(None)]
