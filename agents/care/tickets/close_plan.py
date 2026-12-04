@@ -344,17 +344,24 @@ close_plan = registry.pipeline(
 
 def lines(led, key: str) -> list[str]:
     """Для orc_status: «до закрытия» по close.<KEY>."""
+    from orchestrator.agents.care.tickets import open_items
+
     d = units.get(led, key, "close")
     if not d:
         return []
     head = (
         "до закрытия" + (f" (эпик: закрыто {d['progress'][0]}/{d['progress'][1]})" if d.get("progress") else "") + ":"
     )
-    return (
-        [head] + [f"  [{s['who']}] {s['what']}" for s in d.get("steps") or []]
-        if d.get("steps")
-        else [head + " шагов нет"]
-    )
+    # «ждём / напомнить» — из открытых пунктов сейчас, а не из снимка плана (раз в день): снятый пункт не висит до
+    # утра (04.12: «ждём мерж adas-spec!163» после мержа, чат отвечал по снимку)
+    steps, live = [], open_items.steps(led, key)
+    for s in d.get("steps") or []:
+        if s.get("prereq"):
+            steps, live = steps + live, []
+        else:
+            steps.append(s)
+    steps += live
+    return [head] + [f"  [{s['who']}] {s['what']}" for s in steps] if steps else [head + " шагов нет"]
 
 
 def _short_step(text: str) -> str:

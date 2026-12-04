@@ -678,6 +678,66 @@ CHECKS = {
 }
 
 
+# --- устаревшие пункты ---------------------------------------------------------------------------------------
+# 04.12 «какие задачи можно закрыть»: ADAS-55566 — «lock не перегенерирован, ждём ldw/0.2.1» (сбои шагов 26.11, оба
+# MR давно влиты, ревью чисто), ADAS-54976 — «ступень 2 — отдельное задание» (итог ступени 1, ступень 2 влита),
+# ADAS-55267 — «ждём мерж adas-spec!163» (влит). Пункты без своей проверки висели до срока, чат верил им больше ревью.
+_TICKET = re.compile(r"[A-Z][A-Z0-9]+-\d+")
+_REF = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+)!(\d+)\b")
+# хвосты работы: что по ходу «ждали» или «не вышло»; заезды, разбор заезда, пробелы ревью, упоминания, шаги «до
+# закрытия» (их пересчитывает close_plan) — не трогаем: они про то, что ещё не сделано или не подтверждено
+_TAIL_KINDS = ("note", "manual", "merge", "release", "build", "package", "mr_ci", "mr_head", "thread")
+_KEEP_SRC = ("close_plan", "ride_review", "follow", "aw", "task_review")
+
+
+def done_tickets(ctx, unit_keys) -> set[str]:
+    """Тикеты из списка, закрытые в Jira (один запрос)."""
+    keys = sorted({u for u in unit_keys if _TICKET.fullmatch(u)})
+    if not keys or not ctx.services.jira:
+        return set()
+    try:
+        rows = ctx.services.jira.search(f"key in ({', '.join(keys)}) AND statusCategory = Done", limit=len(keys))
+    except Exception:  # noqa: BLE001 — Jira не ответила — проверим в следующий раз
+        return set()
+    return {r.get("key") or r.get("id") for r in rows or []}
+
+
+def stale(ctx, unit: str) -> dict[str, str]:
+    """Пункты-хвосты, которым ждать уже нечего → {id: заметка}: работа сделана (MR задачи влиты, ревью без
+    пробелов) или все MR, которых ждал пункт, влиты."""
+    tails = [p for p in open_list(ctx.ledger, unit) if p["kind"] in _TAIL_KINDS and p.get("src") not in _KEEP_SRC]
+    if not tails or not _TICKET.fullmatch(unit):
+        return {}
+    try:
+        mrs = ctx.services.gitlab.mrs_for_ticket(unit, state="all") or []
+    except Exception:  # noqa: BLE001
+        return {}
+    state = {m["id"]: m.get("state", "") for m in mrs}
+    rv = units.get(ctx.ledger, unit, "review") or {}
+    done = (
+        bool(rv)
+        and not rv.get("gaps")
+        and any(s == "merged" for s in state.values())
+        and all(s in ("merged", "closed") for s in state.values())
+    )
+
+    def mr_of(ref: str) -> str:
+        hits = [m for m in state if m == ref or m.endswith("/" + ref)]
+        return hits[0] if len(hits) == 1 else ""
+
+    out = {}
+    for p in tails:
+        if done:
+            out[p["id"]] = "работа сделана: MR задачи влиты, ревью без пробелов"
+            continue
+        refs = [f"{a}!{b}" for a, b in _REF.findall(p.get("what", ""))]
+        ids = [mr_of(r) for r in refs]
+        # только влитые: закрытый без мержа — не «дождались» (UNMERGED), пункт ждёт решения человека
+        if refs and all(ids) and all(state[i] == "merged" for i in ids):
+            out[p["id"]] = "MR, которых ждал пункт, влиты: " + ", ".join(i.rsplit("/", 1)[-1] for i in ids)
+    return out
+
+
 def check_one(ctx, unit: str, p: dict) -> str:
     """Закрыт → короткая заметка; нет / не проверить — ''."""
     t, ref = p["kind"], p["ref"]
@@ -722,6 +782,10 @@ def select(ctx, _p):
         for u, v in units.scan(ctx.ledger, "open").items()
         if isinstance(v, dict) and any(not p.get("closed_at") for p in v.get("items") or [])
     ]
+    closed = done_tickets(ctx, [x["unit"] for x in out])
+    for x in out:
+        if x["unit"] in closed:
+            x["ticket_done"] = True
     ctx.log.info(f"open_items: работ с открытыми пунктами — {len(out)}")
     return out
 
@@ -730,8 +794,18 @@ def select(ctx, _p):
 def check(ctx, item: dict) -> dict:
     unit = item["unit"]
     closed, blocking, dead = [], [], []
+    if item.get("ticket_done"):  # тикет закрыт в Jira — ждать и напоминать нечего, задачу не продолжаем
+        rows = open_list(ctx.ledger, unit)
+        for p in rows:
+            close(ctx, unit, p["id"], "тикет закрыт")
+        return {"unit": unit, "closed": len(rows), "ticket_done": True}
+    old = stale(ctx, unit)
     for p in open_list(ctx.ledger, unit):
         if p.get("dead"):  # MR закрыт без мержа — ждёт решения человека, не перепроверяем
+            continue
+        if p["id"] in old:  # хвост, которому ждать нечего: снимаем, задачу этим не продолжаем
+            close(ctx, unit, p["id"], old[p["id"]])
+            closed.append(p)
             continue
         note = check_one(ctx, unit, p)
         if note and note == UNMERGED and p.get("blocks"):

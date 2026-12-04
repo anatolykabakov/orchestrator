@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+import unittest.mock
 from types import SimpleNamespace
 
 from orchestrator.agents.care.tickets import open_items as OI
@@ -193,6 +194,83 @@ class TestOpenItems(unittest.TestCase):
         out = status("", self.led)
         self.assertIn("Висит (дн. · чей ход · что):", out)
         self.assertIn("ответить Даниилу", out.split("Висит (дн.")[1])
+
+
+class TestStaleItems(unittest.TestCase):
+    """04.12 «какие задачи можно закрыть»: хвосты прошлых ходов (сбои шагов, «ждём мерж» влитого MR) висели после
+    мержа, чат им верил; закрытые в Jira тикеты — тоже."""
+
+    def setUp(self):
+        self.led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        self.mrs = {"ADAS-1": [], "ADAS-2": []}
+        self.done = set()
+        gl = SimpleNamespace(
+            mrs_for_ticket=lambda key, state="opened": self.mrs.get(key, []),
+            mr_state=lambda proj, iid: {"state": "opened"},
+        )
+        jira = SimpleNamespace(search=lambda jql, limit=20: [{"key": k} for k in sorted(self.done) if k in jql])
+        self.ctx = Context(
+            Settings({}), SimpleNamespace(gitlab=gl, jira=jira), self.led, Logger(quiet=True), dry_run=False, run_id="r"
+        )
+
+    def check(self):
+        return {it["unit"]: OI.check(self.ctx, it) for it in OI.select(self.ctx, None)}
+
+    def _open(self, unit):
+        return sorted(p["what"] for p in OI.open_list(self.led, unit))
+
+    def test_done_work_drops_tails_keeps_ride_and_steps(self):
+        a = self.ctx
+        OI.add(a, "ADAS-1", "note", "task:ADAS-1::adcu", "не сделано: lock не перегенерирован", owner="я", src="task")
+        OI.add(a, "ADAS-1", "manual", "x1", "ступень 2 — отдельное задание", src="plan", blocks=True)
+        OI.add(a, "ADAS-1", "ride_check", "rc_node", "заезд rc_node по чек-листу", owner="я", src="aw")
+        OI.add(a, "ADAS-1", "step", "s1", "все MR влиты — перевести в Done", owner="я", src="close_plan")
+        self.mrs["ADAS-1"] = [{"id": "g/adcu!2991", "state": "merged"}, {"id": "g/adcu!2989", "state": "closed"}]
+        self.led.set_state("task_review.ADAS-1", '{"done": false, "gaps": []}')
+        with unittest.mock.patch.object(OI, "maybe_resume") as resume:
+            self.check()
+        resume.assert_not_called()  # работа сделана — не «дождались», задачу не продолжаем
+        self.assertEqual(self._open("ADAS-1"), ["все MR влиты — перевести в Done", "заезд rc_node по чек-листу"])
+
+    def test_gap_keeps_tails_but_waited_merged_mr_closes(self):
+        a = self.ctx
+        OI.add(a, "ADAS-2", "manual", "m1", "ревью и мерж adas-spec!163 (CI зелёный)", src="chat")
+        OI.add(a, "ADAS-2", "merge", "25/sea!73", "мерж 25/sea!73", src="plan")
+        OI.add(a, "ADAS-2", "note", "n1", "решение по правилу addon", owner="я", src="chat")
+        OI.add(a, "ADAS-2", "note", "b1", "пин на сборку закрытого без мержа appware!375", owner="я", src="bump-closed")
+        self.mrs["ADAS-2"] = [
+            {"id": "adas/adas-spec!163", "state": "merged"},
+            {"id": "a/appware!378", "state": "merged"},
+            {"id": "a/appware!375", "state": "closed"},
+        ]
+        self.led.set_state("task_review.ADAS-2", '{"done": false, "gaps": [{"missing": "сброс дедупа"}]}')
+        self.check()
+        # закрытый без мержа MR — не «дождались»: пункт остаётся
+        self.assertEqual(
+            self._open("ADAS-2"),
+            ["мерж 25/sea!73", "пин на сборку закрытого без мержа appware!375", "решение по правилу addon"],
+        )
+
+    def test_closed_ticket_drops_everything(self):
+        OI.add(self.ctx, "ADAS-1", "ride_check", "rc_node", "заезд rc_node по чек-листу", owner="я", src="aw")
+        OI.add(self.ctx, "ADAS-1", "step", "s1", "перевести в Done", owner="я", src="close_plan")
+        self.done = {"ADAS-1"}
+        self.assertTrue(self.check()["ADAS-1"]["ticket_done"])
+        self.assertEqual(OI.open_list(self.led, "ADAS-1"), [])
+
+    def test_close_plan_lines_show_live_waits(self):
+        from orchestrator.agents.care.tickets import close_plan
+
+        OI.add(self.ctx, "ADAS-2", "manual", "m1", "ревью и мерж adas-spec!163", src="chat")
+        steps = [{"who": "я", "what": "назначить ревьюера"}] + OI.steps(self.led, "ADAS-2")
+        units.put(self.led, "ADAS-2", "close", {"steps": steps})
+        self.assertIn("ждём: ревью и мерж adas-spec!163", "\n".join(close_plan.lines(self.led, "ADAS-2")))
+        self.mrs["ADAS-2"] = [{"id": "adas/adas-spec!163", "state": "merged"}]
+        self.led.set_state("task_review.ADAS-2", '{"gaps": [{"missing": "x"}]}')
+        self.check()
+        out = "\n".join(close_plan.lines(self.led, "ADAS-2"))
+        self.assertNotIn("adas-spec!163", out)  # снимок плана ещё старый — «ждём» из пунктов сейчас
+        self.assertIn("[я] назначить ревьюера", out)
 
 
 if __name__ == "__main__":
