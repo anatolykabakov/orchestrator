@@ -146,6 +146,24 @@ def _sanitize_git(dest: str, log=None) -> None:
                 log.warn(f"{dest}: hook {name} удалён (демон хуков в своих клонах не ставит)")
 
 
+def apply_skips(settings, project: str, dest: str) -> None:
+    """Не тянуть тяжёлое, что не нужно правке и сборке (05.12, adas-zomb-4: диск — узкое место, depend/psd_weights
+    adcu_soc_sw — 2.3 ГБ из 3.4): checkout_skip_submodules.<project> — пути подмодулей → submodule.<имя>.update=none
+    (update --init/--recursive их не клонирует и не переключает); checkout_skip_lfs — проекты, где LFS-файлы остаются
+    указателями (smudge --skip). Локальный конфиг клона: действует на все последующие update/reset этого клона."""
+    skip = set((settings.get("checkout_skip_submodules", {}) or {}).get(project) or [])
+    if skip and os.path.exists(os.path.join(dest, ".gitmodules")):
+        r = _run(["git", "-C", dest, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"])
+        for ln in (r.stdout or "").splitlines():
+            key, _, path = ln.partition(" ")
+            if path.strip() in skip:
+                name = key[len("submodule.") : -len(".path")]
+                _run(["git", "-C", dest, "config", "--local", f"submodule.{name}.update", "none"])
+    if project in (settings.get("checkout_skip_lfs", []) or []):
+        _run(["git", "-C", dest, "config", "--local", "filter.lfs.smudge", "git-lfs smudge --skip -- %f"])
+        _run(["git", "-C", dest, "config", "--local", "filter.lfs.process", "git-lfs filter-process --skip"])
+
+
 def sync_submodules(dest: str, gitlab, log=None) -> bool:
     """Подмодули — на gitlink текущего HEAD: снять правки, переключить, дотянуть недостающие коммиты (HTTPS+PAT).
     29.11 (бэклог, ADAS-55324): после слияния target с новым gitlink без конфликта рабочее дерево подмодуля оставалось
@@ -199,6 +217,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
         if log:
             log.info(f"{project}: свой чекаут демона {dest}")
         _mark_own(dest)
+        apply_skips(settings, project, dest)  # до первого checkout: LFS и подмодули не тянутся с самого начала
     elif not _is_own(dest):
         # 26.11 (ревью сессий ADAS-55322): в .orc лежал ручной partial-клон с незапушенными коммитами человека —
         # демон делал `checkout -- .` и `checkout -f -B` поверх. Не свой клон — не чистим и не переключаем.
@@ -211,6 +230,7 @@ def ensure_repo(settings, gitlab, project: str, branch: str, log=None) -> str | 
     # чистое дерево (ДО кодера): сносим правки рабочего дерева и build, фетчим и переключаемся на ветку
     # MR в состоянии origin (локальное затирается, клон — только демона).
     _sanitize_git(dest, log)
+    apply_skips(settings, project, dest)  # и существующим клонам: настройку могли добавить позже
     abort_unfinished(dest, log)
     _run(["git", "-C", dest, "checkout", "--", "."])
     _run(["git", "-C", dest, "clean", "-ffdq"])

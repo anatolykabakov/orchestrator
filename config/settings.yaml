@@ -128,6 +128,15 @@ checkout_links:
   adas/mw/adcu/adcu_soc_sw:
     - depend/*
 
+# Подмодули, которые клоны демона не тянут (правке и сборке не нужны): psd_weights — 2.3 ГБ из 3.4 ГБ клона
+# adcu_soc_sw, в CMake не участвует (сборке нужен depend/psd_tidl). services/vcs/checkout.apply_skips
+checkout_skip_submodules:
+  adas/mw/adcu/adcu_soc_sw:
+    - depend/psd_weights
+# Проекты, где LFS-файлы в клоне демона остаются указателями (git-lfs smudge --skip); нужное скрипт сборки
+# дотягивает сам (`git lfs pull -I …`, как _lmb_dataset.sh). Пусто — LFS как обычно
+checkout_skip_lfs: []
+
 checkouts:
   adas/software/navigation/navigation: ~/atom/navigation
   adas/software/calibration-and-mapping/local_map_builder: ~/atom/local_map_builder

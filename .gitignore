@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 # рабочие каталоги Claude Code (worktree'ы со старыми копиями модулей)
 .claude/
+# локальные маунты хоста (напр. чекауты на другом разделе) — deploy/docker-compose.override.yml
+deploy/docker-compose.override.yml

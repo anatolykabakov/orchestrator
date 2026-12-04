@@ -413,6 +413,9 @@ def _build_base(settings, project: str, wt: str, sha: str, log=None) -> list[str
         if _run(["git", "-C", d, "checkout", "-q", sha]).returncode != 0:
             return None
         if os.path.exists(os.path.join(d, ".gitmodules")):
+            from orchestrator.services.vcs.checkout import apply_skips
+
+            apply_skips(settings, project, d)  # клон базы — как клон демона: без тяжёлых подмодулей и LFS
             _run(["git", "-C", d, "submodule", "update", "--init", "--recursive", "-q"])
         log and log.info(f"build-gate {project}: красные тесты — сверяю с базой {sha[:9]} без правки")
         prev = (_LAST_LOG.get(project), _LAST_INFRA.get(project), _LAST_TIMEOUT.get(project))
