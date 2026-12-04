@@ -79,6 +79,24 @@ def _claude_env() -> dict:
     return safe_env(**{k: v for k, v in os.environ.items() if k.startswith("ANTHROPIC_")})
 
 
+def _linked_dirs(cwd: str) -> list[str]:
+    """Реальные пути каталогов-симлинков в cwd (и в cwd/.orc): Claude Code пускает запись только в cwd, а путь через
+    симлинк наружу считает чужим. 05.12 (adas-zomb-4): чекауты ~/atom/.orc → /data/…/orc — фикс в MR отклонён
+    «resolves through a symlink … outside the allowed». → для --add-dir."""
+    out = []
+    for base in (cwd, os.path.join(cwd, ".orc")):
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        for p in [base] + [os.path.join(base, n) for n in names]:
+            if os.path.islink(p) and os.path.isdir(p):
+                real = os.path.realpath(p)
+                if real not in out and not real.startswith(os.path.realpath(cwd) + os.sep):
+                    out.append(real)
+    return out
+
+
 def _project_dir(cwd: str) -> Path:
     """Каталог сессий Claude Code для cwd: путь с не-[A-Za-z0-9] → '-'."""
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(cwd))
@@ -131,6 +149,8 @@ class ClaudeCodeService(EngineBase):
             self._mcp_config(),
             *self._agent_args(agent),
         ]
+        for d in _linked_dirs(cwd):  # чекауты на другом разделе через симлинк — иначе запись «вне разрешённых»
+            cmd += ["--add-dir", d]
         if model or self.model:
             cmd += ["--model", model or self.model]
         if resume:

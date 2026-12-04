@@ -12,7 +12,7 @@ from orchestrator.agents import taskctx
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services.engines.claude_code import ClaudeCodeService, _project_dir
+from orchestrator.services.engines.claude_code import ClaudeCodeService, _linked_dirs, _project_dir
 from orchestrator.services.engines.base import EngineBase
 
 
@@ -26,6 +26,25 @@ class Eng(EngineBase):
     def dump_session(self, *a):
         return ""
 
+
+
+class TestLinkedDirs(unittest.TestCase):
+    """--add-dir для каталогов-симлинков наружу (чекауты .orc на другом разделе) — иначе Claude не пишет в них."""
+
+    def test_orc_symlink_outside_cwd(self):
+        ws, data = tempfile.mkdtemp(), tempfile.mkdtemp()
+        os.makedirs(os.path.join(data, "orc", "repo"))
+        os.symlink(os.path.join(data, "orc"), os.path.join(ws, ".orc"))
+        os.makedirs(os.path.join(ws, "plain"))
+        self.assertEqual(_linked_dirs(ws), [os.path.realpath(os.path.join(data, "orc"))])
+
+    def test_symlink_inside_cwd_and_files_ignored(self):
+        ws = tempfile.mkdtemp()
+        os.makedirs(os.path.join(ws, "real"))
+        os.symlink(os.path.join(ws, "real"), os.path.join(ws, "alias"))
+        open(os.path.join(ws, "f"), "w").close()
+        os.symlink(os.path.join(ws, "f"), os.path.join(ws, "flink"))
+        self.assertEqual(_linked_dirs(ws), [])
 
 class TestRouter(unittest.TestCase):
     def setUp(self):
