@@ -161,6 +161,38 @@ def _stats(a):
     )
 
 
+def _plot(a):
+    from orchestrator.services.bags import plot as BP
+
+    path, text = BP.plot(
+        ROOT,
+        _list(a, "bags"),
+        a["topic"],
+        _list(a, "fields"),
+        (a.get("kind") or "period").strip(),
+        a.get("t0"),
+        a.get("t1"),
+        float(a["nominal_ms"]) if a.get("nominal_ms") else None,
+        a.get("title") or "",
+    )
+    return f"картинка: {path}\n{text}"
+
+
+def _export(a):
+    from orchestrator.services.bags import export as BE
+
+    path, text = BE.export(
+        ROOT,
+        _list(a, "bags"),
+        _list(a, "topics"),
+        _list(a, "fields"),
+        (a.get("format") or "csv").strip().lower(),
+        a.get("t0"),
+        a.get("t1"),
+    )
+    return f"файл: {path}\n{text}"
+
+
 def _da_windows(a):
     from orchestrator.services.bags import steer as SM
 
@@ -407,6 +439,36 @@ TOOLS = {
         "гистограмма относительно номинала (nominal_ms, иначе медиана), пропуски и пачки в минуту — "
         "сравнивать такт нод между сборками.",
         _stats,
+    ),
+    "bag_plot": (
+        {
+            "bags": _S,
+            "topic": _S,
+            "fields": _S,
+            "kind": _S,
+            "t0": _S,
+            "t1": _S,
+            "nominal_ms": _S,
+            "title": _S,
+        },
+        ["bags", "topic", "fields"],
+        "График по одному или нескольким бэгам (подряд на одной оси времени, каждый своим цветом) → PNG и цифры. "
+        "kind=period (по умолчанию) — интервалы между сообщениями по каждому полю времени ADCU во времени + "
+        "гистограмма (гладкость такта, сравнить два источника времени: fields=«timestamp,mono_ts_us»); "
+        "kind=diff — расхождение двух полей времени (второе − первое, мс, от начала бэга): дрейф и скачки одних "
+        "часов относительно других; kind=series — значения полей во времени. Топик сначала bag_fetch по каждому "
+        'бэгу. Картинку в ответ чата — блоком действий {"attach": "<путь из ответа>"}.',
+        _plot,
+    ),
+    "bag_export": (
+        {"bags": _S, "topics": _S, "fields": _S, "format": _S, "t0": _S, "t1": _S},
+        ["bags", "topics", "fields", "format"],
+        "Выгрузка полей бэгов файлом для человека: format=csv — CSV для PlotJuggler (колонка time — секунды epoch "
+        "записи, «<топик>/<поле>», строка = сообщение), format=rrd — запись Rerun 0.35 (таймлайн record, ряд на "
+        "поле). К полям времени ADCU (…_us/_ms, timestamp) — ещё «<поле>/interval_ms». fields — маски полей "
+        "(обязательно: весь топик — десятки МБ). Топики сначала bag_fetch по каждому бэгу. Файл в ответ чата — "
+        'блоком действий {"attach": "<путь из ответа>"}.',
+        _export,
     ),
     "bag_da_windows": (
         {"bag": _S, "v_min": _S, "v_max": _S, "kappa_max": _S, "min_s": _S},

@@ -624,6 +624,17 @@ def _take_digest(ctx, c) -> dict:
     )
 
 
+def _take_attach(ctx, c) -> dict:
+    """«attach»: файл orcbags (график PNG, CSV PlotJuggler, .rrd Rerun) — вложением в ответ этого хода."""
+    from orchestrator.agents.inbox import status
+
+    try:
+        return {"attach": status.attach(ctx, c.msg, c.arg)}
+    except (ValueError, OSError) as e:  # не тот путь — строкой в тред, ход не повторяем
+        _send(ctx, c.msg, f"не прикладываю: {e}")
+        return {"refused": str(e)[:200]}
+
+
 # --- возможности чата (agents/capabilities): порядок регистрации = порядок строк в промпте chat.mm -------------------------
 def _register() -> None:
     """Возможности чата. Строки промпта — config/prompts/actions.md (секция = имя возможности, step_<имя> — для
@@ -703,6 +714,7 @@ def _register() -> None:
     )
     caps.register(S("digest", "read", {mm: _take_digest}))
     caps.register(S("background", "read", {mm: lambda ctx, c: _take_work(ctx, c.msg, c.arg)}))
+    caps.register(S("attach", "read", {mm: _take_attach}))
     caps.register(S("answer", "answer"))  # ответ фактами (политика act: answer) — не действие блока
 
 

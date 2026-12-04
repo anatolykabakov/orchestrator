@@ -249,7 +249,13 @@ def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
 def run_queued(ctx, msg) -> dict:
     """Ход из очереди work: фоновая задача (chat.mm_background) в той же сессии треда, итог — в тред."""
     task = msg.get("bg_task") or _query(ctx, msg)
-    text = _turn(ctx, msg, prompts.render("chat.mm_background", task=task))
+    text, acts, _broken = actions(_turn(ctx, msg, prompts.render("chat.mm_background", task=task)))
+    from orchestrator.agents.capabilities import Call
+    from orchestrator.agents.inbox.mm_actions import _take_attach
+
+    for a in acts:  # фон действий не ставит — только вложения своих файлов (графики, выгрузки бэгов)
+        if a.get("attach"):
+            _take_attach(ctx, Call(arg=a["attach"], msg=msg))
     chars = _reply(ctx, msg, text)
     ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60], run_id=ctx.run_id)
     return {"post": msg["post_id"], "chars": chars}

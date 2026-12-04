@@ -137,8 +137,47 @@ def _from_bag(root: str, bag: str, topic: str):
     if len(descs) != 1:  # типа нет в дескрипторах бэга: тот же тип в adas_spec, потом обёртки protobuf
         return _by_type_name(tname)
     desc = next(iter(descs.values()))
+    wider = _wider_installed(desc)
+    if wider is not None:
+        return wider
     get = getattr(mf, "GetMessageClass", None)
     return get(desc) if get else mf.MessageFactory(desc.file.pool).GetPrototype(desc)
+
+
+def _compat(bag_d, inst_d, seen: set) -> tuple[bool, bool]:
+    """Тип установленного adas_spec совместим с типом из бэга (каждое поле бэга — тот же номер, имя и тип; вложенные
+    — так же) → (совместим, шире: есть поля, которых в бэге нет)."""
+    if bag_d.full_name in seen:
+        return True, False
+    seen.add(bag_d.full_name)
+    wider = len(inst_d.fields) > len(bag_d.fields)
+    for f in bag_d.fields:
+        g = inst_d.fields_by_number.get(f.number)
+        if g is None or g.name != f.name or g.type != f.type:
+            return False, False
+        if f.message_type is not None:
+            if g.message_type is None or g.message_type.full_name != f.message_type.full_name:
+                return False, False
+            ok, w = _compat(f.message_type, g.message_type, seen)
+            if not ok:
+                return False, False
+            wider = wider or w
+    return True, wider
+
+
+def _wider_installed(desc):
+    """04.12: прошивка пишет новые поля (mono_ts_us в Imu/шасси — adas-spec 1.28.0), а params.json бэга несёт схему
+    1.24.2 — поле читалось как неизвестное и в плоских полях не появлялось. Установленный adas_spec знает тот же тип
+    шире и совместимо — читаем им; несовместим или не шире — схемой бэга, как раньше."""
+    try:
+        uniq = {c.DESCRIPTOR.full_name: c for c in _messages().get(desc.full_name, [])}
+    except Exception:  # noqa: BLE001 — adas_spec нет/битый — схема бэга
+        return None
+    cls = uniq.get(desc.full_name)
+    if cls is None:
+        return None
+    ok, wider = _compat(desc, cls.DESCRIPTOR, set())
+    return cls if ok and wider else None
 
 
 class TextMessage:

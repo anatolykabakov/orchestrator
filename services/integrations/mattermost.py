@@ -214,11 +214,44 @@ class MattermostLive:
         """Правка своего поста (корень треда единицы работы: пометка «❗ ждёт тебя»)."""
         self._c().update_post(post_id, mm_links(text))
 
-    def reply(self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat"):
-        """Ответ в канал, тредом под root_id (если задан); с пометкой ИИ-ассистента."""
+    def upload(self, channel_id: str, path: str) -> str:
+        """Файл в канал (multipart POST /api/v4/files) → file_id для поста; клиент suite файлы не грузит."""
+        import mimetypes
+        import uuid
+
+        b, name = uuid.uuid4().hex, os.path.basename(path).replace('"', "_")
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        with open(path, "rb") as f:
+            data = f.read()
+        head = (
+            f'--{b}\r\nContent-Disposition: form-data; name="channel_id"\r\n\r\n{channel_id}\r\n'
+            f'--{b}\r\nContent-Disposition: form-data; name="files"; filename="{name}"\r\nContent-Type: {mime}\r\n\r\n'
+        )
+        r = self._c()._http.request_json(
+            "POST",
+            "/api/v4/files",
+            body=head.encode() + data + f"\r\n--{b}--\r\n".encode(),
+            headers={"Content-Type": f"multipart/form-data; boundary={b}"},
+        )
+        infos = (r or {}).get("file_infos") or []
+        if not infos:
+            raise RuntimeError(f"{name}: Mattermost не вернул file_infos")
+        return infos[0]["id"]
+
+    def reply(
+        self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat", files: list | None = None
+    ):
+        """Ответ в канал, тредом под root_id (если задан); с пометкой ИИ-ассистента; files — пути вложений."""
         from orchestrator.services.disclosure import mark
 
         text = mm_links(mark(text, role, where="mm"))
+        if files:  # create_post клиента без file_ids — пост тем же REST напрямую
+            body = {"channel_id": channel_id, "message": text, "file_ids": [self.upload(channel_id, f) for f in files]}
+            if root_id:
+                body["root_id"] = root_id
+            p = self._c()._http.request_json("POST", "/api/v4/posts", body=body) or {}
+            self.posted.append({"channel": channel_id, "chars": len(text), "root": root_id, "files": len(files)})
+            return p.get("id", "")
         p = self._c().create_post(channel_id, text, root_id=root_id or None)
         self.posted.append({"channel": channel_id, "chars": len(text), "root": root_id})
         return getattr(p, "id", "") or (p.get("id", "") if isinstance(p, dict) else "")

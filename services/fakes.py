@@ -309,6 +309,8 @@ class FakeMattermost:
         self.deleted: list[str] = []
         self.search_error = ""  # как у MattermostLive: последняя ошибка поиска @qwen
         self.downloads: dict[str, str] = {}  # file_id → локальный путь (download офлайн)
+        self.uploads: list[str] = []  # пути загруженных вложений
+        self.attached: list[tuple] = []  # (текст, [file_id]) — ответы с вложениями
         self._n = 0
 
     def _id(self) -> str:
@@ -367,8 +369,16 @@ class FakeMattermost:
     def update_post(self, post_id: str, text: str) -> None:
         self.edits.append((post_id, text))
 
-    def reply(self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat"):
+    def upload(self, channel_id: str, path: str) -> str:
+        self.uploads.append(path)
+        return f"file{len(self.uploads)}"
+
+    def reply(
+        self, channel_id: str, text: str, root_id: str | None = None, role: str = "chat", files: list | None = None
+    ):
         self.replies.append((root_id, text))
+        if files:
+            self.attached.append((text, [self.upload(channel_id, f) for f in files]))
         return self._id()
 
     def edit(self, post_id: str, text: str, role: str = "chat") -> None:

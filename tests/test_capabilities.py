@@ -54,6 +54,7 @@ class TestRegistry(unittest.TestCase):
                 "describe",
                 "digest",
                 "background",
+                "attach",
             ),
         )
         self.assertEqual(caps.names("gl"), ("fix", "restore"))

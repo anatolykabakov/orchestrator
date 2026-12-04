@@ -13,12 +13,14 @@ from orchestrator.core.ledger import Ledger
 
 class FakeMM:
     def __init__(self):
-        self.posts, self.reactions, self.n = {}, set(), 0
+        self.posts, self.reactions, self.n, self.files = {}, set(), 0, {}
 
-    def reply(self, channel_id, text, root_id=None, role="chat"):
+    def reply(self, channel_id, text, root_id=None, role="chat", files=None):
         self.n += 1
         pid = f"bot{self.n}"
         self.posts[pid] = text
+        if files:
+            self.files[pid] = list(files)
         return pid
 
     def edit(self, post_id, text, role="chat"):
@@ -69,6 +71,46 @@ class TestChatStatus(unittest.TestCase):
         self.assertEqual(list(self.mm.posts.values()), ["Сделал: MR !1"])  # «взял…» поправлен на итог, не новый пост
         self.assertEqual(self.mm.n, 1)
         self.assertEqual(self.mm.reactions, {("u1", "white_check_mark")})
+
+    def test_attach_plot_goes_as_new_message_not_edit(self):
+        """04.12 (тред про графики по бегам): файл orcbags — вложением к итогу; «Взял…» правкой файл не получит."""
+        plots = tempfile.mkdtemp()
+        png = os.path.join(plots, "imu.png")
+        open(png, "wb").write(b"x" * 10)
+        os.environ["ORC_PLOTS_DIR"] = plots
+        self.addCleanup(os.environ.pop, "ORC_PLOTS_DIR", None)
+        status.begin(self.ctx, self.MSG)
+        status.pending({"items": [{"to": {"mm": self.MSG}}]})
+        status.finish(self.ctx, self.MSG, "Взял в работу")
+        with self.assertRaises(ValueError):  # чужие файлы не прикладываются
+            status.attach(self.ctx, self.MSG, "/etc/passwd")
+        with self.assertRaises(ValueError):
+            status.attach(self.ctx, self.MSG, os.path.join(plots, "..", "secrets.env"))
+        status.attach(self.ctx, self.MSG, png)  # фоновый ход (run_queued): хода begin нет — заводится
+        status.finish(self.ctx, self.MSG, "Период IMU ровный")
+        self.assertEqual(self.mm.posts["bot1"], "итог — ниже ↓")
+        self.assertEqual(self.mm.posts["bot2"], "Период IMU ровный")
+        self.assertEqual(self.mm.files, {"bot2": [os.path.realpath(png)]})
+        self.assertEqual(self.mm.reactions, {("u1", "white_check_mark")})
+
+    def test_background_turn_attaches_from_actions_block(self):
+        """Фоновый ход блок действий не исполняет, кроме attach своих файлов; чужой путь — строкой, ход не падает."""
+        from unittest import mock
+
+        from orchestrator.agents.inbox import mm
+
+        plots = tempfile.mkdtemp()
+        png = os.path.join(plots, "p.png")
+        open(png, "wb").write(b"x")
+        os.environ["ORC_PLOTS_DIR"] = plots
+        self.addCleanup(os.environ.pop, "ORC_PLOTS_DIR", None)
+        self.ctx.run_id = "r"
+        answer = f'Готово.\n```json\n{{"actions": [{{"attach": "{png}"}}, {{"attach": "/etc/hosts"}}, {{"do": "X-1"}}]}}\n```'
+        with mock.patch.object(mm, "_turn", return_value=answer):
+            mm.run_queued(self.ctx, {**self.MSG, "bg_task": "графики"})
+        ((pid, text),) = self.mm.posts.items()
+        self.assertTrue(text.startswith("Готово.") and "не прикладываю" in text and "actions" not in text)
+        self.assertEqual(self.mm.files[pid], [os.path.realpath(png)])
 
     def test_failure_marks_x(self):
         status.begin(self.ctx, self.MSG)

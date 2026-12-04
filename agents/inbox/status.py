@@ -16,7 +16,7 @@ from __future__ import annotations
 
 ACK = "chat.ack."
 EYES, DONE, FAIL = "eyes", "white_check_mark", "x"
-_TURN: dict[str, dict] = {}  # post_id → {"notes": [...], "pending": bool} — ход идёт в этом процессе
+_TURN: dict[str, dict] = {}  # post_id → {"notes": [...], "pending": bool, "files": [пути]} — ход в этом процессе
 
 
 def _pid(msg: dict) -> str:
@@ -49,15 +49,16 @@ def _save(ctx, pid: str, st: dict) -> None:
         ctx.ledger.set_state(ACK + pid, json.dumps(st) if st else "")
 
 
-def _post(ctx, msg: dict, text: str) -> str:
-    """Сообщение в тред запроса (шлюз эффекта: dry → лог) → id поста ('' — не узнали)."""
+def _post(ctx, msg: dict, text: str, files: list | None = None) -> str:
+    """Сообщение в тред запроса (шлюз эффекта: dry → лог) → id поста ('' — не узнали). files — пути вложений."""
     mm = _mm(ctx)
+    extra = {"files": files} if files else {}
     pid = ctx.effect(
         "reply mattermost",
         _pid(msg),
-        lambda: mm.reply(msg["channel_id"], text, root_id=msg.get("root_id") or None),
+        lambda: mm.reply(msg["channel_id"], text, root_id=msg.get("root_id") or None, **extra),
         audit="mm.reply",
-        detail=text[:80],
+        detail=text[:80] + (f" (+{len(files)} влож.)" if files else ""),
     )
     return pid if isinstance(pid, str) else ""
 
@@ -84,6 +85,26 @@ def note(ctx, msg: dict, text: str) -> bool:
     return True
 
 
+def attach(ctx, msg: dict, path: str) -> str:
+    """Файл из var/plots (orcbags bag_plot/bag_export) — вложением в итог хода. → путь; чужой путь — ValueError.
+    Модель путь называет, код проверяет: в тред уходит только то, что выложили наши инструменты."""
+    import os
+
+    from orchestrator.services.bags.plot import plots_dir
+
+    root = os.path.realpath(plots_dir())
+    real = os.path.realpath(os.path.expanduser(path.strip()))
+    if os.path.commonpath([root, real]) != root or not os.path.isfile(real):
+        raise ValueError(f"вложение только из {root} (bag_plot / bag_export): {path}")
+    mb = os.path.getsize(real) / 1e6
+    if mb > float(ctx.settings.get("chat.attach_max_mb", 50)):
+        raise ValueError(f"{os.path.basename(real)}: {mb:.0f} МБ — больше chat.attach_max_mb, сузь окно/поля")
+    files = _TURN.setdefault(_pid(msg), {"notes": [], "pending": False}).setdefault("files", [])
+    if real not in files and len(files) < 10:  # больше 10 вложений в пост Mattermost не берёт
+        files.append(real)
+    return real
+
+
 def pending(payload: dict) -> None:
     """Ход поставил работу в очередь (queue.enqueue): итог придёт позже — заглушка станет «Взял в работу»."""
     for pid in _posts_of(payload):
@@ -108,28 +129,31 @@ def finish(ctx, msg: dict, text: str, ok: bool = True, quiet: bool = False) -> i
     pid = _pid(msg)
     turn = _TURN.pop(pid, None)
     notes = [n for n in (turn or {}).get("notes", []) if n]
+    files = (turn or {}).get("files") or []
     body = "\n\n".join(x for x in [(text or "").strip(), "\n".join(notes)] if x)
-    if not body and quiet:  # сказать в тред нечего (упоминание: работа в очереди / к владельцу)
+    if not body and not files and quiet:  # сказать в тред нечего (упоминание: работа в очереди / к владельцу)
         st = _state(ctx, pid) if pid else {}
         if not (turn and turn["pending"]) and st and not ctx.dry_run:
             if st.get("eyes") and hasattr(_mm(ctx), "unreact"):
                 _courtesy(ctx, "снять 👀", lambda: _mm(ctx).unreact(pid, EYES))
             _save(ctx, pid, {})
         return 0
-    body = body or "(пустой ответ — переспроси)"
+    body = body or ("📎" if files else "(пустой ответ — переспроси)")
     body = body[: ctx.settings.get("chat.max_reply_chars", 8000)]
     st = _state(ctx, pid) if pid else {}
     mm = _mm(ctx)
     if turn and turn["pending"]:
-        new = _post(ctx, msg, body)
+        new = _post(ctx, msg, body, files)
         if new and not ctx.dry_run:
             _save(ctx, pid, {**st, "ack": new})
         return len(body)
     edited = False
     if st.get("ack") and not ctx.dry_run:
-        edited = bool(_courtesy(ctx, "«взял» → итог", lambda: mm.edit(st["ack"], body) or True))
+        # к правке вложение не добавить — с файлами итог новым сообщением, «взял» указывает на него
+        say = "итог — ниже ↓" if files else body
+        edited = bool(_courtesy(ctx, "«взял» → итог", lambda: mm.edit(st["ack"], say) or True)) and not files
     if not edited:
-        _post(ctx, msg, body)
+        _post(ctx, msg, body, files)
     if st and not ctx.dry_run:
         if st.get("eyes"):
             _courtesy(ctx, "итог-реакция", lambda: mm.react(pid, DONE if ok else FAIL))
