@@ -66,6 +66,33 @@ class TestOrcState(unittest.TestCase):
         self.assertIn("work queued: 1", q)
         self.assertIn("task-review: error", q)
 
+    def test_overview_says_what_work_was_done(self):
+        """04.12 ADAS-55514: задача-анализ в Backlog со всеми влитыми MR — в списке были только статус Jira и «❗»,
+        чат ответил «работа не велась». Теперь MR влито k из n; задачи без работы демона — так и сказано."""
+        led = Ledger(self.path)
+        led.set_state(
+            "my_tickets",
+            json.dumps(
+                {
+                    "at": 0,
+                    "tickets": [
+                        {"id": "ADAS-5", "status": "Backlog", "title": "check replay"},
+                        {"id": "ADAS-6", "status": "Backlog", "title": "не начатая"},
+                    ],
+                }
+            ),
+        )
+        led.set_state("task.ADAS-5.plan", json.dumps({"type": "analysis", "steps": []}))
+        led.set_state(
+            "ticket_mrs.ADAS-5",
+            json.dumps({"at": 0, "mrs": [{"id": "a/r!75", "state": "merged"}, {"id": "a/b!132", "state": "merged"}]}),
+        )
+        out = S.status("", S._RO(self.path))
+        line5 = next(ln for ln in out.splitlines() if "ADAS-5" in ln)
+        line6 = next(ln for ln in out.splitlines() if "ADAS-6" in ln)
+        self.assertIn("MR влито 2 из 2", line5)
+        self.assertIn("демон по задаче не работал", line6)
+
     def test_overview_with_pending_lessons(self):
         """03.12: предложения уроков рядом с ledger — pending_commands читал ctx.settings, которого не было."""
         import time

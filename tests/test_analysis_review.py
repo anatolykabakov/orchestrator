@@ -90,6 +90,37 @@ class TestAnalysisReview(unittest.TestCase):
         self.assertEqual(self.jira.transitions, [("ADAS-9", "In Review")])
         self.assertIn("регресса нет", self.jira.commented[-1][1])
 
+    def test_corrections_do_not_block_review(self):
+        """04.12 ADAS-55514: поздний комментарий сам исправляет ранний — поправка, не «❗ противоречие»: итог ясен,
+        задача сдана; старый формат (противоречия без поля corrections) проверяется ещё раз."""
+        from orchestrator.services import units
+
+        import hashlib
+
+        sig = hashlib.sha1(b"1 3").hexdigest()[:16]  # мои комментарии #1 и #3 — кэш уже на них
+        units.put(self.ledger, "ADAS-9", "analysis", {"sig": sig, "complete": True, "contradictions": [{}]})
+        eng = Eng(
+            {
+                "complete": True,
+                "summary": "s",
+                "items": [],
+                "corrections": [{"earlier": 1, "later": 2, "what": "задержки в регуляторе нет"}],
+                "contradictions": [],
+            }
+        )
+        with mock.patch.object(A.identity, "login", return_value="me"):
+            ctx = self._ctx(eng)
+            items = A.select(ctx, None)
+            self.assertEqual([i["sig"] for i in items], [sig])  # те же комментарии, но старый формат — заново
+            out = A.review_one(ctx, items[0])
+        self.assertEqual(out["contradictions"], 0)
+        st = units.get(self.ledger, "ADAS-9", "analysis")
+        self.assertEqual(st["corrections"][0]["later"], 2)
+        self.assertTrue(any("`в ревью ADAS-9`" in r for r in ctx.reports))  # поправка закрытию не мешает
+        self.assertFalse(any("опровергается" in r for r in ctx.reports))
+        self.assertIn("поздние поправки выводов 1", units.pipeline(units.load(self.ledger, "ADAS-9")))
+        self.assertEqual(A.select(ctx, None), [])
+
     def test_manual_analysis_ticket_by_text(self):
         self.ledger._w("DELETE FROM state WHERE key='task.ADAS-9.plan'")
         ctx = self._ctx(Eng({}))

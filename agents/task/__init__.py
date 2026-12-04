@@ -89,6 +89,29 @@ def _ticket(ctx, key: str) -> dict:
 _MENTIONED = re.compile(r"\bmentioned this issue in \[")
 
 
+def _start_ticket(ctx, key: str, tk: dict) -> None:
+    """Задачу взяли в работу — тикет из бэклога / «Сделать» в «В работе» (рамка ticket_status). 04.12 ADAS-55514: MR
+    влиты, вердикт сдан, а тикет всё ещё Backlog — чат по статусу решил «работа не велась»."""
+    from orchestrator.core import autonomy
+
+    cat = (tk.get("status_category") or "").lower()
+    if cat != "new" and (tk.get("status") or "").strip().lower() not in ("backlog", "бэклог", "сделать", "to do"):
+        return
+    if not autonomy.does(ctx, "ticket_status", True):
+        return
+    target = ctx.settings.get("task.in_progress_status", "В работе")
+    try:
+        ctx.effect(
+            "transition jira",
+            key,
+            lambda: ctx.services.jira.transition(key, target),
+            audit="jira.transition",
+            detail=f"{tk.get('status') or '?'} → {target}",
+        )
+    except Exception as e:  # noqa: BLE001 — статус — любезность: задачу делаем и без него
+        ctx.log.warn(f"task {key}: в «{target}» не перевёл ({type(e).__name__}: {str(e)[:120]})")
+
+
 def _task_sig(tk: dict) -> str:
     """Что задаёт задачу: заголовок, описание и комментарии людей (подписанные ответы ассистента — нет, автор не важен:
     бот пишет от имени исполнителя). Не изменилось — прошлый план годится для продолжения."""
@@ -230,6 +253,7 @@ def _task_one(ctx, ticket):
     else:
         tk = {**tk, "bag_passports": _bag_passports(ctx, _prefetch_bags(ctx, tk))}
         plan = continuation(ctx, key, sig, change)
+    _start_ticket(ctx, key, tk)
     blocked: list[dict] = []
     if plan:
         sid = task_session(ctx, skey, eng)

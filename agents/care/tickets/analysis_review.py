@@ -73,7 +73,9 @@ def candidate(ctx, t: dict) -> dict | None:
     if not mine:
         return None
     sig = hashlib.sha1(" ".join(str(c.get("id")) for c in mine).encode()).hexdigest()[:16]
-    if _state(ctx, key).get("sig") == sig:
+    st = _state(ctx, key)
+    # противоречия старого формата (до разделения на поправки, 04.12) — проверить выводы ещё раз
+    if st.get("sig") == sig and not (st.get("contradictions") and "corrections" not in st):
         return None
     return {"key": key, "title": t.get("title", ""), "comments": mine, "sig": sig, "mode": "analysis"}
 
@@ -83,9 +85,23 @@ def select(ctx, _p=None):
     return [it for it in task_review.select(ctx, None) if it.get("mode") == "analysis"]
 
 
+def _pairs(rows, n_comments: int) -> list[dict]:
+    """[{earlier, later, what}] со ссылками на существующие комментарии (#1..#n), более поздний — позже."""
+    out = []
+    for c in rows or []:
+        try:
+            a, b = int(str(c.get("earlier")).lstrip("#")), int(str(c.get("later")).lstrip("#"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if 1 <= a < b <= n_comments and str(c.get("what") or "").strip():
+            out.append({"earlier": a, "later": b, "what": str(c["what"]).strip()})
+    return out
+
+
 def verify(data: dict, ticket_text: str, n_comments: int) -> tuple[list[dict], list[dict]]:
     """→ (пункты результата без вывода, противоречия): пункт — с дословной цитатой из тикета, противоречие —
-    со ссылками на существующие комментарии (#1..#n), более поздний опровергает более ранний."""
+    со ссылками на существующие комментарии (#1..#n), более поздний расходится с более ранним и этого не признаёт.
+    Поздние поправки (поздний сам исправляет ранний) — corrections(): итог ясен, закрытию не мешают."""
     body = task_review._norm(ticket_text)
     missing = []
     for it in data.get("items") or []:
@@ -94,15 +110,13 @@ def verify(data: dict, ticket_text: str, n_comments: int) -> tuple[list[dict], l
         q = task_review._norm(it.get("quote", ""))
         if len(q) >= 12 and q in body:
             missing.append({"quote": str(it["quote"]).strip(), "missing": str(it.get("missing") or "").strip()})
-    contra = []
-    for c in data.get("contradictions") or []:
-        try:
-            a, b = int(str(c.get("earlier")).lstrip("#")), int(str(c.get("later")).lstrip("#"))
-        except (TypeError, ValueError, AttributeError):
-            continue
-        if 1 <= a < b <= n_comments and str(c.get("what") or "").strip():
-            contra.append({"earlier": a, "later": b, "what": str(c["what"]).strip()})
-    return missing, contra
+    return missing, _pairs(data.get("contradictions"), n_comments)
+
+
+def corrections(data: dict, n_comments: int) -> list[dict]:
+    """Поздние поправки выводов (04.12 ADAS-55514: «❗ 5 противоречий» — поздние комментарии честно исправляли
+    ранние, задача выглядела несданной)."""
+    return _pairs(data.get("corrections"), n_comments)
 
 
 def review_one(ctx, item: dict):
@@ -119,6 +133,7 @@ def review_one(ctx, item: dict):
     if not isinstance(data, dict) or "complete" not in data:
         raise SkipItem(f"{key}: ответ проверки выводов не разобран — повторю")
     missing, contra = verify(data, ticket_text, len(comments))
+    fixed = corrections(data, len(comments))
     complete = bool(data.get("complete")) and not missing
     if not ctx.dry_run:
         units.put(
@@ -130,6 +145,7 @@ def review_one(ctx, item: dict):
                 "complete": complete,
                 "missing": missing,
                 "contradictions": contra,
+                "corrections": fixed,
                 "summary": str(data.get("summary") or "")[:1500],
             },
         )
@@ -140,6 +156,14 @@ def review_one(ctx, item: dict):
             f"❗ к тебе: вывод в комментарии #{c['earlier']} опровергается комментарием #{c['later']}: "
             f"{c['what'][:300]} — поправь прошлый вывод в тикете",
             once=f"{once}:c{c['earlier']}-{c['later']}",
+        )
+    if fixed:  # итог ясен — инфо, не «к тебе»: при желании переписать ранний комментарий
+        ctx.report(
+            key,
+            "анализ: поздние комментарии исправляют ранние выводы ("
+            + ", ".join(f"#{c['earlier']} → #{c['later']}" for c in fixed)
+            + ") — итог в последних, закрытию не мешает",
+            once=f"{once}:fix",
         )
     if missing:
         what = "; ".join(f"«{m['quote'][:80]}» — {m['missing'][:120]}" for m in missing)

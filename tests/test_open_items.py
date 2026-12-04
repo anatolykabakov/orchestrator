@@ -337,6 +337,23 @@ class TestStaleItems(unittest.TestCase):
             ["мерж 25/sea!73", "пин на сборку закрытого без мержа appware!375", "решение по правилу addon"],
         )
 
+    def test_analysis_done_drops_conditional_wait(self):
+        """04.12 ADAS-55514: задача-анализ — MR влиты, выводы полные; «Фиксы (если вердикт «нет»)…» висел блокирующим
+        manual 9 дн. Новые условия плана — заметка без блокировки; старый manual закрывается."""
+        needs = "Фиксы (если вердикт «нет») — отдельными MR после шага 5: правки порядка/часов — в adas/bag-player-cpp"
+        units.put(self.led, "ADAS-1", "plan", {"type": "analysis", "steps": []})
+        OI.from_needs(self.ctx, "ADAS-1", needs)
+        (p,) = OI.open_list(self.led, "ADAS-1")
+        self.assertEqual((p["kind"], p["blocks"]), ("note", False))
+        OI.add(self.ctx, "ADAS-2", "manual", "m9", needs, src="plan", blocks=True)  # заведённый до правила
+        self.assertIn("условие плана", OI.check_one(self.ctx, "ADAS-2", OI.open_list(self.led, "ADAS-2")[0]))
+        OI.add(self.ctx, "ADAS-1", "manual", "x1", "согласовать формат с Иваном", src="plan", blocks=True)
+        self.mrs["ADAS-1"] = [{"id": "adas/replay!75", "state": "merged"}, {"id": "adas/bpc!132", "state": "merged"}]
+        units.put(self.led, "ADAS-1", "analysis", {"complete": True, "missing": [], "contradictions": []})
+        self.assertEqual(
+            set(OI.stale(self.ctx, "ADAS-1").values()), {"работа сделана: MR задачи влиты, выводы анализа полные"}
+        )
+
     def test_closed_ticket_drops_everything(self):
         OI.add(self.ctx, "ADAS-1", "ride_check", "rc_node", "заезд rc_node по чек-листу", owner="я", src="aw")
         OI.add(self.ctx, "ADAS-1", "step", "s1", "перевести в Done", owner="я", src="close_plan")

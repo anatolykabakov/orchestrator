@@ -43,6 +43,9 @@ _RIDE = re.compile(r"заезд|проезд|на машине|ездящ", re.I
 _NOTHING = re.compile(r"^\W*(ничего|нет)\b[^.:;]{0,40}(блокир|ждать|ждём|ждем|не нужно)", re.I)
 _PIN = re.compile(r"пин|запин|верси|бамп|bump", re.I)
 _ANSWER = re.compile(r"ответ[аи]?\b|уточнить у|спросить у|подтвержд", re.I)
+# условие, а не ожидание: «Фиксы (если вердикт «нет») — отдельными MR…» (04.12 ADAS-55514: блокирующий manual
+# висел 9 дн. после влитых фиксов и сданного вердикта — задача не закрывалась). Условие — в начале фразы.
+_CONDITIONAL = re.compile(r"^.{0,60}?\b(если|при необходимости|по необходимости|в случае|при условии)\b", re.I)
 
 
 # --- хранение ------------------------------------------------------------------------------------------------
@@ -273,9 +276,11 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan", skip_waited: bo
             put(ctx, unit, "answer", unit, f"ответ {who or 'в тикете'}: {text[:120]}", who=who, src=source, blocks=True)
         )
     if not any(out) and not recognized:
-        out.append(
-            put(ctx, unit, "manual", hashlib.sha1(text.encode()).hexdigest()[:8], text[:200], src=source, blocks=True)
-        )
+        ref = hashlib.sha1(text.encode()).hexdigest()[:8]
+        if _CONDITIONAL.match(text):  # «если …» — заметка (видна, истекает), закрытие не держит
+            out.append(put(ctx, unit, "note", ref, text[:200], src=source, blocks=False))
+        else:
+            out.append(put(ctx, unit, "manual", ref, text[:200], src=source, blocks=True))
     return [r for r in out if r]
 
 
@@ -523,9 +528,12 @@ def _merge(ctx, unit, p, t, ref) -> str:
 
 
 def _manual(ctx, unit, p, t, ref) -> str:
-    """«Ждём мержа и тега …rc…» из needs, записанный до пункта build (dep_pin)."""
+    """«Ждём мержа и тега …rc…» из needs, записанный до пункта build (dep_pin); «если …» — условие, а не ожидание
+    (заведённые до _CONDITIONAL)."""
     from orchestrator.agents.care.mr import dep_pin
 
+    if _CONDITIONAL.match(" ".join((p.get("what") or "").split())):
+        return "условие плана («если …»), а не ожидание — закрытию не мешает"
     return dep_pin.built_dependency(ctx, unit, p.get("what", ""))
 
 
@@ -718,9 +726,12 @@ def stale(ctx, unit: str) -> dict[str, str]:
         return {}
     state = {m["id"]: m.get("state", "") for m in mrs}
     rv = units.get(ctx.ledger, unit, "review") or {}
+    ar = units.get(ctx.ledger, unit, "analysis") or {}
+    # задача-анализ: вместо ревью кода — проверка выводов (analysis_review); полные выводы = ревью без пробелов
+    # (04.12 ADAS-55514: MR влиты, выводы полные, а «работа сделана» не наступала — ревью кода у анализа нет)
+    reviewed = (bool(rv) and not rv.get("gaps")) or (bool(ar) and ar.get("complete") and not ar.get("missing"))
     done = (
-        bool(rv)
-        and not rv.get("gaps")
+        reviewed
         and any(s == "merged" for s in state.values())
         and all(s in ("merged", "closed") for s in state.values())
     )
@@ -732,7 +743,9 @@ def stale(ctx, unit: str) -> dict[str, str]:
     out = {}
     for p in tails:
         if done:
-            out[p["id"]] = "работа сделана: MR задачи влиты, ревью без пробелов"
+            out[p["id"]] = "работа сделана: MR задачи влиты, " + (
+                "ревью без пробелов" if rv and not rv.get("gaps") else "выводы анализа полные"
+            )
             continue
         refs = [f"{a}!{b}" for a, b in _REF.findall(p.get("what", ""))]
         ids = [mr_of(r) for r in refs]

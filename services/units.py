@@ -221,6 +221,10 @@ def pipeline(c: dict) -> str:
     parts = []
     if c["expected_repos"]:
         parts.append(f"MR смержено {len(c['merged_repos'])} из {len(c['expected_repos'])}")
+    elif c["mrs"]:  # 04.12 ADAS-55514: у задачи-анализа MR не считались — в списке «backlog, работа не велась»
+        parts.append(f"MR влито {len(c['merged_mrs'])} из {len(c['mrs'])}")
+    elif c["plan"]:
+        parts.append(f"план демона ({c['plan'].get('type') or '?'}), MR нет")
     rv, ar = c["review"], c["analysis"]
     if rv.get("code_task") is False:
         parts.append("задача на анализ")
@@ -230,6 +234,8 @@ def pipeline(c: dict) -> str:
         parts.append("выводы полные" if ar.get("complete") else f"нет вывода по {len(ar.get('missing') or [])} п.")
         if ar.get("contradictions"):
             parts.append(f"❗ противоречий в выводах {len(ar['contradictions'])}")
+        if ar.get("corrections"):
+            parts.append(f"поздние поправки выводов {len(ar['corrections'])}")
     return "; ".join(parts)
 
 

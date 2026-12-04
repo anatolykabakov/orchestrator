@@ -59,6 +59,14 @@ def _j(led, key) -> dict:
         return {}
 
 
+def _worked(led, key: str) -> bool:
+    """Демон что-то делал по задаче: план, ревью, анализ, MR или сессия. Нет — в списке так и пишем: статус Jira
+    не говорит о работе (04.12: ADAS-55514 в Backlog со всеми влитыми MR — чат ответил «работа не велась»)."""
+    if any(units.get(led, key, f) for f in ("plan", "review", "analysis")):
+        return True
+    return bool((units.get(led, key, "mrs") or {}).get("mrs")) or bool(led.get_state(f"opencode.session.{key}", ""))
+
+
 def status(ticket: str = "", led=None) -> str:
     from orchestrator.agents.reports.digest import mlink, pending_commands, pipeline_line, tlink
 
@@ -82,6 +90,9 @@ def status(ticket: str = "", led=None) -> str:
         for t in tickets:
             key = t.get("id") or t.get("key")
             pl = pipeline_line(ctx, key).strip().lstrip("⚙ ").strip()
+            if not pl and not _worked(led, key):
+                steps = (units.get(led, key, "close") or {}).get("steps")
+                pl = "демон по задаче не работал" + ("; есть план до закрытия — orc_status(ticket)" if steps else "")
             out.append(f"- {tlink(key)} [{t.get('status', '')}] {t.get('title', '')[:70]}" + (f" — {pl}" if pl else ""))
         pend = pending_commands(ctx)
         out += ["", "Ждут твоей команды:"] + (pend or ["  нет"])
@@ -167,6 +178,10 @@ def status(ticket: str = "", led=None) -> str:
         out += [
             f"  противоречие: #{c['earlier']} ← #{c['later']}: {c['what'][:150]}"
             for c in ar.get("contradictions") or []
+        ]
+        out += [
+            f"  поправлено позже (не мешает закрытию): #{c['earlier']} → #{c['later']}: {c['what'][:150]}"
+            for c in ar.get("corrections") or []
         ]
     if led.done("jira_close", key):
         out.append("закрыта джобой jira-close")
