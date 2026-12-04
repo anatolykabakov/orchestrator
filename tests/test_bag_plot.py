@@ -1,7 +1,6 @@
 """Графики по бэгам (services/bags/plot, MCP orcbags.bag_plot): PNG и цифры; 04.12 — гладкость mono_ts_us против
 timestamp по нескольким бэгам."""
 
-import importlib.util
 import os
 import tempfile
 import unittest
@@ -9,7 +8,25 @@ from unittest import mock
 
 from orchestrator.services.bags import read as R
 
-HAVE = all(importlib.util.find_spec(m) for m in ("numpy", "matplotlib"))
+
+
+def _imports(*mods) -> bool:
+    """Импортируется ли на самом деле, а не только лежит на диске (find_spec): в общем ~/.local контейнер ставит
+    matplotlib/rerun без зависимостей (ensure_deps, --no-deps) — на хосте без apt-пакетов импорт падает (05.12)."""
+    try:
+        for m in mods:
+            __import__(m)
+        if "matplotlib" in mods:
+            import matplotlib
+
+            matplotlib.use("Agg")
+            import matplotlib.pyplot  # noqa: F401
+        return True
+    except Exception:  # noqa: BLE001 — любой сбой импорта (нет зависимости, не та ABI numpy) = пакета нет
+        return False
+
+
+HAVE = _imports("numpy", "matplotlib")
 
 
 def _frames(start_ms, n=600, jump_at=300):
@@ -91,7 +108,7 @@ class BagExportTest(unittest.TestCase):
         self.assertEqual(float(rows[25]["Imu/timestamp_ms/interval_ms"]), 50.0)  # скачок старых часов
         self.assertIn("колонок 4", text)
 
-    @unittest.skipUnless(importlib.util.find_spec("rerun") and HAVE, "нет rerun-sdk")
+    @unittest.skipUnless(HAVE and _imports("rerun"), "нет rerun-sdk")
     def test_rrd_for_rerun(self):
         path, _ = self._export("rrd")
         self.assertTrue(path.endswith(".rrd") and os.path.getsize(path) > 500)
