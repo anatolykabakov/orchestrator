@@ -26,6 +26,20 @@ class TestRepoStyle(unittest.TestCase):
         other = land.repo_style(self.ctx(), "g/lmb")
         self.assertEqual((other["commit"], other["branch"]), ("{key}: {title}", "orc/{key}"))
 
+    def test_shipped_config_parses_to_dicts(self):
+        # 04.12 ADAS-55783: `appware: {commit: …}` — свой парсер YAML flow-мап не знает, пришла строка, и каждая
+        # задача по appware падала «'str' object has no attribute 'get'» до первого шага
+        import os
+
+        from orchestrator.core.settings import parse_yaml
+
+        path = os.path.join(os.path.dirname(land.__file__), "..", "..", "config", "settings.yaml")
+        rs = parse_yaml(open(path, encoding="utf-8").read())["repo_style"]
+        for repo in rs:
+            st = land.repo_style(SimpleNamespace(settings=_S(repo_style=rs)), repo)
+            self.assertTrue(st["commit"].format(key="ADAS-1", title="t"), repo)
+        self.assertEqual(rs["adas/software/appware"]["branch"], "{key}/{topic}")
+
     def test_cyrillic_topic_falls_back(self):
         self.assertEqual(land._slug("Поправить пул"), "")
 
