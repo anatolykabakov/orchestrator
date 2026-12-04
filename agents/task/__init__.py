@@ -20,6 +20,7 @@ jira_comment + ссылки на MR. dry (--dry-live): правка — патч
 
 from __future__ import annotations
 import hashlib
+import re
 import os
 import subprocess
 from orchestrator.core import ForEach, Produce, registry
@@ -83,10 +84,15 @@ def _ticket(ctx, key: str) -> dict:
         return {"key": key, "_unread": f"{type(e).__name__}: {e}"[:160]}
 
 
+_MENTIONED = re.compile(r"\bmentioned this issue in \[")
+
+
 def _task_sig(tk: dict) -> str:
     """Что задаёт задачу: заголовок, описание и комментарии людей (подписанные ответы ассистента — нет, автор не важен:
     бот пишет от имени исполнителя). Не изменилось — прошлый план годится для продолжения."""
-    human = [c.get("body") or "" for c in tk.get("comments") or [] if not role_of(c.get("body") or "")]
+    # 04.12 ADAS-52487: «GitLab Robot: mentioned this issue in commit/MR» — след моих же пушей; считался изменением
+    # задачи, и продолжение после «ждём сборку» строило новый план — модель заново делала правку adcu (~37 мин)
+    human = [b for c in tk.get("comments") or [] if not role_of(b := c.get("body") or "") and not _MENTIONED.search(b)]
     raw = "\x1f".join([tk.get("summary", "") or "", tk.get("description", "") or "", *human])
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 

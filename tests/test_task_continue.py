@@ -58,6 +58,17 @@ class ContinuationTest(unittest.TestCase):
         human = {**TK, "comments": [{"author": "me", "body": "сделай без adcu"}]}
         self.assertEqual(T._task_sig(TK), T._task_sig(bot))  # свой итог в тикет — не изменение задачи
         self.assertNotEqual(T._task_sig(TK), T._task_sig(human))  # комментарий человека — изменение, автор не важен
+        robot = {
+            **TK,
+            "comments": [
+                {
+                    "author": "GitLab Robot",
+                    "body": "[Anatoly Kabakov|https://gl/a] mentioned this issue in [a commit of g/tsr|https://gl/c]:"
+                    "{quote}Merge branch 'master' into orc/ADAS-1{quote}",
+                }
+            ],
+        }
+        self.assertEqual(T._task_sig(TK), T._task_sig(robot))  # след моего пуша — не изменение задачи
 
     def test_pending_steps_with_saved_patch(self):
         self._save(
