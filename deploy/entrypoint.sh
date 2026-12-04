@@ -10,6 +10,12 @@ set -e
 
 # claude/opencode приезжают HOME-маунтом (~/.local/bin, ~/.opencode/bin) — линкуем в /usr/local/bin,
 # чтобы в контейнере работали голые команды (claude -s …, opencode …) и для демона, и для docker exec.
+# ~/.local/bin/claude — абсолютная ссылка на /home/<user>/.local/share/claude/versions/…, а HOME здесь — /workspace:
+# в слое образа /home/<user>/.local/share/claude → $HOME/.local/share/claude, иначе claude «не найден» (04.12).
+if [ "$HOME" != "/home/$(id -un)" ] && [ -d "$HOME/.local/share/claude" ]; then
+    _img="/home/$(id -un)/.local/share"
+    sudo mkdir -p "$_img" && sudo ln -sfn "$HOME/.local/share/claude" "$_img/claude" 2>/dev/null || true
+fi
 for _l in "$HOME/.local/bin/claude:claude" "$HOME/.opencode/bin/opencode:opencode"; do
     src="${_l%%:*}"; name="${_l##*:}"
     [ -x "$src" ] && sudo ln -sf "$src" "/usr/local/bin/$name" 2>/dev/null || true

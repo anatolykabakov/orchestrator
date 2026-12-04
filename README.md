@@ -27,6 +27,8 @@ Docker-контейнер `orchestrator` на gmktec (`deploy/`), запуск �
 
 - **Перезапуск — только `deploy/restart.sh`**: дожидается текущей джобы. Голый `docker restart` убивает её.
 - Контейнер не пересоздаём без нужды: после пересоздания зависимости ставит `deploy/ensure_deps.sh`.
+- Сборка и пересоздание — только `deploy/compose.sh build` / `deploy/compose.sh up -d`: голый `docker compose`
+  собирает пользователя с uid 1000 вместо моего (UID в bash не экспортируется) — демон не читает токены и `~/.ssh`.
 - Сторож на хосте — `deploy/watchdog.py` (systemd timer): поднимает контейнер, пишет в канал, если демон молчит.
 
 **NetBird** (корп-сеть, меш `vpn.e-kama.com`): отвалился — сторож сам запускает `netbird up` и присылает
