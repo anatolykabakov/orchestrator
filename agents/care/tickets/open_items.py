@@ -34,6 +34,7 @@ ME, DAEMON, OTHERS = "я", "демон", "другие"
 INBOX = "inbox"  # пункты без работы (упоминания, лички)
 PREREQ = ("merge", "release", "package", "build", "review", "approval", "ride", "answer", "manual")
 RESUME_KIND = "task.resume"
+TASK_KINDS = ("task.run", RESUME_KIND, "task.land")  # работа над задачей: прогон, продолжение, посадка (inbox/queue)
 UNMERGED = "закрыт без мержа"  # пункт merge/release: MR закрыли — ждать нечего, но и продолжать задачу нельзя
 _MR = re.compile(r"\b([\w.-]+(?:/[\w.-]+)+)!(\d+)\b")
 _RELEASE = re.compile(r"релиз|выпуск|выпустить|тег|зарелиж|опубликов", re.I)
@@ -310,7 +311,7 @@ INFRA_HOLD_S = 2 * 3600  # после сбоя инфраструктуры — 
 def _aw_busy(ctx, unit: str) -> bool:
     """Над задачей уже работают: задание по ней в очереди или идёт (task.run / task.resume)."""
     return any(
-        w["kind"] in ("task.run", RESUME_KIND) and (w["key"].startswith(unit + "#") or w["key"].startswith(unit + "@"))
+        w["kind"] in TASK_KINDS and (w["key"].startswith(unit + "#") or w["key"].startswith(unit + "@"))
         for st in ("queued", "running")
         for w in ctx.ledger.work_items(st)
     )
@@ -872,19 +873,31 @@ def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
             ctx.report(unit, "дождались: " + "; ".join(done)[:300])
         return False
     if any(
-        w["kind"] in (RESUME_KIND, "task.run") and str(w["key"]).startswith(unit + "@")
+        w["kind"] in TASK_KINDS and str(w["key"]).startswith(unit + "@")
         for st in ("queued", "running")
         for w in ctx.ledger.work_items(st, limit=200)
     ):
         # продолжение уже стоит/идёт (событие пайплайна и джоба open-items закрыли пункты одновременно) — второй
         # task.resume шёл бы полным планом (ревью 26.11)
         return False
-    why = "дождались: " + "; ".join(done)[:400] + " — продолжай отложенные шаги"
+    from orchestrator.agents.task.plan import landable
+
+    # 04.12 ADAS-52487: отложенный шаг с патчем — посадка механикой в своей джобе (land), а не полный прогон задачи в
+    # общей очереди work за часовой чужой задачей
+    land = after and landable(ctx.ledger, unit)
+    why = (
+        "дождались: " + "; ".join(done)[:400] + (" — посади отложенный шаг" if land else " — продолжай отложенные шаги")
+    )
     wid = queue.enqueue(
-        ctx, RESUME_KIND, f"{unit}@open:{int(time.time())}", {"ticket": unit, "request": why, "source": "auto"}
+        ctx,
+        queue.LAND_KIND if land else RESUME_KIND,
+        f"{unit}@{'land' if land else 'open'}:{int(time.time())}",
+        {"ticket": unit, "request": why, "source": "auto"},
     )
     units.put(ctx.ledger, unit, "wait", None, dry=ctx.dry_run)
-    ctx.report(unit, why[:300] + (" — продолжение задачи в очереди" if wid else ""))
+    ctx.report(
+        unit, why[:300] + ((" — посадка в очереди" if land else " — продолжение задачи в очереди") if wid else "")
+    )
     return bool(wid)
 
 
@@ -899,16 +912,14 @@ def _run_daemon(ctx, unit: str) -> int:
         return 0
     rows, n, changed = items(ctx.ledger, unit), 0, False
     busy = any(
-        w["kind"] in (RESUME_KIND, "task.run") and w["key"].startswith(unit)
+        w["kind"] in TASK_KINDS and w["key"].startswith(unit)
         for st in ("queued", "running")
         for w in ctx.ledger.work_items(st)
     )
     # работа по задаче только что закончилась — шаги «до закрытия» ещё по старому состоянию (ADAS-51478: шаг
     # «прогнать реплей» остался после сделанного реплея); ждём пересчёта close_plan
     busy = busy or any(
-        w["kind"] in (RESUME_KIND, "task.run")
-        and w["key"].startswith(unit)
-        and time.time() - float(w.get("updated") or 0) < 6 * 3600
+        w["kind"] in TASK_KINDS and w["key"].startswith(unit) and time.time() - float(w.get("updated") or 0) < 6 * 3600
         for w in ctx.ledger.work_items("done", limit=200)
     )
     # 26.11 (ревью сессий ADAS-55322): пункт шага пересоздаётся, когда close_plan переписывает текст (ref — хеш

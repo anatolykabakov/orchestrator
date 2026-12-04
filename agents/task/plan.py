@@ -45,6 +45,22 @@ def continuation(ctx, key: str, sig: str, change: bool = False) -> dict | None:
     return {**prev, "steps": pending, "continued": True, "all_steps": steps}
 
 
+def landable(led, key: str) -> bool:
+    """Все незапушенные шаги прошлого плана отложены «ждём сборку пакета» и их правка — в сохранённом патче: доделать
+    — механика (патч → перепин → сборка → push/MR), без нового плана и хода модели (джоба land)."""
+    prev = units.get(led, key, "plan") or {}
+    steps, results = prev.get("steps") or [], prev.get("results") or []
+    if prev.get("type") == "analysis" or not steps or len(results) != len(steps):
+        return False
+    pending = [str(r.get("status") or "") for st, r in zip(steps, results) if st.get("repo") and not _landed(r)]
+
+    def ok(last: str) -> bool:
+        m = _PATCH.search(last)
+        return last.startswith("ждём сборку пакета") and bool(m) and os.path.exists(m.group(1))
+
+    return bool(pending) and all(ok(s) for s in pending)
+
+
 def _remember_plan(ctx, key: str, plan: dict, results: list[dict], sig: str) -> None:
     """План задачи и итог каждого шага (статус с патчем правки, MR) — для продолжения (continuation). Продолжение
     обновляет итог только своих шагов (i — место шага в полном плане)."""

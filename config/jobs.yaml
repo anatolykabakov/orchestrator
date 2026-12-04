@@ -25,6 +25,13 @@ jobs:
     trigger:
       interval: 1m
 
+  # посадка отложенного шага задачи (care/tickets/task_land): свои пункты «сборка пакета» — раз в 2 мин, дождались —
+  # сохранённый патч → перепин → сборка → push/MR без нового плана; не стоит в work за длинной задачей
+  land:
+    pipeline: land
+    trigger:
+      interval: 1m
+
   # '@qwen ...' в тредах моих MR → ответ в тот же тред: адаптер GitLab (agents/inbox/gitlab.py), свободный ход
   # chat.mr, дедуп glc по тредам; имя джобы прежнее — его знают loop.priority_jobs и notify.skip_jobs
   gitlab-chat:

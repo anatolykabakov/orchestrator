@@ -18,6 +18,7 @@ from orchestrator.core.errors import SkipItem
 from orchestrator.agents.inbox import core
 
 HANDLERS: dict = {}
+LAND_KIND = "task.land"  # посадка отложенного шага задачи по сохранённому патчу (care/tickets/task_land)
 
 
 def handler(kind: str):
@@ -76,7 +77,7 @@ def take(ctx, _p):
     if ctx.dry_run:  # dry: показать, что стоит, не брать
         rows = ctx.ledger.work_items("queued", n)
     else:
-        rows = ctx.ledger.work_claim(n)
+        rows = ctx.ledger.work_claim(n, skip=LAND_KIND)  # посадку отложенного шага берёт джоба land
     ctx.log.info(f"work: в очереди взято {len(rows)}")
     return rows
 

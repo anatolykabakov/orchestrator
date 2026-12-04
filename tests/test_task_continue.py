@@ -184,6 +184,65 @@ class ContinuationTest(unittest.TestCase):
         self.assertEqual(units.get(self.ledger, KEY, "plan")["results"][0]["mr"], "g/rc!1")
 
 
+class LandOnlyTest(unittest.TestCase):
+    """04.12 ADAS-52487: отложенный шаг «ждём сборку» садится по патчу — без бэгов, плана и правки моделью."""
+
+    setUp = ContinuationTest.setUp
+    _save = ContinuationTest._save
+
+    def _wait(self):
+        self._save(
+            [
+                {"repo": "g/rc", "status": "запушено", "mr": "g/rc!1"},
+                {
+                    "repo": "g/adcu",
+                    "status": f"ждём сборку пакета: rc/1.0@atom/stable не выпущен; патч правки: {self.patch}",
+                },
+            ]
+        )
+
+    def _run(self, implement):
+        self.ctx.services = SimpleNamespace(jira=SimpleNamespace(add_comment=lambda *a: None))
+        with (
+            patch_task("_ticket", return_value=dict(TK)),
+            patch_task("plan_turn", side_effect=AssertionError("план заново")),
+            patch_task("implement", side_effect=implement),
+            patch_task("engine", return_value=SimpleNamespace(name="opencode")),
+            patch_task("task_session", return_value="ses_1"),
+            patch_task("save_session"),
+            patch_task("_prefetch_bags", side_effect=AssertionError("бэги при посадке")),
+            patch_task("recap", return_value=""),
+            patch_task("own_last_comment", return_value=""),
+            mock.patch.object(self.ctx, "report"),
+        ):
+            return T._task_one(self.ctx, {"id": KEY, "request": "дождались", "source": "auto", "land_only": True})
+
+    def test_landable_only_for_build_wait_with_patch(self):
+        self._wait()
+        self.assertTrue(T.landable(self.ledger, KEY))
+        self._save([{"repo": "g/rc", "status": "запушено", "mr": "g/rc!1"}, {"repo": "g/adcu", "status": "красная"}])
+        self.assertFalse(T.landable(self.ledger, KEY))
+
+    def test_land_only_uses_saved_plan(self):
+        self._wait()
+        seen = {}
+
+        def implement(ctx, key, plan, sid, eng):
+            seen["steps"] = [(s["repo"], s["patch"]) for s in plan["steps"]]
+            return [{**plan["steps"][0], "status": "запушено", "mr": "g/adcu!9"}], sid
+
+        out = self._run(implement)
+        self.assertEqual(seen["steps"], [("g/adcu", self.patch)])
+        self.assertEqual(out["opened"], 1)
+
+    def test_land_only_falls_back_to_resume_when_task_changed(self):
+        self._wait()
+        units.put(self.ledger, KEY, "plan", {**units.get(self.ledger, KEY, "plan"), "sig": "другая"})
+        out = self._run(lambda *a: self.fail("посадка по устаревшему плану"))
+        self.assertEqual(out["fallback"], "task.resume")
+        self.assertEqual([w["kind"] for w in self.ledger.work_items("queued")], ["task.resume"])
+
+
 class ChatChangeFlagTest(unittest.TestCase):
     def test_do_change_survives_parsing(self):
         from orchestrator.agents.inbox import mm

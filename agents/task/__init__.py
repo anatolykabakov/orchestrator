@@ -23,6 +23,7 @@ import hashlib
 import re
 import os
 import subprocess
+import time
 from orchestrator.core import ForEach, Produce, registry
 from orchestrator.services.disclosure import role_of
 from orchestrator.services.vcs.repo import dry_patch, land_check, save_patch, stage_all
@@ -57,6 +58,7 @@ from orchestrator.agents.task.plan import (  # noqa: F401 — реэкспорт
     _stale_blocks,
     _turn,
     continuation,
+    landable,
     open_mrs_block,
     plan_turn,
     solve_turn,
@@ -206,8 +208,28 @@ def _task_one(ctx, ticket):
         tk = {**tk, "thread": thread}
     skey = session_key(ticket=key)
     eng = engine(ctx, "task")
-    tk = {**tk, "bag_passports": _bag_passports(ctx, _prefetch_bags(ctx, tk))}
-    plan = continuation(ctx, key, sig, change)
+    land_only = isinstance(ticket, dict) and bool(ticket.get("land_only"))
+    if land_only:
+        # посадка отложенного шага (джоба land): только по прошлому плану с патчем; задача с тех пор изменилась или
+        # патча нет — полное продолжение в work (новый план), здесь ничего не делаем
+        plan = continuation(ctx, key, sig, change) if landable(ctx.ledger, key) else None
+        if not plan:
+            from orchestrator.agents.inbox import queue
+            from orchestrator.agents.care.tickets.open_items import RESUME_KIND
+
+            ctx.log.info(
+                f"task {key}: посадка по патчу невозможна (задача изменилась / нет патча) — полное продолжение"
+            )
+            queue.enqueue(
+                ctx,
+                RESUME_KIND,
+                f"{key}@open:{int(time.time())}",
+                {"ticket": key, "request": request, "source": "auto"},
+            )
+            return {"ticket": key, "fallback": RESUME_KIND}
+    else:
+        tk = {**tk, "bag_passports": _bag_passports(ctx, _prefetch_bags(ctx, tk))}
+        plan = continuation(ctx, key, sig, change)
     blocked: list[dict] = []
     if plan:
         sid = task_session(ctx, skey, eng)

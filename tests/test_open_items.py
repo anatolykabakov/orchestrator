@@ -208,6 +208,57 @@ class TestOpenItems(unittest.TestCase):
         self.led.work_finish(wid, "done")
         self.assertFalse(OI.maybe_resume(self.ctx, "ADAS-52487", ["мерж g/tlr!61"]))
 
+    def _landable_plan(self, key):
+        patch = os.path.join(tempfile.mkdtemp(), "p.patch")
+        open(patch, "w").close()
+        units.put(
+            self.led,
+            key,
+            "plan",
+            {
+                "type": "feature",
+                "steps": [{"repo": "g/tlr"}, {"repo": "g/adcu"}],
+                "results": [
+                    {"repo": "g/tlr", "status": "запушено", "mr": "g/tlr!61"},
+                    {
+                        "repo": "g/adcu",
+                        "status": f"ждём сборку пакета: tlr не выпущен — не собираю; патч правки: {patch}",
+                    },
+                ],
+            },
+        )
+
+    def test_build_wait_with_patch_queues_land_not_resume(self):
+        b = self._step_wait("ADAS-52487")
+        self._landable_plan("ADAS-52487")
+        OI.close(self.ctx, "ADAS-52487", b["id"], "сборка mr-61")
+        self.assertTrue(OI.maybe_resume(self.ctx, "ADAS-52487", ["сборка mr-61"]))
+        self.assertEqual([w["kind"] for w in self.led.work_items("queued")], ["task.land"])
+        self.assertFalse(OI.maybe_resume(self.ctx, "ADAS-52487", ["ещё раз"]))  # посадка уже стоит — не дублируем
+
+    def test_land_job_polls_own_builds_and_skips_work(self):
+        from unittest import mock
+
+        from orchestrator.agents.care.tickets import task_land
+
+        self._step_wait("ADAS-52487")
+        self._landable_plan("ADAS-52487")
+        other = self.led.work_enqueue("task.run", "ADAS-1#p", "{}")
+        with mock.patch.dict(OI.CHECKS, {"build": lambda *a: "сборка tlr/2.2.6-1-g0ebdd16@atom/mr-61"}):
+            rows = task_land.take(self.ctx, None)
+        self.assertEqual([(r["kind"], r["key"].split("@")[0]) for r in rows], [("task.land", "ADAS-52487")])
+        self.assertEqual([w["id"] for w in self.led.work_items("queued")], [other])  # task.run — для work
+        self.assertEqual(task_land.take(self.ctx, None), [])  # пункт закрыт, опрос не раньше POLL_S
+
+    def test_fix_pipeline_keeps_target_out_while_build_awaited(self):
+        from orchestrator.agents.care.mr import pipeline as P
+
+        self._step_wait("ADAS-52487")
+        mr = {"id": "g/tlr!61", "project": "g/tlr", "branch": "orc/ADAS-52487-x", "has_conflicts": True}
+        gl = SimpleNamespace(is_behind=lambda mid: True)
+        self.assertEqual(P._rebase_needed(self.ctx, gl, mr), "")
+        self.assertEqual(P._rebase_needed(self.ctx, gl, {**mr, "id": "g/x!1", "project": "g/x"}), "конфликт с target")
+
     def test_package_from_needs_only_next_to_pin_word(self):
         from unittest import mock
 

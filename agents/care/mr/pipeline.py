@@ -116,11 +116,32 @@ def _play_manual(ctx, mr, jobs) -> list[str]:
     return played
 
 
+def _awaited(ctx, mr) -> str:
+    """Отложенный шаг задачи ждёт сборку пакета из этого MR (open_items: build, src=task, ref «пакет@проект»)
+    → тикет; нет — ''."""
+    from orchestrator.services import units
+    from orchestrator.agents.care.tickets import open_items as OI
+
+    unit = units.unit(mr)
+    if unit.startswith("mr:"):
+        return ""
+    for p in OI.open_list(ctx.ledger, unit):
+        if p["kind"] == "build" and p.get("src") == "task" and p["ref"].partition("@")[2] == mr.get("project"):
+            return unit
+    return ""
+
+
 def _rebase_needed(ctx, gl, mr) -> str:
     """Отстал от target — ребейзим не всегда: каждый ребейз — новый CI и сборка (~25 мин). Нужен, если
     конфликт, CI красный, GitLab требует ребейз для мержа (need_rebase) или fix_pipeline.rebase=always.
     → причина или ''."""
     if not gl.is_behind(mr["id"]):
+        return ""
+    waits = _awaited(ctx, mr)
+    if waits:
+        # 04.12 ADAS-52487: слияние master в tsr!82/tlr!61 дало новый head — сборка, которой ждал шаг adcu, устарела,
+        # шаг ждал второй раз. Пока потребитель не сел — target не вливаем: CI MR идёт по своему head, мерж подождёт
+        ctx.log.info(f"{mr['id']}: отстал от target, но {waits} ждёт его сборку — слияние после посадки")
         return ""
     if ctx.settings.get("fix_pipeline.rebase", "needed") == "always":
         return "отстал"

@@ -182,13 +182,19 @@ class Ledger:
             )
             return cur.lastrowid if cur.rowcount else None
 
-    def work_claim(self, limit: int = 1) -> list[dict]:
-        """Взять до limit задач queued (старые первыми) → running, attempts+1."""
+    def work_claim(self, limit: int = 1, kind: str = "", skip: str = "") -> list[dict]:
+        """Взять до limit задач queued (старые первыми) → running, attempts+1. kind — только этот вид, skip — кроме
+        этого (посадка отложенного шага — своя джоба land, не за часовой задачей в work)."""
+        where, args = "status='queued'", []
+        if kind:
+            where, args = where + " AND kind=?", [kind]
+        if skip:
+            where, args = where + " AND kind!=?", [*args, skip]
         with self._lock, self._db:
             rows = [
                 dict(r)
                 for r in self._db.execute(
-                    "SELECT * FROM work WHERE status='queued' ORDER BY id LIMIT ?", (int(limit),)
+                    f"SELECT * FROM work WHERE {where} ORDER BY id LIMIT ?", (*args, int(limit))
                 ).fetchall()
             ]
             for r in rows:

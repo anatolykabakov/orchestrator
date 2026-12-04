@@ -4,6 +4,7 @@ from orchestrator.agents.care.tickets import (  # noqa: F401 — регистр�
     analysis_review,
     task_review,
     task_wait,
+    task_land,
     close,
     close_plan,
     open_items,
