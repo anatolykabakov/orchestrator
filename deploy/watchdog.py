@@ -26,6 +26,9 @@ NAME = os.environ.get("ORC_CONTAINER", "orchestrator")
 SILENT_MIN = int(os.environ.get("ORC_WATCHDOG_SILENT_MIN", "90"))
 STATE = pathlib.Path.home() / ".cache" / "orc-watchdog.json"
 CHANNEL = os.environ.get("ORC_NOTIFY_CHANNEL", "")  # пусто — из settings (notify.channel)
+NETBIRD_AUTO = (
+    os.environ.get("ORC_WATCHDOG_NETBIRD", "0") == "1"
+)  # 30.11: авто-вход выключен — keeper'ский netbird up ронял ручной device-flow (context canceled)
 
 
 def _sh(*cmd) -> subprocess.CompletedProcess:
@@ -84,7 +87,8 @@ def _keeper_state() -> dict:
 
 def _netbird(st: dict, now: str) -> None:
     """VPN не подключён → хранитель входа (ссылка в канал, всегда свежая); подключился — хранитель сам убирает
-    пост. Логика входа — services/integrations/netbird (та же, что у MCP orcgitlab.netbird для чата)."""
+    пост. Логика входа — services/integrations/netbird (та же, что у MCP orcgitlab.netbird для чата).
+    """
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # ~/atom — пакет orchestrator
     from orchestrator.services.integrations import netbird
 
@@ -99,7 +103,9 @@ def _netbird(st: dict, now: str) -> None:
         with open(NB_LOG.with_suffix(".keeper.log"), "a") as f:
             subprocess.Popen(
                 [sys.executable, str(pathlib.Path(__file__).resolve()), KEEPER_ARG],
-                stdout=f, stderr=subprocess.STDOUT, start_new_session=True,
+                stdout=f,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
 
 
@@ -158,10 +164,11 @@ def _restarting() -> bool:
 def main() -> int:
     st = json.loads(STATE.read_text()) if STATE.exists() else {}
     now0 = dt.datetime.now().strftime("%d.%m %H:%M")
-    try:
-        _netbird(st, now0)
-    except Exception as e:  # noqa: BLE001 — сторож демона не должен падать из-за NetBird
-        print(f"watchdog: netbird — {type(e).__name__}: {e}", file=sys.stderr)
+    if NETBIRD_AUTO:
+        try:
+            _netbird(st, now0)
+        except Exception as e:  # noqa: BLE001 — сторож демона не должен падать из-за NetBird
+            print(f"watchdog: netbird — {type(e).__name__}: {e}", file=sys.stderr)
     running = _sh("docker", "inspect", "-f", "{{.State.Running}}", NAME).stdout.strip() == "true"
     now = dt.datetime.now().strftime("%d.%m %H:%M")
     if not running:
