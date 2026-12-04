@@ -50,8 +50,6 @@ def _http(url: str, timeout: float = 8.0) -> str:
 def probe() -> dict:
     """→ {ok, problems: [..]}."""
     problems = []
-    if not os.path.exists("/sys/class/net/wt0"):
-        problems.append("интерфейса wt0 нет (NetBird не поднят)")
     try:
         socket.getaddrinfo(_targets()[0][1].split("/")[2], 443)
     except OSError as e:
@@ -60,6 +58,10 @@ def probe() -> dict:
         err = _http(url)
         if err:
             problems.append(f"{name}: {err}")
+    # wt0 — только подсказка к реальной недоступности: хост с прямым корп-доступом (adas-zomb-4, 04.12) живёт без
+    # NetBird, и безусловное «wt0 нет» модель чата принимала за упавшую сеть («подними NetBird на gmktec»)
+    if problems and not os.path.exists("/sys/class/net/wt0"):
+        problems.insert(0, "интерфейса wt0 нет (NetBird не поднят)")
     return {"ok": not problems, "problems": problems}
 
 

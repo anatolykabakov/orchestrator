@@ -22,7 +22,7 @@ from orchestrator.core.slots import model_turn
 from orchestrator.services.engines.base import EngineBase
 from orchestrator.services.engines.opencode import _extract_json
 
-_HERE = Path(paths.ROOT) / "services" / "mcp"  # MCP-серверы (запуск файлом)
+_HERE = Path(paths.ROOT) / "agents" / "mcp"  # MCP-серверы (запуск файлом; с 27.11 — agents/mcp, не services/mcp)
 
 # bash только на чтение — тот же смысл, что permission.bash у orc-reader/orc-dev в opencode
 _READ_BASH = [
