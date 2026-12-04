@@ -252,8 +252,11 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan", skip_waited: bo
                 blocks=True,
             )
         )
-    for name in packages() if not analysis and _PIN.search(text) else ():
-        if re.search(rf"\b{re.escape(name)}\b", text, re.I) and not release:
+    # пакет — только в той же фразе, что «пин/бамп/версия»: 04.12 ADAS-52487 «replay гоняет ноды navigation» в другой
+    # фразе needs завёл блокирующий «пин navigation в MR задачи»
+    clauses = [c for c in re.split(r"[.;\n]", text) if _PIN.search(c)] if not analysis and not release else []
+    for name in packages() if clauses else ():
+        if any(re.search(rf"\b{re.escape(name)}\b", c, re.I) for c in clauses):
             out.append(put(ctx, unit, "package", name, f"пин {name} в MR задачи", src=source, blocks=True))
     for name, project, mr in built:
         out.append(put(ctx, unit, "build", f"{name}@{project}", f"сборка {name} в {mr}", src=source, blocks=True))
@@ -835,11 +838,36 @@ def check(ctx, item: dict) -> dict:
     return {"unit": unit, "closed": len(closed), "started": run, "resumed": resumed}
 
 
+def _step_waited(led, unit: str) -> bool:
+    """Сборка пакета, которой ждал шаг задачи (land: build, src=task), закрыта после её последнего прогона."""
+    key = re.compile(rf"{re.escape(unit)}[#@]")
+    last = max(
+        (
+            float(w.get("updated") or 0)
+            for w in led.work_items(None, limit=500)  # со статусом — по возрастанию id, нужны свежие
+            if w.get("status") == "done" and key.match(str(w.get("key", "")))
+        ),
+        default=0.0,
+    )
+    return any(
+        p["kind"] == "build" and p.get("src") == "task" and (p.get("closed_at") or 0) > last for p in items(led, unit)
+    )
+
+
 def maybe_resume(ctx, unit: str, done: list[str]) -> bool:
     """Закрыты все блокирующие пункты задачи — продолжение задачи в очередь (тот же task_one)."""
     from orchestrator.agents.inbox import queue
 
-    if unit == INBOX or unit.startswith("mr:") or any(p.get("blocks") for p in open_list(ctx.ledger, unit)):
+    # шаг задачи ждал сборки своих пакетов и дождался — «пин в MR задачи» и «заезд» ставит/ждёт уже продолжение
+    # (04.12 ADAS-52487: шаг adcu «ждём сборку tlr/tsr/lmb», пункты пин+заезд из needs держали его навсегда)
+    after = _step_waited(ctx.ledger, unit)
+    if (
+        unit == INBOX
+        or unit.startswith("mr:")
+        or any(
+            p.get("blocks") and not (after and p["kind"] in ("package", "ride")) for p in open_list(ctx.ledger, unit)
+        )
+    ):
         if done:
             ctx.report(unit, "дождались: " + "; ".join(done)[:300])
         return False

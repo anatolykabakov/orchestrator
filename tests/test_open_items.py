@@ -185,6 +185,41 @@ class TestOpenItems(unittest.TestCase):
         OI.check(ctx, {"unit": "ADAS-7"})
         self.assertEqual(self.led.work_items("queued"), [])
 
+    def _step_wait(self, key):
+        """ADAS-52487 04.12: шаг adcu ждёт сборки tlr своего MR; needs задачи — пин и заезд."""
+        wid = self.led.work_enqueue("task.run", f"{key}#p1", "{}")
+        self.led.work_finish(wid, "done")
+        self.led._w("UPDATE work SET updated=1")
+        OI.add(self.ctx, key, "build", "tlr@g/tlr", "сборка tlr в g/tlr!61", src="task", blocks=True)
+        OI.add(self.ctx, key, "package", "tlr", "пин tlr в MR задачи", src="plan", blocks=True)
+        OI.add(self.ctx, key, "ride", key, "заезд со сборкой, где есть фикс", src="plan", blocks=True)
+        return [p for p in OI.open_list(self.led, key) if p["kind"] == "build"][0]
+
+    def test_step_waiting_for_builds_resumes_despite_pin_and_ride(self):
+        b = self._step_wait("ADAS-52487")
+        OI.close(self.ctx, "ADAS-52487", b["id"], "сборка mr-61")
+        self.assertTrue(OI.maybe_resume(self.ctx, "ADAS-52487", ["сборка mr-61"]))
+        self.assertEqual([w["kind"] for w in self.led.work_items("queued")], ["task.resume"])
+
+    def test_ride_still_blocks_after_resumed_run(self):
+        b = self._step_wait("ADAS-52487")
+        OI.close(self.ctx, "ADAS-52487", b["id"], "сборка mr-61")
+        wid = self.led.work_enqueue("task.resume", "ADAS-52487@open:1", "{}")  # продолжение прошло
+        self.led.work_finish(wid, "done")
+        self.assertFalse(OI.maybe_resume(self.ctx, "ADAS-52487", ["мерж g/tlr!61"]))
+
+    def test_package_from_needs_only_next_to_pin_word(self):
+        from unittest import mock
+
+        needs = "Порядок: MR1 (tlr) → MR4 (adcu, бампы). После MR4: проверка на бэге — replay гоняет ноды navigation"
+        with (
+            mock.patch("orchestrator.services.facts.packages", return_value={"tlr": "g/tlr", "navigation": "g/nav"}),
+            mock.patch("orchestrator.agents.care.mr.dep_pin.task_packages", return_value=[]),
+        ):
+            OI.from_needs(self.ctx, "ADAS-8", needs)
+        pk = sorted(p["ref"] for p in OI.open_list(self.led, "ADAS-8") if p["kind"] == "package")
+        self.assertEqual(pk, ["tlr"])
+
     def test_what_hangs_in_orc_status(self):
         """«что висит» — модель отвечает по MCP orc_status (команды-регэкспа нет с 03.12)."""
         from orchestrator.agents.mcp.orc_state import status
