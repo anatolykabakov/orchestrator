@@ -1,0 +1,12 @@
+# Заявка на вход в NetBird из контейнера демона (MCP orcgitlab.netbird пишет ~/.cache/orc-netbird-request) →
+# orc-netbird.service на хосте. Установка — deploy/install.sh --watchdog (или руками):
+#   ln -sf ~/atom/orchestrator/deploy/orc-netbird.{path,service} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now orc-netbird.path
+[Unit]
+Description=orchestrator: NetBird login request from the daemon container
+
+[Path]
+PathModified=%h/.cache/orc-netbird-request
+
+[Install]
+WantedBy=default.target

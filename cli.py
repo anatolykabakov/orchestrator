@@ -4,13 +4,12 @@ python3 -m orchestrator.cli list
 python3 -m orchestrator.cli run status
 python3 -m orchestrator.cli run mr_review                  # live (деф.): боевые бэкенды, пишет
 python3 -m orchestrator.cli --dry run mr_review            # dry: наружу ничего не пишем
-python3 -m orchestrator.cli run fix_comments --mr <URL>
-python3 -m orchestrator.cli tick                     # один тик Scheduler по jobs.yaml
+python3 -m orchestrator.cli run gitlab_comments --mr <URL>
 python3 -m orchestrator.cli daemon                   # демон-планировщик (prod: systemd)
 python3 -m orchestrator.cli --dry daemon             # демон, все джобы форсированы в dry
 python3 -m orchestrator.cli runs | audit
 python3 -m orchestrator.cli health                   # конфиг, GitLab, Jira, MM, модель, демон
-python3 -m orchestrator.cli --workdir ~/repos run fix_comments --mr <URL>
+python3 -m orchestrator.cli --workdir ~/repos run gitlab_comments --mr <URL>
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 
 from .bootstrap import build_environment, _read
 from .core import registry
@@ -34,7 +32,7 @@ def _env(args):
     gitlab = None
     mrs = getattr(args, "mr", None)
     if mrs:
-        from .services import GitlabLive
+        from orchestrator.services.gitlab_api.live import GitlabLive
 
         gitlab = GitlabLive(targets=mrs)
     return build_environment(
@@ -46,11 +44,6 @@ def _env(args):
     )
 
 
-def _value_for(pipeline: str, env):
-    """Вход пайплайна: источник — первый шаг самого пайплайна (select), вход не нужен."""
-    return None
-
-
 def cmd_list(args):
     _env(args)  # триггерит registry.load_all
     print("pipelines:", ", ".join(registry.list_pipelines()))
@@ -60,12 +53,28 @@ def cmd_list(args):
 def cmd_run(args):
     if getattr(args, "fresh", False):  # сессии задач — заново (холодный старт), см. taskctx
         os.environ["ORC_SESSION_FRESH"] = "1"
-    if getattr(args, "ticket", None):  # явные тикеты для task.select (как --mr для fix_comments)
+    if getattr(args, "ticket", None):  # явные тикеты для task.select (как --mr для gitlab_comments)
         os.environ["ORC_TASK__TICKETS"] = ",".join(args.ticket)
     env = _env(args)
     agent = registry.resolve(args.name)
     runner = Runner(env.ctx_factory, env.ledger)
-    out = runner.run(agent, value=_value_for(args.name, env), dry_run=args.dry or getattr(args, "dry_live", False), job=args.name)
+    dry = args.dry or getattr(args, "dry_live", False)
+    from .runtime.lock import job_lock
+
+    # live-прогон берёт тот же лок пайплайна, что демон: ручной run не идёт параллельно джобе (ревью кода, H7);
+    # dry наружу не пишет — без лока (вхолостую можно гонять рядом с демоном)
+    lock = job_lock(os.path.join(os.path.dirname(env.ledger.path), "locks"), args.name) if not dry else None
+    if lock:
+        try:
+            lock.__enter__()
+        except RuntimeError as e:
+            print(f"не запускаю: {e} — идёт прогон демона")
+            return 2
+    try:
+        out = runner.run(agent, value=None, dry_run=dry, job=args.name)
+    finally:
+        if lock:
+            lock.__exit__(None, None, None)
     print(f"\n== {out.name}: {out.status} (run {out.run_id}) ==")
     val = out.value
     if isinstance(val, dict) and isinstance(val.get("digest"), str):
@@ -74,20 +83,13 @@ def cmd_run(args):
         print(val)
 
 
-def cmd_tick(args):
-    env = _env(args)
-    jobs = load_jobs(parse_yaml(_read(os.path.join(_HERE, "config", "jobs.yaml"))))
-    runner = Runner(env.ctx_factory, env.ledger)
-    sched = Scheduler(jobs, runner, env.log)
-    now = args.now if args.now is not None else time.time()
-    outcomes = sched.tick(now)
-    for o in outcomes:
-        print(f"  {o.name:16} -> {o.status}")
-    if not outcomes:
-        print("  (нет due-job'ов в этот тик; интервальные ждут своего слота)")
-
-
 def cmd_daemon(args):
+    import faulthandler
+    import signal
+
+    # стеки всех потоков по `kill -USR1 <pid демона>` → stderr (docker logs): разбор зависаний
+    # (15.11: взаимная блокировка локов сессии и репо по replay!64 — без стеков не найти, где)
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     env = _env(args)
     jobs = load_jobs(parse_yaml(_read(os.path.join(_HERE, "config", "jobs.yaml"))))
     if getattr(args, "dry", False):  # деплой-проба: форсим dry по всем джобам
@@ -95,6 +97,31 @@ def cmd_daemon(args):
             j.dry_run = True
         env.log.info("daemon: --dry — все джобы форсированы в dry (наружу не пишем)")
     runner = Runner(env.ctx_factory, env.ledger)
+    # старт демона: незакрытые прогоны прошлого процесса — оборваны (убит при остановке), не «идут»
+    cut = [r["job"] for r in env.ledger._q("SELECT DISTINCT job FROM runs WHERE status='running'")]
+
+    # 27.11 (ревью): прошлый прогон джобы тоже оборван — похоже, она сама валит процесс (OOM): без быстрого старта,
+    # иначе restart: always крутит её по кругу
+    def _last(j):
+        rows = env.ledger._q(
+            "SELECT status FROM runs WHERE job=? AND status!='running' ORDER BY started DESC LIMIT 1", (j,)
+        )
+        return rows[0]["status"] if rows else ""
+
+    twice = {j for j in cut if _last(j) == "interrupted"}
+    if twice:
+        env.log.warn(
+            f"daemon: {', '.join(sorted(twice))} оборваны два раза подряд — без быстрого старта, по расписанию"
+        )
+    cut = [j for j in cut if j not in twice]
+    stale = env.ledger.close_interrupted()
+    if stale:
+        env.log.info(f"daemon: {stale} прогон(ов) прошлого процесса помечены interrupted")
+    # очередь work: незавершённое прошлым процессом — снова в очередь; прерванное 3+ раз (или больше попыток работы) —
+    # failed, строки живого ручного cli не трогаем (аудит 28.11)
+    requeued = env.ledger.work_requeue(max(3, int(env.settings.get("inbox.work_attempts", 2)) + 1))
+    if requeued:
+        env.log.info(f"daemon: очередь work — {requeued} задач(и) прошлого процесса снова queued")
     state = args.state or os.path.join(_HERE, "var")
     sched = Scheduler(
         jobs,
@@ -104,19 +131,16 @@ def cmd_daemon(args):
         max_concurrency=env.settings.get("loop.max_concurrency", 4),
         priority_jobs=env.settings.get("loop.priority_jobs", ["chat", "gitlab-chat"]),
     )
-    sched.run_forever(
-        tick_interval=args.interval, stop_after=args.stop_after, max_ticks=args.max_ticks
-    )
+    sched.interrupted = set(cut)
+    sched.run_forever(tick_interval=args.interval, stop_after=args.stop_after, max_ticks=args.max_ticks)
 
 
 def cmd_health(args):
     """Здоровье: конфиг, GitLab, Jira, Mattermost, модель, свежесть демона. Код выхода 1 — что-то красное."""
-    from .bootstrap import _read as read
-    from .core.settings import load_settings
     from .services.health import run_checks
+    from .services.identity import settings as _settings
 
-    settings = load_settings(read(os.path.join(_HERE, "config", "settings.yaml")),
-                             read(os.path.join(_HERE, "config", "settings.local.yaml")))
+    settings = _settings()
     state = args.state or os.path.join(_HERE, "var")
     res = run_checks(settings, state, stale_after=args.stale)
     for name, ok, detail in res:
@@ -127,9 +151,7 @@ def cmd_health(args):
 def cmd_runs(args):
     env = _env(args)
     for r in env.ledger.recent_runs(args.limit):
-        print(
-            f"  {r['run_id']} {r['status']:8} job={r['job']} pipeline={r['pipeline']} dry={r['dry_run']}"
-        )
+        print(f"  {r['run_id']} {r['status']:8} job={r['job']} pipeline={r['pipeline']} dry={r['dry_run']}")
 
 
 def cmd_audit(args):
@@ -153,11 +175,7 @@ def cmd_trace(args):
 
     env = _env(args)
     tdir = _os.path.join(_os.path.dirname(env.ledger.path), "traces")
-    files = [
-        f
-        for f in _g.glob(_os.path.join(tdir, "*.md"))
-        if not _os.path.basename(f).startswith("dump-")
-    ]
+    files = [f for f in _g.glob(_os.path.join(tdir, "*.md")) if not _os.path.basename(f).startswith("dump-")]
     files.sort(key=_os.path.getmtime, reverse=True)
     if args.run:
         hit = [f for f in files if args.run in _os.path.basename(f)]
@@ -176,10 +194,7 @@ def cmd_trace(args):
         if not r:
             print("прогон не найден:", args.run)
             return
-        print(
-            f"# Прогон {r['run_id']} job={r['job']} status={r['status']} "
-            f"detail={r['detail'] or '—'}"
-        )
+        print(f"# Прогон {r['run_id']} job={r['job']} status={r['status']} " f"detail={r['detail'] or '—'}")
         for a in con.execute(
             "SELECT target, detail FROM audit WHERE run_id=? AND action='llm' " "ORDER BY at",
             (r["run_id"],),
@@ -193,18 +208,18 @@ def cmd_trace(args):
 
 
 def main(argv=None):
+    os.environ.setdefault("ORC_TURN_LOG", "1")  # учёт ходов модели (var/model_turns.jsonl) — только из cli
     p = argparse.ArgumentParser(prog="orc", description="оркестратор агента-программиста (MVP)")
     p.add_argument("--state", help="каталог состояния (деф. <pkg>/var)")
     p.add_argument(
         "--workdir",
         help="рабочая директория: chdir перед запуском (дочерние процессы — "
-        "aider/git/verify — и относительные пути будут от неё)",
+        "git/verify — и относительные пути будут от неё)",
     )
     p.add_argument(
         "--dry",
         action="store_true",
-        help="dry-прогон: вычисляем намерения, наружу ничего не пишем "
-        "(для daemon — форсит dry по всем джобам)",
+        help="dry-прогон: вычисляем намерения, наружу ничего не пишем " "(для daemon — форсит dry по всем джобам)",
     )
     p.add_argument(
         "--dry-live",
@@ -219,12 +234,8 @@ def main(argv=None):
 
     r = sub.add_parser("run", help="запустить пайплайн/агент")
     r.add_argument("name")
-    r.add_argument(
-        "--ticket", action="append", help="тикет для task (ADAS-NNNNN, можно несколько)"
-    )
-    r.add_argument(
-        "--mr", action="append", help="URL/ref MR для боевого таргетинга (можно несколько)"
-    )
+    r.add_argument("--ticket", action="append", help="тикет для task (ADAS-NNNNN, можно несколько)")
+    r.add_argument("--mr", action="append", help="URL/ref MR для боевого таргетинга (можно несколько)")
     r.add_argument(
         "--verbose",
         action="store_true",
@@ -236,10 +247,6 @@ def main(argv=None):
         help="не резюмить сессии задач: восстановить контекст заново (холодный старт)",
     )
     r.set_defaults(fn=cmd_run)
-
-    t = sub.add_parser("tick", help="один тик Scheduler по jobs.yaml")
-    t.add_argument("--now", type=float, default=None, help="подменить время (для теста)")
-    t.set_defaults(fn=cmd_tick)
 
     dm = sub.add_parser("daemon", help="демон-планировщик: тикает и запускает созревшие джобы")
     dm.add_argument("--interval", type=float, default=1.0, help="сон между тиками, сек")

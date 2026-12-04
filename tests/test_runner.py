@@ -2,7 +2,7 @@ import unittest
 
 from orchestrator.core import Context, Ledger, Logger
 from orchestrator.core.agent import FunctionAgent
-from orchestrator.core.errors import SkipItem, Transient
+from orchestrator.core.errors import SkipItem
 from orchestrator.runtime import Runner
 
 
@@ -21,6 +21,22 @@ class TestRunner(unittest.TestCase):
             self.led,
         )
 
+    def test_failed_items_make_run_partial_with_traceback(self):
+        from orchestrator.core.agent import ForEach
+
+        def one(c, v):
+            if v == 2:
+                raise ValueError("boom on 2")
+            return v
+
+        a = ForEach(FunctionAgent(one, name="one"), on_error="collect")
+        out = self.runner.run(a, value=[1, 2, 3], dry_run=True)
+        self.assertEqual(out.status, "partial")
+        self.assertEqual(out.value, [1, 3])
+        rows = self.led._q("SELECT detail FROM audit WHERE action='foreach.error'")
+        self.assertIn("ValueError: boom on 2", rows[0]["detail"])
+        self.assertIn("Traceback", rows[0]["detail"])
+
     def test_ok(self):
         a = FunctionAgent(lambda c, v: "done", name="a")
         out = self.runner.run(a, dry_run=True)
@@ -32,16 +48,18 @@ class TestRunner(unittest.TestCase):
         out = self.runner.run(a)
         self.assertEqual(out.status, "skipped")
 
-    def test_transient_is_error(self):
-        a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(Transient("net")), name="a")
-        out = self.runner.run(a)
-        self.assertEqual(out.status, "error")
-
     def test_bare_exception_is_loud_error(self):
         a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(ValueError("bug")), name="a")
         out = self.runner.run(a)
         self.assertEqual(out.status, "error")
         self.assertIn("ValueError", out.detail)
+
+    def test_ctrl_c_marks_interrupted(self):
+        """27.11 (ревью): Ctrl-C ручного прогона — interrupted, а не вечный running (повторный запуск при старте)."""
+        a = FunctionAgent(lambda c, v: (_ for _ in ()).throw(KeyboardInterrupt()), name="a")
+        with self.assertRaises(KeyboardInterrupt):
+            self.runner.run(a, job="digest")
+        self.assertEqual(self.led._q("SELECT status FROM runs WHERE job='digest'")[0]["status"], "interrupted")
 
     def test_mark_after_effect_only_live(self):
         a = FunctionAgent(lambda c, v: "ok", name="a")

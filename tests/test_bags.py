@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from orchestrator.services import bagread as R
+from orchestrator.services.bags import read as R
 from orchestrator.services.bags import BagError, BagStore, parse_time, topic_dir
 
 BAG = "BAG_2026_09_03_10_27_23"
@@ -36,8 +36,9 @@ class TestTime(unittest.TestCase):
 
 class TestNames(unittest.TestCase):
     def test_topic_dir(self):
-        self.assertEqual(topic_dir("objects/VisionLaneMarkList"),
-                         "__engineering__adcu__debug__ZMQ__objects__VisionLaneMarkList")
+        self.assertEqual(
+            topic_dir("objects/VisionLaneMarkList"), "__engineering__adcu__debug__ZMQ__objects__VisionLaneMarkList"
+        )
         self.assertEqual(topic_dir("/metrics/features/acc_da"), "__metrics__features__acc_da")
         self.assertEqual(topic_dir("__J3__debug__ZMQ__camera"), "__J3__debug__ZMQ__camera")
 
@@ -58,8 +59,7 @@ class TestWindow(unittest.TestCase):
 class TestMasksAndWhere(unittest.TestCase):
     def test_mask_brackets_are_literal(self):
         flat = {"host_line[0].confi": 99, "host_line[1].confi": 75, "host_line.len": 2}
-        self.assertEqual(R._select(flat, ["host_line[*].confi"]),
-                         {"host_line[0].confi": 99, "host_line[1].confi": 75})
+        self.assertEqual(R._select(flat, ["host_line[*].confi"]), {"host_line[0].confi": 99, "host_line[1].confi": 75})
 
     def test_mask_without_index_matches_all_elements(self):
         flat = {"host_line[0].confi": 99, "host_line[1].confi": 75, "host_line.len": 2}
@@ -69,8 +69,13 @@ class TestMasksAndWhere(unittest.TestCase):
         R.compile_where("abs(d('host_line[1].curve_info.poly_coeff.const_coeff')) > 0.3 and f('x') == 'A'")
 
     def test_where_rejects_code(self):
-        for bad in ("__import__('os').system('id')", "f('a').__class__", "open('/etc/passwd')",
-                    "[x for x in (1,)]", "lambda: 1"):
+        for bad in (
+            "__import__('os').system('id')",
+            "f('a').__class__",
+            "open('/etc/passwd')",
+            "[x for x in (1,)]",
+            "lambda: 1",
+        ):
             with self.assertRaises(BagError, msg=bad):
                 R.compile_where(bad)
 
@@ -112,7 +117,6 @@ class TestFlattenMap(unittest.TestCase):
         self.assertEqual(flat["stats.len"], 2)
         self.assertEqual(flat["stats[control]"], 9.5)
         self.assertEqual(flat["stats[planner]"], 20.0)
-
 
 
 @unittest.skipUnless(__import__("importlib").util.find_spec("google"), "нет protobuf")
@@ -165,7 +169,6 @@ class TestSpectrum(unittest.TestCase):
             R.parse_band("3-0.2")
 
 
-
 class TestBuildInfo(unittest.TestCase):
     """bag_build: снимок в params.json в текущем сеансе — сборка; meta от следующей установки — нет."""
 
@@ -173,20 +176,33 @@ class TestBuildInfo(unittest.TestCase):
         import json as _j
         from unittest import mock
         from orchestrator.services.bags import BagStore, build_info
+
         root = tempfile.mkdtemp(prefix="bb_")
         b = os.path.join(root, "BAG_2026_11_10_11_04_49")
         os.makedirs(os.path.join(b, "meta", "versions_adas"))
         os.makedirs(os.path.join(b, "meta", "logs", "x", "tmp_logs", "redirected"))
         open(os.path.join(b, "meta", "logs", "x", "tmp_logs", "redirected", "bev_2026-11-10T14:01:10.log"), "w").close()
-        _j.dump({"root": {"commit": "614ac398", "date": "d2", "message": "later"}},
-                open(os.path.join(b, "meta", "versions_adas", "2026_11_10_11_49_03.json"), "w"))
-        _j.dump({"zone_delta_hours": 3, "start_time": 1794308689576230912, "stop_time": 1794309195130931968,
-                 "adas_version": {"source_fname": "/r/meta/versions_adas/2026_11_10_11_04_16.json",
-                                  "root": {"commit": "096a31c2", "date": "d1", "message": "rebase"}}},
-                open(os.path.join(b, "params.json"), "w"))
+        _j.dump(
+            {"root": {"commit": "614ac398", "date": "d2", "message": "later"}},
+            open(os.path.join(b, "meta", "versions_adas", "2026_11_10_11_49_03.json"), "w"),
+        )
+        _j.dump(
+            {
+                "zone_delta_hours": 3,
+                "start_time": 1794308689576230912,
+                "stop_time": 1794309195130931968,
+                "adas_version": {
+                    "source_fname": "/r/meta/versions_adas/2026_11_10_11_04_16.json",
+                    "root": {"commit": "096a31c2", "date": "d1", "message": "rebase"},
+                },
+            },
+            open(os.path.join(b, "params.json"), "w"),
+        )
         st = BagStore(root)
-        with mock.patch.object(st, "fetch"), mock.patch.object(st, "topics", return_value=[
-                {"topic": "/engineering/adcu/debug/ZMQ/LinuxStats"}]):
+        with (
+            mock.patch.object(st, "fetch"),
+            mock.patch.object(st, "topics", return_value=[{"topic": "/engineering/adcu/debug/ZMQ/LinuxStats"}]),
+        ):
             out = build_info(st, "BAG_2026_11_10_11_04_49")
         self.assertIn("bev стартовал 11:01:10 UTC", out)
         self.assertIn("СБОРКА: adcu_soc_sw 096a31c2", out)
@@ -195,22 +211,28 @@ class TestBuildInfo(unittest.TestCase):
         self.assertIn("LinuxStats есть", out)
 
 
-
 class TestNodeHealth(unittest.TestCase):
     """bag_nodehealth: приращение счётчиков за окно, максимум gauges, сводка нод не в норме."""
 
     def _fr(self, fired, missed, p95, status="STATUS_OK"):
-        return {"nodes[0].name": "Control", "nodes[0].status": status, "nodes[0].reasons[0]": "timer misses",
-                "nodes[0].timers[0].name": "Control/control", "nodes[0].timers[0].status": status,
-                "nodes[0].timers[0].counters[timer.fired_total]": fired,
-                "nodes[0].timers[0].counters[timer.missed_total]": missed,
-                "nodes[0].timers[0].gauges[timer.p95_cb_us]": p95,
-                "nodes[0].subscriptions[0].name": "Control//vehicle/atom/adcu/ChassisPacket",
-                "nodes[0].subscriptions[0].counters[sub.dropped_total]": 0,
-                "nodes[1].name": "Assistant", "nodes[1].status": "STATUS_OK"}
+        return {
+            "nodes[0].name": "Control",
+            "nodes[0].status": status,
+            "nodes[0].reasons[0]": "timer misses",
+            "nodes[0].timers[0].name": "Control/control",
+            "nodes[0].timers[0].status": status,
+            "nodes[0].timers[0].counters[timer.fired_total]": fired,
+            "nodes[0].timers[0].counters[timer.missed_total]": missed,
+            "nodes[0].timers[0].gauges[timer.p95_cb_us]": p95,
+            "nodes[0].subscriptions[0].name": "Control//vehicle/atom/adcu/ChassisPacket",
+            "nodes[0].subscriptions[0].counters[sub.dropped_total]": 0,
+            "nodes[1].name": "Assistant",
+            "nodes[1].status": "STATUS_OK",
+        }
 
     def test_window_deltas_and_overview(self):
         from unittest import mock
+
         frames = [(1000, self._fr(100, 5, 900.0)), (2000, self._fr(1100, 7, 1700.0, "STATUS_DEGRADED"))]
         with mock.patch.object(R, "frames", return_value=iter(frames)):
             out = R.nodehealth("/r", "B", "control")
@@ -226,7 +248,7 @@ class TestRawStruct(unittest.TestCase):
     def _frame(self, size: int, **vals) -> bytes:
         import struct
 
-        from orchestrator.services.bagraw import _PRIM, RAW
+        from orchestrator.services.bags.raw import _PRIM, RAW
 
         buf = bytearray(size)
         for path, typ, off in RAW["navigation/DaDebug"][size][1]:
@@ -235,27 +257,40 @@ class TestRawStruct(unittest.TestCase):
         return bytes(buf)
 
     def test_sizes_match_navigation_headers(self):
-        from orchestrator.services.bagraw import RAW
+        from orchestrator.services.bags.raw import RAW
 
         self.assertEqual(sorted(RAW["navigation/DaDebug"]), [232, 240])  # eebca02 / rides
 
     def test_decode_both_versions(self):
-        from orchestrator.services.bagraw import decode, layout_for
+        from orchestrator.services.bags.raw import decode, layout_for
 
         v = layout_for("/engineering/adcu/debug/ZMQ/navigation/DaDebug")
         for size in (232, 240):
-            f = decode(v, self._frame(size, timestamp_us=3583286362, da_status=12, **{
-                "gates.body_closed": True, "can.ADCU_DA_Mode": 9, "can.ADCU_ACC_Ax_Req": 0.25,
-                "vehicle_speed_kmh": 56.3, "vehicle_signal_age_ms": 4}))
+            f = decode(
+                v,
+                self._frame(
+                    size,
+                    timestamp_us=3583286362,
+                    da_status=12,
+                    **{
+                        "gates.body_closed": True,
+                        "can.ADCU_DA_Mode": 9,
+                        "can.ADCU_ACC_Ax_Req": 0.25,
+                        "vehicle_speed_kmh": 56.3,
+                        "vehicle_signal_age_ms": 4,
+                    },
+                ),
+            )
             self.assertEqual((f["timestamp_us"], f["da_status"], f["can.ADCU_DA_Mode"]), (3583286362, 12, 9))
             self.assertTrue(f["gates.body_closed"])
             self.assertFalse(f["gates.gear_is_drive"])
-            self.assertEqual((f["can.ADCU_ACC_Ax_Req"], f["vehicle_speed_kmh"], f["vehicle_signal_age_ms"]),
-                             (0.25, 56.3, 4))
+            self.assertEqual(
+                (f["can.ADCU_ACC_Ax_Req"], f["vehicle_speed_kmh"], f["vehicle_signal_age_ms"]), (0.25, 56.3, 4)
+            )
         self.assertIn("centerLineHeading", decode(v, self._frame(240))["_layout"])
 
     def test_not_a_struct_falls_through(self):
-        from orchestrator.services.bagraw import decode, layout_for
+        from orchestrator.services.bags.raw import decode, layout_for
 
         v = layout_for("/x/navigation/DaDebug")
         self.assertIsNone(decode(v, b"\x02" * 240))  # bool не 0/1 — не эта структура
@@ -264,3 +299,39 @@ class TestRawStruct(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPassport(unittest.TestCase):
+    def test_lock_pins(self):
+        from orchestrator.services.bags import lock_pins
+
+        lock = (
+            '"navigation/0.14.1-26-gec907d2f@atom/mr-254#ec907d2f%1794517302.5",'
+            ' "appware/2.7.0@atom/stable#8e10%1794498688.9", "adas-spec/1.26.3@atom/stable#1f51%1"'
+        )
+        self.assertEqual(
+            lock_pins(lock),
+            {
+                "navigation": "0.14.1-26-gec907d2f@atom/mr-254",
+                "appware": "2.7.0@atom/stable",
+                "adas-spec": "1.26.3@atom/stable",
+            },
+        )
+
+    def test_passport_cached_only_when_pins_known(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from orchestrator.services.bags import build as B  # passport зовёт build_info своего модуля
+
+        root = Path(tempfile.mkdtemp())
+        (root / "BAG_X").mkdir()
+        store = mock.Mock(root=root)
+        with mock.patch.object(B, "build_info", return_value="СБОРКА: не определить") as bi:
+            B.passport(store, "BAG_X")
+            B.passport(store, "BAG_X")
+        self.assertEqual(bi.call_count, 2)  # без пинов не кэшируем
+        with mock.patch.object(B, "build_info", return_value="пакеты (conan.lock коммита): navigation 1") as bi:
+            B.passport(store, "BAG_X")
+            self.assertEqual(B.passport(store, "BAG_X"), "пакеты (conan.lock коммита): navigation 1")
+        self.assertEqual(bi.call_count, 1)

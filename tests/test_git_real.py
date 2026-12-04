@@ -1,0 +1,210 @@
+"""Реальный git во временной папке: commit_all (ревью кода H2 — в остальных тестах git подменён фейком)."""
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+from orchestrator.core.settings import Settings
+from orchestrator.services.vcs import git as G
+from orchestrator.services.fakes import FakeGitlab
+
+
+def sh(cwd, *a):
+    return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, check=True).stdout
+
+
+class TestCommitAll(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        sh(self.d, "init", "-q")
+        sh(self.d, "config", "user.email", "t@t")
+        sh(self.d, "config", "user.name", "t")
+        open(os.path.join(self.d, "a.txt"), "w").write("1\n")
+        sh(self.d, "add", "a.txt")
+        sh(self.d, "commit", "-qm", "first")
+        self.svc = G.GitService(Settings({}), FakeGitlab([]))
+        self.wt = G.Worktree(path=self.d, branch="b", repo=self.d)
+
+    def test_commit_returns_changed_files(self):
+        open(os.path.join(self.d, "a.txt"), "w").write("2\n")
+        self.assertEqual(self.svc.commit_all(self.wt, "fix"), ["a.txt"])
+        self.assertIn("fix", sh(self.d, "log", "-1", "--format=%s"))
+
+    def test_nothing_staged_is_not_reported_as_previous_commit(self):
+        head = sh(self.d, "rev-parse", "HEAD").strip()
+        open(os.path.join(self.d, "a.txt"), "w").write("3\n")
+        with mock.patch.object(G, "stage_all", lambda path: None):  # как исключённый путь/сабмодуль
+            self.assertEqual(self.svc.commit_all(self.wt, "fix"), [])
+        self.assertEqual(sh(self.d, "rev-parse", "HEAD").strip(), head)
+
+
+class TestIsOwn(unittest.TestCase):
+    """27.11 (ревью): ручной клон с локальным автором человека (.orc/ldw) не считается клоном демона."""
+
+    def test_only_daemon_email_counts(self):
+        from orchestrator.services.vcs import repo as RP
+
+        human, daemon = tempfile.mkdtemp(), tempfile.mkdtemp()
+        for d, email in ((human, "anatoly@mail.ru"), (daemon, "orc@atom.team")):
+            sh(d, "init", "-q")
+            sh(d, "config", "user.email", email)
+        with mock.patch("orchestrator.services.identity.git_author", return_value=("orchestrator", "orc@atom.team")):
+            self.assertFalse(RP._is_own(human))
+            self.assertTrue(RP._is_own(daemon))
+        self.assertFalse(os.path.exists(os.path.join(human, ".git", RP._OWN_MARK)))
+        self.assertTrue(os.path.exists(os.path.join(daemon, ".git", RP._OWN_MARK)))
+
+
+class TestBuildEnv(unittest.TestCase):
+    def test_build_gets_no_daemon_secrets(self):
+        """27.11 (ревью): сборка гоняет тесты модели — пароли демона в её окружение не попадают."""
+        from orchestrator.services.vcs import repo as RP
+
+        with mock.patch.dict(os.environ, {"ATOM_MM_PASSWORD": "s3cret", "ORC_PLAIN": "ok"}):
+            out = RP._bounded("env", timeout=30, shell=True).stdout
+        self.assertNotIn("s3cret", out)
+        self.assertIn("ORC_PLAIN=ok", out)
+
+
+class _Remote(unittest.TestCase):
+    """bare-remote + два клона: «демон» (wt) и «коллега» (other). Ветка MR — feat от main."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.bare = os.path.join(self.root, "remote.git")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.bare], check=True)
+        self.seed = self._clone("seed")
+        self._write(self.seed, "a.cpp", "int a = 1;\n")
+        self._write(self.seed, "conan.lock", json.dumps({"requires": ["x/1.0", "y/1.0"]}, indent=1) + "\n")
+        sh(self.seed, "add", "-A")
+        sh(self.seed, "commit", "-qm", "base")
+        sh(self.seed, "push", "-q", "origin", "HEAD:main")
+        sh(self.seed, "push", "-q", "origin", "HEAD:feat")
+        self.wt_path = self._clone("wt")
+        sh(self.wt_path, "checkout", "-q", "feat")
+        self.svc = G.GitService(Settings({}), FakeGitlab([]))
+        self.wt = G.Worktree(
+            path=self.wt_path,
+            branch="feat",
+            repo=self.wt_path,
+            remote_sha=sh(self.wt_path, "rev-parse", "HEAD").strip(),
+        )
+
+    def _clone(self, name):
+        d = os.path.join(self.root, name)
+        subprocess.run(["git", "clone", "-q", self.bare, d], check=True, capture_output=True)
+        sh(d, "config", "user.email", "t@t")
+        sh(d, "config", "user.name", "t")
+        return d
+
+    @staticmethod
+    def _write(d, f, text):
+        with open(os.path.join(d, f), "w") as fh:
+            fh.write(text)
+
+    def _commit(self, d, f, text, msg, push=None):
+        self._write(d, f, text)
+        sh(d, "add", "-A")
+        sh(d, "commit", "-qm", msg)
+        if push:
+            sh(d, "push", "-q", "origin", f"HEAD:{push}")
+        return sh(d, "rev-parse", "HEAD").strip()
+
+    def _remote(self, branch):
+        return sh(self.bare, "rev-parse", branch).strip()
+
+
+class TestPushWithLease(_Remote):
+    def test_push_fast_forward(self):
+        sha = self._commit(self.wt_path, "a.cpp", "int a = 2;\n", "fix")
+        self.assertTrue(self.svc.push_with_lease(self.wt, "feat"))
+        self.assertEqual(self._remote("feat"), sha)
+
+    def test_lease_protects_colleague_push(self):
+        """Коллега запушил в ветку после нашего fetch — наш push (в т.ч. после rebase) не затирает его."""
+        other = self._clone("other")
+        theirs = self._commit(other, "b.cpp", "int b;\n", "colleague", push="feat")
+        sh(self.wt_path, "fetch", "-q")  # remote-tracking свежий, но lease — на sha нашего fetch
+        self._commit(self.wt_path, "a.cpp", "int a = 3;\n", "ours")
+        sh(self.wt_path, "reset", "-q", "--soft", "HEAD~1")
+        sh(self.wt_path, "commit", "-qm", "ours rewritten")
+        self.assertFalse(self.svc.push_with_lease(self.wt, "feat"))
+        self.assertEqual(self._remote("feat"), theirs)
+
+
+class TestRebaseOnto(_Remote):
+    def _lock(self, x, y):
+        pad = [f"p{i}/1.0" for i in range(4)]  # правки не в соседних строках — построчно сливаются
+        return json.dumps({"requires": [x, *pad, y]}, indent=1) + "\n"
+
+    def test_lockfile_adjacent_edits_reported_as_lockfile(self):
+        self._commit(
+            self.seed,
+            "conan.lock",
+            json.dumps({"requires": ["x/2.0", "y/1.0"]}, indent=1) + "\n",
+            "bump x",
+            push="main",
+        )
+        self._commit(
+            self.wt_path, "conan.lock", json.dumps({"requires": ["x/1.0", "y/2.0"]}, indent=1) + "\n", "bump y"
+        )
+        sh(self.wt_path, "fetch", "-q", "origin", "main")
+        ok, note = self.svc.rebase_onto(self.wt, sh(self.wt_path, "rev-parse", "FETCH_HEAD").strip())
+        self.assertFalse(ok)
+        self.assertEqual(note, "lockfile не сливается построчно (перегенерировать): conan.lock")
+
+    def test_lockfile_conflict_merged_mechanically(self):
+        self._commit(self.seed, "conan.lock", self._lock("x/1.0", "y/1.0"), "spread", push="main")
+        sh(self.wt_path, "pull", "-q", "--no-rebase", "origin", "main")
+        self._commit(self.seed, "conan.lock", self._lock("x/2.0", "y/1.0"), "bump x", push="main")
+        self._commit(self.wt_path, "conan.lock", self._lock("x/1.0", "y/2.0"), "bump y")
+        sh(self.wt_path, "fetch", "-q", "origin", "main")
+        tsha = sh(self.wt_path, "rev-parse", "FETCH_HEAD").strip()
+        ok, note = self.svc.rebase_onto(self.wt, tsha)
+        self.assertTrue(ok, note)
+        self.assertEqual(sh(self.wt_path, "status", "--porcelain").strip(), "")
+        self.assertEqual(sh(self.wt_path, "merge-base", "HEAD", tsha).strip(), tsha)  # ветка поверх target
+        self.assertEqual(json.load(open(os.path.join(self.wt_path, "conan.lock")))["requires"][::5], ["x/2.0", "y/2.0"])
+
+    def test_code_conflict_aborts_clean(self):
+        head = self._commit(self.wt_path, "a.cpp", "int a = 10;\n", "ours")
+        self._commit(self.seed, "a.cpp", "int a = 20;\n", "theirs", push="main")
+        sh(self.wt_path, "fetch", "-q", "origin", "main")
+        ok, note = self.svc.rebase_onto(self.wt, sh(self.wt_path, "rev-parse", "FETCH_HEAD").strip())
+        self.assertFalse(ok)
+        self.assertIn("a.cpp", note)
+        self.assertEqual(sh(self.wt_path, "rev-parse", "HEAD").strip(), head)  # rebase --abort: всё как было
+        self.assertEqual(sh(self.wt_path, "status", "--porcelain").strip(), "")
+
+
+class TestMerge(_Remote):
+    def test_code_conflict_listed_then_finish(self):
+        self._commit(self.wt_path, "a.cpp", "int a = 10;\n", "ours")
+        self._commit(self.seed, "a.cpp", "int a = 20;\n", "theirs", push="main")
+        sh(self.wt_path, "fetch", "-q", "origin", "main")
+        ok, code, deleted, locks, note = self.svc.merge_start(
+            self.wt, sh(self.wt_path, "rev-parse", "FETCH_HEAD").strip()
+        )
+        self.assertTrue(ok, note)
+        self.assertEqual((code, deleted, locks), (["a.cpp"], [], []))
+        self.assertEqual(self.svc.conflict_markers(self.wt, code), ["a.cpp"])
+        self._write(self.wt_path, "a.cpp", "int a = 30;\n")  # «модель разрешила»
+        self.assertEqual(self.svc.conflict_markers(self.wt, code), [])
+        self.assertTrue(self.svc.merge_finish(self.wt, "merge main"))
+        self.assertEqual(len(sh(self.wt_path, "log", "-1", "--format=%P").split()), 2)  # merge-коммит
+
+    def test_abort_restores_branch(self):
+        head = self._commit(self.wt_path, "a.cpp", "int a = 10;\n", "ours")
+        self._commit(self.seed, "a.cpp", "int a = 20;\n", "theirs", push="main")
+        sh(self.wt_path, "fetch", "-q", "origin", "main")
+        self.svc.merge_start(self.wt, sh(self.wt_path, "rev-parse", "FETCH_HEAD").strip())
+        self.svc.merge_abort(self.wt)
+        self.assertEqual(sh(self.wt_path, "rev-parse", "HEAD").strip(), head)
+        self.assertEqual(sh(self.wt_path, "status", "--porcelain").strip(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

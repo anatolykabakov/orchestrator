@@ -23,6 +23,13 @@ services:
       - ../config/secrets.env   # ATOM_ATLASSIAN_PASSWORD / ATOM_MM_PASSWORD (git-ignored, headless-релогин)
     network_mode: "host"
     restart: always
+    # лог контейнера дублирует var/orchestrator.log (его поворачивает housekeeping) — без ротации рос бы без предела
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "2"}
+    # init (tini) PID 1: прибирает зомби — opencode serve и сборки, брошенные родителем (ревью 26.11: [zsh] <defunct>,
+    # _stop ждал «живого» зомби 5 с). Вступает в силу при пересоздании контейнера (docker compose up -d)
+    init: true
     tty: true
     ipc: host
     working_dir: /workspace/atom   # родитель пакета orchestrator → python3 -m orchestrator.cli
@@ -42,7 +49,4 @@ services:
       # напрямую, без proxychains/asus-туннеля. Снять, если корп-доступа у хоста нет (тогда entrypoint
       # сам возьмёт SOCKS:1080, если он поднят).
       - ORC_NO_PROXYCHAINS=1
-      # AIDER_BIN берётся из образа (/usr/local/bin/aider → /opt/aider, python контейнера).
-      # Временный override на /workspace/.orc_aider/aider-run убран: файла нет, а после
-      # ребилда образ сам ставит рабочий враппер (см. Dockerfile).
     command: ["bash", "/workspace/atom/orchestrator/deploy/entrypoint.sh"]

@@ -101,8 +101,7 @@ class TestParallelScheduler(unittest.TestCase):
 
     def test_background_cap_but_chat_exempt(self):
         r = GateRunner(block=["a", "b", "chat"])
-        sched = L.Scheduler(_jobs("a", "b", "chat"), r, _Log(), max_concurrency=1,
-                            priority_jobs=["chat"])
+        sched = L.Scheduler(_jobs("a", "b", "chat"), r, _Log(), max_concurrency=1, priority_jobs=["chat"])
         started, _ = sched.launch(0.0)
         self.assertEqual(sorted(started), ["a", "chat"])  # b ждёт места, чат — вне лимита
         r.gates["a"].set()
@@ -132,16 +131,24 @@ class TestParallelScheduler(unittest.TestCase):
         self.assertEqual(sched.running(), [])  # slow доделан до возврата run_forever
         self.assertTrue(any("slow=ok" in ln for ln in log.lines))
 
-    def test_after_chain_fires_on_finish(self):
-        r = GateRunner()
-        jobs = _jobs("a") + [L.Job(name="b", pipeline="netcheck", trigger_spec={"after": "a"})]
-        sched = L.Scheduler(jobs, r, _Log())
-        sched.launch(0.0)
-        self.assertTrue(_wait_idle(sched))
-        started, outs = sched.launch(0.5)
-        self.assertEqual([o.name for o in outs], ["a"])
-        self.assertEqual(started, ["b"])
-        sched.wait()
+    def test_chat_keeps_running_while_stop_waits_background(self):
+        # 20.11: перезапуск ждал gitlab-comments 40 мин — «@qwen» всё это время без ответа
+        r = GateRunner(block=["slow"])
+        sched = L.Scheduler(_jobs("slow"), r, _Log())
+        ticks = []
+
+        def sleep(_s):
+            ticks.append(1)
+            if len(ticks) == 1:
+                sched._stop = True
+                sched.jobs += _jobs("chat", "late")  # due на следующем тике
+            if r.wait_started("chat", 0.01):
+                r.gates["slow"].set()
+
+        sched.run_forever(clock=lambda: 0.0, sleep=sleep, tick_interval=0)
+        self.assertIn("chat", r.calls)  # чат-джоба стартовала во время останова
+        self.assertNotIn("late", r.calls)  # фоновая — нет
+        self.assertEqual(sched.running(), [])
 
     def test_chat_thread_has_model_priority(self):
         seen = {}
@@ -194,6 +201,31 @@ class TestModelSlots(unittest.TestCase):
         with ms.turn(high=False):  # слот свободен
             pass
 
+    def test_slot_held_by_another_process_is_waited_for(self):
+        """Аудит 28.11: ручной cli в том же контейнере — отдельный процесс; слоты общие через файлы slot-локов."""
+        import subprocess
+        import sys
+        import time as _t
+
+        lock = os.path.join(slots._lockdir(), "model-slot-0.lock")
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                f"import fcntl,time; f=open({lock!r},'w'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(1.5)",
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        ms = slots.ModelSlots(1)
+        t0 = _t.monotonic()
+        with ms.turn(high=True):
+            waited = _t.monotonic() - t0
+        holder.wait()
+        self.assertGreater(waited, 0.8)  # ждал, пока другой процесс не отпустит слот
+
     def test_chat_served_before_waiting_background(self):
         ms = slots.ModelSlots(1)
         order, mu = [], threading.Lock()
@@ -216,7 +248,7 @@ class TestModelSlots(unittest.TestCase):
         self.assertEqual(order, ["chat", "bg"])
 
     def test_opencode_run_goes_through_global_slot(self):
-        from orchestrator.services.opencode import OpencodeService
+        from orchestrator.services.engines.opencode import OpencodeService
 
         cur, peak, mu = [0], [0], threading.Lock()
 
@@ -233,7 +265,7 @@ class TestModelSlots(unittest.TestCase):
         slots.configure(1)
         try:
             svc = OpencodeService()
-            with mock.patch("orchestrator.services.opencode.subprocess.run", fake_run):
+            with mock.patch("orchestrator.services.engines.opencode.subprocess.run", fake_run):
                 ts = [threading.Thread(target=svc.ask, args=("q",)) for _ in range(4)]
                 for t in ts:
                     t.start()
@@ -319,3 +351,30 @@ class TestSharedStateThreads(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBackgroundCap(unittest.TestCase):
+    def test_second_slot_only_for_priority(self):
+        import threading
+        import time as _t
+
+        ms = slots.ModelSlots(2, background=1)
+        ms.acquire(high=False)  # тяжёлый фоновый ход держит слот
+        got = []
+
+        def bg():
+            ms.acquire(high=False)
+            got.append("bg")
+            ms.release()
+
+        th = threading.Thread(target=bg)
+        th.start()
+        _t.sleep(0.2)
+        self.assertEqual(got, [])  # второй фоновый ждёт, хотя слот свободен
+        ms.acquire(high=True)  # чат проходит сразу
+        got.append("chat")
+        ms.release()
+        self.assertEqual(got, ["chat"])
+        ms.release()  # первый фоновый закончил — второй пошёл
+        th.join(2)
+        self.assertEqual(got, ["chat", "bg"])

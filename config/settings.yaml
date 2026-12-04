@@ -20,16 +20,18 @@ review:
   max_rounds: 1             # моих ответов в треде, дальше — к владельцу аккаунта
 
 # задача = сессия opencode; сжатие истории при подходе к окну (262k) — сам opencode
-# (~/.config/opencode/opencode.json: compaction.auto, limit.context/output у модели)
+# (~/.config/orc/opencode/opencode.json: compaction.auto, limit.context/output у модели)
 loop:
   # джобы идут параллельно, каждая в своём потоке; сколько ФОНОВЫХ джоб одновременно (чат-джобы
   # из priority_jobs в лимит не входят — не ждут сборки fix-*). Джоба ещё идёт — повторно не стартует
   max_concurrency: 4
-  # ходов модели одновременно на весь демон (у локального qwen 2 слота и он медленный); ждущий
-  # ход чата берёт слот раньше фоновых
-  model_slots: 1
+  # ходов модели одновременно на весь демон (у сервера qwen 2 слота по 262k); фоновым — не больше
+  # model_slots_background, остальное — только приоритетным (priority_jobs): чат не ждёт тяжёлых ходов
+  model_slots: 2
+  model_slots_background: 1
   priority_jobs:
     - chat
+    - gitlab-chat
     - gitlab-chat
 digest:
   sessions: true             # статус задачи с MR — ход в её сессии opencode (иначе только батч)
@@ -55,17 +57,56 @@ runbooks:
 # Рунбук на ЮЗКЕЙС (контекст + граблы) — читается первым,
 # скармливается в т.ч. кодеру (anti-галлюцинация, кросс-репо: adcu_soc_sw).
 usecase_runbooks:
-  mr_review: config/runbooks/usecases/mr_review.md
-  fix_comments: config/runbooks/usecases/fix_comments.md
   fix_pipeline: config/runbooks/usecases/fix_pipeline.md
-  chat: config/runbooks/usecases/chat.md
+# inbox — вход от людей (agents/inbox): общие лимиты адаптеров и очередь фоновой работы work.
+inbox:
+  # @qwen в MM с этими словами — «похоже на работу»: «взял» сразу, тот же ход — в очередь work (джоба work)
+  work_per_run: 1            # задач очереди за прогон джобы work
+  work_attempts: 2           # попыток на задачу; дальше failed и «❗ к тебе»
+  # просьба завести задачу в треде MM (модель отвечает «ЗАДАЧА: …») → тикет на меня (пересказ треда — ход модели)
+  ticket_project: ADAS
+  ticket_type: Task
+  ticket_fields:             # обязательные поля проекта при создании (ADAS: Team = ADAS Appware)
+    customfield_10111: 1455
+  chat_attempts: 3           # сбоев на одном сообщении MM, дальше — помечаем и пишем ошибку в тред
+# Правки по ревью: не больше N правок за один ход кодера (как autofix orchestra) — длинный список задач
+# локальная модель делает хуже; остальные треды берёт следующий прогон (без ответа и без дедупа).
+gitlab_comments:
+  max_fixes_per_mr: 5
+# Комментарии людей в моих тикетах Jira (как треды ревью в MR): свежие — не старше max_age_days,
+# тикетов за прогон — max_tickets_per_run.
+# закрытие моих тикетов, когда все MR задачи смержены (agents/care/tickets/close.py): задача демона (есть план —
+# известен набор реп) — сами, комментарий «что сделано, MR смержены, закрываю»; задача руками — вопрос в канал,
+# закрытие командой «@qwen закрой ADAS-N»
+# ревью задачи целиком (agents/care/tickets/task_review.py): тикет ↔ все её MR при каждом новом коммите/MR; пробел —
+# только с дословной цитатой из тикета; пробел с открытым MR → work в сессии задачи, иначе — к тебе.
+# Закрытие (jira_close) ждёт чистого ревью текущего набора MR и берёт его summary в комментарий
+task_review:
+  enabled: true
+  max_per_run: 2
+  max_diff_chars: 150000
+  max_autofix: 1              # автоправок по пробелам ревью на тикет; дальше — только «❗ к тебе»
+lessons:
+  auto_accept_h: 24           # окно на вето («отклони уроки ADAS-N»): дальше уроки в SKILL.md с коммитом сами
+jira_close:
+  review_status: "In Review"   # «@qwen в ревью ADAS-N» — задача на анализ с полными выводами
+  status: "Готово"           # имя статуса или перехода (из In Review: Done without release → Готово)
+  auto: true                 # задачи демона закрывать без вопроса
+  tickets_cache_s: 300       # кэш «мои тикеты» (jira.poll), общий для jira-comments/ревью/закрытия/дайджеста
+  mrs_cache_s: 600           # кэш «тикет → MR» (общий с task_review): поиск MR у GitLab с лимитом, иначе 429
+  hint: true                 # к вопросу «закрыть?» — подсказка модели: не видно ли по описанию работы без MR
+jira_comments:
+  max_age_days: 30
+  max_tickets_per_run: 3
+  max_works: 3               # задач `work` (правка/анализ) за тикет за прогон; остальное — следующим прогоном
 # Движок ходов по юзкейсу (тонкий роутер, agents/taskctx.engine): opencode — qwen локально,
 # claude — Claude Code по подписке `claude`. Юзкейс целиком на одном движке (одна сессия задачи).
 engines:
   default: opencode
   # task: claude
   # review: claude          # первое ревью через /code-review (находит больше, чем qwen)
-  # fix_comments: claude
+  # gitlab_comments: claude
+  # session_review: claude  # ревьюер сессий (agents/infra/session_review): процесс, не код — модель любая
 # модель Claude Code: пусто — по умолчанию (opus); напр. claude-sonnet-5-5 — дешевле по лимитам
 claude:
   model: ""
@@ -77,7 +118,7 @@ coder:
   opencode_model: local-server/halogen-qwen3.8-flash-next
   timeout: 3000
 # Общий каталог реп — cwd всех сессий задач (задача = одна сессия opencode на тикет, правки
-# прямо в рабочих репах; docs/task_session_plan.md). Репа <group>/<имя> берётся из
+# прямо в рабочих репах; docs/archive/task_session_plan.md). Репа <group>/<имя> берётся из
 # <workspace>/<имя>; нет — оркестратор клонирует её туда же (полная история).
 workspace: ~/atom
 # Репы в фокусе задач (список в промпте task) и нестандартные пути.
@@ -91,6 +132,13 @@ checkouts:
   adas/software/navigation/navigation: ~/atom/navigation
   adas/software/calibration-and-mapping/local_map_builder: ~/atom/local_map_builder
   adas/mw/adcu/adcu_soc_sw: ~/atom/adcu_soc_sw
+# Формат коммита/заголовка MR и ветки задачи по правилам репы ({key}, {title}; ветка — {key}, {topic} из заголовка
+# шага). Нет репы — «{key}: {title}» и orc/{key}.
+repo_style:
+  adas/software/appware:
+    commit: "[{key}]: {title}"
+    branch: "{key}/{topic}"
+
 # Build-gate перед пушем фикса (ловит невалидный/невыдуманный код). Команда на репо,
 # запускается в рабочем дереве; пусто = гейта нет. ADAS собирается в docker — впиши свою.
 builds:
@@ -105,6 +153,19 @@ fix_pipeline:
     # пакеты: экспериментальный conan-пакет <pkg>/<ver>@atom/mr-<iid>
     adas/*:
       - cpp_publish
+  # упавшие джобы, которые демон просто перезапускает (HIL на стенде падает по стенду, не по коду):
+  # проект/glob → шаблоны имён; порядок = порядок перезапуска (гейт test-status — после auto_tests);
+  # не больше max_job_retries на (head, джобу)
+  retry_jobs:
+    adas/mw/adcu/adcu_soc_sw:
+      - auto_tests::neo-*
+      - test-status::neo*
+  max_job_retries: 2
+  # Ссылки на сабмодули из этих проектов bump_deps поднимает сам, когда ссылка стоит на коммите
+  # открытого MR сабмодуля, а его ветка ушла вперёд (только вперёд, один кандидат). Конфликт ссылки
+  # при слиянии (обе стороны сдвинули) снимается для любого сабмодуля: берётся потомок, разошлись — человеку.
+  submodules:
+    - adas/mw/adcu/ft_project_atom_addon
   # пакет → проект GitLab: пин на сборку MR (`@atom/mr-N`) после мержа поднимается на стабильный пакет тега
   packages:
     ldw: adas/software/feature_implementation/ldw
@@ -112,12 +173,80 @@ fix_pipeline:
     local_map_builder: adas/software/calibration-and-mapping/local_map_builder
     adas-spec: adas/adas-spec
     appware: adas/software/appware
+    # пакеты переезда adcu на appware 2.7.0 (adcu_soc_sw!2830 — пины на каналы MR модулей)
+    blis: adas/software/feature_implementation/BLIS
+    rcta: adas/software/feature_implementation/rcta
+    sensors_functions_status: adas/software/feature_implementation/sfs
+    sea: adas/software/feature_implementation/sea
+    suggest: adas/software/feature_implementation/suggest
+    turning_assistant: adas/software/feature_implementation/turning-assistant
+    tsr: adas/mw/adcu/sw/tsr
+    tlr: adas/mw/adcu/sw/tlr
+    parking_node: adas/mw/adcu/sw/parking_node
+    dms: adas/mw/adcu/sw/dms
+    rc: adas/software/rc  # RC-нода, вынесена из adcu (ADAS-55566)
+    dms_aw_perception: adas/software/dms/dms_aw_perception
 
 # Уведомление «что сделал» — одно сообщение на прогон (строка на действие; ❗ — к человеку).
+# редактор перед публикацией (agents/editor, config/prompts/editor.md): всё, что бот пишет в GitLab / Jira, проходит
+# короткий ход «перепиши для человека» (приоритетный слот); ссылки, `код`, path:line, !N, тикеты, sha, числа — дословно,
+# иначе публикуется исходник. where — куда; min/max_chars — короче/длиннее не трогаем
+editor:
+  enabled: true
+  where: [gitlab, jira]
+  min_chars: 160
+  max_chars: 6000
+  timeout_s: 300
+
+# джобы по событиям (agents/care/wake): watch (10 мин) — единственный опрос GitLab/Jira, события будят нужные джобы
+# по их MR / тикету; здесь — раз во сколько минут полный обход (страховка и то, что событием не видно)
+event_jobs:
+  gitlab-comments: 120
+  fix-pipeline: 60
+  precheck: 240
+  mr-review: 180
+  jira-comments: 120
+  task-review: 120
+
 notify:
   channel: oec8yhx4s78ifqnzzaw7dqz3pr  # ~orchestrator (team atom); self — ЛС себе; пусто — не слать
+  # отчёты по уровням (runtime/notify): рутина — в лог, работа — тредом на тикет/MR, ❗/✅ — в канал со ссылкой на тред;
+  # false — как раньше, всё строками в канал. Свои правила: log_patterns / channel_patterns (regex по тексту строки)
+  threads: true
   skip_jobs:
     - chat
     - gitlab-chat
     - gitlab_chat
     - digest
+
+# Рамки автономии (core/autonomy.py): действие → кто просит (owner — я, other — другие / событие) → режим
+# auto — сам; notify — сам + строка мне; ask — «❗ к тебе»; off — не делать. По умолчанию — таблица DEFAULTS в коде:
+# answer/read — сам; fix_my_mr, task_my_ticket — сам (по просьбе других — с отчётом); new_ticket от других — спросить;
+# retry_ci — сам; pin_rollback, merge, force_push, close_ticket — спросить. Переопределение, например:
+# autonomy:
+#   pin_rollback: {owner: auto, other: auto}
+#   fix_my_mr: {other: ask}
+# Осторожный старт (17.11.2026): по чужой просьбе правку моего MR и задачу по моему тикету — сначала спрашивать;
+# ослабить до notify после 3–5 удачных случаев (журнал вмешательств / строки «❗ к тебе»).
+# 20.11.2026: осторожный старт снят — правка моего MR и задача по моему тикету по чужой просьбе — notify (сам +
+# строка мне), как в DEFAULTS: за неделю 31 правка сам без откатов, а ask давал половину «❗ к тебе» (40 из 79).
+# Спрашивать остаётся только необратимое: merge, force_push, close_ticket, pin_rollback, накат по чужой просьбе.
+autonomy: {}
+
+# Постоянный `opencode serve` для ходов демона (services/engines/opencode_server, 23.11): MCP не переподключается каждый ход —
+# каталог инструментов 1 раз вместо 5–8 за сессию, без «Unknown tool»; таймаут — session.interrupt на сервере; сервер
+# недоступен — ход по-старому (--standalone). Свой порт: 49374 занят opencode хоста.
+opencode:
+  server: true
+  server_port: 49480
+  # reasoning_effort модели по агенту хода (варианты low|medium|xhigh — в opencode.json, deploy/install.sh);
+  # default — для агентов без строки. xhigh велит модели «думать тщательно, проверять альтернативы», medium —
+  # без указаний, low — «кратко, сразу к выводу». Выбор — A/B 26.11 (docs/eval/effort_ab.md)
+  effort:
+    default: xhigh
+    triage: medium  # A/B 26.11: вердикты 18/20 как у xhigh, рассуждений −37%; ходы с кодом — xhigh (medium хуже компилировал)
+    # 28.11 (ревью сессий 25–27.11: рассуждения 35–67% сессии почти во всех 21, правило «~10 строк» не работает):
+    # агенты без правки кода — чтение, план, ответы, чат — medium, как triage; orc-dev (правки) — default xhigh.
+    # Порядок выбора: вид хода (oc-<вид>-…) → агент → default, так что triage и прочие виды переопределяют это.
+    orc-reader: medium
+    orc-chat: medium

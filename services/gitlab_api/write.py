@@ -21,6 +21,7 @@ class WriteMixin:
     def create_mr(
         self, project: str, source: str, target: str, title: str, description: str = "", role: str = "task"
     ) -> str:
+        uid = self.my_id()
         r = self.cli.json(
             "POST",
             f"/api/v4/projects/{self._enc(project)}/merge_requests",
@@ -29,6 +30,9 @@ class WriteMixin:
                 "target_branch": target,
                 "title": title,
                 "description": mark(description, role),
+                # мой MR — assignee я: «мои MR», ревью/доработка демона ищут по автору ИЛИ assignee, а в проектах
+                # без автоназначения (adcu-smoke-test-deploy!33) MR висел без assignee
+                **({"assignee_id": uid} if uid else {}),
             },
         )
         return f"{project}!{r['iid']}" if r and r.get("iid") else ""
@@ -45,12 +49,38 @@ class WriteMixin:
         self.replies.append({"mr": mr_id, "thread": thread_id, "text": text})
         return _note_id(r)
 
+    def edit_note(self, mr_id: str, note_id: str, text: str, role: str = "chat"):
+        """Правка своей ноты в MR (ответ «взял в работу» → итог): та же пометка ИИ, что у reply_thread; AGENT_MARK —
+        в тексте вызывающего (по нему qwen_threads отличает реплики бота от команд)."""
+        proj, iid = self._parts(mr_id)
+        self.cli.json(
+            "PUT",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes/{note_id}",
+            body={"body": mark(text, role)},
+        )
+
+    def react_note(self, mr_id: str, note_id: str, emoji: str):
+        proj, iid = self._parts(mr_id)
+        self.cli.json(
+            "POST",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes/{note_id}/award_emoji",
+            body={"name": emoji},
+        )
+
+    def unreact_note(self, mr_id: str, note_id: str, emoji: str):
+        """Снять свою реакцию: id награды — из списка (своя — по моему логину)."""
+        proj, iid = self._parts(mr_id)
+        base = f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes/{note_id}/award_emoji"
+        me = self.me()
+        for a in self.cli.json("GET", base) or []:
+            if a.get("name") == emoji and (a.get("user") or {}).get("username") == me:
+                self.cli.json("DELETE", f"{base}/{a['id']}")
+
     def resolve_thread(self, mr_id: str, thread_id: str):
         proj, iid = self._parts(mr_id)
         self.cli.json(
             "PUT",
-            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions/{thread_id}"
-            "?resolved=true",
+            f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions/{thread_id}" "?resolved=true",
         )
         self.resolved.append((mr_id, thread_id))
 
@@ -63,12 +93,17 @@ class WriteMixin:
         if path and line:
             refs = (self.cli.json("GET", base) or {}).get("diff_refs") or {}
             if refs.get("head_sha"):
-                pos = {"position_type": "text", "base_sha": refs.get("base_sha"),
-                       "start_sha": refs.get("start_sha"), "head_sha": refs["head_sha"],
-                       "new_path": path, "old_path": path, "new_line": int(line)}
+                pos = {
+                    "position_type": "text",
+                    "base_sha": refs.get("base_sha"),
+                    "start_sha": refs.get("start_sha"),
+                    "head_sha": refs["head_sha"],
+                    "new_path": path,
+                    "old_path": path,
+                    "new_line": int(line),
+                }
                 try:
-                    return _note_id(self.cli.json("POST", f"{base}/discussions",
-                                                  body={"body": note, "position": pos}))
+                    return _note_id(self.cli.json("POST", f"{base}/discussions", body={"body": note, "position": pos}))
                 except urllib.error.HTTPError:
                     pass  # строки нет в диффе — общим комментом
         where = (f"`{path}:{line}` — " if line else f"`{path}` — ") if path else ""  # без строки — без «:0»
@@ -77,22 +112,29 @@ class WriteMixin:
     def post_note(self, mr_id: str, text: str, role: str = "assistant"):
         """Общий комментарий MR (не тред на строке)."""
         proj, iid = self._parts(mr_id)
-        self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes",
-                      body={"body": mark(text, role)})
+        self.cli.json(
+            "POST", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/notes", body={"body": mark(text, role)}
+        )
 
     def approvals(self, mr_id: str) -> dict:
         """{user_has_approved, user_can_approve} для меня; {} — не прочиталось."""
         proj, iid = self._parts(mr_id)
         a = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approvals") or {}
-        return {"user_has_approved": bool(a.get("user_has_approved")),
-                "user_can_approve": a.get("user_can_approve")} if a else {}
+        return (
+            {"user_has_approved": bool(a.get("user_has_approved")), "user_can_approve": a.get("user_can_approve")}
+            if a
+            else {}
+        )
 
     def approve(self, mr_id: str, sha: str = "") -> bool:
         """Апрув от моего имени; sha — только если head не сдвинулся (GitLab отклонит иначе)."""
         proj, iid = self._parts(mr_id)
         try:
-            self.cli.json("POST", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approve",
-                          body={"sha": sha} if sha else {})
+            self.cli.json(
+                "POST",
+                f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/approve",
+                body={"sha": sha} if sha else {},
+            )
             return True
         except urllib.error.HTTPError:
             return False
@@ -106,10 +148,6 @@ class WriteMixin:
             body={"description": body},
         )
         self.descriptions[mr_id] = body
-
-    def push(self, mr_id: str):
-        # push — это git в чекауте, не API; делает coder-flow. Здесь только трек.
-        self.pushes.append(mr_id)
 
     def rebase(self, mr_id: str, wait: float = 180.0, poll: float = 3.0) -> str:
         """Серверный rebase (API, без чекаута). Асинхронный: PUT лишь ставит его в очередь — ждём конца

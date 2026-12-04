@@ -36,16 +36,6 @@ class IntervalTrigger(Trigger):
         return self.anchor + k * self.every_s
 
 
-class AtTrigger(Trigger):
-    """Разовый запуск в момент ts (one-shot): due при now>=ts, потом None."""
-
-    def __init__(self, ts: float):
-        self.ts = ts
-
-    def next_after(self, now: float) -> float | None:
-        return self.ts if now <= self.ts else None
-
-
 class DailyTrigger(Trigger):
     """Раз в день в HH:MM локального времени."""
 
@@ -63,15 +53,15 @@ class DailyTrigger(Trigger):
             ts = (target + datetime.timedelta(days=1)).timestamp()
         return ts
 
+    def last_slot(self, now: float) -> float:
+        """Последний наступивший слот (сегодня, если HH:MM уже прошло, иначе вчера) — для догона (O3)."""
+        import datetime
 
-class AfterTrigger(Trigger):
-    """Цепочка: запускается по событию job.finished:<name> (не по времени)."""
-
-    def __init__(self, job: str):
-        self.job = job
-
-    def next_after(self, now: float) -> float | None:
-        return None  # событийный; Scheduler дернёт при финише зависимого job
+        dt = datetime.datetime.fromtimestamp(now)
+        target = dt.replace(hour=self.hour, minute=self.minute, second=0, microsecond=0)
+        if target.timestamp() > now:
+            target -= datetime.timedelta(days=1)
+        return target.timestamp()
 
 
 _DUR = re.compile(r"^\s*(\d+)\s*([smhd])\s*$")
@@ -86,7 +76,8 @@ def parse_duration(text: str) -> float:
 
 
 def build_trigger(spec) -> Trigger:
-    """spec: 'manual' | {interval: 30m} | {daily: '09:00'} | {at: <ts>} | {after: job}."""
+    """spec: 'manual' | {interval: 30m} | {daily: '09:00'}. at/after убраны 27.11 (ревью): ни одна джоба их не
+    задавала, а after по имени джобы не срабатывал вовсе (finished — имена пайплайнов)."""
     if spec in (None, "manual"):
         return ManualTrigger()
     if isinstance(spec, dict):
@@ -95,10 +86,6 @@ def build_trigger(spec) -> Trigger:
         if "daily" in spec:
             hh, _, mm = str(spec["daily"]).partition(":")
             return DailyTrigger(int(hh), int(mm or 0))
-        if "at" in spec:
-            return AtTrigger(float(spec["at"]))
-        if "after" in spec:
-            return AfterTrigger(str(spec["after"]))
     if isinstance(spec, str):  # голая строка-длительность = интервал
         return IntervalTrigger(parse_duration(spec))
     raise ValueError(f"не распознан триггер: {spec!r}")

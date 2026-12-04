@@ -62,7 +62,7 @@ description: Карта репы navigation (DA/ACC): control, ACC-солвер�
 - Входы: `/vehicle/atom/adcu/ChassisPacket`, `…/LocalMapBuilder/LocalMap`, `…/Localization/{Odometry,FusedOdometry}`.
 - Внутренние TW-топики (`navigation/chassis_command` и т.п.) в бэг не попадают.
 - `navigation/DaDebug` (10 Гц) — сырая структура `DaDebugSnapshot` (`da_debug_snapshot.hpp`), `bag_read`/`bag_grep`/
-  `bag_stats` её разбирают (`services/bagraw.py`, 240 байт — rides, 232 — eebca02): `da_status`, `acc_status`,
+  `bag_stats` её разбирают (`services/bags/raw.py`, 240 байт — rides, 232 — eebca02): `da_status`, `acc_status`,
   `controls.lon_active/lat_active`, `gates.*` (почему нельзя включить), `hmi.*`, `can.ADCU_DA_Mode`/`ADCU_ACC_Mode`/
   `ADCU_ACC_Ax_Req` (что ушло в CAN), `cipv_exists/cipv_distance_m`, `vehicle_speed_kmh`, `target_speed_kmh`,
   `vehicle_signal_count/age_ms`. Покадровая разметка «DA активен» и причин отказа — по нему.
@@ -83,3 +83,9 @@ description: Карта репы navigation (DA/ACC): control, ACC-солвер�
 - Пакеты `…@atom/mr-254` собираются из merge-ref MR (`refs/merge-requests/254/merge`) — хеша может не быть в ветке.
 - Если реплеится planner state, `DANode` не запускает Assistant (`da_node.cpp:290`).
 - `da_topic_adapter` публикует AW-сообщения из TW-потока (`da_node.cpp:541`).
+
+## Грабли из задач
+
+- Отладочные поля /navigation/DaDebug едут в бэг через protobuf adas-spec (DaDebugSnapshot): поле, которого нет в navigation_api.proto или которое не перенесено в convertToPOD/convertFromPOD (src/adas_bridge/src/conversions.cpp), молча теряется и в бэге всегда показывает дефолт. Проверка — round-trip тест DaDebugSnapshotConversion.RoundTripsThroughProtobufWire, ctest -R conversions. (ADAS-54775)
+- Версия conan-пакета adas-spec берётся из git-тега репы: после мержа в main пакет ещё не опубликован, и бампить пин в navigation (conanfile.py) не на что, пока не выпущен тег. Порядок: MR в adas-spec → тег/релиз → бамп пина и заполнение конверсии в navigation. (ADAS-54775)
+- Ноды DA/ACC в appware тикают полную частоту независимо от активности функции (Control 100 Гц, ACCPlanner/DataProcessor/Assistant 50 Гц при lon_active=False и lat_active ни разу) — их CPU на парковке это тактовая стоимость нод, а не стоимость манёвра; проверяй по NodeHealth (частота тиков, пропуски, p95), а не по статусу функции. (ADAS-55753)

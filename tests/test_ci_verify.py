@@ -5,17 +5,22 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services import ci_verify as V
+from orchestrator.services.vcs import ci_verify as V
 
 
 class TestSnapshot(unittest.TestCase):
     def test_dirty_tree_snapshot_keeps_head(self):
         d = tempfile.mkdtemp(prefix="civ_")
-        g = lambda *a: subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", *a],
-                                      check=True, capture_output=True, text=True).stdout.strip()
+        g = lambda *a: subprocess.run(
+            ["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
         g("init", "-q")
         open(os.path.join(d, "a"), "w").write("1")
-        g("add", "-A"); g("commit", "-qm", "i")
+        g("add", "-A")
+        g("commit", "-qm", "i")
         head = g("rev-parse", "HEAD")
         cwd = os.getcwd()
         os.chdir(d)

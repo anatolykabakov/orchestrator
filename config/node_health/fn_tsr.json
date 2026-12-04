@@ -1,0 +1,240 @@
+{
+ "name": "tsr",
+ "title": "TSR",
+ "enabled": false,
+ "source": "reqs: SRS/SRS - TSR.md",
+ "core_signals": [
+  "ADCU_TSROnOffSts",
+  "ADCU_TSR_Failure_sts"
+ ],
+ "info_signals": [
+  "ADCU_TSROnOffSts",
+  "ADCU_TSR_Failure_sts",
+  "ADCU_TSRAutoSpdSts",
+  "ADCU_TSROnlySpeedlimitSts"
+ ],
+ "requirements": {
+  "ADAS.TSR.SM.REQ.004": {
+   "title": "недоступность входов (Valid = Invalid) → Failure",
+   "ref": "SRS/SRS - TSR.md:194",
+   "checks": [
+    {
+     "desc": "входы невалидны ≥ 1 с при TSR не OFF → ADCU_TSROnOffSts = INVALID",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "!=",
+      "value": "OFF"
+     },
+     "if": {
+      "any": [
+       {
+        "sig": "IBS_VehicleSpeedValid",
+        "op": "in",
+        "value": [
+         "INVALID",
+         "INVALID"
+        ]
+       },
+       {
+        "sig": "ACU_YawRateStatus",
+        "op": "in",
+        "value": [
+         "INVALID",
+         "INVALID"
+        ]
+       },
+       {
+        "sig": "EPS_SteeringGearAngleValid",
+        "op": "in",
+        "value": [
+         "INVALID",
+         "INVALID"
+        ]
+       },
+       {
+        "sig": "EPS_SteeringGearAngleSpdValid",
+        "op": "in",
+        "value": [
+         "INVALID",
+         "INVALID"
+        ]
+       }
+      ]
+     },
+     "then": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "after_ms": 1000
+    }
+   ]
+  },
+  "ADAS.TSR.SM.REQ.009": {
+   "title": "выход Failure: OnOffSts = INVALID и Failure_sts = SENSOR_BLOCKED",
+   "ref": "SRS/SRS - TSR.md:206",
+   "checks": [
+    {
+     "desc": "ADCU_TSR_Failure_sts ≠ NO_FAILURE ≥ 1 с → ADCU_TSROnOffSts = INVALID",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TSR_Failure_sts",
+      "op": "!=",
+      "value": "NO_FAILURE"
+     },
+     "if": {
+      "sig": "ADCU_TSR_Failure_sts",
+      "op": "!=",
+      "value": "NO_FAILURE"
+     },
+     "then": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "after_ms": 1000
+    },
+    {
+     "desc": "ADCU_TSROnOffSts = INVALID ≥ 1 с → ADCU_TSR_Failure_sts = SENSOR_BLOCKED",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "if": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "then": {
+      "sig": "ADCU_TSR_Failure_sts",
+      "op": "==",
+      "value": "SENSOR_BLOCKED"
+     },
+     "after_ms": 1000
+    }
+   ]
+  },
+  "ADAS.TSR.SM.REQ.013": {
+   "title": "выход Standby/Active: OnOffSts = ON и Failure_sts = NO_FAILURE",
+   "ref": "SRS/SRS - TSR.md:173",
+   "checks": [
+    {
+     "desc": "ADCU_TSROnOffSts = ON → ADCU_TSR_Failure_sts = NO_FAILURE (допуск 1 с)",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "==",
+      "value": "ON"
+     },
+     "if": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "==",
+      "value": "ON"
+     },
+     "then": {
+      "sig": "ADCU_TSR_Failure_sts",
+      "op": "==",
+      "value": "NO_FAILURE"
+     },
+     "after_ms": 1000
+    }
+   ]
+  },
+  "ADAS.TSR.SM.REQ.010": {
+   "title": "выход Off: OnOffSts = OFF и Failure_sts = NO_FAILURE",
+   "ref": "SRS/SRS - TSR.md:215",
+   "checks": [
+    {
+     "desc": "ADCU_TSROnOffSts = OFF → ADCU_TSR_Failure_sts = NO_FAILURE (допуск 1 с)",
+     "kind": "implies",
+     "scope": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "==",
+      "value": "OFF"
+     },
+     "if": {
+      "sig": "ADCU_TSROnOffSts",
+      "op": "==",
+      "value": "OFF"
+     },
+     "then": {
+      "sig": "ADCU_TSR_Failure_sts",
+      "op": "==",
+      "value": "NO_FAILURE"
+     },
+     "after_ms": 1000
+    }
+   ]
+  }
+ },
+ "not_checked": {
+  "TSR-FUN-REQ-140": "общее описание машины состояний — проверяется дочерними SM.REQ",
+  "TSR-FUN-REQ-010": "включение по умолчанию / вручную через SWP: входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "TSR-FUN-REQ-030": "набор опций пользователя — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "TSR-FUN-REQ-060": "показ знаков только при прямолинейном движении — выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "TSR-FUN-REQ-160": "уведомление о превышении с учётом offset — выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "TSR-FUN-REQ-070": "режимы автоустановки скорости — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "TSR-FUN-REQ-120": "запрос к ACC/DA — ADCU_TSRCruiseSpdReq и уставки ACC/DA в беге нет",
+  "TSR-FUN-REQ-150": "сохранение настроек между циклами ПО — нужен рестарт ADCU с известной настройкой (сценарий, не бег)",
+  "TSR-FUN-REQ-130": "уведомление о неисправности — выходная пара состояний проверяется в ADAS.TSR.SM.REQ.009; звук в беге не виден",
+  "ADAS.TSR.INIT.REQ.001": "Off на старте — переходное состояние на включении ADCU, в беге старт ADCU не записан",
+  "ADAS.TSR.INIT.REQ.002": "CGW_VehicleState в беге нет",
+  "ADAS.TSR.INIT.REQ.003": "условия доступности на старте — старт ADCU не в беге; в ходе езды — тот же критерий в SM.REQ.004 (обратное направление не проверяется: loc_TSR_fault внутренний)",
+  "ADAS.TSR.INIT.REQ.004": "loc_TSR_fault — внутренний флаг, в беге нет",
+  "ADAS.TSR.INIT.REQ.005": "чтение конфигурации — внутреннее",
+  "ADAS.TSR.INIT.REQ.006": "TSRstatus — внутренний параметр конфигурации",
+  "ADAS.TSR.INIT.REQ.007": "loc_TSR_fault — внутренний флаг, в беге нет",
+  "ADAS.TSR.INIT.REQ.008": "тот же набор условий, что SM.REQ.004 — критерий там (на старте ADCU бег не пишется)",
+  "ADAS.TSR.SM.REQ.001": "выход из Failure при всех Valid требует ещё loc_TSR_fault == 0 (внутренний, напр. блокировка камеры) — без него ложные нарушения",
+  "ADAS.TSR.SM.REQ.012": "то же, что SM.REQ.001: условие включает внутренний loc_TSR_fault",
+  "ADAS.TSR.SM.REQ.002": "состояния Standby/Active (и Active.Display/NoDisplay) по выходу неразличимы: оба — ADCU_TSROnOffSts = ON; подсостояние видно только по ADCU_TSR_Type, которого нет в беге",
+  "ADAS.TSR.SM.REQ.003": "состояния Standby/Active (и Active.Display/NoDisplay) по выходу неразличимы: оба — ADCU_TSROnOffSts = ON; подсостояние видно только по ADCU_TSR_Type, которого нет в беге",
+  "ADAS.TSR.SM.REQ.006": "состояния Standby/Active (и Active.Display/NoDisplay) по выходу неразличимы: оба — ADCU_TSROnOffSts = ON; подсостояние видно только по ADCU_TSR_Type, которого нет в беге",
+  "ADAS.TSR.SM.REQ.007": "состояния Standby/Active (и Active.Display/NoDisplay) по выходу неразличимы: оба — ADCU_TSROnOffSts = ON; подсостояние видно только по ADCU_TSR_Type, которого нет в беге",
+  "ADAS.TSR.SM.REQ.008": "состояния Standby/Active (и Active.Display/NoDisplay) по выходу неразличимы: оба — ADCU_TSROnOffSts = ON; подсостояние видно только по ADCU_TSR_Type, которого нет в беге",
+  "ADAS.TSR.SM.REQ.011": "Active→Failure: то же условие, что SM.REQ.004 (Standby/Active по выходу неразличимы) — критерий в SM.REQ.004",
+  "ADAS.TSR.SM.REQ.005": "IVI_TSROnOffSet в беге нет; TSRstatus внутренний",
+  "ADAS.TSR.CONFIG.REQ.001": "значение по умолчанию — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.002": "соответствие TSRstatus → ADCU_TSROnOffSts — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.003": "входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.004": "значение по умолчанию — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.005": "TSRaudio → ADCU_TSRAudioSts — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.006": "входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.007": "значение по умолчанию — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.008": "TSRsignsdisplay → ADCU_TSROnlySpeedlimitSts — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.009": "входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.010": "значение по умолчанию — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.011": "диапазон 0~19 обеспечен типом enum ADCU_TSROffsetValueSts (VALUE_0…VALUE_19); соответствие настройке — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.012": "входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.013": "значение по умолчанию — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.014": "TSRspeedApply → ADCU_TSRAutoSpdSts — входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "ADAS.TSR.CONFIG.REQ.015": "входы IVI_TSR*Set в беге нет; параметр конфигурации (TSRstatus/…) внутренний — по выходу не отличить установку пользователя от значения по умолчанию",
+  "TSR-PERC-REQ-010": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "TSR-PERC-REQ-020": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "TSR-PERC-REQ-030": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "TSR-PERC-REQ-040": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "TSR-PERC-REQ-050": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "TSR-PERC-REQ-060": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "TSR-PERC-REQ-080": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "TSR-PERC-REQ-090": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "ADAS.TSR.NFUN.REQ.001": "восприятие/качество распознавания — нужен GT (разметка знаков), по сигналам бега не проверяется",
+  "TSR-PERC-REQ-100": "postponed",
+  "TSR-FUN-REQ-110": "postponed",
+  "ADAS.TSR.RECOGNIZE.REQ.001": "выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.RECOGNIZE.REQ.002": "выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.DISPLAY.REQ.001": "выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.DISPLAY.REQ.002": "выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.DISPLAY.REQ.003": "выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.DISPLAY.REQ.004": "выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.DISPLAY.REQ.005": "выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.DISPLAY.REQ.007": "выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.DISPLAY.REQ.008": "статус NEW; выход ADCU_TSR_Type / ADCU_TSR_Speedlimit* в беге нет (нет топика MQTT), нужен ещё GT знаков",
+  "ADAS.TSR.OFFSET.REQ.001": "ADCU_TSRCruiseSpdReq, уставка скорости и состояние Override ACC/DA в беге нет; IVI_RecognizedSpeed есть, но без связки с уставкой не проверить",
+  "ADAS.TSR.OFFSET.REQ.002": "уставка скорости ACC/DA в сигналах бега не найдена; TSRoffset внутренний",
+  "ADAS.TSR.OFFSET.REQ.003": "ADCU_TSRCruiseSpdReq / IVI_TSRCruiseSpdSet в беге нет",
+  "ADAS.TSR.NFUN.REQ.002": "диапазон скоростей работы — нет однозначного наблюдаемого признака «работает» (ON не означает распознавание); нужен GT"
+ }
+}

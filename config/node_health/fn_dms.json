@@ -1,0 +1,374 @@
+{
+ "name": "dms",
+ "title": "DMS",
+ "enabled": true,
+ "source": "reqs: SRS/SRS - DMS.md",
+ "_note": "ADCU_DMSSts / DistractLevel / DriverConditionLevel / Degradation по MQTT ~1 Гц — допуски ≥ 1.5 с сверх требования. Ремень (ACU_DriverSeatBelt*) и Switches_TurnSW в MQTT приходят только по изменению: значение почти всё время «устарело» (> 2 с) → проверки с ними не работают, ремень и поворотник в критерии не входят. IBS_VehicleSpeed (MQTT) на стоянке перестаёт приходить (устаревает через 2 с) — порог скорости берём по колёсам IBS_*WheelSpeed (CAN ch 50 Гц, км/ч, совпадают с IBS_VehicleSpeed).",
+ "core_signals": [
+  "ADCU_DMSSts"
+ ],
+ "info_signals": [
+  "ADCU_DMSSts",
+  "ADCU_DMSOnOffSts",
+  "ADCU_DMSSenSetSts",
+  "ADCU_DMSDistractLevelSts",
+  "ADCU_DMSDriverConditionLevelSts"
+ ],
+ "requirements": {
+  "ADAS.DMS.WARNING.REQ.001": {
+   "title": "предупреждения — только в состоянии Active",
+   "ref": "SRS/SRS - DMS.md:298",
+   "checks": [
+    {
+     "desc": "уровень отвлечения ≠ NORMAL вне ACTIVE",
+     "kind": "never",
+     "for_ms": 1500,
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DMSDistractLevelSts",
+        "op": "!=",
+        "value": "NORMAL"
+       },
+       {
+        "sig": "ADCU_DMSSts",
+        "op": "!=",
+        "value": "ACTIVE"
+       }
+      ]
+     }
+    },
+    {
+     "desc": "уровень состояния водителя ≠ NORMAL вне ACTIVE",
+     "kind": "never",
+     "for_ms": 1500,
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DMSDriverConditionLevelSts",
+        "op": "!=",
+        "value": "NORMAL"
+       },
+       {
+        "sig": "ADCU_DMSSts",
+        "op": "!=",
+        "value": "ACTIVE"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "ADAS.DMS.SM.REQ.002": {
+   "title": "подавление: скорость < 10 км/ч ≥ 3 с → Standby, без предупреждений",
+   "ref": "SRS/SRS - DMS.md:154",
+   "checks": [
+    {
+     "desc": "скорость < 9 км/ч (все 4 колеса, CAN; запас 1 км/ч — колёса отстают от IBS_VehicleSpeed на ~0.5 км/ч; IBS_VehicleSpeed валиден) ≥ 3 с (+1.5 с допуск) → не ACTIVE",
+     "kind": "implies",
+     "after_ms": 4500,
+     "scope": {
+      "sig": "ADCU_DMSOnOffSts",
+      "op": "==",
+      "value": "ON"
+     },
+     "if": {
+      "all": [
+       {
+        "sig": "IBS_FLWheelSpeed",
+        "op": "<",
+        "value": 9
+       },
+       {
+        "sig": "IBS_FRWheelSpeed",
+        "op": "<",
+        "value": 9
+       },
+       {
+        "sig": "IBS_RLWheelSpeed",
+        "op": "<",
+        "value": 9
+       },
+       {
+        "sig": "IBS_RRWheelSpeed",
+        "op": "<",
+        "value": 9
+       },
+       {
+        "sig": "IBS_VehicleSpeedValid",
+        "op": "==",
+        "value": "VALID"
+       }
+      ]
+     },
+     "then": {
+      "sig": "ADCU_DMSSts",
+      "op": "!=",
+      "value": "ACTIVE"
+     }
+    },
+    {
+     "desc": "скорость < 9 км/ч (все 4 колеса, CAN; запас 1 км/ч — колёса отстают от IBS_VehicleSpeed на ~0.5 км/ч) ≥ 3 с (+1.5 с) → предупреждений нет",
+     "kind": "implies",
+     "after_ms": 4500,
+     "if": {
+      "all": [
+       {
+        "sig": "IBS_FLWheelSpeed",
+        "op": "<",
+        "value": 9
+       },
+       {
+        "sig": "IBS_FRWheelSpeed",
+        "op": "<",
+        "value": 9
+       },
+       {
+        "sig": "IBS_RLWheelSpeed",
+        "op": "<",
+        "value": 9
+       },
+       {
+        "sig": "IBS_RRWheelSpeed",
+        "op": "<",
+        "value": 9
+       },
+       {
+        "sig": "IBS_VehicleSpeedValid",
+        "op": "==",
+        "value": "VALID"
+       }
+      ]
+     },
+     "then": {
+      "all": [
+       {
+        "sig": "ADCU_DMSDistractLevelSts",
+        "op": "==",
+        "value": "NORMAL"
+       },
+       {
+        "sig": "ADCU_DMSDriverConditionLevelSts",
+        "op": "==",
+        "value": "NORMAL"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "ADAS.DMS.SM.REQ.003": {
+   "title": "DMS включена (OnOff ON) — состояние не Off",
+   "ref": "SRS/SRS - DMS.md:162",
+   "checks": [
+    {
+     "desc": "OnOff = ON, а состояние OFF",
+     "kind": "never",
+     "for_ms": 1500,
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DMSOnOffSts",
+        "op": "==",
+        "value": "ON"
+       },
+       {
+        "sig": "ADCU_DMSSts",
+        "op": "==",
+        "value": "OFF"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "ADAS.DMS.SM.REQ.004": {
+   "title": "переход в Active: скорость ≥ 10 км/ч, ремень, рычаг смены полосы не нажат (вых. — SM.REQ.015)",
+   "ref": "SRS/SRS - DMS.md:170",
+   "checks": [
+    {
+     "desc": "OnOff ON, скорость ≥ 12 км/ч (все 4 колеса, CAN; запас 2 км/ч на рассинхрон с ADCU), IBS_VehicleSpeed валиден, нет запроса смены полосы, камера без помех ≥ 2.5 с → ACTIVE (ремень и поворотник не проверяем — в MQTT только по изменению)",
+     "kind": "implies",
+     "after_ms": 2500,
+     "if": {
+      "all": [
+       {
+        "sig": "ADCU_DMSOnOffSts",
+        "op": "==",
+        "value": "ON"
+       },
+       {
+        "sig": "IBS_VehicleSpeedValid",
+        "op": "==",
+        "value": "VALID"
+       },
+       {
+        "sig": "Switches_ChangeLaneSW",
+        "op": "==",
+        "value": "NO_REQUEST"
+       },
+       {
+        "sig": "ADCU_DMSDegradationSts",
+        "op": "==",
+        "value": "NO_OBSTRUCTION"
+       },
+       {
+        "sig": "IBS_FLWheelSpeed",
+        "op": ">=",
+        "value": 12
+       },
+       {
+        "sig": "IBS_FRWheelSpeed",
+        "op": ">=",
+        "value": 12
+       },
+       {
+        "sig": "IBS_RLWheelSpeed",
+        "op": ">=",
+        "value": 12
+       },
+       {
+        "sig": "IBS_RRWheelSpeed",
+        "op": ">=",
+        "value": 12
+       }
+      ]
+     },
+     "then": {
+      "sig": "ADCU_DMSSts",
+      "op": "==",
+      "value": "ACTIVE"
+     }
+    }
+   ]
+  },
+  "ADAS.DMS.SM.REQ.005": {
+   "title": "невалидная скорость IBS → Failure",
+   "ref": "SRS/SRS - DMS.md:182",
+   "checks": [
+    {
+     "desc": "IBS_VehicleSpeedValid = INVALID ≥ 1.5 с → DMSSts FAILURE",
+     "kind": "implies",
+     "after_ms": 1500,
+     "if": {
+      "sig": "IBS_VehicleSpeedValid",
+      "op": "==",
+      "value": "INVALID"
+     },
+     "then": {
+      "sig": "ADCU_DMSSts",
+      "op": "==",
+      "value": "FAILURE"
+     }
+    }
+   ]
+  },
+  "ADAS.DMS.SM.REQ.006": {
+   "title": "в Failure: OnOff = INVALID",
+   "ref": "SRS/SRS - DMS.md:190",
+   "checks": [
+    {
+     "desc": "DMSSts FAILURE, а OnOff ≠ INVALID",
+     "kind": "never",
+     "for_ms": 1500,
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DMSSts",
+        "op": "==",
+        "value": "FAILURE"
+       },
+       {
+        "sig": "ADCU_DMSOnOffSts",
+        "op": "!=",
+        "value": "INVALID"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "ADAS.DMS.SM.REQ.008": {
+   "title": "в Off: OnOff = OFF и DMSSts = Off",
+   "ref": "SRS/SRS - DMS.md:199",
+   "checks": [
+    {
+     "desc": "OnOff = OFF, а DMSSts ≠ OFF",
+     "kind": "never",
+     "for_ms": 1500,
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DMSOnOffSts",
+        "op": "==",
+        "value": "OFF"
+       },
+       {
+        "sig": "ADCU_DMSSts",
+        "op": "!=",
+        "value": "OFF"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ "not_checked": {
+  "ADAS.DMS.CONCENTRATE.REQ.001": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.002": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.003": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.004": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.005": "накопленная усталость — нужна поездка > 1 ч в Active и GT отвлечений; беги ≤ 20 мин",
+  "ADAS.DMS.CONCENTRATE.REQ.006": "postponed",
+  "ADAS.DMS.CONCENTRATE.REQ.007": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.008": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.009": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.010": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.011": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.012": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.013": "детекция лица/взгляда/сонливости и тайминги по ней — нужен GT (разметка водителя); в каталоге только выходные уровни",
+  "ADAS.DMS.CONCENTRATE.REQ.014": "намерение водителя (поворот) — следствие не описано; Switches_TurnSW в MQTT по изменению",
+  "ADAS.DMS.CONFIG.REQ.001": "значение по умолчанию параметра — внутреннее; виден только выход ADCU_DMSOnOffSts",
+  "ADAS.DMS.CONFIG.REQ.002": "то же соответствие, что SM.REQ.003/008 (OnOff ↔ состояние)",
+  "ADAS.DMS.CONFIG.REQ.003": "IVI_DMSOnOffSet нет в беге",
+  "ADAS.DMS.CONFIG.REQ.004": "значения по умолчанию внутренних параметров; на бегах SenSet NORMAL при умолчании «sensitivity» — но смену настройки водителем по бегу не отличить",
+  "ADAS.DMS.CONFIG.REQ.005": "DMSsensitivity внутренний; IVI_DMS_SensitivitySet нет в беге",
+  "ADAS.DMS.CONFIG.REQ.006": "IVI_DMS_SensitivitySet нет в беге",
+  "ADAS.DMS.CONFIG.REQ.007": "DMSaudiowarning внутренний; IVI_DMSAudioSet нет в беге",
+  "ADAS.DMS.CONFIG.REQ.008": "IVI_DMSAudioSet нет в беге",
+  "ADAS.DMS.INIT.REQ.001": "момент старта ПО — в беге не виден (запись начинается при работающем ADCU)",
+  "ADAS.DMS.INIT.REQ.002": "CGW_VehicleState нет в беге",
+  "ADAS.DMS.INIT.REQ.003": "флаг доступности при старте — внутреннее; поведение по невалидной скорости — SM.REQ.005",
+  "ADAS.DMS.INIT.REQ.004": "ACU_DriverSeatBeltStsValid в MQTT только по изменению — значение почти всегда «устарело»",
+  "ADAS.DMS.INIT.REQ.005": "loc_DMS_fault — внутренний флаг, в беге нет",
+  "ADAS.DMS.INIT.REQ.006": "чтение конфигурации DMSstatus — внутреннее; выход проверяется в SM.REQ.003/008",
+  "ADAS.DMS.INIT.REQ.007": "параметр DMSstatus внутренний; соответствие OnOff↔состояние — SM.REQ.003/008",
+  "ADAS.DMS.INIT.REQ.008": "недоступность ЭБУ/DCC (кроме скорости) по бегу не определить: ремень — по изменению, DCC-статуса в каталоге нет",
+  "ADAS.DMS.NFUN.REQ.001": "освещённость — нужен GT/датчик",
+  "ADAS.DMS.NFUN.REQ.002": "файл конфигурации — проверка кода, не бега",
+  "ADAS.DMS.SM.REQ.001": "Standby при валидных флагах: ACU_DriverSeatBeltStsValid по изменению, loc_DMS_fault внутренний",
+  "ADAS.DMS.SM.REQ.007": "IVI_DMSOnOffSet нет в беге; результат (OnOff OFF ↔ Off) — SM.REQ.008",
+  "ADAS.DMS.SM.REQ.015": "выход перехода в Active — проверяется в SM.REQ.004",
+  "ADAS.DMS.SM.REQ.016": "дубль SM.REQ.005 (тот же текст)",
+  "ADAS.DMS.SM.REQ.017": "дубль SM.REQ.001 (тот же текст)",
+  "ADAS.DMS.SM.REQ.018": "намерение водителя (поворот/смена полосы) без задержки и без явного следствия; Switches_TurnSW в MQTT по изменению. На BAG_2026_11_23_09_19_32 DMS остаётся ACTIVE при TURN_RIGHT 8.6 с (+526.7…+535.3) — трактовку (Standby или только подавление отвлечения, см. CONCENTRATE.REQ.014) уточнить",
+  "ADAS.DMS.WARNING.REQ.002": "таблица TABLE-002 (Normal) — тайминги от потери концентрации: нужен GT взгляда; «нет L1 при Normal» не выводится — L1 даёт и короткое отвлечение (CONCENTRATE.REQ.012/013), не по таблице",
+  "ADAS.DMS.WARNING.REQ.003": "таблица TABLE-001 (Sensitive) — нужен GT взгляда; на бегах SenSet = NORMAL",
+  "ADAS.DMS.WARNING.REQ.004": "когда L1 «должно» быть — нужен GT; выход DriverConditionLevelSts виден",
+  "ADAS.DMS.WARNING.REQ.005": "критерий есть (DriverConditionLevel LEVEL_2 ≥ 1.5 с → все 6 зон ADCU_AmbientWarning_* RED_BLINK), но снят: в BAG_2026_11_22_19_25_17 нет топика doorAmbientWarningState — движок тогда пропускает ВЕСЬ бег функции; на 4 бегах LEVEL_2 не было ни разу. ADCU_VibrationReq нет в беге",
+  "ADAS.DMS.WARNING.REQ.007": "очки — нужен GT",
+  "ADAS.DMS.WARNING.REQ.008": "ADCU_VibrationReq нет в беге (CAN ET не записан/нет в каталоге); импульс «запрос → снятие» без длительности",
+  "ADAS.DMS.WARNING.REQ.009": "флаг блокировки камеры восприятия (zmq dms_perception) — не сигнал каталога",
+  "ADAS.DMS.WARNING.REQ.010": "амбиент общий с другими функциями (BLIS, двери) — «нет предупреждения» при NORMAL DMS не однозначно; ADCU_VibrationReq нет в беге",
+  "ADAS.DMS.WARNING.REQ.011": "распознавание короткого отвлечения — нужен GT",
+  "ADAS.DMS.WARNING.REQ.012": "распознавание длинного отвлечения — нужен GT",
+  "ADAS.DMS.WARNING.REQ.013": "распознавание сонливости — нужен GT",
+  "ADAS.DMS.WARNING.REQ.014": "распознавание сна — нужен GT",
+  "DMS-FUN-REQ-010": "родительское; CGW_VehicleState нет в беге, loc_DMS_fault внутренний — проверяется через SM.REQ.005/006",
+  "DMS-FUN-REQ-020": "включение на каждый цикл зажигания — по бегу не видно начала цикла зажигания (CGW_VehicleState нет)",
+  "DMS-FUN-REQ-040": "родительское; проверяется детьми SM.REQ.002 (скорость) и SM.REQ.004; ремень в MQTT только по изменению — не проверяется",
+  "DMS-FUN-REQ-060": "хранение настроек между циклами зажигания — один бег = один цикл, сравнивать не с чем",
+  "DMS-FUN-REQ-080": "родительское; тайминги по взгляду водителя — нужен GT (разметка взгляда)"
+ }
+}

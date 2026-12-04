@@ -10,6 +10,9 @@ settings.yaml и jobs.yaml; списки-из-мап не поддерживаю
 
 from __future__ import annotations
 
+from orchestrator import paths
+import re
+
 import os
 from typing import Any
 
@@ -36,10 +39,20 @@ def _scalar(token: str) -> Any:
     return t
 
 
-def _in_quotes_hash(line: str) -> bool:
-    # грубая защита: не резать '#' внутри кавычек
-    q = line.find('"')
-    return q != -1 and "#" in line and line.find("#") > q
+def _strip_comment(line: str) -> str:
+    """Срезать комментарий: первый '#' вне кавычек ('"…"' / "'…'"). '#' внутри кавычек — часть значения.
+    Раньше при любой кавычке в строке комментарий не резался вовсе: `status: "Готово"  # …` давал статус
+    с хвостом комментария (jira_close: no transition matching '"Готово"  # имя статуса…')."""
+    quote = ""
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
 
 
 def parse_yaml(text: str) -> dict:
@@ -48,8 +61,8 @@ def parse_yaml(text: str) -> dict:
     stack: list[tuple[int, Any]] = [(-2, root)]
 
     for raw in text.splitlines():
-        if "#" in raw and not _in_quotes_hash(raw):
-            raw = raw.split("#", 1)[0]
+        if "#" in raw:
+            raw = _strip_comment(raw)
         if not raw.strip():
             continue
         indent = len(raw) - len(raw.lstrip(" "))
@@ -135,10 +148,6 @@ class Settings:
                 return default
         return node
 
-    def section(self, path: str) -> "Settings":
-        node = self.get(path, {})
-        return Settings(node if isinstance(node, dict) else {})
-
     def merged(self, *overlays: dict) -> "Settings":
         data = self._data
         for ov in overlays:
@@ -171,20 +180,64 @@ def load_settings(*yaml_texts: str, env_prefix: str = "ORC_") -> Settings:
     return s.with_env(env_prefix)
 
 
-# Верхний уровень settings.yaml, который читает код (опечатка в имени секции — молча не работала бы).
-KNOWN_SECTIONS = frozenset({
-    "builds", "chat", "checkout_links", "checkouts", "claude", "coder", "digest", "engines", "fix_pipeline",
-    "git", "gitlab", "gitlab_chat", "jira", "loop", "notify", "qwen", "review", "runbooks",
-    "session", "task", "usecase_runbooks", "user", "workspace",
-})
+_KNOWN_KEYS: tuple | None = None
+
+
+def known_keys() -> tuple[set, set, set]:
+    """(известные «секция.ключ», секции со свободными ключами, известные секции) — O5. Известные: ключи поставляемого
+    config/settings.yaml + литералы «секция.ключ» в коде + `limit(ctx, "секция", "ключ")`. Свободные — секции,
+    которые код берёт целиком словарём (`settings.get("checkouts", {})`): ключи там — имена реп/юзкейсов. Секции —
+    из того же скана (27.11, ревью: ручной список отстал на 11 секций — ложные «опечатка?» на старте)."""
+    global _KNOWN_KEYS
+    if _KNOWN_KEYS is not None:
+        return _KNOWN_KEYS
+    import os
+
+    root = paths.ROOT
+    keys, free, sections, texts = set(), set(), set(), []
+    try:
+        shipped = parse_yaml(open(os.path.join(root, "config", "settings.yaml"), encoding="utf-8").read())
+        sections |= {sec for sec, v in shipped.items() if isinstance(v, dict)}
+        keys |= {f"{sec}.{k}" for sec, v in shipped.items() if isinstance(v, dict) for k in v}
+    except OSError:
+        pass
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in ("tests", "var", ".git", "__pycache__", ".claude")]
+        texts += [
+            open(os.path.join(d, f), encoding="utf-8", errors="ignore").read() for f in files if f.endswith(".py")
+        ]
+    get = re.compile(r"""settings(?:\(\))?\.get\(\s*f?["'](\w+)[."'{]""")
+    lim = re.compile(r"""limit\(\s*\w+\s*,\s*["'](\w+)["']\s*,\s*["'](\w+)["']""")
+    for text in texts:
+        sections |= set(get.findall(text)) | {a for a, _ in lim.findall(text)}
+    secs = "|".join(sorted(sections, key=len, reverse=True))
+    lit = re.compile(rf"""["']({secs})\.(\w+)""")
+    whole = re.compile(rf"""settings\.get\(\s*["']({secs})["']""")
+    for text in texts:
+        keys |= {f"{a}.{b}" for a, b in lit.findall(text)} | {f"{a}.{b}" for a, b in lim.findall(text)}
+        free |= set(whole.findall(text))
+    _KNOWN_KEYS = (keys, free, sections)
+    return _KNOWN_KEYS
 
 
 def validate(settings: "Settings") -> list[str]:
-    """Проблемы конфига → строки для лога (пусто — всё в порядке): неизвестные секции, нет user.login."""
+    """Проблемы конфига → строки для лога (пусто — всё в порядке): неизвестные секции и ключи секций (O5:
+    опечатка во вложенном ключе молча давала умолчание), нет user.login."""
     data = getattr(settings, "_data", {}) or {}
     # секция — словарь; скаляр верхнего уровня — флаг окружения ORC_<ИМЯ> (ORC_NO_PROXYCHAINS…), не опечатка
-    out = [f"settings: неизвестная секция `{k}` — опечатка? (известные: config/settings.yaml)"
-           for k in sorted(data) if k not in KNOWN_SECTIONS and isinstance(data[k], dict)]
+    keys, free, sections = known_keys()
+    out = [
+        f"settings: неизвестная секция `{k}` — опечатка? (известные: config/settings.yaml)"
+        for k in sorted(data)
+        if k not in sections and isinstance(data[k], dict)
+    ]
+    for sec in sorted(data):
+        if sec in sections and sec not in free and isinstance(data[sec], dict):
+            out += [
+                f"settings: неизвестный ключ `{sec}.{k}` — опечатка? (известные: config/settings.yaml)"
+                for k in sorted(data[sec])
+                if f"{sec}.{k}" not in keys
+            ]
     if not settings.get("user.login"):
         out.append("settings: не задан user.login — логин в GitLab/Jira/Mattermost (config/settings.yaml)")
     return out

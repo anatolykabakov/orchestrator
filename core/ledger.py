@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 import time
@@ -42,7 +43,47 @@ CREATE TABLE IF NOT EXISTS state (
     val TEXT,
     at  REAL
 );
+CREATE TABLE IF NOT EXISTS work (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind     TEXT NOT NULL,
+    key      TEXT NOT NULL,
+    payload  TEXT,
+    status   TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created  REAL,
+    updated  REAL,
+    detail   TEXT,
+    owner    INTEGER,
+    UNIQUE (kind, key)
+);
+CREATE TABLE IF NOT EXISTS events (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       REAL,
+    source   TEXT,
+    unit     TEXT,
+    kind     TEXT NOT NULL,
+    key      TEXT NOT NULL UNIQUE,
+    payload  TEXT,
+    handled  REAL,
+    detail   TEXT
+);
 """
+WORK_STATUSES = ("queued", "running", "done", "failed", "interrupted")
+
+
+def _alive_orc(pid) -> bool:
+    """Живой процесс оркестратора (не этот): строка очереди, взятая им, — его работа."""
+    try:
+        pid = int(pid or 0)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return b"orchestrator" in f.read()
+    except OSError:
+        return False
 
 
 class Ledger:
@@ -51,11 +92,17 @@ class Ledger:
         self._clock = clock
         # один коннект на все потоки джоб (":memory:" иначе у каждого потока своя пустая база) —
         # под замком: транзакция `with self._db` одного потока не должна коммитить/ловить чужую
-        self._db = sqlite3.connect(path, check_same_thread=False)
+        # timeout=30 и WAL (аудит 28.11): демон и ручной cli пишут в один файл — при 5 с по умолчанию и журнале без WAL
+        # длинная запись одного давала «database is locked» другому, прогон оставался running
+        self._db = sqlite3.connect(path, timeout=30, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._lock = threading.RLock()
+        if path != ":memory:":
+            self._db.execute("PRAGMA journal_mode=WAL")
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
+            if "owner" not in {r[1] for r in self._db.execute("PRAGMA table_info(work)")}:
+                self._db.execute("ALTER TABLE work ADD COLUMN owner INTEGER")  # база до 28.11
 
     def _q(self, sql: str, args=()) -> list:
         """Чтение под замком: строки выбираются целиком, курсор наружу не уходит."""
@@ -82,12 +129,9 @@ class Ledger:
         return rows[0][0] if rows else None
 
     # --- audit -----------------------------------------------------------
-    def audit(
-        self, action: str, target: str = "", status: str = "ok", detail: str = "", run_id: str = "-"
-    ):
+    def audit(self, action: str, target: str = "", status: str = "ok", detail: str = "", run_id: str = "-"):
         self._w(
-            "INSERT INTO audit(at, run_id, action, target, status, detail) "
-            "VALUES (?,?,?,?,?,?)",
+            "INSERT INTO audit(at, run_id, action, target, status, detail) " "VALUES (?,?,?,?,?,?)",
             (self._clock(), run_id, action, target, status, detail),
         )
 
@@ -113,8 +157,104 @@ class Ledger:
             (self._clock(), status, detail, run_id),
         )
 
+    def close_interrupted(self, detail: str = "оборван перезапуском демона") -> int:
+        """Прогоны в `running` от прошлого процесса демона — `interrupted`. Зовётся на старте демона: процесс
+        убит (docker stop по таймауту, kill) — finish_run не вызвался, запись висела бы `running` навсегда."""
+        n = len(self._q("SELECT run_id FROM runs WHERE status='running'"))
+        if n:
+            self._w(
+                "UPDATE runs SET finished=?, status='interrupted', detail=? WHERE status='running'",
+                (self._clock(), detail),
+            )
+        return n
+
     def recent_runs(self, limit: int = 20) -> list[dict]:
         return [dict(r) for r in self._q("SELECT * FROM runs ORDER BY started DESC LIMIT ?", (limit,))]
+
+    # --- очередь work (agents/inbox/queue.py) ----------------------------
+    def work_enqueue(self, kind: str, key: str, payload: str = "") -> int | None:
+        """В очередь (queued). (kind, key) уже был — None: повторно не ставим."""
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO work(kind, key, payload, status, created, updated) "
+                "VALUES (?,?,?,'queued',?,?)",
+                (kind, key, payload, self._clock(), self._clock()),
+            )
+            return cur.lastrowid if cur.rowcount else None
+
+    def work_claim(self, limit: int = 1, kind: str = "", skip: str = "") -> list[dict]:
+        """Взять до limit задач queued (старые первыми) → running, attempts+1. kind — только этот вид, skip — кроме
+        этого (посадка отложенного шага — своя джоба land, не за часовой задачей в work)."""
+        where, args = "status='queued'", []
+        if kind:
+            where, args = where + " AND kind=?", [kind]
+        if skip:
+            where, args = where + " AND kind!=?", [*args, skip]
+        with self._lock, self._db:
+            rows = [
+                dict(r)
+                for r in self._db.execute(
+                    f"SELECT * FROM work WHERE {where} ORDER BY id LIMIT ?", (*args, int(limit))
+                ).fetchall()
+            ]
+            for r in rows:
+                self._db.execute(
+                    "UPDATE work SET status='running', attempts=attempts+1, updated=?, owner=? WHERE id=?",
+                    (self._clock(), os.getpid(), r["id"]),
+                )
+                r["status"], r["attempts"] = "running", r["attempts"] + 1
+        return rows
+
+    def work_finish(self, wid: int, status: str, detail: str = "") -> None:
+        assert status in WORK_STATUSES, status
+        self._w("UPDATE work SET status=?, detail=?, updated=? WHERE id=?", (status, detail, self._clock(), wid))
+
+    def work_requeue(self, max_attempts: int = 3) -> int:
+        """Старт демона: running прошлого процесса — interrupted, interrupted — снова queued. → сколько.
+        Аудит 28.11: строку, которую сейчас выполняет живой процесс оркестратора (ручной cli в том же контейнере),
+        не трогаем — иначе задача шла дважды; прерванное max_attempts раз — failed, а не снова в очередь: задание,
+        которое роняет сам демон (OOM), иначе роняло его по кругу (restart: always)."""
+        now = self._clock()
+        with self._lock, self._db:
+            for r in self._db.execute("SELECT id, owner FROM work WHERE status='running'").fetchall():
+                if not _alive_orc(r["owner"]):
+                    self._db.execute("UPDATE work SET status='interrupted', updated=? WHERE id=?", (now, r["id"]))
+            self._db.execute(
+                "UPDATE work SET status='failed', updated=?, detail=? WHERE status='interrupted' AND attempts >= ?",
+                (
+                    now,
+                    f"прервано {max_attempts} раз (демон падал или перезапускался на этой задаче) — не повторяю",
+                    int(max_attempts),
+                ),
+            )
+            cur = self._db.execute("UPDATE work SET status='queued', updated=? WHERE status='interrupted'", (now,))
+            return cur.rowcount
+
+    def work_items(self, status: str | None = None, limit: int = 50) -> list[dict]:
+        if status:
+            rows = self._q("SELECT * FROM work WHERE status=? ORDER BY id LIMIT ?", (status, limit))
+        else:
+            rows = self._q("SELECT * FROM work ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(r) for r in rows]
+
+    # --- события по работе (core/events) ---------------------------------
+    def event_add(self, source: str, unit: str, kind: str, key: str, payload: str = "") -> int | None:
+        """Событие (дедуп по key — то же событие второй раз не встаёт). → id или None (уже было)."""
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO events(at, source, unit, kind, key, payload) VALUES (?,?,?,?,?,?)",
+                (self._clock(), source, unit, kind, key, payload),
+            )
+            return cur.lastrowid if cur.rowcount else None
+
+    def events_pending(self, limit: int = 50) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM events WHERE handled IS NULL ORDER BY id LIMIT ?", (limit,))]
+
+    def event_done(self, eid: int, detail: str = "") -> None:
+        self._w("UPDATE events SET handled=?, detail=? WHERE id=?", (self._clock(), detail[:500], eid))
+
+    def events_for(self, unit: str, limit: int = 20) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM events WHERE unit=? ORDER BY id DESC LIMIT ?", (unit, limit))]
 
     # --- scratch state ---------------------------------------------------
     def set_state(self, key: str, val: str):
@@ -123,9 +263,30 @@ class Ledger:
             (key, val, self._clock()),
         )
 
+    def del_state(self, key: str):
+        self._w("DELETE FROM state WHERE key=?", (key,))
+
+    def states(self, prefix: str) -> dict[str, str]:
+        """Все ключи state с префиксом → {key: val} (очереди ожиданий: task.<KEY>.wait)."""
+        rows = self._q(
+            "SELECT key, val FROM state WHERE key LIKE ? ESCAPE '\\'",
+            (prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
+        )
+        return {r["key"]: r["val"] for r in rows}
+
     def get_state(self, key: str, default=None):
         rows = self._q("SELECT val FROM state WHERE key=?", (key,))
         return rows[0]["val"] if rows else default
+
+    def get_json(self, key: str, default=None):
+        """JSON-значение ключа; нет, пусто или битое — default (27.11, ревью: 28 копий json.loads(get_state(…) or "{}"))."""
+        import json
+
+        raw = self.get_state(key, "") or ""
+        try:
+            return json.loads(raw) if raw else default
+        except ValueError:
+            return default
 
     def close(self):
         with self._lock, closing(self._db):

@@ -1,0 +1,162 @@
+{
+  "_about": "Критерии оркестратора для требований LMB, которые реестр (lmb_requirements.json) проверяет только по коду, но поведение видно в записи бега. Проверка добавляется к критерию реестра (check: dataset), если он есть. Когда критерий появится в реестре — убрать отсюда. Пороги — из текста требования; где текст порога не даёт — помечено в note. Пилот 23.11: три бега наката (BAG_2026_11_22_12_00_02, _11_21_13_37_45, _11_22_11_39_56).",
+  "requirements": {
+    "ADAS.LMB.TIME.REQ.003": {
+      "checks": [
+        {
+          "metric": "processed_frac",
+          "op": ">=",
+          "value": 0.95,
+          "support": [
+            "frames_raw",
+            100
+          ]
+        }
+      ],
+      "note": "«не менее 95 % кадров J3». Пилот: 0.72–0.73 (тик 50 мс против 30 Гц входа)"
+    },
+    "ADAS.LMB.TIME.REQ.002": {
+      "checks": [
+        {
+          "metric": "ts_from_input",
+          "op": ">=",
+          "value": 0.99,
+          "support": [
+            "frames",
+            100
+          ]
+        },
+        {
+          "metric": "frame_num_nonzero",
+          "op": ">=",
+          "value": 0.99,
+          "support": [
+            "frames",
+            100
+          ]
+        }
+      ],
+      "note": "время кадра — из входа; признак новизны (frame_num). Пилот: frame_num = 0 во всех кадрах"
+    },
+    "ADAS.LMB.TIME.REQ.004": {
+      "checks": [
+        {
+          "metric": "lmb_lag_p99_ms",
+          "op": "<=",
+          "value": 200,
+          "support": [
+            "frames",
+            100
+          ]
+        },
+        {
+          "metric": "telemetry_topic",
+          "op": "==",
+          "value": 1,
+          "support": [
+            "frames",
+            1
+          ]
+        }
+      ],
+      "note": "«возраст карты p99 ≤ 200 мс» — считаем от прихода кадра J3 на A72 (лаг узла): от экспозиции одна задержка J3 ~236 мс, не наша часть. Определение — уточнить в реестре. Возраст от экспозиции — map_age_p99_ms, справочно"
+    },
+    "ADAS.LMB.OBS.REQ.001": {
+      "checks": [
+        {
+          "metric": "telemetry_topic",
+          "op": "==",
+          "value": 1,
+          "support": [
+            "frames",
+            1
+          ]
+        }
+      ],
+      "note": "диагностика узла на каждый кадр — топик LmbDebug в записи"
+    },
+    "ADAS.LMB.SEM.REQ.003": {
+      "checks": [
+        {
+          "metric": "host_slots2",
+          "op": ">=",
+          "value": 1.0,
+          "support": [
+            "frames",
+            100
+          ]
+        },
+        {
+          "metric": "lcs_on_lane_change",
+          "op": ">=",
+          "value": 0.9,
+          "support": [
+            "lane_change_events",
+            1
+          ]
+        }
+      ],
+      "note": "слоты позиционные; lane_change_status ≠ 0 в пределах ±400 мс от манёвра, о котором сообщил J3",
+      "deviation": {
+        "ticket": "остаток SEM.REQ.003 в реестре",
+        "what": "lane_change_status захардкожен LCS_NO_CHANGE (convert.cpp:398); флаг манёвра J3 тоже недостоверен (всегда LCS_TO_LEFT, мигает без перестроения)"
+      }
+    },
+    "ADAS.LMB.SEM.REQ.002": {
+      "checks": [
+        {
+          "metric": "measured_without_obs",
+          "op": "<=",
+          "value": 0.01,
+          "support": [
+            "sides_measured",
+            100
+          ]
+        }
+      ],
+      "note": "текст требует 0; допуск 1 % — сторона J3 определяется по знаку a0, у оси возможна ошибка привязки. Пилот: 0.2–0.5 %"
+    },
+    "ADAS.LMB.SEM.REQ.001": {
+      "checks": [
+        {
+          "metric": "type_match",
+          "op": ">=",
+          "value": 0.95,
+          "support": [
+            "sides_measured_obs",
+            100
+          ]
+        }
+      ],
+      "note": "тип и цвет измеренной стороны как у J3 того же кадра; порог 0.95 — оркестратора (текст числа не даёт). Пилот: 0.98–0.99"
+    },
+    "ADAS.LMB.SEM.REQ.005": {
+      "checks": [
+        {
+          "metric": "marking_beyond_memory",
+          "op": "<=",
+          "value": 0,
+          "support": [
+            "frames",
+            100
+          ]
+        }
+      ],
+      "note": "сторона с типом разметки без наблюдения дольше marking_memory_ms (config/lmb.json) не публикуется"
+    },
+    "ADAS.LMB.AVAIL.REQ.003": {
+      "checks": [
+        {
+          "metric": "hold_max_ms",
+          "op": "<=",
+          "value": 500,
+          "support": [
+            "frames",
+            100
+          ]
+        }
+      ],
+      "note": "удержание без наблюдений не дольше max_prediction_interval_ms (500 мс); dead_reckon_frac — критерий реестра"
+    }
+  }
+}

@@ -15,6 +15,10 @@ for _l in "$HOME/.local/bin/claude:claude" "$HOME/.opencode/bin/opencode:opencod
     [ -x "$src" ] && sudo ln -sf "$src" "/usr/local/bin/$name" 2>/dev/null || true
 done
 
+# образ собран до части шагов Dockerfile (time, cmake≥3.25, libgles-dev, libva/vdpau для player_api_py) — после
+# пересоздания контейнера их не было (26.11: verify adcu и стенды replay упали бы). Доставить, если нет; не мешает старту
+bash "$(dirname "$0")/ensure_deps.sh" 2>&1 | sed 's/^/[entrypoint] /' || true
+
 _socks_up() { (exec 3<>/dev/tcp/127.0.0.1/1080) 2>/dev/null && return 0 || return 1; }
 
 if [ "${ORC_NO_PROXYCHAINS:-0}" != "1" ] && _socks_up; then

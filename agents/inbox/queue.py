@@ -1,0 +1,158 @@
+"""inbox/queue — очередь фоновой работы `work` (docs/archive/inbox_restructure_plan.md, этап 4).
+
+Адаптер, получивший «похоже на работу» (длинный анализ бегов и т.п.), ставит ход в очередь и сразу
+отвечает «взял» (без модели); джоба `work` (пайплайн work) берёт очередь БЕЗ приоритета на слот модели —
+её нет в loop.priority_jobs, быстрые ответы inbox идут вперёд. Хранение — таблица work в ledger:
+queued → running → done | failed; незавершённое прошлым процессом (running/interrupted) на старте демона
+снова queued (cli daemon → ledger.work_requeue). Сбой — повтор, после inbox.work_attempts — failed и
+«❗ к тебе». Обработчик по виду задачи — @handler("вид"): fn(ctx, payload) → dict итога.
+dry: очередь не мутирует — задачи только показываются.
+"""
+
+from __future__ import annotations
+
+import json
+
+from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core.errors import SkipItem
+from orchestrator.agents.inbox import core
+
+HANDLERS: dict = {}
+LAND_KIND = "task.land"  # посадка отложенного шага задачи по сохранённому патчу (care/tickets/task_land)
+
+
+def handler(kind: str):
+    def deco(fn):
+        HANDLERS[kind] = fn
+        return fn
+
+    return deco
+
+
+def enqueue(ctx, kind: str, key: str, payload: dict) -> int | None:
+    """В очередь (live). → id или None (dry / уже стоит — по (kind, key) не дублируем)."""
+    if ctx.dry_run:
+        ctx.log.info(f"[dry] would queue work {kind} {key}")
+        return None
+    wid = ctx.ledger.work_enqueue(kind, key, json.dumps(payload, ensure_ascii=False))
+    from orchestrator.agents.inbox import status
+
+    status.pending(payload)  # ход по запросу поставил работу: заглушка станет «Взял в работу», итог — потом
+    if wid:  # повторная постановка (уже в очереди) — не событие: 114 из 227 записей work.queued были dup (ревью 26.11)
+        ctx.ledger.audit("work.queued", f"{kind} {key}", "ok", str(wid), run_id=ctx.run_id)
+    return wid
+
+
+def _settle_failed(ctx, row, why: str) -> None:
+    """Работа сдалась: в треде запроса «Взял в работу» не висит с 👀 — итог «не получилось» и ❌."""
+    from orchestrator.agents.inbox import status
+
+    try:
+        payload = json.loads(row.get("payload") or "{}")
+    except ValueError:
+        return
+    for it in (
+        payload.get("items") or [{"to": {"mm": payload}}] if "post_id" in payload else payload.get("items") or []
+    ):
+        to = ((it or {}).get("to") or {}).get("mm")
+        if to and to.get("post_id") and to.get("channel_id"):
+            try:
+                status.finish(ctx, to, f"Не получилось: {why}", ok=False)
+            except Exception:  # noqa: BLE001 — человеку уходит отчёт и так
+                pass
+
+
+@registry.agent("work.take")
+def take(ctx, _p):
+    n = core.limit(ctx, "inbox", "work_per_run", 1)
+    try:
+        net = ctx.ledger.get_json("netcheck.state", {})
+    except ValueError:
+        net = {}
+    if net.get("ok") is False:
+        # корп лежит (netcheck): задача без Jira/GitLab тратит попытки впустую — 21.11 ADAS-55324 дважды
+        # прогнал план и упал на URLError, пока NetBird был не поднят; ждём восстановления
+        ctx.log.info(f"work: корп-сеть недоступна с {net.get('since', '?')} — задачи не беру")
+        return []
+    if ctx.dry_run:  # dry: показать, что стоит, не брать
+        rows = ctx.ledger.work_items("queued", n)
+    else:
+        rows = ctx.ledger.work_claim(n, skip=LAND_KIND)  # посадку отложенного шага берёт джоба land
+    ctx.log.info(f"work: в очереди взято {len(rows)}")
+    return rows
+
+
+def _network(e: BaseException) -> bool:
+    import socket
+    import urllib.error
+
+    if isinstance(e, (urllib.error.URLError, ConnectionError, socket.timeout, TimeoutError)):
+        return not isinstance(e, urllib.error.HTTPError) or e.code in (502, 503, 504)
+    return "urlopen" in str(e) or "No route to host" in str(e)
+
+
+def _detail(out: dict, limit: int = 2000) -> str:
+    """Итог работы в ledger — разборный JSON (раньше срез [:500] посреди JSON: 22 записи не читались)."""
+    text = json.dumps(out, ensure_ascii=False)
+    cut = 400
+    while len(text) > limit and cut > 20:
+        text = json.dumps(
+            {k: (v[:cut] + "…" if isinstance(v, str) and len(v) > cut else v) for k, v in out.items()},
+            ensure_ascii=False,
+        )
+        cut //= 2
+    return text if len(text) <= limit else json.dumps({k: out[k] for k in list(out)[:5]}, ensure_ascii=False)[:limit]
+
+
+@registry.agent("work.run_one")
+def run_one(ctx, row):
+    fn = HANDLERS.get(row["kind"])
+    if fn is None:
+        if not ctx.dry_run:
+            ctx.ledger.work_finish(row["id"], "failed", "нет обработчика")
+        raise SkipItem(f"work#{row['id']}: нет обработчика {row['kind']}")
+    try:
+        out = fn(ctx, json.loads(row.get("payload") or "{}")) or {}
+    except Exception as e:  # noqa: BLE001 — задача не теряется: повтор или failed + человеку
+        why = f"{type(e).__name__}: {e}"[:200]
+        if ctx.dry_run:
+            raise
+        nk = f"work.net.{row['id']}"
+        nets = int(ctx.ledger.get_state(nk, "0") or 0) if not ctx.dry_run else 0
+        if _network(e) and nets < 12:  # 12 сетевых сбоев подряд — уже не окно сети, считаем как обычный
+            ctx.ledger.set_state(nk, str(nets + 1))
+            # 26.11 (ревью сессий work#77): обе попытки task.resume ушли в одно окно падения NetBird — failed.
+            # Сеть — не попытка задачи: назад в очередь без счёта (work.take не берёт, пока netcheck видит сбой)
+            ctx.ledger._w("UPDATE work SET attempts=MAX(attempts-1, 0) WHERE id=?", (row["id"],))
+            ctx.ledger.work_finish(row["id"], "queued", why)
+            ctx.log.warn(f"work#{row['id']} {row['kind']}: сеть — {why}; в очередь без счёта попытки")
+        elif int(row.get("attempts") or 0) < core.limit(ctx, "inbox", "work_attempts", 2):
+            ctx.ledger.work_finish(row["id"], "queued", why)
+            ctx.log.warn(f"work#{row['id']} {row['kind']}: {why} — повторю")
+        else:
+            ctx.ledger.work_finish(row["id"], "failed", why)
+            _settle_failed(ctx, row, why)
+            ctx.report(
+                f"work#{row['id']}",
+                f"❗ к тебе: фоновая работа {row['kind']} {row['key']} не вышла — {why}",
+                once=f"work:{row['id']}",
+            )
+        ctx.ledger.audit("work.error", f"{row['kind']} {row['key']}", "error", why, run_id=ctx.run_id)
+        raise
+    if not ctx.dry_run:
+        ctx.ledger.work_finish(row["id"], "done", _detail(out))
+    ctx.ledger.audit("work.done", f"{row['kind']} {row['key']}", "dry" if ctx.dry_run else "ok", run_id=ctx.run_id)
+    return {"id": row["id"], "kind": row["kind"], **out}
+
+
+@registry.agent("work.report")
+def report(ctx, results):
+    results = [r for r in results if r]
+    ctx.log.info(f"work готово: {len(results)}")
+    return {"done": len(results), "details": results}
+
+
+work_queue = registry.pipeline(
+    "work",
+    [Produce(lambda ctx: None), take, ForEach(run_one, on_error="collect"), report],
+)

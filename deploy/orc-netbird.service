@@ -1,0 +1,11 @@
+# Вход в NetBird по заявке (orc-netbird.path): статус → ~/.cache/orc-netbird-status.json, при необходимости
+# `netbird up --no-browser` с SSO-ссылкой. KillMode=process: `netbird up` ждёт входа после выхода юнита —
+# убить его вместе с cgroup значит сорвать вход (README: «не прерывать до Connected»).
+[Unit]
+Description=orchestrator: NetBird status / SSO login
+
+[Service]
+Type=oneshot
+KillMode=process
+WorkingDirectory=%h/atom
+ExecStart=/usr/bin/python3 -m orchestrator.services.integrations.netbird serve-request

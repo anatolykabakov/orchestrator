@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.digest import (
+from orchestrator.agents.reports.digest import (
     collect_events,
     classify_mr,
     extract_key,
@@ -20,6 +20,7 @@ from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
 from orchestrator.runtime import Runner
+from orchestrator.services.engines.base import EngineBase
 
 
 def _sig(**kw):
@@ -57,9 +58,8 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(classify_mr(_sig(approved=1, approvals_required=1, ci="success")), "ready")
 
     def test_waiting_review_default(self):
-        self.assertEqual(
-            classify_mr(_sig(reviewers=1, approved=0, updated_days=1)), "waiting_review"
-        )
+        self.assertEqual(classify_mr(_sig(reviewers=1, approved=0, updated_days=1)), "waiting_review")
+        self.assertEqual(classify_mr(_sig(reviewers=0, approved=0, updated_days=0)), "stuck")  # без ревьюера — мой ход
 
     def test_stale(self):
         self.assertEqual(classify_mr(_sig(reviewers=1, approved=0, updated_days=30)), "stale")
@@ -85,6 +85,68 @@ class TestDigestPipeline(unittest.TestCase):
         self.assertIn("counts", out.value)
 
 
+class TestDigestDegraded(unittest.TestCase):
+    """27–30.11: таймаут Jira / 401 GitLab ронял весь дайджест (за 14 дней дошёл 8 раз) — теперь выходит с пометкой."""
+
+    def run_digest(self, env):
+        out = Runner(env.ctx_factory, env.ledger).run(registry.resolve("digest"), dry_run=True)
+        self.assertEqual(out.status, "ok", out.detail)
+        return out.value["digest"]
+
+    def env(self):
+        return build_environment(tempfile.mkdtemp(prefix="dig_"), quiet=True)
+
+    @staticmethod
+    def boom(*a, **k):
+        raise TimeoutError("<urlopen error timed out>")
+
+    def test_jira_down_uses_ticket_cache(self):
+        import json
+        import time as _t
+
+        env = self.env()
+        at = _t.time() - 3600
+        cache = {"at": at, "tickets": [{"id": "ADAS-7", "title": "из кэша", "status": "In Progress", "messages": []}]}
+        env.ledger.set_state("my_tickets", json.dumps(cache))
+        env.settings._data.setdefault("jira_close", {})["tickets_cache_s"] = 0  # кэш «протух» — идём в Jira
+        env.services.jira.poll = self.boom
+        text = self.run_digest(env)
+        self.assertIn(
+            f"⚠ Jira недоступна (таймаут) — задачи из кэша от {_t.strftime('%d.%m %H:%M', _t.localtime(at))}", text
+        )
+        self.assertIn("ADAS-7", text)
+
+    def test_jira_down_without_cache(self):
+        env = self.env()
+        env.services.jira.poll = self.boom
+        self.assertIn("⚠ Jira недоступна (таймаут) — задачи не показаны", self.run_digest(env))
+
+    def test_gitlab_401_digest_without_mrs(self):
+        import urllib.error
+
+        def unauthorized(*a, **k):
+            raise urllib.error.HTTPError("https://gl/api/v4/merge_requests", 401, "Unauthorized", {}, None)
+
+        env = self.env()
+        env.services.gitlab.open_mrs = unauthorized
+        self.assertIn("⚠ GitLab недоступен (HTTP 401) — MR не показаны", self.run_digest(env))
+
+    def test_healthy_digest_has_no_warning(self):
+        self.assertNotIn("⚠ Jira", self.run_digest(self.env()))
+
+    def test_jira_hygiene_section_reads_ticket_cache(self):
+        # было `_ctx.ledger` — NameError глотал except, раздел не выходил ни разу (лог: «гигиена Jira не собралась»)
+        import json
+
+        env = self.env()
+        tk = {"id": "ADAS-8", "title": "t", "status": "Backlog", "messages": [{"text": "описание задачи " * 5}]}
+        env.ledger.set_state("my_tickets", json.dumps({"at": 0, "tickets": [tk]}))
+        from unittest import mock
+
+        with mock.patch("orchestrator.services.facts.jira_hygiene", return_value=["  ADAS-8 в «Backlog» — проверка"]):
+            self.assertIn("🗂 JIRA НЕ ПО ФАКТУ\n  ADAS-8 в «Backlog» — проверка", self.run_digest(env))
+
+
 class TestThreads(unittest.TestCase):
     def test_split_by_last_author(self):
         threads = [
@@ -105,7 +167,7 @@ class TestThreads(unittest.TestCase):
         self.assertEqual(parse_status("без блока"), "")
 
 
-class StatusOpencode:
+class StatusOpencode(EngineBase):
     """Сессия ADAS-1 тёплая; статус-ход отвечает блоком; батч — строкой `N) …`."""
 
     def __init__(self, status="=== status ===\nЖдём Никиту (2).\nСпорное: тред про сброс."):
@@ -177,9 +239,7 @@ class TestSessionNarrate(unittest.TestCase):
         units = narrate(self.ctx(oc), self.units())
         self.assertEqual(len(oc.runs), 1)  # тёплая — только статус-ход, без восстановления
         run = oc.runs[0]
-        self.assertEqual(
-            (run["resume"], run["agent"], run["fork"]), ("ses_task", "orc-reader", True)
-        )
+        self.assertEqual((run["resume"], run["agent"], run["fork"]), ("ses_task", "orc-reader", True))
         # форк: сессия задачи не засоряется — ключ не сдвинут, форк удалён
         self.assertEqual(self.ledger.get_state("opencode.session.ADAS-1"), "ses_task")
         self.assertEqual(oc.deleted, ["ses_fork"])
@@ -314,16 +374,40 @@ class TestEvents(unittest.TestCase):
         self.assertIn("[MM тред] zein: делаем в два этапа", text)
         self.assertEqual(self.ledger.get_state("task.ADAS-1.jira_status"), "In Progress")
 
+    def test_source_failure_keeps_cursor(self):
+        """27.11 (ревью): GitLab 5xx при сборе событий — курсор задачи не двигается, событие покажет следующий дайджест."""
+        from orchestrator.agents.reports import digest as D
+
+        gl = EvGitlab()
+        gl.mr_notes = lambda mr: (_ for _ in ()).throw(OSError("502"))
+        services = SimpleNamespace(gitlab=gl, jira=EvJira(), mattermost=EvMM())
+        ctx = Context(Settings({}), services, self.ledger, Logger(quiet=True), dry_run=False)
+        u = {
+            "kind": "ticket",
+            "key": "ADAS-1",
+            "status": "In Progress",
+            "mrs": [{"id": "g/lmb!150", "mr": {"description": ""}}],
+            "events_since": NOW,
+        }
+        collect_events(ctx, u, since=NOW)
+        self.assertTrue(u.get("events_partial"))
+        ok = {"kind": "ticket", "key": "ADAS-2", "status": "", "mrs": [], "events_since": NOW}
+        D._mark_events(ctx, [u, ok], NOW + 100)
+        self.assertEqual(self.ledger.get_state(D._events_key(u), ""), "")
+        self.assertEqual(self.ledger.get_state(D._events_key(ok), ""), str(NOW + 100))
+
 
 class TestMcpTools(unittest.TestCase):
     def test_mr_discussions_groups_threads(self):
-        from orchestrator.services import mcp_gitlab as m
+        from orchestrator.agents.mcp import gitlab as m
 
-        m._GL = EvGitlab()
+        from orchestrator.agents.mcp.gitlab_tools import common as GC
+
+        GC._GL = EvGitlab()
         try:
             out = m._mr_discussions({"mr": "g/lmb!150"})
         finally:
-            m._GL = None
+            GC._GL = None
         self.assertIn("### тред t a.cpp:3 — открыт", out)
         self.assertIn("nik: согласен", out)
         self.assertIn("агент: Поправил", out)
@@ -332,7 +416,8 @@ class TestMcpTools(unittest.TestCase):
 
 class TestNoteLine(unittest.TestCase):
     def test_note_is_one_capped_line(self):
-        from orchestrator.agents.digest import NOTE_MAX, _note_lines
+        from orchestrator.agents.reports.digest import NOTE_MAX, _note_lines
+
         out = _note_lines("слово " * 100 + "\nвторая строка")
         self.assertEqual(len(out), 1)
         self.assertLessEqual(len(out[0]), NOTE_MAX + 8)
@@ -345,11 +430,151 @@ if __name__ == "__main__":
 
 class TestIdle(unittest.TestCase):
     def test_idle_mark(self):
-        from orchestrator.agents.digest import _idle_days, _mr_lines
+        from orchestrator.agents.reports.digest import _idle_days, _mr_lines
         import time as _t
+
         old = {"id": "g/p!1", "bucket": "draft", "title": "t", "mr": {"updated_at": "2026-11-01T10:00:00Z"}}
         self.assertGreaterEqual(_idle_days(old, _t.mktime((2026, 11, 10, 10, 0, 0, 0, 0, 0))), 8)
         self.assertIn("дн. без движения", _mr_lines(old, False)[0])
         fresh = {**old, "mr": {"updated_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime())}}
         self.assertNotIn("без движения", _mr_lines(fresh, False)[0])
 
+
+class TestPipelineState(unittest.TestCase):
+    def test_pipeline_line_and_pending(self):
+        import json
+        import tempfile
+        from types import SimpleNamespace
+        from orchestrator.agents.reports import digest as Dg
+        from orchestrator.core.ledger import Ledger
+
+        tmp = tempfile.mkdtemp()
+        led = Ledger(os.path.join(tmp, "ledger.sqlite3"))
+        led.set_state("task.ADAS-1.plan", json.dumps({"type": "feature", "steps": [{"repo": "a/x"}, {"repo": "a/y"}]}))
+        led.set_state("ticket_mrs.ADAS-1", json.dumps({"at": 0, "mrs": [{"project": "a/x", "state": "merged"}]}))
+        led.set_state("task_review.ADAS-1", json.dumps({"done": False, "gaps": [{}], "code_task": True}))
+        led.set_state(
+            "analysis_review.ADAS-2", json.dumps({"complete": False, "missing": [{}, {}], "contradictions": [{}]})
+        )
+        led.mark("notify", "jira_close.ask:ADAS-3:sig")
+        led.mark("notify", "analysis_review:ADAS-2:sig:ok")
+        os.makedirs(os.path.join(tmp, "lessons"))
+        open(os.path.join(tmp, "lessons", "ADAS-4.json"), "w").write("[]")
+        ctx = SimpleNamespace(ledger=led, settings={})
+        self.assertEqual(Dg.pipeline_line(ctx, "ADAS-1").strip(), "⚙ MR смержено 1 из 2; ревью задачи: пробелов 1")
+        self.assertIn("противоречий в выводах 1", Dg.pipeline_line(ctx, "ADAS-2"))
+        self.assertEqual(Dg.pipeline_line(ctx, "ADAS-9"), "")
+        pend = "\n".join(Dg.pending_commands(ctx))
+        self.assertIn("`закрой ADAS-3`", pend)
+        self.assertIn("`в ревью ADAS-2`", pend)
+        self.assertIn("`прими уроки ADAS-4`", pend)
+        # закрыл руками — тикета нет среди моих незакрытых (кэш my_tickets): вопросы сняты, уроки остаются
+        led.set_state("my_tickets", json.dumps({"at": 0, "tickets": [{"id": "ADAS-1"}]}))
+        pend = "\n".join(Dg.pending_commands(ctx))
+        self.assertNotIn("ADAS-3", pend)
+        self.assertNotIn("ADAS-2", pend)
+        self.assertIn("`прими уроки ADAS-4`", pend)
+
+
+class TestLinksAndChat(unittest.TestCase):
+    def test_links(self):
+        from orchestrator.agents.reports import digest as Dg
+
+        self.assertRegex(Dg.tlink("ADAS-1"), r"^\[ADAS-1\]\(https?://.+/browse/ADAS-1\)$")
+        self.assertEqual(
+            Dg.mlink({"id": "a/b/nav!5", "web_url": "https://gl/a/b/nav/-/merge_requests/5"}),
+            "[nav!5](https://gl/a/b/nav/-/merge_requests/5)",
+        )
+        self.assertEqual(Dg.mlink({"id": "a/b/nav!5"}), "nav!5")
+
+    def test_chat_skips_daemon_posts(self):
+        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.services.disclosure import mark
+
+        self.assertTrue(MM._from_daemon("**jira-close**\n• ADAS-1 — закрыть? команда боту: `закрой ADAS-1` @qwen"))
+        self.assertTrue(MM._from_daemon("СТАТУС · 12 задач/MR"))
+        self.assertTrue(MM._from_daemon(mark("Дайджест … @qwen закрой ADAS-52486", "chat", where="mm")))
+        self.assertFalse(MM._from_daemon("@qwen digest"))
+
+
+class TestChatThread(unittest.TestCase):
+    def test_thread_block(self):
+        from types import SimpleNamespace
+        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.core.settings import Settings
+        from orchestrator.services.disclosure import mark
+
+        posts = [
+            {"post_id": "r", "author": "ivan", "text": "катаем 2.7.0 завтра?"},
+            {"post_id": "a", "author": "me", "text": mark("ответ бота", "chat", where="mm")},
+            {"post_id": "q", "author": "me", "text": "@qwen что тут решили"},
+        ]
+        ctx = SimpleNamespace(
+            settings=Settings({}),
+            services=SimpleNamespace(mattermost=SimpleNamespace(thread=lambda r: posts)),
+            log=SimpleNamespace(info=lambda *a: None),
+        )
+        out = MM._thread_block(ctx, {"post_id": "q", "root_id": "r"})
+        self.assertIn("ivan: катаем 2.7.0 завтра?", out)
+        self.assertIn("ассистент:", out)
+        self.assertNotIn("что тут решили", out)
+        self.assertEqual(MM._thread_block(ctx, {"post_id": "r", "root_id": "r"}), "")
+
+
+class TestJobProblems(unittest.TestCase):
+    def test_partial_and_error_listed(self):
+        import tempfile
+        from types import SimpleNamespace
+        from orchestrator.agents.reports import digest as Dg
+        from orchestrator.core.ledger import Ledger
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        for rid, st in (("a", "partial"), ("b", "error"), ("c", "ok")):
+            led.start_run(rid, "fix-pipeline", "fix_pipeline", "interval", False)
+            led.finish_run(rid, st, f"det-{rid}")
+        out = "\n".join(Dg.job_problems(SimpleNamespace(ledger=led)))
+        self.assertIn("fix-pipeline: 2 раз(а)", out)
+        self.assertNotIn("det-c", out)
+
+
+class TestModelHealth(unittest.TestCase):
+    def test_counts(self):
+        import json
+        import tempfile
+        import time
+        from types import SimpleNamespace
+        from unittest import mock
+        from orchestrator.agents.reports import digest as Dg
+        from orchestrator.core.ledger import Ledger
+
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, "model_turns.jsonl")
+        now = time.time()
+        with open(log, "w") as f:
+            for r in (
+                {"at": now, "dur": 60, "ok": True, "json_ok": True},
+                {"at": now, "dur": 2820, "ok": False},
+                {"at": now, "dur": 120, "ok": True, "json_ok": False},
+                {"at": now - 3 * 86400, "dur": 1, "ok": False},
+            ):
+                f.write(json.dumps(r) + "\n")
+        led = Ledger(os.path.join(d, "l.sqlite3"))
+        led.audit("fix_comments.fix", "x", "ok")
+        led.audit("fix_comments.human", "x", "ok")
+        with mock.patch("orchestrator.services.engines.opencode._turns_log", return_value=log):
+            out = "\n".join(Dg.model_health(SimpleNamespace(ledger=led)))
+        self.assertIn("ходов 3: без итога 1 (33%), JSON не разобран 1 из 2", out)
+        self.assertIn("самый долгий 47 мин", out)
+        self.assertIn("сделано само 1, отдано тебе 1", out)
+
+
+class TestNoteClip(unittest.TestCase):
+    def test_note_cut_by_sentence(self):
+        from orchestrator.agents.reports.digest import NOTE_MAX, _note_lines
+
+        first = (
+            "MR не нужен — причина уже исправлена в master (ADAS-50888, ADAS-51479, !149) и ждёт проверки на сборке. "
+        )
+        line = _note_lines(first + "Но статус держат, потому что фикс не проверен на ездящей сборке: " + "x " * 80)[0]
+        self.assertTrue(line.endswith("ждёт проверки на сборке."))
+        self.assertLessEqual(len(line.strip()), NOTE_MAX + 2)

@@ -10,10 +10,11 @@ import os
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from .core import Context, Ledger, Logger, Settings, load_settings
+from .core import Context, Ledger, Logger, Settings
 from .core import registry
-from .services import FakeGitlab, FakeJira, Runbooks
-from .services import FakeOpencode
+from orchestrator.services.fakes import FakeGitlab, FakeJira, FakeMattermost
+from orchestrator.services.runbooks import Runbooks
+from orchestrator.services.engines.opencode import FakeOpencode
 
 _HERE = os.path.dirname(__file__)
 
@@ -47,8 +48,9 @@ def build_environment(
 ) -> Environment:
     log = Logger(quiet=quiet, logfile=os.path.join(state_dir, "orchestrator.log"))
     os.makedirs(os.path.join(state_dir, "traces"), exist_ok=True)  # трейсы сессий opencode (агенты пишут сюда)
-    settings = load_settings(_read(os.path.join(_HERE, "config", "settings.yaml")),
-                             _read(os.path.join(_HERE, "config", "settings.local.yaml")))
+    from .services.identity import settings as _settings
+
+    settings = _settings()  # settings.yaml + settings.local.yaml — один загрузчик на весь код
     ledger = Ledger(os.path.join(state_dir, "ledger.sqlite3"))
     from .core.settings import validate
 
@@ -56,10 +58,16 @@ def build_environment(
         log.warn(problem)
     from .core import slots
 
-    slots.configure(settings.get("loop.model_slots", 1))  # ходов модели одновременно на процесс
+    slots.configure(
+        settings.get("loop.model_slots", 1), settings.get("loop.model_slots_background")
+    )  # ходов модели одновременно на процесс
 
     if live:
-        from .services import GitlabLive, JiraLive, MattermostLive, OpencodeService, GitService
+        from orchestrator.services.gitlab_api.live import GitlabLive
+        from orchestrator.services.integrations.jira import JiraLive
+        from orchestrator.services.integrations.mattermost import MattermostLive
+        from orchestrator.services.engines.opencode import OpencodeService
+        from orchestrator.services.vcs.git import GitService
 
         qmodel = settings.get("qwen.model", "halogen-qwen3.8-flash-next")
         gitlab = gitlab or GitlabLive()
@@ -69,9 +77,17 @@ def build_environment(
             model=settings.get("coder.opencode_model", f"local-server/{qmodel}"),
             timeout=int(settings.get("coder.timeout", 3000)),
             log=log,
+            server=bool(settings.get("opencode.server", False)),
+            server_port=int(settings.get("opencode.server_port", 49480)),
+            effort=settings.get("opencode.effort") or {},
         )
         git = GitService(settings, gitlab, log=log)
-        from .services.claude_code import ClaudeCodeService
+        from .agents import editor
+        from .services import disclosure
+
+        # редактор перед публикацией в GitLab / Jira (settings editor.*): короткий ход «перепиши для человека»
+        disclosure.POLISH = editor.make(settings, opencode)
+        from orchestrator.services.engines.claude_code import ClaudeCodeService
 
         # второй движок ходов (роутер: settings engines.<юзкейс>; Claude Code по подписке `claude`)
         claude = ClaudeCodeService(
@@ -82,7 +98,7 @@ def build_environment(
     else:
         gitlab = gitlab or FakeGitlab()
         jira = jira or FakeJira()
-        mattermost = None
+        mattermost = FakeMattermost()  # офлайн: опросы пусто, отправки записываются — джобам не нужно проверять None
         opencode = opencode or FakeOpencode()
         git = None
         claude = None

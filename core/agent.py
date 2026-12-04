@@ -7,10 +7,9 @@
 from __future__ import annotations
 
 import concurrent.futures
-import time
 from typing import Any, Callable, Iterable
 
-from .errors import SkipItem, Transient
+from .errors import SkipItem
 
 
 class Agent:
@@ -35,15 +34,6 @@ class FunctionAgent(Agent):
 
     def run(self, ctx, value):
         return self.fn(ctx, value)
-
-
-def agent_fn(name: str | None = None):
-    """Декоратор: функция `(ctx, value) -> value` становится агентом."""
-
-    def deco(fn):
-        return FunctionAgent(fn, name=name or fn.__name__)
-
-    return deco
 
 
 def _coerce(x) -> Agent:
@@ -103,7 +93,7 @@ class ForEach(Agent):
             except Exception as e:  # noqa: BLE001 — collect: элемент пах, проход живёт
                 if self.on_error == "raise":
                     raise
-                ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
+                _item_error(ctx, e)
                 continue
         return out
 
@@ -123,7 +113,7 @@ class ForEach(Agent):
                 except Exception as e:  # noqa: BLE001
                     if self.on_error == "raise":
                         raise
-                    ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
+                    _item_error(ctx, e)
                     results[i] = _MISSING
         return [r for r in results if r is not _MISSING]
 
@@ -131,20 +121,18 @@ class ForEach(Agent):
 _MISSING = object()
 
 
-class Branch(Agent):
-    """Развилка: pred(value) ? then : otherwise."""
+def _item_error(ctx, e: Exception) -> None:
+    """Упавший элемент ForEach: строка в лог + трейсбек в audit (раньше — 160 символов в лог, и только);
+    счётчик ctx.item_errors — runner ставит прогону partial (ревью кода, O1/O2)."""
+    import traceback
 
-    def __init__(self, pred: Callable, then, otherwise=None):
-        self.pred = pred
-        self.then = _coerce(then)
-        self.otherwise = _coerce(otherwise) if otherwise is not None else None
-
-    def run(self, ctx, value):
-        if self.pred(value):
-            return self.then(ctx, value)
-        if self.otherwise is not None:
-            return self.otherwise(ctx, value)
-        return value
+    ctx.log.warn(f"ForEach: элемент не прошёл — {type(e).__name__}: {str(e)[:160]}")
+    tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+    try:
+        ctx.ledger.audit("foreach.error", ctx.agent, "error", tb[-3000:], run_id=ctx.run_id)
+    except Exception:  # noqa: BLE001 — диагностика не роняет проход
+        pass
+    ctx.item_errors.append(f"{type(e).__name__}: {str(e)[:200]}")
 
 
 class Filter(Agent):
@@ -158,25 +146,18 @@ class Filter(Agent):
 
 
 class Limit(Agent):
-    """Первые n элементов (n может быть callable(ctx)->int)."""
+    """Первые n элементов (n может быть callable(ctx)->int). rest(ctx, отсечённые) — что сделать с остатком (разбудить
+    на следующий прогон: иначе событие уже снято, и остаток ждал полного обхода — до 2 ч, 27.11 ревью)."""
 
-    def __init__(self, n):
-        self.n = n
+    def __init__(self, n, rest: Callable | None = None):
+        self.n, self.rest = n, rest
 
     def run(self, ctx, items):
         n = self.n(ctx) if callable(self.n) else self.n
-        return list(items or [])[:n]
-
-
-class Tap(Agent):
-    """Побочный эффект fn(ctx, value); value проходит насквозь."""
-
-    def __init__(self, fn: Callable):
-        self.fn = fn
-
-    def run(self, ctx, value):
-        self.fn(ctx, value)
-        return value
+        items = list(items or [])
+        if self.rest and items[n:]:
+            self.rest(ctx, items[n:])
+        return items[:n]
 
 
 class Produce(Agent):
@@ -187,48 +168,3 @@ class Produce(Agent):
 
     def run(self, ctx, _value):
         return self.fn(ctx)
-
-
-class Parallel(Agent):
-    """Фан-ин: несколько агентов на один вход → {key: result}."""
-
-    def __init__(self, mapping: dict):
-        self.mapping = {k: _coerce(v) for k, v in mapping.items()}
-
-    def run(self, ctx, value):
-        out = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(self.mapping) or 1) as ex:
-            futs = {ex.submit(a, ctx, value): k for k, a in self.mapping.items()}
-            for fut in concurrent.futures.as_completed(futs):
-                out[futs[fut]] = fut.result()
-        return out
-
-
-class Retry(Agent):
-    """Ретраит ТОЛЬКО Transient с экспоненциальным backoff."""
-
-    def __init__(
-        self,
-        inner,
-        attempts: int = 3,
-        backoff: float = 2.0,
-        on: tuple = (Transient,),
-        sleep: Callable = time.sleep,
-    ):
-        self.inner = _coerce(inner)
-        self.attempts = attempts
-        self.backoff = backoff
-        self.on = on
-        self.sleep = sleep
-
-    def run(self, ctx, value):
-        delay = 0.0
-        for attempt in range(1, self.attempts + 1):
-            try:
-                return self.inner(ctx, value)
-            except self.on:
-                if attempt == self.attempts:
-                    raise
-                delay = self.backoff if delay == 0 else delay * self.backoff
-                self.sleep(delay)
-        raise AssertionError("unreachable")

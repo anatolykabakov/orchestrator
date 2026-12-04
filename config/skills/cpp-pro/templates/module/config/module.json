@@ -1,0 +1,7 @@
+{
+  "process_noise": 0.5,
+  "imu_accel_variance": 0.02,
+  "odometry_variance": 0.05,
+  "initial_variance": 100.0,
+  "max_fix_age_us": 500000
+}

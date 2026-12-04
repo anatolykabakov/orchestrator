@@ -10,12 +10,12 @@ import os
 import time
 import urllib.request
 
-OPENCODE_CONFIG = os.path.expanduser("~/.config/opencode/opencode.json")
 
+def _model_url(path: str = "") -> str:
+    """baseURL провайдера модели по умолчанию из конфига opencode оркестратора."""
+    from orchestrator.services.engines.opencode_server import config_dir
 
-def _model_url(path: str = OPENCODE_CONFIG) -> str:
-    """baseURL провайдера модели по умолчанию из конфига opencode."""
-    with open(path, encoding="utf-8") as f:
+    with open(path or os.path.join(config_dir(), "opencode.json"), encoding="utf-8") as f:
         cfg = json.load(f)
     provider = (cfg.get("model") or "").split("/", 1)[0]
     opts = ((cfg.get("provider") or {}).get(provider) or {}).get("options") or {}
@@ -29,6 +29,23 @@ def _check(name, fn):
         return name, True, f"{detail} ({time.time() - t0:.1f}s)"
     except Exception as e:  # noqa: BLE001 — проверка: любой сбой — красный, с причиной
         return name, False, f"{type(e).__name__}: {str(e)[:200]}"
+
+
+def job_problems(led, hours: float = 24) -> list[str]:
+    """«джоба: статус (деталь)» по джобам, чей ПОСЛЕДНИЙ прогон за `hours` — error или partial."""
+    rows = led._q(
+        "SELECT job, status, detail, started FROM runs WHERE started > ? ORDER BY started",
+        (time.time() - hours * 3600,),
+    )
+    last = {}
+    for r in rows:
+        if r["status"] != "running":
+            last[r["job"]] = r
+    return [
+        f"{j}: {r['status']} ({(r['detail'] or '').splitlines()[0][:100] if r['detail'] else '—'})"
+        for j, r in sorted(last.items())
+        if r["status"] in ("error", "partial")
+    ]
 
 
 def run_checks(settings, state_dir: str, stale_after: int = 1800) -> list[tuple[str, bool, str]]:
@@ -49,13 +66,13 @@ def run_checks(settings, state_dir: str, stale_after: int = 1800) -> list[tuple[
         return f"я — {GitlabLive().me()}"
 
     def jira():
-        from .jira_live import JiraLive
+        from orchestrator.services.integrations.jira import JiraLive
 
         n = len(JiraLive().search("assignee = currentUser() ORDER BY updated DESC", limit=1))
         return f"поиск ok ({n})"
 
     def mattermost():
-        from .mattermost_live import MattermostLive
+        from orchestrator.services.integrations.mattermost import MattermostLive
 
         me = MattermostLive().me()
         return f"я — {getattr(me, 'username', me)}"
@@ -80,6 +97,26 @@ def run_checks(settings, state_dir: str, stale_after: int = 1800) -> list[tuple[
             raise RuntimeError(f"последний прогон {int(age // 60)} мин назад ({runs[0]['job']})")
         return f"последний прогон {int(age // 60)} мин назад ({runs[0]['job']} → {runs[0]['status']})"
 
-    checks = [("config", config), ("gitlab", gitlab), ("jira", jira), ("mattermost", mattermost),
-              ("model", model), ("daemon", daemon)]
+    def jobs():
+        """Последний прогон каждой джобы за сутки: error — упала целиком, partial — упали отдельные элементы
+        (ForEach on_error=collect; раньше partial был виден только в дайджесте)."""
+        from ..core.ledger import Ledger
+
+        db = os.path.join(state_dir, "ledger.sqlite3")
+        if not os.path.exists(db):
+            return "ledger нет — пропуск"
+        bad = job_problems(Ledger(db))
+        if bad:
+            raise RuntimeError("; ".join(bad))
+        return "последние прогоны джоб — ok"
+
+    checks = [
+        ("config", config),
+        ("gitlab", gitlab),
+        ("jira", jira),
+        ("mattermost", mattermost),
+        ("model", model),
+        ("daemon", daemon),
+        ("jobs", jobs),
+    ]
     return [_check(n, f) for n, f in checks]

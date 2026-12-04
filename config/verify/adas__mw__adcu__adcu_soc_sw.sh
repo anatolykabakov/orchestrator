@@ -18,6 +18,15 @@ if [ "${ORC_ADCU_VERIFY:-local}" = "local" ]; then
     rm -rf out
   fi
   mkdir -p out && echo "$deps" > out/.orc-deps
+  # С ADAS-48256 (master 16.11) conanfile.generate() сам раскладывает пакет ft_project_depend в depend/
+  # (rmdir + copy). В чекауте демона depend/{sdk,fuze,…} — симлинки на ручной чекаут (checkout_links):
+  # rmtree по симлинку conan отказывается делать («Cannot call rmtree on a symbolic link») — сборка падала
+  # за минуту. Такой ветке симлинки не нужны: убираем только сами ссылки (каталоги ручного чекаута целы).
+  if grep -q "ft_project_depend_dep" conan/conanfile.py 2>/dev/null; then
+    for d in depend/*; do
+      if [ -L "$d" ]; then rm "$d"; echo "verify: убрал симлинк $d (depend раскладывает conan)" >&2; fi
+    done
+  fi
   log=$(mktemp); trap 'rm -f "$log"' EXIT
   for target in all tests; do
     ./apmhelper.sh -b "$target" 2>&1 | tee -a "$log"
@@ -26,7 +35,9 @@ if [ "${ORC_ADCU_VERIFY:-local}" = "local" ]; then
       echo "verify: apmhelper -b $target — ошибка сборки (rc=$rc)" >&2; exit 1
     fi
   done
-  exec ctest --test-dir out/tests --output-on-failure
+  source "$(dirname "$0")/_ctest.sh"
+  ctest_retry out/tests
+  exit $?
 fi
-PYTHONPATH="$(dirname "$ORC_ROOT")${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m orchestrator.services.ci_verify \
+PYTHONPATH="$(dirname "$ORC_ROOT")${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m orchestrator.services.vcs.ci_verify \
   --project adas/mw/adcu/adcu_soc_sw --job "build eng TDA4 SOC"

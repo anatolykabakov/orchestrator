@@ -14,7 +14,7 @@ authors = [{ name = "Anatoly Kabakov", email = "Anatoly.Kabakov@atom.team" }]
 dependencies = []
 
 [project.optional-dependencies]
-# бэги проездов (services/bagread.py, MCP orcbags); ещё нужны приватные player_api_py и adas_spec
+# бэги проездов (services/bags/read.py, MCP orcbags); ещё нужны приватные player_api_py и adas_spec
 bags = ["numpy", "protobuf"]
 
 [project.scripts]
@@ -23,13 +23,39 @@ orc = "orchestrator.cli:main"
 [tool.setuptools]
 # корень репозитория — сам пакет orchestrator
 package-dir = { "orchestrator" = "." }
+# все подпакеты — каталоги с __init__.py (27.11: после нарезки не хватало agents.task, agents.care.*)
 packages = [
     "orchestrator",
     "orchestrator.agents",
+    "orchestrator.agents.care",
+    "orchestrator.agents.care.events",
+    "orchestrator.agents.care.mr",
+    "orchestrator.agents.care.node_health",
+    "orchestrator.agents.care.ride",
+    "orchestrator.agents.care.tickets",
+    "orchestrator.agents.inbox",
+    "orchestrator.agents.infra",
+    "orchestrator.agents.reports",
+    "orchestrator.agents.task",
     "orchestrator.core",
     "orchestrator.runtime",
     "orchestrator.services",
+    "orchestrator.services.aw",
+    "orchestrator.services.bags",
+    "orchestrator.services.conan",
+    "orchestrator.services.engines",
+    "orchestrator.services.gitlab_api",
+    "orchestrator.services.integrations",
+    "orchestrator.services.mcp",
+    "orchestrator.services.replay",
+    "orchestrator.services.vcs",
 ]
 
 [tool.setuptools.package-data]
 orchestrator = ["config/*.yaml", "config/**/*.md", "config/**/*.sh", "config/**/*.json"]
+
+[tool.black]
+# форматирование: `python3 -m black .` (в контейнере демона); ширина как в коде — 120
+line-length = 120
+target-version = ["py310"]
+extend-exclude = '^/var/'

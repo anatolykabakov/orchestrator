@@ -28,9 +28,7 @@ class TestYaml(unittest.TestCase):
 
     def test_list_of_scalars(self):
         d = parse_yaml(YAML)
-        self.assertEqual(
-            d["review"]["projects"], ["adas/software/appware", "adas/software/local_map_builder"]
-        )
+        self.assertEqual(d["review"]["projects"], ["adas/software/appware", "adas/software/local_map_builder"])
 
     def test_empty_value_is_none(self):
         self.assertIsNone(parse_yaml(YAML)["empty"])
@@ -62,8 +60,27 @@ if __name__ == "__main__":
 
 
 class TestValidate(unittest.TestCase):
+    def test_nested_key_typo(self):
+        """O5: опечатка во вложенном ключе — в списке проблем; свободные секции (checkouts) — нет."""
+        from orchestrator.core.settings import Settings, validate
+
+        out = validate(
+            Settings(
+                {
+                    "user": {"login": "x"},
+                    "jira_close": {"stauts": "Готово", "status": "Готово"},
+                    "inbox": {"work_attempts": 2},
+                    "checkouts": {"adas/x/y": "~/y"},
+                }
+            )
+        )
+        self.assertEqual(
+            out, ["settings: неизвестный ключ `jira_close.stauts` — опечатка? (известные: config/settings.yaml)"]
+        )
+
     def test_unknown_section_and_missing_login(self):
         from orchestrator.core.settings import Settings, validate
+
         probs = validate(Settings({"reveiw": {}, "user": {}}))
         self.assertTrue(any("reveiw" in p for p in probs))
         self.assertTrue(any("user.login" in p for p in probs))
@@ -72,13 +89,25 @@ class TestValidate(unittest.TestCase):
     def test_shipped_settings_are_clean(self):
         import os
         from orchestrator.core.settings import load_settings, validate
+
         here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.assertEqual(validate(load_settings(open(os.path.join(here, "config", "settings.yaml")).read())), [])
 
     def test_env_flags_are_not_sections(self):
         from unittest import mock
         from orchestrator.core.settings import load_settings, validate
+
         with mock.patch.dict("os.environ", {"ORC_NO_PROXYCHAINS": "1", "ORC_REVIEWW__MAX": "2"}):
             out = validate(load_settings("user:\n  login: me\n"))
         self.assertEqual(len(out), 1)  # флаг окружения — не секция; ORC_REVIEWW__… — опечатка секции
         self.assertIn("revieww", out[0])
+
+
+class TestInlineComments(unittest.TestCase):
+    def test_comment_after_quoted_value_is_stripped(self):
+        from orchestrator.core.settings import parse_yaml
+
+        got = parse_yaml(
+            'a:\n  status: "Готово"   # имя статуса\n  url: "http://x/#frag"  # c\n  h: "#tag"\n  n: 5 # x\n'
+        )
+        self.assertEqual(got, {"a": {"status": "Готово", "url": "http://x/#frag", "h": "#tag", "n": 5}})

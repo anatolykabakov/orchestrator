@@ -1,0 +1,1303 @@
+{
+ "name": "acc_da",
+ "title": "ACC/DA",
+ "enabled": true,
+ "source": "reqs: SRS/SRS - ACC.md, SRS/SRS - DA.md",
+ "core_signals": [
+  "ADCU_DA_Mode",
+  "ADCU_DA_ModeSts",
+  "ADCU_ACCDA_DisplayModeSts"
+ ],
+ "info_signals": [
+  "ADCU_DA_ModeSts",
+  "ADCU_DA_Mode",
+  "ADCU_ACC_Mode",
+  "ADCU_ACCDA_DisplayModeSts"
+ ],
+ "requirements": {
+  "ADAS.DA.SM.REQ.131": {
+   "title": "Отображение состояния DA (ETH) в ADCU_DA_Mode (CAN)",
+   "ref": "SRS/SRS - DA.md:427",
+   "checks": [
+    {
+     "desc": "DA_ModeSts Standby-Available/Reject → DA_Mode Standby-Available (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "in",
+        "value": [
+         "STANDBY_AVAILABLE",
+         "REJECT"
+        ]
+       },
+       {
+        "not": {
+         "sig": "ADCU_DA_Mode",
+         "op": "==",
+         "value": "STANDBY_AVAILABLE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "DA_ModeSts DA-ACTIVE_CONTROL/STAND_ACTIVE/STAND_WAIT/Slow-Exit/ESA → DA_Mode Active (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "in",
+        "value": [
+         "DA_ACTIVE_CONTROL",
+         "DA_STAND_ACTIVE",
+         "DA_STAND_WAIT",
+         "SLOW_EXIT",
+         "ESA"
+        ]
+       },
+       {
+        "not": {
+         "sig": "ADCU_DA_Mode",
+         "op": "==",
+         "value": "ACTIVE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "DA_ModeSts ACC-Active/Override-Lateral → DA_Mode Override-lateral (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "in",
+        "value": [
+         "ACC_ACTIVE",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "not": {
+         "sig": "ADCU_DA_Mode",
+         "op": "==",
+         "value": "OVERRIDE_LATERAL"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "DA_ModeSts Override-Longitudinal → DA_Mode Override-longitudinal (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "OVERRIDE_LONGITUDINAL"
+       },
+       {
+        "not": {
+         "sig": "ADCU_DA_Mode",
+         "op": "==",
+         "value": "OVERRIDE_LONGITUDINAL"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "DA_ModeSts Standby-Inhibit → DA_Mode Standby-Inhibit (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "STANDBY_INHIBIT"
+       },
+       {
+        "not": {
+         "sig": "ADCU_DA_Mode",
+         "op": "==",
+         "value": "STANDBY_INHIBIT"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "DA_ModeSts Error/Invalid → DA_Mode Failure (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "in",
+        "value": [
+         "ERROR",
+         "INVALID"
+        ]
+       },
+       {
+        "not": {
+         "sig": "ADCU_DA_Mode",
+         "op": "==",
+         "value": "FAILURE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.076": {
+   "title": "Reject: индикация DA_Standby_Override, ACC_Mode Standby",
+   "ref": "SRS/SRS - DA.md:514",
+   "checks": [
+    {
+     "desc": "Reject → DisplayModeSts DA_STANDBY_OVERRIDE (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "REJECT"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_DisplayModeSts",
+         "op": "==",
+         "value": "DA_STANDBY_OVERRIDE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "Reject → ADCU_ACC_Mode Standby (0x4 Reject → CAN 0x4) (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "REJECT"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACC_Mode",
+         "op": "==",
+         "value": "STANDBY_STATE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.017": {
+   "title": "Standby-Available: индикация DA_Standby_Override",
+   "ref": "SRS/SRS - DA.md:526",
+   "checks": [
+    {
+     "desc": "Standby-Available → DisplayModeSts DA_STANDBY_OVERRIDE (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "STANDBY_AVAILABLE"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_DisplayModeSts",
+         "op": "==",
+         "value": "DA_STANDBY_OVERRIDE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.021": {
+   "title": "DA(LCA)-Active: индикация DA_Active",
+   "ref": "SRS/SRS - DA.md:562",
+   "checks": [
+    {
+     "desc": "DA-ACTIVE_CONTROL → DisplayModeSts DA_ACTIVE (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "DA_ACTIVE_CONTROL"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_DisplayModeSts",
+         "op": "==",
+         "value": "DA_ACTIVE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.018": {
+   "title": "Рукопожатие EPS (EPS_LCA_Active) ↔ DA(LCA)-Active",
+   "ref": "SRS/SRS - DA.md:536",
+   "checks": [
+    {
+     "desc": "EPS_LCA_Active = Active, а DA в Standby-Available/Standby-Inhibit > 1 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "EPS_LCA_Active",
+        "op": "==",
+        "value": "ACTIVE"
+       },
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "in",
+        "value": [
+         "STANDBY_AVAILABLE",
+         "STANDBY_INHIBIT"
+        ]
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.098": {
+   "title": "ACC-Active: индикация DA_StbAvl_OverLat",
+   "ref": "SRS/SRS - DA.md:602",
+   "checks": [
+    {
+     "desc": "ACC-Active → DisplayModeSts DA_STBAVL_OVERLAT (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "ACC_ACTIVE"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_DisplayModeSts",
+         "op": "==",
+         "value": "DA_STBAVL_OVERLAT"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.088": {
+   "title": "Override-Lateral: индикация DA_StbAvl_OverLat, ACC_Mode Active, без hands-off предупреждения",
+   "ref": "SRS/SRS - DA.md:819",
+   "checks": [
+    {
+     "desc": "Override-Lateral → DisplayModeSts DA_STBAVL_OVERLAT (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "OVERRIDE_LATERAL"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_DisplayModeSts",
+         "op": "==",
+         "value": "DA_STBAVL_OVERLAT"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "Override-Lateral → ADCU_ACC_Mode Active (ACTIVE_CONTROL) (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "OVERRIDE_LATERAL"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACC_Mode",
+         "op": "==",
+         "value": "ACTIVE_STATE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "Override-Lateral → ADCU_ACCDA_HandsOFF_Warning = No Warning (рассогласование > 1 с); кроме запроса «возьмите руль» (ACCEL.REQ.007), который доигрывает после смены состояния",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "OVERRIDE_LATERAL"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_HandsOFF_Warning",
+         "op": "==",
+         "value": "NO_WARNING"
+        }
+       },
+       {
+        "sig": "ADCU_DA_TakeOver_Warning",
+        "op": "==",
+        "value": "NO_WARNING_DEFAULT"
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.087": {
+   "title": "Override-Longitudinal: индикация DA_Standby_Override, ACC_Mode Override",
+   "ref": "SRS/SRS - DA.md:800",
+   "checks": [
+    {
+     "desc": "Override-Longitudinal → DisplayModeSts DA_STANDBY_OVERRIDE (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "OVERRIDE_LONGITUDINAL"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_DisplayModeSts",
+         "op": "==",
+         "value": "DA_STANDBY_OVERRIDE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "Override-Longitudinal → ADCU_ACC_Mode Override (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "OVERRIDE_LONGITUDINAL"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACC_Mode",
+         "op": "==",
+         "value": "OVERRIDE_STATE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.039": {
+   "title": "Error: индикация DA_Failure",
+   "ref": "SRS/SRS - DA.md:736",
+   "checks": [
+    {
+     "desc": "Error → DisplayModeSts DA_FAILURE (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "ERROR"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_DisplayModeSts",
+         "op": "==",
+         "value": "DA_FAILURE"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.014": {
+   "title": "Standby-Inhibit: индикация ACC_Off",
+   "ref": "SRS/SRS - DA.md:481",
+   "checks": [
+    {
+     "desc": "Standby-Inhibit → DisplayModeSts ACC_OFF (рассогласование > 1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "STANDBY_INHIBIT"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_DisplayModeSts",
+         "op": "==",
+         "value": "ACC_OFF"
+        }
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.013": {
+   "title": "Fast-exit (DA-FASTEXIT-COND-001) → выход из активных состояний в Reject",
+   "ref": "SRS/SRS - DA.md:504",
+   "checks": [
+    {
+     "desc": "активна при AEB active > 0.6 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "in",
+        "value": [
+         "ACTIVE",
+         "OVERRIDE_LONGITUDINAL",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "sig": "IBS_AEBActive",
+        "op": "==",
+        "value": "ACTIVE"
+       }
+      ]
+     },
+     "for_ms": 600
+    },
+    {
+     "desc": "активна при IBS VLC / CDD не доступны > 0.6 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "in",
+        "value": [
+         "ACTIVE",
+         "OVERRIDE_LONGITUDINAL",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "any": [
+         {
+          "sig": "IBS_VlcAvalible",
+          "op": "==",
+          "value": "NOT_AVAILABLE"
+         },
+         {
+          "sig": "IBS_CddAvailable",
+          "op": "==",
+          "value": "NOT_AVAILABLE"
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 600
+    },
+    {
+     "desc": "активна при камере/радаре NOT_CALIBRATED/BLOCKAGE > 0.6 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "in",
+        "value": [
+         "ACTIVE",
+         "OVERRIDE_LONGITUDINAL",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_MainFrontCameraSts",
+          "op": "in",
+          "value": [
+           "NOT_CALIBRATED",
+           "BLOCKAGE"
+          ]
+         },
+         {
+          "sig": "ADCU_LongRangeRadarSts",
+          "op": "in",
+          "value": [
+           "NOT_CALIBRATED",
+           "BLOCKAGE"
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 600
+    },
+    {
+     "desc": "активна при VCU_ADASOverride ON дольше 60 с (+1 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "in",
+        "value": [
+         "ACTIVE",
+         "OVERRIDE_LONGITUDINAL",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "sig": "VCU_ADASOverride",
+        "op": "==",
+        "value": "ON"
+       }
+      ]
+     },
+     "for_ms": 61000
+    },
+    {
+     "desc": "Override-Lateral дольше 60 с (+1 с)",
+     "kind": "never",
+     "cond": {
+      "sig": "ADCU_DA_ModeSts",
+      "op": "==",
+      "value": "OVERRIDE_LATERAL"
+     },
+     "for_ms": 61000
+    },
+    {
+     "desc": "STAND_WAIT дольше 300 с (+1 с)",
+     "kind": "never",
+     "cond": {
+      "sig": "ADCU_DA_ModeSts",
+      "op": "in",
+      "value": [
+       "DA_STAND_WAIT",
+       "STAND_WAIT"
+      ]
+     },
+     "for_ms": 301000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.125": {
+   "title": "Отказы IBS/EPS → Error",
+   "ref": "SRS/SRS - DA.md:729",
+   "checks": [
+    {
+     "desc": "EPS LCA/CONV failure, IBS VLC/CDD error → DA_ModeSts Error (через 1 с)",
+     "kind": "implies",
+     "if": {
+      "any": [
+       {
+        "sig": "EPS_LCA_CtrlRequestSts",
+        "op": "in",
+        "value": [
+         "EPS_LCA__FAILURE_DETERMINATION",
+         "EPS_CONV__FAILURE"
+        ]
+       },
+       {
+        "sig": "IBS_VlcError",
+        "op": "==",
+        "value": "ERROR"
+       },
+       {
+        "sig": "IBS_CddError",
+        "op": "==",
+        "value": "ERROR"
+       }
+      ]
+     },
+     "then": {
+      "sig": "ADCU_DA_ModeSts",
+      "op": "==",
+      "value": "ERROR"
+     },
+     "after_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.099": {
+   "title": "Продольное вмешательство (педаль газа / ADASOverride) → Override-Longitudinal",
+   "ref": "SRS/SRS - DA.md:612",
+   "checks": [
+    {
+     "desc": "DA-ACTIVE_CONTROL/ACC-Active при VCU_ADASOverride ON > 1 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "in",
+        "value": [
+         "DA_ACTIVE_CONTROL",
+         "ACC_ACTIVE"
+        ]
+       },
+       {
+        "sig": "VCU_ADASOverride",
+        "op": "==",
+        "value": "ON"
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.105": {
+   "title": "ACC-Active/DA-Active + нажата педаль газа (VCU_ADASOverride) → Override-Longitudinal (ETH и CAN)",
+   "ref": "SRS/SRS - DA.md:628",
+   "checks": [
+    {
+     "desc": "функция активна, VCU_ADASOverride ON, а DA_ModeSts не OVERRIDE_LONGITUDINAL > 1 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "in",
+        "value": [
+         "ACTIVE",
+         "OVERRIDE_LONGITUDINAL",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "sig": "VCU_ADASOverride",
+        "op": "==",
+        "value": "ON"
+       },
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "!=",
+        "value": "OVERRIDE_LONGITUDINAL"
+       }
+      ]
+     },
+     "for_ms": 1000
+    },
+    {
+     "desc": "функция активна, VCU_ADASOverride ON, а DA_Mode (CAN) не Override-longitudinal > 1 с (REQ.087/089)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "in",
+        "value": [
+         "ACTIVE",
+         "OVERRIDE_LONGITUDINAL",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "sig": "VCU_ADASOverride",
+        "op": "==",
+        "value": "ON"
+       },
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "!=",
+        "value": "OVERRIDE_LONGITUDINAL"
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.ACC.SM.REQ.025": {
+   "title": "Педаль газа (VCU_ADASOverride) при активном ACC → ADCU_ACC_Mode Override",
+   "ref": "SRS/SRS - ACC.md:669",
+   "checks": [
+    {
+     "desc": "функция активна, VCU_ADASOverride ON, а ADCU_ACC_Mode не Override > 1 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "in",
+        "value": [
+         "ACTIVE",
+         "OVERRIDE_LONGITUDINAL",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "sig": "VCU_ADASOverride",
+        "op": "==",
+        "value": "ON"
+       },
+       {
+        "sig": "ADCU_ACC_Mode",
+        "op": "!=",
+        "value": "OVERRIDE_STATE"
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.101": {
+   "title": "Скорость > 135 км/ч в DA(LCA)-Active → Override-Longitudinal",
+   "ref": "SRS/SRS - DA.md:614",
+   "checks": [
+    {
+     "desc": "DA-ACTIVE_CONTROL при скорости > 136 км/ч > 1 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "DA_ACTIVE_CONTROL"
+       },
+       {
+        "sig": "IBS_VehicleSpeed",
+        "op": ">",
+        "value": 136
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.106": {
+   "title": "Скорость > 135 км/ч в ACC-Active → Override-Longitudinal",
+   "ref": "SRS/SRS - DA.md:629",
+   "checks": [
+    {
+     "desc": "ACC-Active при скорости > 136 км/ч > 1 с",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "==",
+        "value": "ACC_ACTIVE"
+       },
+       {
+        "sig": "IBS_VehicleSpeed",
+        "op": ">",
+        "value": 136
+       }
+      ]
+     },
+     "for_ms": 1000
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.003": {
+   "title": "Override-Longitudinal дольше 60 с → Reject",
+   "ref": "SRS/SRS - DA.md:505",
+   "checks": [
+    {
+     "desc": "Override-Longitudinal дольше 61 с",
+     "kind": "never",
+     "cond": {
+      "sig": "ADCU_DA_ModeSts",
+      "op": "==",
+      "value": "OVERRIDE_LONGITUDINAL"
+     },
+     "for_ms": 61000
+    }
+   ]
+  },
+  "ADAS.ACC.APPLYSPEED.REQ.010": {
+   "title": "Уставка скорости в пределах 30–150 км/ч",
+   "ref": "SRS/SRS - ACC.md:775",
+   "checks": [
+    {
+     "desc": "при активной функции TargetSpeed_Set_Value вне 30…150",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_Mode",
+        "op": "in",
+        "value": [
+         "ACTIVE",
+         "OVERRIDE_LONGITUDINAL",
+         "OVERRIDE_LATERAL"
+        ]
+       },
+       {
+        "any": [
+         {
+          "sig": "ADCU_ACCDA_TargetSpeed_Set_Value",
+          "op": "<",
+          "value": 30
+         },
+         {
+          "sig": "ADCU_ACCDA_TargetSpeed_Set_Value",
+          "op": ">",
+          "value": 150
+         }
+        ]
+       }
+      ]
+     },
+     "for_ms": 500
+    }
+   ]
+  },
+  "ADAS.DA.SM.REQ.124": {
+   "title": "Руки на руле (HOD) в активном состоянии → нет hands-off предупреждения",
+   "ref": "SRS/SRS - DA.md:967",
+   "checks": [
+    {
+     "desc": "DA-ACTIVE_CONTROL/ACC-Active, руки на руле (HOD), нет запроса «возьмите руль» (ACCEL.REQ.007) → HandsOFF_Warning = No Warning (рассогласование > 2,5 с)",
+     "kind": "never",
+     "cond": {
+      "all": [
+       {
+        "sig": "ADCU_DA_ModeSts",
+        "op": "in",
+        "value": [
+         "DA_ACTIVE_CONTROL",
+         "ACC_ACTIVE"
+        ]
+       },
+       {
+        "sig": "HOD_Heating_HODSts",
+        "op": "in",
+        "value": [
+         "HANDS_ON",
+         "GENTLY_GRIP"
+        ]
+       },
+       {
+        "sig": "ADCU_DA_TakeOver_Warning",
+        "op": "==",
+        "value": "NO_WARNING_DEFAULT"
+       },
+       {
+        "not": {
+         "sig": "ADCU_ACCDA_HandsOFF_Warning",
+         "op": "==",
+         "value": "NO_WARNING"
+        }
+       }
+      ]
+     },
+     "for_ms": 2500,
+     "note": "24.11: условие требования «ACCEL.REQ.007 NOT satisfied» (DA.md:967) — запрос «возьмите руль» (TakeOver=0x3 + HandsOFF=0x2, DA.md:766-770) не нарушение; было 3 ложных окна"
+    }
+   ]
+  }
+ },
+ "not_checked": {
+  "ACC-FUN-REQ-010": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-CTRL-STATE-020": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-FUN-REQ-120": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-FUN-REQ-150": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ACC-FUN-REQ-160": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ACC-FUN-REQ-170": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ACC-FUN-REQ-030": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ACC-FUN-REQ-020": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-FUN-REQ-070": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-FUN-REQ-080": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-FUN-REQ-090": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-FUN-REQ-180": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-CTRL-STATE-060": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-FUN-REQ-110": "интеграция с TSR (знак + подтверждение IVI) — событийная, сигналов знака/подтверждения нет",
+  "ACC-FUN-REQ-190": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ACC-FUN-REQ-200": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.SM.REQ.028": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.INIT.REQ.001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.INIT.REQ.002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.INIT.REQ.003": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.INIT.REQ.004": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.INIT.REQ.005": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.ACC.INIT.REQ.006": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.ACC.INIT.REQ.007": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-TSR-OFF": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-TSR-STANDBY": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-TSR-ACTIVE": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-TSR-FAILURE": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.INIT.REQ.008": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-TSR-AUTOSPD-OFF": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-TSR-AUTOSPD-REQ": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-TSR-AUTOSPD-ON": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ACC-CTRL-LOMV-020": "postponed/declined в SRS",
+  "ADAS.ACC.INIT.REQ.015": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.004": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.005": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.006": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.007": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.008": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.ACC.SM.REQ.009": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.010": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.ACC.SM.REQ.011": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.SM.REQ.033": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.SM.REQ.012": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.013": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.014": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.ACC.SM.REQ.015": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.ACC.SM.REQ.029": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.030": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.031": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.ACC.SM.REQ.032": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.ACC.SM.REQ.016": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.017": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.SM.REQ.018": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.ACC.SM.REQ.019": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.020": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.SM.REQ.021": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.ACC.SM.REQ.034": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.ACC.SM.REQ.022": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.SM.REQ.023": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.ACC.SM.REQ.024": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.SM.REQ.026": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.ACC.SM.REQ.035": "покрыто проверкой требования DA с тем же условием",
+  "ADAS.ACC.SM.REQ.027": "покрыто проверкой требования DA с тем же условием",
+  "ADAS.ACC.SM.REQ.036": "покрыто проверкой требования DA с тем же условием",
+  "ADAS.ACC.APPLYSPEED.REQ.005": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.APPLYSPEED.REQ.006": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.APPLYSPEED.REQ.007": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.APPLYSPEED.REQ.008": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.APPLYSPEED.REQ.009": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.ACC.CONFIGURE.REQ.001": "сигнала нет в беге",
+  "ADAS.ACC.ACTIVATE.REQ.001": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.ACC.ACTIVATE.REQ.002": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.ACC.ACTIVATE.REQ.007": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.ACTIVATE.REQ.008": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.DEACTIVATE.REQ.001": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.ACC.DEACTIVATE.REQ.002": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DEACTIVATE.REQ.003": "автомат ACC (ADCU_ACC_ModeSts) на этой машине не используется — ADCU_ACC_ModeSts = STANDBY_INHIBIT 100 % при активной функции, работа идёт через автомат DA (ADCU_DA_ModeSts: ACC_ACTIVE / DA_ACTIVE_CONTROL); соответствующие проверки — по требованиям DA",
+  "ADAS.ACC.DEACTIVATE.REQ.004": "покрыто проверкой требования DA с тем же условием",
+  "ADAS.ACC.DEACTIVATE.REQ.005": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.ACC.DETECT.REQ.001": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.DETECT.REQ.002": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.DETECT.REQ.003": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.DETECT.REQ.004": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.DETECT.REQ.005": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.DETECT.REQ.006": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.DETECT.REQ.007": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.ACCELERATE.REQ.001": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ACC-CTRL-SPD-REQ-040": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.ACCELERATE.REQ.002": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.ACCELERATE.REQ.003": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ACC-CTRL-LOMV-070": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ACC-CTRL-LOMV-080": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.ACCELERATE.REQ.004": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.ACCELERATE.REQ.005": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.001": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.002": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.003": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.004": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.005": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.DECELERATE.REQ.008": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.009": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.010": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.011": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.DECELERATE.REQ.012": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ACC-CTRL-LOMV-050": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ACC-CTRL-LOMV-060": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.STANDSTILL.REQ.001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.ACC.STANDSTILL.REQ.007": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.ACC.STANDSTILL.REQ.008": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.STANDSTILL.REQ.009": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-010": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-020": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-030": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-040": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-050": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-060": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-070": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-080": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-090": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACC-PERC-REQ-100": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.NFUN.REQ.001": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.NFUN.REQ.002": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.ACC.NFUN.REQ.003": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.ACC.NFUN.REQ.004": "сигнала нет в беге",
+  "DA-FUN-REQ-372": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-373": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "DA-FUN-REQ-375": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-FUN-REQ-376": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "DA-FUN-REQ-377": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-378": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-379": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-380": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-381": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-382": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-383": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-384": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-385": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-386": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "DA-PERC-REQ-010": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "DA-FUN-REQ-388": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-389": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "DA-FUN-REQ-390": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-391": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-392": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "DA-PERC-REQ-040": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "DA-FUN-REQ-010": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-170": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ADAS.DA.INIT.REQ.001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.003": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.004": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.005": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.INIT.REQ.005-01": "postponed/declined в SRS",
+  "DA-FUN-REQ-160": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ADAS.DA.INIT.REQ.006": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.007": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.INIT.REQ.018": "сигнала нет в беге",
+  "ADAS.DA.INIT.REQ.008": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.023": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.009": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.012": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.INIT.REQ.013": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.014": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.020": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.021": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.INIT.REQ.022": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.132": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.133": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.134": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.135": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.136": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.137": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.055": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.056": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.057": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.085": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.140": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.059": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.002": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.012": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.004": "postponed/declined в SRS",
+  "ADAS.DA.SM.REQ.005": "postponed/declined в SRS",
+  "ADAS.DA.SM.REQ.048": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.052": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.061": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.DA.SM.REQ.060": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.062": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.063": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.064": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.065": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.066": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.093": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.019": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.078": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.094": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.022": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.075": "сигнала нет в беге",
+  "ADAS.DA.SM.REQ.077": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.DA.SM.REQ.067": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.068": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.069": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.070": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.071": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.072": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.054": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.095": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.096": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.097": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.058": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.DA.SM.REQ.100": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.102": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.103": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.104": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.107": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.108": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.DA.SM.REQ.127": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.148": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.109": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.110": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.111": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.DA.SM.REQ.128": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.112": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.129": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.147": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.DA.SM.REQ.113": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.DA.SM.REQ.114": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.115": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.DA.SM.REQ.130": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.116": "переход по нажатию кнопок руля / HUD / AoD — нужна проверка «событие (нажатие) → переход», движок проверяет только состояния",
+  "ADAS.DA.SM.REQ.118": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.DA.SM.REQ.119": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.126": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.138": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.DECEL.REQ.008": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.DECEL.REQ.007": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.LATERALMOVE.REQ.005": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.141": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ADAS.DA.SM.REQ.143": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.SM.REQ.144": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.SM.REQ.145": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.SM.REQ.079": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.SM.REQ.080": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.SM.REQ.086": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.ACCEL.REQ.007": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.SM.REQ.123": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.122": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.146": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "ADAS.DA.SM.REQ.081": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-FUN-REQ-110": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.ACCEL.REQ.008": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.ACCEL.REQ.009": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.SM.REQ.120": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.121": "внутренние таймеры/флаги ПО (loc_*, *_timer, da_exit_driver_button_request) — не наблюдаемы по бегу",
+  "ADAS.DA.SM.REQ.089": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.ACCEL.REQ.019": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.SM.REQ.139": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.ACCEL.REQ.014": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.ACCEL.REQ.015": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.ACCEL.REQ.001": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.ACCEL.REQ.002": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.ACCEL.REQ.003": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "DA-FUN-REQ-060": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ADAS.DA.ACCEL.REQ.005": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.ACCEL.REQ.006": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "DA-FUN-REQ-120": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.DECEL.REQ.001": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.DECEL.REQ.002": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.DECEL.REQ.003": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.DECEL.REQ.005": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.DECEL.REQ.012": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.DECEL.REQ.013": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.ACCEL.REQ.021": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.DECEL.REQ.020": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.DECEL.REQ.019": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.LATERALMOVE.REQ.011": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-FUN-REQ-080": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "DA-FUN-REQ-370": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ADAS.DA.LATERALMOVE.REQ.001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-PERC-REQ-030": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.LATERALMOVE.REQ.004": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.LATERALMOVE.REQ.009": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.STANDSTILL.REQ.001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.STANDSTILL.REQ.002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.STANDSTILL.REQ.011": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.STANDSTILL.REQ.004": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.STANDSTILL.REQ.005": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.STANDSTILL.REQ.008": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.STANDSTILL.REQ.014": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.ACCEL.REQ.010": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.DECEL.REQ.018": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.ACCEL.REQ.020": "управляющие запросы ADCU (ADCU_ACC_Ax_Req/ACCEL/JERK, ADCU_EPSSteerAng*, ADCU_TargetGear, StandstillReq/DriveOff) в беге не записаны и/или нужна цель (GT)",
+  "ADAS.DA.SM.REQ.142": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "ADAS.DA.TARGETSPEEDSET.REQ.001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.TARGETSPEEDSET.REQ.002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.TARGETSPEEDSET.REQ.004": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.TARGETSPEEDSET.REQ.006": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.TARGETSPEEDSET.REQ.003": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "DA-FUN-REQ-130": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.DECEL.REQ.009": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.DECEL.REQ.011": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "ADAS.DA.TIMEGAPSET.REQ.001": "сигнала нет в беге",
+  "ADAS.DA.TIMEGAPSET.REQ.002": "нет однозначного условия/порога по сигналам бега (TBD / under review без критерия)",
+  "DA-FUN-REQ-330": "родительское функциональное требование (общая формулировка) — проверяется через дочерние",
+  "ADAS.DA.LANEREC.REQ.005": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.LANEREC.REQ.006": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.LANEREC.REQ.007": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.OBJREC.REQ.001": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.OBJREC.REQ.002": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.OBJREC.REQ.003": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.OBJREC.REQ.004": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.OBJREC.REQ.005": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.OBJREC.REQ.006": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ADAS.DA.OBJREC.REQ.009": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "ACCDA-ACT-COND-001": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "ACCDA-ACT-COND-002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-CURVE-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-CURVE-002": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "DA-ACT-COND-OBJDET-001": "восприятие (объекты/полосы/цель, точность) — нужен GT",
+  "DA-ACT-COND-SWITCHERS-002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-SWITCHERS-003": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-SWITCHERS-004": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-SWITCHERS-008": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-SWITCHERS-005": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-SWITCHERS-009": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-AOD-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-AOD-002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-AOD-003": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-HUD-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-HUD-002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-HUD-003": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-HUD-004": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-LSTSV-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-COND-SWITCHERS-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-LONGOVERRIDE-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-LONGOVERRIDE-002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-BRKPEDPRESS-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-BRKPEDPRESS-002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-VHSTANDSTILL-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-ACCFUNACTIVE-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-ACCFUNACTIVE-002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-LATOVERRIDE-001": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-ACT-LATOVERRIDE-002": "строка таблицы сигналов/параметров (State/Incoming parameter, Step, ID значения) — не самостоятельное требование; проверяется в составе родительского перехода",
+  "DA-SLOWEXIT-COND-001": "условия на ремень/передачу/тормоз/ESC/ABS/VDC/EPB/HDC/TCS: эти сигналы MQTT публикуются только по изменению (2–12 кадров за бег) и при stale 2 с почти всё время «неизвестны»; двери/капот/багажник, CGW_VehicleState, ADCU_TargetGear в беге нет. CAN-часть (AEB, VLC/CDD, ADASOverride, камера/радар, 60 с override, 300 с STAND_WAIT) — в ADAS.DA.SM.REQ.013",
+  "DA-FASTEXIT-COND-001": "покрыто проверкой требования DA с тем же условием",
+  "DA-DMS-NOTIFICATION-001": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было",
+  "DA-DMS-NOTIFICATION-002": "hands-off/DMS: таблицы времён DA-DMS-NOTIFICATION-001 и -002 противоречат друг другу, мигание 0.8/0.8 и 0.5/0.3 с, ESA/DMS-уровни — без однозначного порога; в бегах hands-off предупреждений не было"
+ }
+}

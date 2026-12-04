@@ -1,19 +1,14 @@
 import unittest
 
 from orchestrator.core import (
-    Branch,
     Filter,
     ForEach,
     Limit,
-    Parallel,
     Pipeline,
     Produce,
-    Retry,
-    Tap,
-    Transient,
     SkipItem,
-    agent_fn,
 )
+from orchestrator.core.agent import FunctionAgent
 from orchestrator.core.context import Context, Logger
 
 
@@ -27,8 +22,8 @@ class TestCombinators(unittest.TestCase):
         self.assertEqual(p(_ctx(), 1), 20)
 
     def test_pipe_operator(self):
-        inc = agent_fn("inc")(lambda c, v: v + 1)
-        dbl = agent_fn("dbl")(lambda c, v: v * 2)
+        inc = FunctionAgent(lambda c, v: v + 1, name="inc")
+        dbl = FunctionAgent(lambda c, v: v * 2, name="dbl")
         self.assertEqual((inc | dbl)(_ctx(), 3), 8)
 
     def test_foreach_collect_skips_failures(self):
@@ -53,48 +48,16 @@ class TestCombinators(unittest.TestCase):
         out = ForEach(lambda c, x: x * x, parallel=4)(_ctx(), [1, 2, 3, 4, 5])
         self.assertEqual(out, [1, 4, 9, 16, 25])
 
-    def test_branch(self):
-        b = Branch(lambda v: v > 0, then=lambda c, v: "pos", otherwise=lambda c, v: "neg")
-        self.assertEqual(b(_ctx(), 5), "pos")
-        self.assertEqual(b(_ctx(), -5), "neg")
-
     def test_filter_and_limit(self):
         self.assertEqual(Filter(lambda x: x % 2 == 0)(_ctx(), [1, 2, 3, 4]), [2, 4])
         self.assertEqual(Limit(2)(_ctx(), [1, 2, 3, 4]), [1, 2])
         self.assertEqual(Limit(lambda c: 3)(_ctx(), [1, 2, 3, 4, 5]), [1, 2, 3])
+        cut = []  # 27.11 (ревью): остаток — в rest (разбудить на следующий прогон), а не молча
+        self.assertEqual(Limit(2, rest=lambda c, xs: cut.extend(xs))(_ctx(), [1, 2, 3, 4]), [1, 2])
+        self.assertEqual(cut, [3, 4])
 
     def test_produce_ignores_input(self):
         self.assertEqual(Produce(lambda c: 42)(_ctx(), "ignored"), 42)
-
-    def test_tap_passthrough(self):
-        seen = []
-        out = Tap(lambda c, v: seen.append(v))(_ctx(), 7)
-        self.assertEqual(out, 7)
-        self.assertEqual(seen, [7])
-
-    def test_parallel_fan_in(self):
-        out = Parallel({"a": lambda c, v: v + 1, "b": lambda c, v: v - 1})(_ctx(), 10)
-        self.assertEqual(out, {"a": 11, "b": 9})
-
-    def test_retry_only_transient(self):
-        calls = {"n": 0}
-
-        def sometimes(c, v):
-            calls["n"] += 1
-            if calls["n"] < 3:
-                raise Transient("flake")
-            return "ok"
-
-        r = Retry(sometimes, attempts=5, sleep=lambda s: None)
-        self.assertEqual(r(_ctx(), None), "ok")
-        self.assertEqual(calls["n"], 3)
-
-    def test_retry_does_not_catch_permanent(self):
-        def boom(c, v):
-            raise ValueError("permanent")
-
-        with self.assertRaises(ValueError):
-            Retry(boom, attempts=3, sleep=lambda s: None)(_ctx(), None)
 
 
 if __name__ == "__main__":

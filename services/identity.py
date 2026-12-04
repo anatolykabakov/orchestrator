@@ -6,10 +6,22 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import os
+import re
 from functools import lru_cache
 
-_HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY|_PAT(?:\b|_)|CREDENTIAL", re.I)
+
+
+def safe_env(**extra) -> dict:
+    """Окружение для того, что запускает или читает модель (opencode, сборки и тесты её правки, git): без паролей и
+    токенов демона. 27.11 (ревью): сборка запускала тесты модели с ATOM_*_PASSWORD в окружении, лог сборки читает модель.
+    """
+    return {**{k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}, **extra}
+
+
+_HERE = paths.ROOT
 
 
 @lru_cache(maxsize=1)

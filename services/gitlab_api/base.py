@@ -9,6 +9,7 @@ import time
 import os
 import pathlib
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from .. import identity
@@ -50,6 +51,9 @@ def _pat() -> str | None:
     return None
 
 
+_RETRY_429 = (2.0, 5.0, 15.0)  # с: паузы перед повторами на 429
+
+
 class _Pat:
     def __init__(self, base: str, pat: str):
         self.base, self.pat = base.rstrip("/"), pat
@@ -61,8 +65,20 @@ class _Pat:
             h["Content-Type"] = "application/json"
             data = json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=h)
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.read()
+        for attempt in range(len(_RETRY_429) + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.read()
+            except urllib.error.HTTPError as e:
+                # 429 — лимит запросов GitLab (поиск MR по ключу у jira-close/task-review): запрос не выполнен,
+                # повтор безопасен для любого метода; ждём Retry-After или по нарастающей
+                if e.code != 429 or attempt == len(_RETRY_429):
+                    raise
+                try:
+                    wait = float(e.headers.get("Retry-After") or 0)
+                except (TypeError, ValueError):
+                    wait = 0.0
+                time.sleep(min(max(wait, _RETRY_429[attempt]), 60.0))
 
     def json(self, method, path, body=None):
         raw = self._open(method, path, body)
@@ -86,11 +102,22 @@ def parse_ref(ref: str) -> tuple[str, int]:
 class GitlabBase:
     """Общая основа GitlabLive: клиент self.cli, кто я, кодирование проекта, дискуссии, кэш."""
 
+    live = True  # есть сырой API (self.cli); у FakeGitlab — False
+
     # --- helpers ---------------------------------------------------------
     def me(self) -> str:
         if self._me is None:
             self._me = self.cli.json("GET", "/api/v4/user")["username"]
         return self._me
+
+    def my_id(self) -> int | None:
+        """id моего пользователя GitLab (assignee создаваемых MR); None — не узнали."""
+        if getattr(self, "_my_id", None) is None:
+            try:
+                self._my_id = int(self.cli.json("GET", "/api/v4/user")["id"])
+            except Exception:  # noqa: BLE001 — MR создадим и без назначения
+                return None
+        return self._my_id
 
     @staticmethod
     def _enc(proj: str) -> str:
@@ -101,8 +128,7 @@ class GitlabBase:
         while True:
             chunk = self.cli.json(
                 "GET",
-                f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions"
-                f"?per_page=100&page={page}",
+                f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/discussions" f"?per_page=100&page={page}",
             )
             if not chunk:
                 break

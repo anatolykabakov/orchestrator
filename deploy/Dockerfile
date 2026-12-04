@@ -26,15 +26,6 @@ RUN groupadd --gid $USER_GID $USERNAME \
     && chmod 0440 /etc/sudoers.d/$USERNAME
 # Install Python packages and setup symlinks
 RUN pip3 install jinja2 pre-commit cmakelang yapf pylint pybind11-stubgen conan
-# AI-кодер (aider+qwen) для orchestrator (fix_comments/fix_pipeline/task). ИЗОЛИРУЕМ в
-# --target, чтобы пины aider (litellm и пр.) не ломали системный conan; на PATH — тонкий
-# враппер (AiderCoder зовёт `aider` по умолчанию).
-RUN pip3 install --target=/opt/aider aider-chat \
-    && printf '#!/bin/sh\nexport PYTHONPATH=/opt/aider\nexec python3 -m aider "$@"\n' > /usr/local/bin/aider \
-    && chmod +x /usr/local/bin/aider
-# AIDER_BIN явным путём: в рантайме HOME-маунт кладёт в PATH сломанный хостовый pipx-aider
-# (python 3.12) ПЕРЕД /usr/local/bin — он бы перекрыл наш. AiderCoder читает AIDER_BIN первым.
-ENV AIDER_BIN=/usr/local/bin/aider
 # Install LLVM
 RUN wget https://apt.llvm.org/llvm.sh && chmod +x llvm.sh \
     && ./llvm.sh 20 \
@@ -56,6 +47,10 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y libva-dr
     && apt-get clean && rm -rf /var/lib/apt/lists/* \
     && pip3 install --extra-index-url https://nexus.adas.e-kama.com/repository/adas-pypi/simple/ \
        player-api-py adas-spec
+# GLES2 для сборки из исходников: adas_dev_calibrations (calibration_utils — find_package(OpenGL GLES2))
+# и replay surround video (GL-контекст ноды) — без libgles-dev конфигурация падает (15.11, replay!64).
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgles-dev \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 # Setup workspace and install zsh
 RUN sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v1.2.1/zsh-in-docker.sh)" -- \
     -p git -p ssh-agent -p 'history-substring-search' \

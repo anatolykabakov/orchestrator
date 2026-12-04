@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
+from orchestrator import paths
 import json
 import os
 import re
 
-from ..services.runbooks import join_runbooks
+from orchestrator.services.runbooks import join_runbooks
 
-_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "prompts")
+_DIR = os.path.join(paths.ROOT, "config", "prompts")
 _MARK = re.compile(r"^<!-- prompt: ([\w.-]+) -->[ \t]*$", re.M)
 
 
@@ -101,8 +102,10 @@ def _need_full(ctx, sid: str, kind: str) -> bool:
 
 
 def mark_sent(ctx, sid: str, kinds) -> None:
-    """После хода (sid — итоговый): ход засчитан, kinds ушли в сессию целиком."""
-    if not sid:
+    """После хода (sid — итоговый): ход засчитан, kinds ушли в сессию целиком. dry — не метим: ход шёл в
+    форке, живая сессия правил не видела (тест «dry не трогает ledger», 15.11: иначе боевой ход счёл бы правила
+    уже отправленными и послал бы ссылку «как выше» в сессию, где их нет)."""
+    if not sid or ctx.dry_run:
         return
     st = _sent(ctx, sid)
     st["n"] += 1
@@ -114,7 +117,7 @@ def mark_sent(ctx, sid: str, kinds) -> None:
 def rules(ctx, sid: str, name: str, title: str) -> tuple[str, list[str]]:
     """Правила хода (секция name) целиком или ссылка «как выше». → (блок, [name] если целиком)."""
     if _need_full(ctx, sid, name):
-        return block(text(name)), [name]
+        return block(render(name)), [name]  # render — с фрагментами {p[…]} (session.code_comments)
     return block(render("session.rules_ref", title=title)), []
 
 
@@ -143,7 +146,6 @@ def runbooks_once(ctx, sid: str, items) -> tuple[str, list[str]]:
     return out, kinds
 
 
-
 def _stem(path: str) -> str:
     """Модуль файла: .hpp/.cpp/.h одного имени — один модуль (тред на .cpp, вопрос — на .hpp)."""
     base = (path or "").rsplit("/", 1)[-1]
@@ -167,4 +169,4 @@ def decisions_once(ctx, sid: str, log: list[dict], focus_paths=()) -> tuple[str,
         kinds.append(kind)
     if not rows:
         return "", []
-    return block(render("fix_comments.decisions", items="\n".join(rows))), kinds
+    return block(render("gitlab_comments.decisions", items="\n".join(rows))), kinds
