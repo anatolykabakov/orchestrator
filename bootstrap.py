@@ -95,6 +95,10 @@ def build_environment(
             timeout=int(settings.get("coder.timeout", 3000)),
             log=log,
         )
+        # engines.default: claude — и прямые ctx.services.opencode (чат MM, gitlab-chat, дайджест, backlog…) на Claude:
+        # хоста без opencode/qwen иначе отвечали людям «модель не ответила» (04.12, adas-zomb-4)
+        if settings.get("engines.default") == "claude":
+            opencode = claude
     else:
         gitlab = gitlab or FakeGitlab()
         jira = jira or FakeJira()
