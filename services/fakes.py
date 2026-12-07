@@ -59,6 +59,7 @@ class FakeGitlab:
             if t.get("id") == thread_id:
                 t.setdefault("notes", []).append({"author": "me", "body": text, "voice": f"ai:{role}"})
                 t["last_author"], t["last_voice"] = "me", f"ai:{role}"
+        return f"n{len(self.replies)}"  # live GitlabLive возвращает id ноты — на нём держится ack «взял → итог»
 
     def post_note(self, mr_id: str, text: str, role: str = "assistant"):
         getattr(self, "notes", self.__dict__.setdefault("notes", [])).append({"mr": mr_id, "text": text})

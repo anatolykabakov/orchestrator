@@ -823,17 +823,28 @@ def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.
                 continue
             if ctx.dry_run:
                 ctx.log.info(f"[dry] ответ {where}:\n{reply}")
-            nid = ctx.effect(
+            posted = ctx.effect(
                 "reply thread",
                 where,
-                lambda t=t, reply=reply: _reply(gl, mr, t["id"], reply) or t.get("last_note_id", ""),
+                lambda t=t, reply=reply: _reply(gl, mr, t["id"], reply),
                 audit=f"gitlab_comments.{verdict}",
                 audit_target=mr["id"],
                 detail=reply[:80],
             )
+            nid = posted or t.get("last_note_id", "")
             if nid is not None:
                 count["posted"] += 1
                 links[verdict].append(nid)
+                if verdict == ELSEWHERE and posted and not ctx.dry_run:
+                    # 05.12 adcu!3047: «Взял» ушёл role=fix_comments, а ack-ноту в ledger никто не сохранил —
+                    # итог работы (act._reply/_to_human → status.finish_gl) не нашёл, что править, и завел вторую
+                    # ноту в тред. Тот же ключ, что пишет begin_gl/finish_gl для @qwen: «Взял…» правится на итог.
+                    # Только id своей свежей ноты (posted): чужую last_note_id правкать нельзя.
+                    from orchestrator.agents.inbox import status
+
+                    ctx.ledger.set_state(
+                        status.ACK + status.gl_key(mr["id"], t["id"]), json.dumps({"ack": str(posted)})
+                    )
             count[verdict] += 1
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("gitlab_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)

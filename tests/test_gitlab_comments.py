@@ -330,6 +330,11 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(payload["mr"]["id"], "g/lmb!182")
         self.assertEqual(payload["items"][0]["to"], {"gl": {"mr": "g/lmb!150", "thread": "t2"}})
         self.assertIn("добавить Ивана", " ".join(v for k, v in self.ledger.states("").items() if "open" in k))
+        # 05.12 adcu!3047: «Взял» в тред — ack-нота в ledger, итог работы правит её, а не пишет вторую
+        from orchestrator.agents.inbox import status
+
+        ack = json.loads(self.ledger.get_state(status.ACK + status.gl_key("g/lmb!150", "t2")) or "{}")
+        self.assertTrue(ack.get("ack"))
 
     def test_one_turn_fix_push_reply_and_description(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))

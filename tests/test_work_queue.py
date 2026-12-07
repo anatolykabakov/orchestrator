@@ -142,6 +142,35 @@ class TestMmQueue(unittest.TestCase):
         self.assertEqual(self.ledger.work_items("failed")[0]["key"], "p1")
         self.assertTrue(any("❗ к тебе" in r for r in c2.reports))
 
+    def test_env_failure_requeued_without_attempt(self):
+        """05.12 tsr!82: отказ среды (EnvFailure из run_work) — строка назад в queued, attempt не горит,
+        в payload только невышедшие пункты; после капа попыток — обычный путь (failed + «к тебе»)."""
+        import json
+
+        from orchestrator.core.errors import EnvFailure
+
+        led = self.ledger
+        rest = [{"n": 2, "task": "t2", "to": {"mm": {}}}]
+        boom = mock.Mock(side_effect=EnvFailure(f"среда не готова: права |остаток|{json.dumps(rest)}"))
+        wid = led.work_enqueue("act.work", "k1", json.dumps({"skey": "s", "items": [{"n": 1, "task": "t1", "to": {}}]}))
+        ctx = self.ctx(Oc([]))
+        with mock.patch.dict(Q.HANDLERS, {"act.work": boom}):
+            with self.assertRaises(EnvFailure):
+                Q.run_one(ctx, led.work_claim(1)[0])
+        self.assertEqual([w["id"] for w in led.work_items("queued")], [wid])
+        row = led.work_claim(1)[0]
+        self.assertEqual(row["attempts"], 1)  # попытка не сгорела (MAX(attempts-1,0))
+        payload = json.loads(row["payload"])
+        self.assertEqual([it["n"] for it in payload["items"]], [2])  # остаток — только невышедшее
+        # кап env-повторов исчерпан — обычный путь: attempts не откатывается, после лимита — failed и «❗ к тебе»
+        led.set_state(f"work.env.{wid}", "20")
+        led._w("UPDATE work SET attempts=2, status='queued' WHERE id=?", (wid,))
+        c2 = self.ctx(Oc([]))
+        with mock.patch.dict(Q.HANDLERS, {"act.work": boom}):
+            with self.assertRaises(EnvFailure):
+                Q.run_one(c2, led.work_claim(1)[0])
+        self.assertEqual([w["id"] for w in led.work_items("failed")], [wid])
+
     def test_network_failure_does_not_burn_attempts(self):
         """Ревью 26.11 п.60: обе попытки task.resume ушли в одно окно падения сети — failed."""
         import urllib.error

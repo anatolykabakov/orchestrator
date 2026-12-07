@@ -140,7 +140,10 @@ BUILD_INFRA = re.compile(
     r"SSL(?:Error|: |\]).{0,60}(?:EOF|handshake|timed out)|Connection (?:refused|reset by peer|timed out)|"
     r"Could not resolve host|Temporary failure in name resolution|Read timed out|ReadTimeoutError|"
     r"failed to acquire database lock|HTTPSConnectionPool|(?:502 Bad Gateway|503 Service Unavailable)|"
-    r"No matching distribution found",
+    r"No matching distribution found|"
+    # 05.12 tsr!82: conan без профиля и полный диск роняли гейт как «сборка красная» — правку откатывали,
+    # задачу хоронили «к человеку», хотя чинится среда, не код
+    r"default build profile .*doesn't exist|No space left on device",
     re.I,
 )
 

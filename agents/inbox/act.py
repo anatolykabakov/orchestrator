@@ -393,6 +393,19 @@ def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
     core.mark(ctx, "act_fail", f"{tag}:{task[:40]}")
 
 
+def _env_fail(why: str) -> bool:
+    """Отказ среды, не задачи: права на каталог (05.12 tsr!82 — Claude Code бил Edit через симлинк в /data),
+    conan без профиля, полный диск, нет чекаута. Такую причину чинят вне задачи — «Не получилось» в тред
+    писать рано, очередь повторит после починки."""
+    return bool(
+        re.search(
+            r"(?i)вне разрешённых каталогов|outside the allowed working directories|permission denied|"
+            r"default build profile|No space left on device|нет чекаута",
+            why or "",
+        )
+    )
+
+
 @queue.handler(WORK_KIND)
 def run_work(ctx, p) -> dict:
     """Задание fix / read: ход работы в сессии, где его решили (work.execute: правка → сборка → push, или
@@ -412,6 +425,8 @@ def run_work(ctx, p) -> dict:
         if now.get("sha") and now["sha"] != mr.get("sha"):
             mr = {**mr, "sha": now["sha"]}
     before = (mr or {}).get("sha", "")
+    if mr and not ctx.dry_run and hasattr(ctx.ledger, "set_state"):
+        ctx.ledger.set_state(f"land.infra.{mr['id']}", "")  # причина красной — только этой посадки
     eng = engine(ctx, p.get("engine") or "chat")
     tasks = "\n".join(f"#{it['n']} {it['task']}" for it in items)
     who = sorted({_who(it["to"]) for it in items})
@@ -461,6 +476,7 @@ def run_work(ctx, p) -> dict:
         out["ported"] = not why
     unit = units.unit(mr, ticket)
     answered_jira = []
+    env = []  # пункты, отбитые средой (не моделью) — см. _env_fail
     for it in items:
         n = it["n"]
         clean = mr and pushed is None and n in done  # дерево не менялось: описание MR, ответ — не «правка не легла»
@@ -495,6 +511,12 @@ def run_work(ctx, p) -> dict:
             out["done"] += 1
         else:
             why = skipped.get(n) or ("правка не легла (сборка/проверки)" if n in done else "не сделал")
+            if mr and n in done:  # красная сборка по отказу среды (work.land сохраняет причину) — не провал задачи
+                why = getattr(ctx.ledger, "get_state", lambda k, d="": d)(f"land.infra.{mr['id']}", "") or why
+            if _env_fail(why):  # 05.12 tsr!82: симлинк-права / conan-профиль / ENOSPC — не провал задачи
+                ctx.log.info(f"#{n}: отказ среды — {why[:120]}")
+                env.append((n, why))
+                continue
             _to_human(ctx, it["to"], it["task"], why, mr)
             out["human"] += 1
         ctx.ledger.audit(
@@ -504,6 +526,16 @@ def run_work(ctx, p) -> dict:
             f"#{n} {'done' if n in done else 'human'} {it['task'][:60]}",
             run_id=ctx.run_id,
         )
+    if env:
+        # 05.12 tsr!82: права на чекаут / conan-профиль / ENOSPC — задача не провалена, среда не готова.
+        # Строка очереди возвращается в queued (run_one откатывает attempt), «Не получилось» в тред не идёт;
+        # сделанные пункты (уже в ветке) в остаток не попадают — повтор доведёт остальное.
+        import json as _json
+
+        from orchestrator.core.errors import EnvFailure
+
+        rest = [it for it in items if it["n"] in {n for n, _ in env}]
+        raise EnvFailure(f"среда не готова: {env[0][1][:160]} |остаток|{_json.dumps(rest, ensure_ascii=False)}")
     if answered_jira:  # одна строка мне на тикет — со ссылками на комментарии (как у триажа jira_comments)
         from orchestrator.agents.inbox.jira import _url
 

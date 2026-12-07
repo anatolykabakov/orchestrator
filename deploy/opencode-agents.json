@@ -169,7 +169,8 @@
           "/home/gmktec/atom/orchestrator/var/mm_files/**": "allow",
           "/workspace/atom/orchestrator/var/confluence/**": "allow",
           "/home/gmktec/atom/orchestrator/var/confluence/**": "allow",
-          "/workspace/.conan2/**": "allow"
+          "/workspace/.conan2/**": "allow",
+          "/data/aekabakov/orc/**": "allow"
         }
       }
     },
@@ -334,7 +335,8 @@
           "/home/gmktec/atom/orchestrator/var/mm_files/**": "allow",
           "/workspace/atom/orchestrator/var/confluence/**": "allow",
           "/home/gmktec/atom/orchestrator/var/confluence/**": "allow",
-          "/workspace/.conan2/**": "allow"
+          "/workspace/.conan2/**": "allow",
+          "/data/aekabakov/orc/**": "allow"
         },
         "read": {
           "*": "allow",
@@ -530,7 +532,8 @@
           "/home/gmktec/atom/orchestrator/var/mm_files/**": "allow",
           "/workspace/atom/orchestrator/var/confluence/**": "allow",
           "/home/gmktec/atom/orchestrator/var/confluence/**": "allow",
-          "/workspace/.conan2/**": "allow"
+          "/workspace/.conan2/**": "allow",
+          "/data/aekabakov/orc/**": "allow"
         }
       }
     }

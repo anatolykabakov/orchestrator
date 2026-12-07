@@ -6,10 +6,10 @@ defaults:
 
 jobs:
   # статус-дайджест раз в день в 9 утра → Mattermost (digest.notify_channel = self)
-  digest:
-    pipeline: digest
-    trigger:
-      daily: "09:00"
+  # digest:
+  #   pipeline: digest
+  #   trigger:
+  #     daily: "09:00"
 
   # чат-ассистент: мои @qwen в любом канале → ответ тредом (дедуп по post_id)
   chat:
@@ -55,10 +55,10 @@ jobs:
 
   # накатный бот: пост «Сборка на накат (Г.НН.Д)» → мои MR adcu, помеченные «катать» (ride.want), — в ветку наката
   # после сборки adcu + тестов и проверки «чужое не тронуто»; итог — в тред бота (care/ride_bot, ROADMAP AW S8)
-  ride-bot:
-    pipeline: ride_bot
-    trigger:
-      interval: 5m
+  # ride-bot:
+  #   pipeline: ride_bot
+  #   trigger:
+  #     interval: 5m
 
   # треды MM по моей работе (где отвечал чат, со ссылкой на мой MR/тикет): новое без @ — в карточку / как упоминание
   mm-follow:
@@ -67,16 +67,16 @@ jobs:
       interval: 5m
 
   # журнал моих ручных вмешательств за неделю + кандидаты в сценарии → сообщение мне
-  interventions:
-    pipeline: interventions
-    trigger:
-      interval: 7d
+  # interventions:
+  #   pipeline: interventions
+  #   trigger:
+  #     interval: 7d
 
   # что сделать, чтобы закрыть мои задачи и эпики → close.<KEY> (orc_status, раздел дайджеста «🎯 ЧТОБЫ ЗАКРЫТЬ»)
-  close-plan:
-    pipeline: close_plan
-    trigger:
-      daily: "08:40"
+  # close-plan:
+  #   pipeline: close_plan
+  #   trigger:
+  #     daily: "08:40"
 
   # опросчик моей работы: снимок моих MR и тикетов → события (новый head, CI, мерж, статус тикета) — core/events
   watch:
@@ -100,52 +100,52 @@ jobs:
   # (node_health.nodes, пока lmb). LMB — реестр lmb_requirements.json + критерии оркестратора
   # (config/node_health/lmb.json) по записи: выход LMB против сырого J3, кадровые поля и время публикации;
   # тред «📈 Здоровье LMB · накат …» в канале. Пока только отчёт — без кейсов, тикетов и работы
-  node-health:
-    pipeline: node_health
-    trigger:
-      interval: 6h
+  # node-health:
+  #   pipeline: node_health
+  #   trigger:
+  #     interval: 6h
 
   # ревью задачи (условия тикета против MR): тикет, по MR которого было событие (watch: новый head / MR), — в
   # ближайший прогон; полный обход всех тикетов и MR — раз в event_jobs.task-review (120 мин); без событий
   # прогон не ходит в Jira/GitLab. Модель по задаче — не чаще task_review.min_interval_min (180 мин)
-  task-review:
-    pipeline: task_review
-    trigger:
-      interval: 15m
+  # task-review:
+  #   pipeline: task_review
+  #   trigger:
+  #     interval: 15m
 
   # уроки закрытых задач и задач на анализ с полными выводами → предложения в скиллы-рунбуки (раз на тикет)
-  lessons:
-    pipeline: lessons
-    trigger:
-      interval: 1h
+  # lessons:
+  #   pipeline: lessons
+  #   trigger:
+  #     interval: 1h
 
   # предпроверка моих MR по памяти ревьюеров (lock, пин mr-N, удалённые ключи/топики, гайдлайны AW, описание)
-  precheck:
-    pipeline: precheck
-    trigger:
-      interval: 10m
+  # precheck:
+  #   pipeline: precheck
+  #   trigger:
+  #     interval: 10m
 
   # бэги заездов, названные в MM за сутки (не боты): паспорт сборки и смоук — мне в канал, в тред не пишет.
   # Автоматически не гоняем (14.11): смоук нужен в рамках задачи или по просьбе — bag_smoke в чате/задаче.
   # накат AW: пост в ~adas-aw за постом бота наката adcu, сбор MR из треда (гейт: апрувы, зелёный пайплайн, ABI),
   # ветка appware с выпуском пакета и MR в накатную ветку adcu (care/aw_ride)
-  aw-ride:
-    pipeline: aw_ride
-    trigger:
-      interval: 5m
+  # aw-ride:
+  #   pipeline: aw_ride
+  #   trigger:
+  #     interval: 5m
 
   # беги наката (каталог бег-навигатора за ride_review.days, коммит прошивки бега) → разбор по задачам, которые в нём ехали: правки — в MR, чисто — последний
   # гейт перед влитием (care/ride_review). В канал — только итог разбора, смоук не шлёт.
-  ride-review:
-    pipeline: ride_review
-    trigger:
-      interval: 30m
+  # ride-review:
+  #   pipeline: ride_review
+  #   trigger:
+  #     interval: 30m
 
   # мои тикеты: все MR задачи смержены → комментарий и «Готово» (задача демона) / вопрос «закрыть?» (руками)
-  jira-close:
-    pipeline: jira_close
-    trigger:
-      interval: 1h
+  # jira-close:
+  #   pipeline: jira_close
+  #   trigger:
+  #     interval: 1h
 
   # ревью MR где я ревьюер → подтверждённые findings (дедуп по head-sha)
   mr-review:
@@ -166,37 +166,37 @@ jobs:
       interval: 5m
 
   # окружение не сломалось молча: тесты, чтение кадра бэга, версии Python-пакетов → ❗ в канал
-  selfcheck:
-    pipeline: selfcheck
-    trigger:
-      daily: "08:50"
+  # selfcheck:
+  #   pipeline: selfcheck
+  #   trigger:
+  #     daily: "08:50"
 
   # ревью сессий как ревью MR (одна джоба; бывший session-audit — её замер): код считает, на что ушёл контекст
   # (каталоги, скиллы, огромные ответы, сжатия, повторные чтения), ревьюер (engines.session_review) по дайджесту и
   # замеру пишет замечания «где → что видно → как исправить». Один пост «🧐 Ревью сессий» со ссылками на работы,
   # по сессии — ответ в треде; полный отчёт var/reports/session-review/ (agents/infra/session_review)
-  session-review:
-    pipeline: session_review
-    trigger:
-      interval: 6h
+  # session-review:
+  #   pipeline: session_review
+  #   trigger:
+  #     interval: 6h
 
   # бэклог доработок (agents/infra/backlog): замечания ревью сессий → темы → проверка по коду оркестратора;
   # нарушения здоровья LMB → по требованиям, со снимками кадров (ошибка замера / кандидат в дефект LMB)
-  backlog:
-    pipeline: backlog
-    trigger:
-      interval: 6h
+  # backlog:
+  #   pipeline: backlog
+  #   trigger:
+  #     interval: 6h
 
-  backlog-daily:
-    pipeline: backlog_daily
-    trigger:
-      daily: "09:10"
+  # backlog-daily:
+  #   pipeline: backlog_daily
+  #   trigger:
+  #     daily: "09:10"
 
   # раз в неделю: какие замечания ревью сессий повторяются — очередь доработок оркестратора
-  session-review-week:
-    pipeline: session_review_week
-    trigger:
-      interval: 168h
+  # session-review-week:
+  #   pipeline: session_review_week
+  #   trigger:
+  #     interval: 168h
 
   # корп-сеть через NetBird (wt0): GitLab/Jira достижимы; сообщает только смену состояния
   netcheck:

@@ -108,6 +108,12 @@ class BuildInfraTest(unittest.TestCase):
         self.assertIn("not available", infra_failure("ok\nERROR: remote 'atom' not available in this context\n"))
         self.assertIn("database lock", infra_failure("ERROR: Conan failed to acquire database lock in 20s"))
         self.assertTrue(infra_failure("ERROR: No matching distribution found for pytest"))
+        # 05.12 tsr!82: conan без профиля и полный диск — среда, не код: гейт должен повторять, а не откатывать
+        self.assertIn(
+            "default build profile",
+            infra_failure("ERROR: The default build profile '/workspace/.conan2/profiles/default' doesn't exist\n"),
+        )
+        self.assertIn("No space left", infra_failure("CMake Error: writing failed: No space left on device\n"))
 
     def test_code_failure_is_not_infra(self):
         from orchestrator.services.vcs.repo import infra_failure

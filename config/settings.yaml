@@ -82,7 +82,7 @@ gitlab_comments:
 # только с дословной цитатой из тикета; пробел с открытым MR → work в сессии задачи, иначе — к тебе.
 # Закрытие (jira_close) ждёт чистого ревью текущего набора MR и берёт его summary в комментарий
 task_review:
-  enabled: true
+  enabled: false
   max_per_run: 2
   max_diff_chars: 150000
   max_autofix: 1              # автоправок по пробелам ревью на тикет; дальше — только «❗ к тебе»
@@ -109,13 +109,11 @@ engines:
   # session_review: claude  # ревьюер сессий (agents/infra/session_review): процесс, не код — модель любая
 # модель Claude Code: пусто — по умолчанию (opus); напр. claude-sonnet-5-5 — дешевле по лимитам
 claude:
-  model: ""
+  model: "claude-sonnet-5-5"
 # Боевой LLM/кодер — qwen (halogen-flash-server на gmktec EVO X2, OpenAI-совместимый).
 # Порт 8080 наружу закрыт NAT → через SSH-туннель (см. README «Туннель к qwen»).
-qwen:
-  model: halogen-qwen3.8-flash-next
 coder:
-  opencode_model: local-server/halogen-qwen3.8-flash-next
+  opencode_model: routerai/qwen/qwen3.8-flash
   timeout: 3000
 # Общий каталог реп — cwd всех сессий задач (задача = одна сессия opencode на тикет, правки
 # прямо в рабочих репах; docs/archive/task_session_plan.md). Репа <group>/<имя> берётся из

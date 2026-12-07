@@ -167,6 +167,7 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
         if why.startswith(INFRA_PREFIX):
             # 25.11 (ревью сессий ADAS-52774): окружение сборки упало и после повторов — правка модели цела, её
             # не чинят и не теряют: патч в трассы, мне — что повторить
+            ctx.ledger.set_state(f"land.infra.{mr['id']}", why[:300])  # run_work: отказ среды, не провал задачи
             ctx.report(
                 mr["id"],
                 f"❗ к тебе: {mr['id']} — {why[:240]}; правка не запушена" + (f", патч: {dest}" if dest else ""),
