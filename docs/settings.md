@@ -35,7 +35,7 @@
 | `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/care/mr/review.py`, `agents/inbox/gitlab.py`, `agents/care/mr/pipeline.py` |
 | `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/care/mr/review.py _cap`, `agents/inbox/gitlab.py`, `agents/care/mr/pipeline.py` |
 | `review.approve` | `true` | Выключатель апрува | `agents/care/mr/review.py blockers` |
-| `review.effort` | `high` | Уровень `/code-review <effort>`, если `engines.review: claude` | `agents/care/mr/review.py` |
+| `review.effort` | `high` | Уровень `/code-review <effort>`, если `engine: claude` | `agents/care/mr/review.py` |
 | `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/care/mr/review.py _filter` |
 | `review.max_nits_per_mr` | `3` | Некритичных замечаний в первом проходе (в повторных — 0) | `agents/care/mr/review.py _filter` |
 | `review.max_rounds` | `1` | Моих ответов в треде, дальше — к владельцу аккаунта (handoff) | `agents/care/mr/review.py _apply_threads` |
@@ -120,12 +120,11 @@
 (`config/runbooks/usecases/*.md`), подмешиваются в первый ход сессии. Читает `bootstrap.py` (сервис
 `Runbooks`) и `agents/task/` (список рунбуков в промпте задачи). Деф. — `{}`.
 
-### `engines`, `claude`, `qwen`, `coder` — движок ходов
+### `engine`, `claude`, `coder` — движок ходов
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `engines.default` | `opencode` | Движок по умолчанию | `agents/taskctx.py engine` |
-| `engines.<юзкейс>` | `engines.default` | `opencode` (qwen) или `claude` (Claude Code по подписке) для юзкейса: `task`, `review`, `gitlab_comments`, `fix_pipeline`, … Юзкейс целиком на одном движке | `agents/taskctx.py engine` |
+| `engine` | `opencode` | Движок ходов модели: `opencode` или `claude` (Claude Code по подписке) — один на весь демон | `bootstrap.py _engine` |
 | `claude.model` | пусто → модель CLI по умолчанию | Модель Claude Code | `bootstrap.py` |
 | `qwen.model` | `halogen-qwen3.8-flash-next` | Имя модели; из него — деф. `coder.opencode_model` | `bootstrap.py` |
 | `coder.opencode_model` | `local-server/<qwen.model>` | Модель opencode (`provider/model`) | `bootstrap.py` |

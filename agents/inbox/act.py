@@ -16,7 +16,7 @@ import re
 from orchestrator.core.slots import session_chain
 from orchestrator.services import units
 from orchestrator.agents import prompts, work
-from orchestrator.agents.taskctx import engine, lockdir, open_task_session, save_session
+from orchestrator.agents.taskctx import lockdir, open_task_session, save_session
 from orchestrator.agents.inbox import core, queue
 
 VERDICTS = ("answer", "fix", "fixes", "read", "task", "ticket", "human", "ignore")
@@ -183,7 +183,6 @@ def queue_work(
     skey: str,
     ticket: str = "",
     mr: dict | None = None,
-    engine_name: str = "chat",
     label: str = "",
 ):
     """Задание в очередь work. items: [{"n", "task", "to": to_mm(...) | to_gl(...) | to_jira(...)}]; mr — правка
@@ -195,7 +194,6 @@ def queue_work(
         {
             "skey": skey,
             "ticket": ticket,
-            "engine": engine_name,
             "label": label or ticket or (mr or {}).get("id", ""),
             "mr": {k: mr[k] for k in MR_KEYS if k in mr} if mr else None,
             "items": [{"n": int(it["n"]), "task": it["task"], "to": it["to"]} for it in items],
@@ -427,7 +425,7 @@ def run_work(ctx, p) -> dict:
     before = (mr or {}).get("sha", "")
     if mr and not ctx.dry_run and hasattr(ctx.ledger, "set_state"):
         ctx.ledger.set_state(f"land.infra.{mr['id']}", "")  # причина красной — только этой посадки
-    eng = engine(ctx, p.get("engine") or "chat")
+    eng = ctx.services.engine
     tasks = "\n".join(f"#{it['n']} {it['task']}" for it in items)
     who = sorted({_who(it["to"]) for it in items})
     with session_chain(skey, lockdir(ctx)):

@@ -162,7 +162,7 @@ class TestSessionReview(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         led = Ledger(os.path.join(tmp, "l.db"))
         eng = Eng()
-        ctx = Context(Settings({}), SimpleNamespace(opencode=eng), led, Logger(quiet=True), dry_run=False, run_id="r")
+        ctx = Context(Settings({}), SimpleNamespace(engine=eng), led, Logger(quiet=True), dry_run=False, run_id="r")
         reports = []
         ctx.report = lambda t, text, once="": reports.append(text)
         led.set_state("audit.session.ses_x", json.dumps({"total": 900_000, "name": "ADAS-55323", "findings": ["…"]}))

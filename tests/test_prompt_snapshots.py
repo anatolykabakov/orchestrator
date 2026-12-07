@@ -59,7 +59,7 @@ class TestGitlabCommentsPrompts(Snap):
         ctx = Context(
             Settings({"workspace": tmp, "builds": {"g/lmb": "true"}}),
             SimpleNamespace(
-                opencode=oc,
+                engine=oc,
                 gitlab=gl,
                 jira=FakeJira([]),
                 git=TG.FakeGit(os.path.join(tmp, "lmb")),
@@ -92,7 +92,7 @@ class TestTaskPrompts(Snap):
         oc = TT.Oc(plan)
         ctx = Context(
             Settings({"workspace": tmp, "checkouts": {"g/lmb": os.path.join(tmp, "lmb")}}),
-            SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=FakeJira([TT.TICKET])),
+            SimpleNamespace(engine=oc, gitlab=FakeGitlab([]), git=None, jira=FakeJira([TT.TICKET])),
             Ledger(os.path.join(tmp, "var", "ledger.sqlite3")),
             Logger(quiet=True),
             dry_run=False,
@@ -129,7 +129,7 @@ class TestJiraCommentsPrompts(Snap):
             Settings({"workspace": tmp, "jira_comments": {"max_age_days": 100000}}),
             SimpleNamespace(
                 jira=jira,
-                opencode=eng,
+                engine=eng,
                 gitlab=FakeGitlab([]),
                 git=SimpleNamespace(
                     prepared_checkout=lambda p, b: SimpleNamespace(path=os.path.join(tmp, "lmb"), project=p),
@@ -204,7 +204,7 @@ class TestGitlabChatPrompts(Snap):
         gl = FakeGitlab([mr])
         ctx = Context(
             Settings({"workspace": tmp}),
-            SimpleNamespace(opencode=Oc(), gitlab=gl),
+            SimpleNamespace(engine=Oc(), gitlab=gl),
             Ledger(os.path.join(tmp, "l.sqlite3")),
             Logger(quiet=True),
             dry_run=False,
@@ -238,7 +238,7 @@ class TestChatPrompts(Snap):
         mm = SimpleNamespace(reply=lambda *a, **k: None)
         ctx = Context(
             Settings({"workspace": tmp}),
-            SimpleNamespace(opencode=Oc(), mattermost=mm),
+            SimpleNamespace(engine=Oc(), mattermost=mm),
             Ledger(os.path.join(tmp, "l.sqlite3")),
             Logger(quiet=True),
             dry_run=False,
@@ -270,7 +270,7 @@ class TestInboxTicketPrompts(Snap):
 
         ctx = Context(
             Settings({"workspace": tmp}),
-            SimpleNamespace(opencode=Oc(), jira=FakeJira([]), mattermost=FakeMattermost()),
+            SimpleNamespace(engine=Oc(), jira=FakeJira([]), mattermost=FakeMattermost()),
             Ledger(os.path.join(tmp, "l.sqlite3")),
             Logger(quiet=True),
             dry_run=True,
@@ -301,7 +301,7 @@ class TestReviewPrompts(Snap):
 
     def _ctx(self, tmp, gl, eng):
         svc = SimpleNamespace(
-            gitlab=gl, opencode=eng, jira=FakeJira([]), usecase_runbooks=_RB.usecase_runbooks, runbooks=_RB.runbooks
+            gitlab=gl, engine=eng, jira=FakeJira([]), usecase_runbooks=_RB.usecase_runbooks, runbooks=_RB.runbooks
         )
         return Context(
             Settings({"workspace": tmp}),
@@ -462,7 +462,7 @@ class TestFixPipelinePrompts(Snap):
             SimpleNamespace(
                 gitlab=gl,
                 git=git,
-                opencode=eng,
+                engine=eng,
                 jira=None,
                 usecase_runbooks=_RB.usecase_runbooks,
                 runbooks=_RB.runbooks,
@@ -618,7 +618,7 @@ class TestDigestPrompts(Snap):
         ]
         ctx = Context(
             Settings({"workspace": tmp}),
-            SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), jira=FakeJira([]), mattermost=FakeMattermost()),
+            SimpleNamespace(engine=oc, gitlab=FakeGitlab([]), jira=FakeJira([]), mattermost=FakeMattermost()),
             ledger,
             Logger(quiet=True),
             dry_run=True,

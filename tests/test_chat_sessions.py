@@ -67,7 +67,7 @@ class _Base(unittest.TestCase):
     def ctx(self, oc=None, settings=None):
         c = Context(
             Settings({"workspace": self.tmp, **(settings or {})}),
-            SimpleNamespace(opencode=oc or StubEngine(), mattermost=self.mm, gitlab=self.gl, jira=self.jira),
+            SimpleNamespace(engine=oc or StubEngine(), mattermost=self.mm, gitlab=self.gl, jira=self.jira),
             self.ledger,
             Logger(quiet=True),
             dry_run=False,

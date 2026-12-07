@@ -65,7 +65,7 @@ class TestMention(unittest.TestCase):
         self.eng = _Eng(answers)
         c = Context(
             Settings({"workspace": os.path.dirname(self.ledger.path), "chat": {"mentions": mode}}),
-            SimpleNamespace(opencode=self.eng, mattermost=self.mm, gitlab=self.gl, jira=self.jira),
+            SimpleNamespace(engine=self.eng, mattermost=self.mm, gitlab=self.gl, jira=self.jira),
             self.ledger,
             Logger(quiet=True),
             dry_run=dry,

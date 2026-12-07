@@ -157,4 +157,4 @@ fi
 
 # 4. проверка
 cd "$(dirname "$ROOT")"
-python3 -m orchestrator.cli health || say "есть красные проверки — см. выше"
+python3 -m orchestrator.services.health || say "есть красные проверки — см. выше"

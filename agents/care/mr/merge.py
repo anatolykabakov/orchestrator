@@ -13,7 +13,6 @@ from orchestrator.services.vcs.checkout import sync_submodules
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import (
     lockdir,
-    engine,
     coder_turn,
     open_task_session,
     parent_ticket,
@@ -136,7 +135,7 @@ def _hunks(root, files) -> str:
 
 def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
     git = ctx.services.git
-    eng = engine(ctx, "fix_pipeline")
+    eng = ctx.services.engine
     key = session_key(mr)
     # сессию — ДО merge: ход восстановления контекста должен видеть чистый чекаут
     sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "merge-ctx", eng=eng)

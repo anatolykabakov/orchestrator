@@ -84,7 +84,7 @@ def run(ctx, items):
         if not ctx.dry_run:
             ctx.ledger.set_state(ARCHIVE + suffix, it["sid"])
             ctx.ledger.set_state(it["key"], "")
-            ctx.services.opencode.archive_session(it["sid"])  # и из списка страницы сессий (вернуть можно)
+            ctx.services.engine.archive_session(it["sid"])  # и из списка страницы сессий (вернуть можно)
         ctx.ledger.audit("session.archive", suffix, "dry" if ctx.dry_run else "ok", it["sid"], run_id=ctx.run_id)
     ctx.log.info(f"session_archive: в архив — {len(archived)}: {', '.join(archived[:10])}")
     return {"archived": len(archived), "keys": archived}

@@ -156,7 +156,7 @@ def _save(ctx, unit: str, bag: str, rec: dict) -> None:
 def run(ctx, p: dict) -> dict:
     from orchestrator.services.bags.smoke import smoke
     from orchestrator.services.bags.read import env_root
-    from orchestrator.agents.taskctx import READER, engine
+    from orchestrator.agents.taskctx import READER
     from orchestrator.agents.care.tickets import open_items, task_review
 
     unit, bag, version = p["unit"], p["bag"], p["version"]
@@ -185,7 +185,7 @@ def run(ctx, p: dict) -> dict:
         checklist=prompts.block(checklist) if checklist else "(чек-листа нет)",
         passport=passport[:4000],
     )
-    data, _ = work.turn(ctx, engine(ctx, "ride_review"), prompt, "", READER, "ride-review")
+    data, _ = work.turn(ctx, ctx.services.engine, prompt, "", READER, "ride-review")
     if not isinstance(data, dict) or data.get("verdict") not in ("clean", "fix", "unclear", "off"):
         raise RuntimeError(f"{unit}: разбор {bag} не разобран — повторю")
     verdict, summary = data["verdict"], str(data.get("summary", ""))[:400]

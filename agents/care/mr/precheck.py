@@ -167,7 +167,7 @@ def describe(ctx, ref: str) -> str:
     from orchestrator.agents import prompts
 
     text = (
-        ctx.services.opencode.ask(
+        ctx.services.engine.ask(
             prompts.render(
                 "precheck.describe",
                 mr=m["id"],

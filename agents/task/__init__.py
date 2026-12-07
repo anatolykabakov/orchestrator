@@ -31,7 +31,6 @@ from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import (
     READER,
-    engine,
     lockdir,
     repo_dir,
     save_session,
@@ -124,12 +123,12 @@ def _task_sig(tk: dict) -> str:
 
 @registry.agent("task.select")
 def select_tickets(ctx, _p):
-    """Тикеты к работе: явные (--ticket → task.tickets), каждый целиком (с комментами) — для промпта анализа.
+    """Тикеты к работе: явные (task.tickets), каждый целиком (с комментами) — для промпта анализа.
     Ручной режим по JQL убран 27.11 (ревью): ни одна джоба его не звала, задачи идут из чата и очереди work."""
     explicit = str(ctx.settings.get("task.tickets", "") or "")
     keys = [k for k in explicit.replace(",", " ").split() if k]
     if not keys:
-        ctx.log.info("task: тикет не указан — `cli run task --ticket ADAS-N`")
+        ctx.log.info("task: тикет не указан — task.tickets в settings")
     return [_ticket(ctx, k) for k in keys]
 
 
@@ -230,7 +229,7 @@ def _task_one(ctx, ticket):
     if thread and not auto:
         tk = {**tk, "thread": thread}
     skey = session_key(ticket=key)
-    eng = engine(ctx, "task")
+    eng = ctx.services.engine
     land_only = isinstance(ticket, dict) and bool(ticket.get("land_only"))
     if land_only:
         # посадка отложенного шага (джоба land): только по прошлому плану с патчем; задача с тех пор изменилась или

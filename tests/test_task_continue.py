@@ -162,12 +162,11 @@ class ContinuationTest(unittest.TestCase):
             return [{**plan["steps"][0], "status": "запушено", "mr": "g/rc!1"}], sid
 
         jira = SimpleNamespace(add_comment=lambda *a: None)
-        self.ctx.services = SimpleNamespace(jira=jira)
+        self.ctx.services = SimpleNamespace(jira=jira, engine=SimpleNamespace(name="opencode"))
         with (
             patch_task("_ticket", return_value=dict(TK)),
             patch_task("plan_turn", side_effect=AssertionError("план заново")),
             patch_task("implement", side_effect=implement),
-            patch_task("engine", return_value=SimpleNamespace(name="opencode")),
             patch_task("task_session", return_value="ses_1"),
             patch_task("save_session"),
             patch_task("_prefetch_bags", return_value=[]),
@@ -202,12 +201,13 @@ class LandOnlyTest(unittest.TestCase):
         )
 
     def _run(self, implement):
-        self.ctx.services = SimpleNamespace(jira=SimpleNamespace(add_comment=lambda *a: None))
+        self.ctx.services = SimpleNamespace(
+            jira=SimpleNamespace(add_comment=lambda *a: None), engine=SimpleNamespace(name="opencode")
+        )
         with (
             patch_task("_ticket", return_value=dict(TK)),
             patch_task("plan_turn", side_effect=AssertionError("план заново")),
             patch_task("implement", side_effect=implement),
-            patch_task("engine", return_value=SimpleNamespace(name="opencode")),
             patch_task("task_session", return_value="ses_1"),
             patch_task("save_session"),
             patch_task("_prefetch_bags", side_effect=AssertionError("бэги при посадке")),

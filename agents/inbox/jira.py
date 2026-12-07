@@ -25,7 +25,7 @@ from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.services.disclosure import role_of
 from orchestrator.agents import prompts, work
-from orchestrator.agents.taskctx import READER, engine, lockdir, open_task_session, save_session, session_key
+from orchestrator.agents.taskctx import READER, lockdir, open_task_session, save_session, session_key
 from orchestrator.agents.inbox import act, core
 from orchestrator.agents.inbox.core import ANSWER, HUMAN, IGNORE, WORK
 from orchestrator.agents.care.tickets.ticket_mrs import my_tickets
@@ -169,7 +169,7 @@ def handle_one(ctx, item):
 def _handle_one(ctx, item):
     key = item["key"]
     comments = item["comments"]
-    eng = engine(ctx, "jira_comments")
+    eng = ctx.services.engine
     skey, _ = core.session_for(key, None, "")
     sid, prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
     mrs = _ticket_mrs(ctx, key)
@@ -286,7 +286,6 @@ def _queue_work(ctx, key, ws, comments, mr) -> None:
         skey=session_key(ticket=key),
         ticket=key,
         mr=mr,
-        engine_name="jira_comments",
         label=key,
     )
 

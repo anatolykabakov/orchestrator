@@ -41,7 +41,7 @@ class TestJiraClose(unittest.TestCase):
         self.review = False
 
     def _ctx(self, **st):
-        services = SimpleNamespace(jira=self.jira, gitlab=self.gl, opencode=self.ask)
+        services = SimpleNamespace(jira=self.jira, gitlab=self.gl, engine=self.ask)
         return Context(
             Settings({"jira_close": {"mrs_cache_s": 0, **st}, "task_review": {"enabled": self.review}}),
             services,

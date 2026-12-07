@@ -92,7 +92,7 @@ class AlreadyLanded(unittest.TestCase):
         gl = SimpleNamespace(get_mr=lambda i: {"sha": "e3802f4"})
         ctx = SimpleNamespace(
             dry_run=False,
-            services=SimpleNamespace(gitlab=gl),
+            services=SimpleNamespace(gitlab=gl, engine=None),
             log=SimpleNamespace(info=lambda *a: None),
             ledger=SimpleNamespace(audit=lambda *a, **k: None),
             run_id="r",
@@ -105,7 +105,6 @@ class AlreadyLanded(unittest.TestCase):
             mock.patch.object(A, "session_chain", mock.MagicMock()),
             mock.patch.object(A, "lockdir", lambda c: ""),
             mock.patch.object(A, "open_session", return_value=("", "")),
-            mock.patch.object(A, "engine", return_value=None),
             mock.patch.object(A, "save_session", lambda *a: None),
             mock.patch.object(A, "_reply", lambda c, to, d, mr, sha: replies.append((d["summary"], sha))),
             mock.patch.object(A, "_to_human", lambda *a: human.append(a)),

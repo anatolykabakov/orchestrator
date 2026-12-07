@@ -219,7 +219,7 @@ class TestFlow(unittest.TestCase):
     def _run(self, oc, git=None, dry=False):
         gl = FakeGitlab([_mr()])
         gl.me = lambda: "me"
-        services = stub_services(opencode=oc, gitlab=gl, git=git)
+        services = stub_services(engine=oc, gitlab=gl, git=git)
         ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry)
         with mock.patch("orchestrator.agents.work.land_check", return_value=""):
             return gitlab_comments_one(ctx, gl.mrs[0]), gl
@@ -242,7 +242,7 @@ class TestFlow(unittest.TestCase):
             gl.me = lambda: "me"
             ctx = Context(
                 self.settings,
-                stub_services(opencode=oc, gitlab=gl, git=git),
+                stub_services(engine=oc, gitlab=gl, git=git),
                 self.ledger,
                 Logger(quiet=True),
                 dry_run=False,

@@ -27,7 +27,7 @@ from orchestrator.core import ForEach, Limit, Produce, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.agents import prompts, work
-from orchestrator.agents.taskctx import READER, engine
+from orchestrator.agents.taskctx import READER
 from orchestrator.services.vcs.repo import git as run_git
 
 _ROOT = paths.ROOT
@@ -92,7 +92,7 @@ def lessons_one(ctx, key: str):
         comments="\n\n".join(f"#{n}:\n{(c.get('body') or '')[:6000]}" for n, c in enumerate(mine, 1)) or "(нет)",
         skills="\n".join(f"- {s}: {_describe(known[s])}" for s in known),
     )
-    data, _ = work.turn(ctx, engine(ctx, "task_review"), prompt, "", READER, "lessons")
+    data, _ = work.turn(ctx, ctx.services.engine, prompt, "", READER, "lessons")
     if not isinstance(data, dict) or "items" not in data:
         raise SkipItem(f"{key}: ответ уроков не разобран — повторю")
     items = route(verify(data["items"], known), repo_runbooks(ctx, key), known)
@@ -172,7 +172,7 @@ def check(ctx, it: dict, skill_text: str) -> dict:
     rules = prompts.render("gitlab_comments.fix_rules")
     data, _ = work.turn(
         ctx,
-        engine(ctx, "task_review"),
+        ctx.services.engine,
         prompts.render(
             "lessons.check", skill=it["skill"], lesson=it["text"], skill_text=skill_text[:20000], rules=rules
         ),

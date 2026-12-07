@@ -37,7 +37,7 @@ from orchestrator.core import ForEach, Limit, Produce, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.agents import prompts, work
 from orchestrator.agents.inbox import queue
-from orchestrator.agents.taskctx import READER, engine, open_task_session, save_session, tracedir
+from orchestrator.agents.taskctx import READER, open_task_session, save_session, tracedir
 from orchestrator.agents.care.tickets.ticket_mrs import all_mrs, my_tickets
 
 WORK_KIND = "task_review.work"
@@ -171,7 +171,7 @@ def followup(ctx, item: dict) -> dict:
         diff=_delta_file(ctx, key, prev, mrs),
         gaps="\n".join(f"#{n} «{g['quote']}» — не хватало: {g['missing']}" for n, g in enumerate(gaps, 1)),
     )
-    data, _ = work.turn(ctx, engine(ctx, "task_review"), prompt, "", READER, "taskreview-fu")
+    data, _ = work.turn(ctx, ctx.services.engine, prompt, "", READER, "taskreview-fu")
     if not isinstance(data, dict) or "items" not in data:
         raise SkipItem(f"{key}: ответ проверки не разобран — повторю")
     closed = {int(i.get("n", 0)) for i in data.get("items") or [] if isinstance(i, dict) and i.get("closed") is True}
@@ -399,7 +399,7 @@ def review_one(ctx, item: dict):
         claims=prompts.render("task_review.claims", claims=said) if said else "",
         open_mrs="\n".join(f"- {m['id']}" for m in mine) or "(нет — всё смержено)",
     )
-    eng = engine(ctx, "task_review")
+    eng = ctx.services.engine
     data, _ = work.turn(ctx, eng, prompt, "", READER, "taskreview")
     if not isinstance(data, dict) or "done" not in data:
         raise SkipItem(f"{key}: ответ ревьюера не разобран — повторю")
@@ -521,7 +521,7 @@ def _run_queued(ctx, p) -> dict:
             once=f"task_review.work:{key}:{mr['id']}:busy:{busy[0]}",
         )
         return {"ticket": key, "done": 0, "left": len(works), "busy": True}
-    eng = engine(ctx, "jira_comments")  # движок сессии задачи — тот же, что у её work из Jira
+    eng = ctx.services.engine  # движок сессии задачи — тот же, что у её work из Jira
     skey, _ = core.session_for(key, None, "")
     sid, prefix = open_task_session(ctx, skey, key, None, "taskreview-ctx", eng=eng)
     tasks = "\n".join(f"#{n} {v.get('task') or v.get('why') or ''}" for n, v in works)

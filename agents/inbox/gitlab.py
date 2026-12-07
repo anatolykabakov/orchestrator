@@ -38,7 +38,6 @@ from orchestrator.agents.taskctx import (
     DEV,
     handoff_note,
     READER,
-    engine,
     delta_note,
     lockdir,
     parent_ticket,
@@ -379,7 +378,7 @@ def _desc_for_triage(ctx, mr, sid: str) -> str:
 
 def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     """Ход 1: вердикт по каждому треду → ([norm по порядку тредов], sid)."""
-    eng = eng or ctx.services.opencode
+    eng = eng or ctx.services.engine
     ticket = parent_ticket(mr)
     # карта кода проекта — быстрее ориентироваться
     runbook, sent = prompts.runbooks_once(ctx, sid, [ctx.services.runbooks.item(mr["project"])])
@@ -415,7 +414,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     if data and not isinstance(data.get("items"), list) and sid and not ctx.dry_run:  # пустой — уже просили в _turn
         # ответ есть, но без items (битый JSON → взят вложенный пункт): без этого все треды молча уходили человеку
         ctx.log.info(f"триаж {mr['id']}: в ответе нет items")
-        again, sid = work.finish(ctx, eng or ctx.services.opencode, sid, agent, "triage")
+        again, sid = work.finish(ctx, eng or ctx.services.engine, sid, agent, "triage")
         data = again if isinstance(again, dict) and isinstance(again.get("items"), list) else data
         if not isinstance(data.get("items"), list):
             ctx.log.info(f"триаж {mr['id']}: разборного итога нет — треды человеку")
@@ -426,7 +425,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
 
 
 def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
-    eng = eng or ctx.services.opencode
+    eng = eng or ctx.services.engine
     """Ход 2 (та же сессия): правки по fix → ({n: summary} addressed, {n: reason} skipped, sid)."""
     tasks = "\n".join(
         f"#{n} [{t['path']}:{t.get('line', 0)}] {v['task']}" if t.get("path") else f"#{n} {v['task']}"
@@ -460,7 +459,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     lst = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (нет)"  # noqa: E731
     # чистая сессия: всё нужное (замечания, что сделано, тело) — в промпте; история задачи ему не нужна
     # (аудит сессий 21.11: описание MR стартовало со 146 тыс. токенов истории при 0 вызовов инструментов)
-    final, _ = (eng or ctx.services.opencode).run(
+    final, _ = (eng or ctx.services.engine).run(
         prompts.render("gitlab_comments.description", mr=mr["id"], notes=lst(notes), done=lst(done), body=body),
         cwd=workspace(ctx),
         resume="",
@@ -619,7 +618,7 @@ def _gitlab_comments_one(ctx, mr):
     if not threads:
         raise SkipItem(f"{mr['id']}: нет тредов, ждущих меня")
     key, _ = core.session_for(parent_ticket(mr), mr, session_key(mr))
-    eng = engine(ctx, "gitlab_comments")
+    eng = ctx.services.engine
     addressed, skipped = {}, {}
     coder_failed = False
     with repo_lock(lockdir(ctx), mr["project"]):

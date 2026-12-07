@@ -35,7 +35,7 @@ class _Base(unittest.TestCase):
         gl = gl or SimpleNamespace(get_mr=lambda mid: {**SRC, "sha": "fresh"})
         c = Context(
             Settings({}),
-            SimpleNamespace(gitlab=gl, opencode=object()),
+            SimpleNamespace(gitlab=gl, engine=object()),
             self.led,
             Logger(quiet=True),
             dry_run=False,

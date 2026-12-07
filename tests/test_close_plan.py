@@ -54,7 +54,7 @@ class TestClosePlan(unittest.TestCase):
         )
         return Context(
             Settings({"workspace": os.path.dirname(self.ledger.path)}),
-            SimpleNamespace(gitlab=gl, jira=jira, opencode=oc),
+            SimpleNamespace(gitlab=gl, jira=jira, engine=oc),
             self.ledger,
             Logger(quiet=True),
             dry_run=False,
@@ -134,7 +134,7 @@ class TestDigestSection(unittest.TestCase):
         kids = [{"key": "ADAS-8", "status": "Готово", "status_category": "done"}]
         ctx = Context(
             Settings({}),
-            SimpleNamespace(gitlab=gl, jira=_Jira([], kids), opencode=None),
+            SimpleNamespace(gitlab=gl, jira=_Jira([], kids), engine=None),
             led,
             Logger(quiet=True),
             dry_run=False,
@@ -184,7 +184,7 @@ class TestReviewFixes(unittest.TestCase):
     def ctx(self, gl, jira, oc=None):
         return Context(
             Settings({"workspace": os.path.dirname(self.led.path)}),
-            SimpleNamespace(gitlab=gl, jira=jira, opencode=oc),
+            SimpleNamespace(gitlab=gl, jira=jira, engine=oc),
             self.led,
             Logger(quiet=True),
             dry_run=False,

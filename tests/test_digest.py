@@ -211,7 +211,7 @@ class TestSessionNarrate(unittest.TestCase):
 
     def ctx(self, oc, **settings):
         st = self.settings if not settings else Settings({**self.settings._data, **settings})
-        services = SimpleNamespace(opencode=oc, gitlab=None, jira=None, mattermost=None)
+        services = SimpleNamespace(engine=oc, gitlab=None, jira=None, mattermost=None)
         return Context(st, services, self.ledger, Logger(quiet=True), dry_run=True, run_id="r")
 
     def units(self):

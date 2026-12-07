@@ -24,7 +24,7 @@ from orchestrator.services import units
 from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.agents import prompts, work
-from orchestrator.agents.taskctx import READER, engine
+from orchestrator.agents.taskctx import READER
 from orchestrator.agents.care.tickets import task_review
 
 
@@ -129,7 +129,7 @@ def review_one(ctx, item: dict):
         f"#{n} ({c.get('at', '')}):\n{(c.get('body') or '').strip()[:cap]}" for n, c in enumerate(comments, 1)
     )
     prompt = prompts.render("task_review.verdict", ticket=key, ticket_text=ticket_text[:20000], comments=rendered)
-    data, _ = work.turn(ctx, engine(ctx, "task_review"), prompt, "", READER, "analysisreview")
+    data, _ = work.turn(ctx, ctx.services.engine, prompt, "", READER, "analysisreview")
     if not isinstance(data, dict) or "complete" not in data:
         raise SkipItem(f"{key}: ответ проверки выводов не разобран — повторю")
     missing, contra = verify(data, ticket_text, len(comments))

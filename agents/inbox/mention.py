@@ -22,7 +22,7 @@ import os
 from orchestrator.core.slots import session_busy, session_chain
 from orchestrator.services import units
 from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import READER, engine, lockdir, workspace
+from orchestrator.agents.taskctx import READER, lockdir, workspace
 from orchestrator.agents.inbox import act, core, sessions
 
 
@@ -121,7 +121,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         ctx.log.info(f"chat: упоминание {msg['post_id']} от {msg.get('author')} — в треде уже ответили")
         core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
         return {"post": msg["post_id"], "mention": "answered"}
-    eng = engine(ctx, "chat")
+    eng = ctx.services.engine
     cat, index = sessions.catalog(ctx)
     if sessions.GITLAB_DOWN in index:  # без списка моих MR решать по старым копиям реп нельзя — следующий тик
         raise sessions.GitlabDown("GitLab не ответил — разберу упоминание, когда вернётся")

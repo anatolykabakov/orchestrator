@@ -74,7 +74,7 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
         fork_flag = bool(resume) and ctx.dry_run  # dry — форк: живая сессия не меняется
         cwd = os.path.expanduser(ctx.settings.get("chat.root", "~") or "~")
     # orc-chat: bash по белому списку, без правок и push — не дефолтный агент с полным bash (ревью кода, S2)
-    final, sid = ctx.services.opencode.run(
+    final, sid = ctx.services.engine.run(
         prompt,
         cwd=cwd,
         agent=CHAT_AGENT,
@@ -83,17 +83,17 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
         **({"fork": True} if fork_flag else {}),
     )
     if sid and not ctx.dry_run:
-        _remember_size(ctx, sid, ctx.services.opencode)  # размер контекста — для ротации следующим сообщением
+        _remember_size(ctx, sid, ctx.services.engine)  # размер контекста — для ротации следующим сообщением
         if skey != thread_key(msg):
             sessions.thread_fork(ctx, root, of=skey, sid=sid)  # основную сессию задачи не трогаем
         else:
             ctx.ledger.set_state(skey, sid)
-        label_session(ctx, skey, sid, ctx.services.opencode)  # [ADAS-N] / [чат] в заголовке (страница сессий)
+        label_session(ctx, skey, sid, ctx.services.engine)  # [ADAS-N] / [чат] в заголовке (страница сессий)
     text = (final or "").strip()
     if not text and sid and not ctx.dry_run:
         # 22.11 (ревью сессий ADAS-55322): ход прервался («Tool execution interrupted») — повтор слал тот же промпт,
         # и вся работа хода (197 тыс. токенов) делалась заново; собранное уже в сессии — короткий ход «ответь сейчас»
-        final, _ = ctx.services.opencode.run(
+        final, _ = ctx.services.engine.run(
             "Ход прервался. Дай ответ на сообщение выше по уже собранному — без новых поисков и вызовов.",
             cwd=cwd,
             agent=CHAT_AGENT,

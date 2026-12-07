@@ -21,7 +21,7 @@ import time
 from orchestrator.core import ForEach, Produce, registry
 from orchestrator.services import units
 from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import READER, engine, workspace
+from orchestrator.agents.taskctx import READER, workspace
 
 ME, DAEMON, OTHERS = "я", "демон", "другие"
 MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
@@ -224,7 +224,7 @@ def model_step(ctx, t: dict) -> list[dict]:
     if not ctx.dry_run:
         ctx.ledger.set_state("close_plan.model_calls", json.dumps({"day": day, "n": budget["n"] + 1}))
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
-    data, _ = engine(ctx, "close_plan").run_json(
+    data, _ = ctx.services.engine.run_json(
         prompts.render(
             "close_plan.next",
             key=t["key"],

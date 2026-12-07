@@ -110,19 +110,13 @@ def _fresh_requested(ctx, key: str) -> bool:
     return True
 
 
-def engine(ctx, usecase: str):
-    """Движок ходов юзкейса (тонкий роутер): settings engines.<юзкейс> → engines.default →
-    opencode. Юзкейс целиком на одном движке — сессия задачи не переходит между движками."""
-    name = ctx.settings.get(f"engines.{usecase}") or ctx.settings.get("engines.default") or "opencode"
-    return getattr(ctx.services, str(name), None) or ctx.services.opencode
-
-
 def _eng(ctx, eng):
-    return eng if eng is not None else ctx.services.opencode
+    """Движок хода: переданный явно или движок демона (ctx.services.engine)."""
+    return eng if eng is not None else ctx.services.engine
 
 
 def _name(eng) -> str:
-    """Имя движка; None — движок по умолчанию (ctx.services.opencode, см. _eng)."""
+    """Имя движка; None — движок по умолчанию (ctx.services.engine, см. _eng)."""
     return "opencode" if eng is None else eng.name
 
 
@@ -501,7 +495,7 @@ def open_task_session(
 def ride_conflict_turn(ctx, key: str, path: str, files: list[str], branch: str, tag: str) -> None:
     """Конфликт в ветке наката (чужие правки дня) — ход кодера в сессии задачи в чекауте ветки (MR не трогается).
     Общее у ride_bot (накат adcu) и aw_ride (накат AW)."""
-    eng = engine(ctx, "task")
+    eng = ctx.services.engine
     rd = repo_dir(ctx, path)
     prompt = prompts.render(
         "task.ride_conflict", branch=branch, key=key, files="\n".join(f"- {rd}/{f}" for f in files), repo_dir=rd

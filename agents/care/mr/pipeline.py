@@ -29,7 +29,6 @@ from orchestrator.agents import prompts, work
 from orchestrator.agents.care.mr.lint import _lint_fix  # noqa: F401 — реэкспорт
 from orchestrator.agents.care.mr.merge import _TRIED, _rebase  # noqa: F401 — реэкспорт
 from orchestrator.agents.taskctx import (
-    engine,
     coder_turn,
     lockdir,
     open_task_session,
@@ -599,7 +598,7 @@ def _code_fix_locked(ctx, mr, actions):
     if job:
         trace = f"упала джоба {job.get('name', '?')} (стадия {job.get('stage', '?')})\n{trace}"
     key = session_key(mr)  # свой MR → сессия задачи; чужой (--mr) → своя по MR
-    eng = engine(ctx, "fix_pipeline")
+    eng = ctx.services.engine
     sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "pipeline-ctx", eng=eng)
     runbook, sent = prompts.runbooks_once(
         ctx, sid, [ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])]

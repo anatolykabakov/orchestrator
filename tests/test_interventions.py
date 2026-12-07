@@ -48,7 +48,7 @@ class TestInterventions(unittest.TestCase):
         )
         ctx = Context(
             Settings({"workspace": tmp}),
-            SimpleNamespace(gitlab=gl, jira=jira, opencode=oc),
+            SimpleNamespace(gitlab=gl, jira=jira, engine=oc),
             led,
             Logger(quiet=True),
             dry_run=False,

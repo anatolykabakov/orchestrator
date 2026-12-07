@@ -66,7 +66,7 @@ class TestMmQueue(unittest.TestCase):
     def ctx(self, oc, settings=WORDS, dry=False):
         return Context(
             Settings({"workspace": self.tmp, **settings}),
-            SimpleNamespace(opencode=oc, mattermost=self.mm),
+            SimpleNamespace(engine=oc, mattermost=self.mm),
             self.ledger,
             Logger(quiet=True),
             dry_run=dry,
@@ -245,7 +245,7 @@ class TestTicketFromThread(unittest.TestCase):
 
         return Context(
             Settings({"workspace": self.tmp, **(settings or {})}),
-            SimpleNamespace(opencode=Oc(), mattermost=self.mm, jira=self.jira),
+            SimpleNamespace(engine=Oc(), mattermost=self.mm, jira=self.jira),
             self.ledger,
             Logger(quiet=True),
             dry_run=dry,
@@ -441,7 +441,7 @@ class TestTaskFromChat(unittest.TestCase):
 
         return Context(
             Settings({"workspace": self.tmp}),
-            SimpleNamespace(opencode=Oc(), mattermost=self.mm, jira=self.jira),
+            SimpleNamespace(engine=Oc(), mattermost=self.mm, jira=self.jira),
             self.ledger,
             Logger(quiet=True),
             dry_run=dry,

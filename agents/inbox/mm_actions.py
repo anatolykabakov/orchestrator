@@ -187,7 +187,7 @@ def _make_ticket(ctx, msg, query: str) -> dict:
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     skey = thread_key(msg)
     resume = ctx.ledger.get_state(skey, "") or ""
-    data, sid = ctx.services.opencode.run_json(
+    data, sid = ctx.services.engine.run_json(
         prompts.render("inbox.ticket_from_thread", query=query),
         cwd=root,
         resume=resume,

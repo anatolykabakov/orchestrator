@@ -29,7 +29,7 @@ from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import ensure_repo, repo_lock
 from orchestrator.services.engines.opencode import _extract_json
 from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import READER, engine, lockdir
+from orchestrator.agents.taskctx import READER, lockdir
 from orchestrator.services.vcs.repo import git as _git
 
 CLOSERS = ("resolved", "clarified", "withdraw")
@@ -667,7 +667,7 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     if not first and not talked and st.get("fp") == fp:
         _remember(ctx, mr, head=sha, fp=fp)
         raise _NoTurn(f"{mr['id']}: @{sha[:8]} — дифф автора тот же (ребейз/бамп), ревью не нужно")
-    eng = engine(ctx, "review")
+    eng = ctx.services.engine
     # рунбук юзкейса mr_review («только подтверждённое») — правила ФИЛЬТРА; проходу ревью («лучше лишнее») он
     # противоречил (аудит сессий 21.11) — сюда только рунбук репы
     runbook, _sent = prompts.runbooks_once(ctx, "", [ctx.services.runbooks.item(mr["project"])])

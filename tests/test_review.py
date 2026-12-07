@@ -74,7 +74,7 @@ class TestReview(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="rev_")
 
     def _ctx(self, gl, eng):
-        svc = services(gitlab=gl, opencode=eng)
+        svc = services(gitlab=gl, engine=eng)
         return Context(
             Settings({"workspace": self.tmp}),
             svc,

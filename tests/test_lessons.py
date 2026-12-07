@@ -65,7 +65,7 @@ class TestLessons(unittest.TestCase):
     def _ctx(self, eng):
         return Context(
             Settings({"workspace": self.tmp}),
-            SimpleNamespace(jira=self.jira, opencode=eng),
+            SimpleNamespace(jira=self.jira, engine=eng),
             self.ledger,
             Logger(quiet=True),
             dry_run=False,

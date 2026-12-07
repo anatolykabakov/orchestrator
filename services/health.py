@@ -120,3 +120,18 @@ def run_checks(settings, state_dir: str, stale_after: int = 1800) -> list[tuple[
         ("jobs", jobs),
     ]
     return [_check(n, f) for n, f in checks]
+
+
+def main() -> int:
+    """`python3 -m orchestrator.services.health` — проверки по строке; код выхода 1, если что-то красное."""
+    from orchestrator.services.identity import settings
+
+    state = os.path.join(os.path.dirname(os.path.dirname(__file__)), "var")
+    res = run_checks(settings(), state)
+    for name, ok, detail in res:
+        print(f"  {'ok ' if ok else 'FAIL'} {name:11} {detail}")
+    return 0 if all(ok for _, ok, _ in res) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -113,7 +113,7 @@ def _hint(ctx, key: str, st: dict) -> str:
             description=str(tk.get("description") or "")[:6000],
             mrs="\n".join(f"- {_ref(m)} — {m.get('title', '')}" for m in st["merged"]),
         )
-        text = (ctx.services.opencode.ask(prompt, timeout=300) or "").strip()
+        text = (ctx.services.engine.ask(prompt, timeout=300) or "").strip()
     except Exception as e:  # noqa: BLE001 — без подсказки вопрос всё равно уходит
         ctx.log.info(f"jira_close {key}: подсказка не вышла ({type(e).__name__})")
         return ""

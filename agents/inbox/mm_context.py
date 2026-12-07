@@ -141,7 +141,7 @@ def _target(ctx, msg, query: str) -> dict:
         if not key and index and ctx.settings.get("chat.route", True):
             route = sessions.route(
                 ctx,
-                ctx.services.opencode,
+                ctx.services.engine,
                 who="владелец",
                 thread=_thread_block(ctx, msg),
                 query=query,

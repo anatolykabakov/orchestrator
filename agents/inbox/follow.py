@@ -24,7 +24,7 @@ import time
 from orchestrator.core import ForEach, Produce, registry
 from orchestrator.services import units
 from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import READER, engine, workspace
+from orchestrator.agents.taskctx import READER, workspace
 from orchestrator.agents.inbox import core, sessions
 
 FOLLOW_TRIES = 3  # подряд неразобранных ответов модели на тред — дальше сообщения пропускаются
@@ -215,7 +215,7 @@ def check(ctx, item: dict) -> dict:
     new_txt = "\n".join(
         f"#{i} {p.get('author', '?')}: {' '.join(p['text'].split())[:800]}" for i, p in enumerate(todo, 1)
     )
-    data, _ = engine(ctx, "chat").run_json(
+    data, _ = ctx.services.engine.run_json(
         prompts.render(
             "chat.follow",
             owner=_owner(ctx, me),

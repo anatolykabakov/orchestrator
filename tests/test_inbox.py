@@ -78,7 +78,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
         oc = SimpleNamespace(run=lambda prompt, **kw: ("ответ", "ses_g"))
         ctx = Context(
             Settings({"workspace": tmp}),
-            SimpleNamespace(gitlab=gl, opencode=oc),
+            SimpleNamespace(gitlab=gl, engine=oc),
             Ledger(os.path.join(tmp, "l.sqlite3")),
             Logger(quiet=True),
             dry_run=dry,
@@ -124,7 +124,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
             prompts_seen.append(prompt)
             return next(answers), "ses_g"
 
-        ctx.services.opencode = SimpleNamespace(run=run)
+        ctx.services.engine = SimpleNamespace(run=run)
         texts = []
         ctx.services.gitlab.reply_thread = lambda mr_id, tid, text, role: (
             replies.append((mr_id, tid, role)),

@@ -46,7 +46,7 @@ class TestAnalysisReview(unittest.TestCase):
         self.ledger.set_state("task.ADAS-9.plan", json.dumps({"type": "analysis", "steps": []}))
 
     def _ctx(self, eng):
-        services = SimpleNamespace(jira=self.jira, gitlab=FakeGitlab([]), opencode=eng)
+        services = SimpleNamespace(jira=self.jira, gitlab=FakeGitlab([]), engine=eng)
         return Context(
             Settings({"workspace": self.tmp}), services, self.ledger, Logger(quiet=True), dry_run=False, run_id="r1"
         )

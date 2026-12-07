@@ -58,7 +58,7 @@ class _Base(unittest.TestCase):
     def ctx(self):
         c = Context(
             Settings({}),
-            SimpleNamespace(gitlab=self.gl, opencode=object()),
+            SimpleNamespace(gitlab=self.gl, engine=object()),
             self.led,
             Logger(quiet=True),
             dry_run=False,

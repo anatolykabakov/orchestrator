@@ -95,7 +95,7 @@ class TaskSessionTest(unittest.TestCase):
 
     def ctx(self, oc, gl=None, dry=False, run_id="r1"):
         services = SimpleNamespace(
-            opencode=oc,
+            engine=oc,
             gitlab=gl or FakeGitlab([]),
             jira=SimpleNamespace(search=lambda q: [{"summary": "ковариация позиции", "description": "добавить cov"}]),
             usecase_runbooks=SimpleNamespace(get=lambda *_: "", item=lambda p: (p, "", "")),
@@ -277,7 +277,7 @@ class TestDryForks(unittest.TestCase):
         led.set_state("opencode.session.ADAS-1", "ses_live")
         eng = Eng()
         ctx = Context(
-            Settings({"workspace": tmp}), SimpleNamespace(opencode=eng), led, Logger(quiet=True), dry_run=True
+            Settings({"workspace": tmp}), SimpleNamespace(engine=eng), led, Logger(quiet=True), dry_run=True
         )
         with unittest.mock.patch.object(T, "_has_changes", return_value=True):
             T.coder_turn(ctx, "p", key="opencode.session.ADAS-1", sid="ses_live", repo_path=tmp, tag="t", eng=eng)

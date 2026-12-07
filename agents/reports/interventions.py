@@ -14,7 +14,7 @@ import time
 
 from orchestrator.core import Produce, registry
 from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import READER, engine, workspace
+from orchestrator.agents.taskctx import READER, workspace
 
 DAYS = 7
 
@@ -102,7 +102,7 @@ def review(ctx, data: dict):
     if any(data.values()):
         tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
         try:
-            got, _ = engine(ctx, "interventions").run_json(
+            got, _ = ctx.services.engine.run_json(
                 prompts.render("interventions.review", days=DAYS, text=text[:12000]),
                 cwd=workspace(ctx),
                 agent=READER,

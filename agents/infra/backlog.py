@@ -80,7 +80,7 @@ def _assign(ctx, findings: list[dict], themes: dict[str, dict]) -> dict[int, tup
         f"#{n} [{f.get('severity')}] {f.get('evidence', '')[:300]} → {f.get('fix', '')[:200]} (куда: {f.get('where') or '—'})"
         for n, f in enumerate(findings, 1)
     )
-    data = ctx.services.opencode.ask_json(prompts.render("backlog.assign", themes=known, items=items), timeout=900)
+    data = ctx.services.engine.ask_json(prompts.render("backlog.assign", themes=known, items=items), timeout=900)
     out = {}
     for a in (data or {}).get("items") or [] if isinstance(data, dict) else []:
         try:
@@ -156,7 +156,7 @@ def merge_orc(ctx) -> int:
             return ""
         return ids[n - 1] if 1 <= n <= len(ids) else ""
 
-    data = ctx.services.opencode.ask_json(prompts.render("backlog.merge", themes=listing), timeout=900)
+    data = ctx.services.engine.ask_json(prompts.render("backlog.merge", themes=listing), timeout=900)
     groups = (data or {}).get("groups") if isinstance(data, dict) else None
     merged = 0
     for g in groups or []:
@@ -190,7 +190,7 @@ def _verify_orc(ctx, tid: str, t: dict) -> None:
     """Ход модели в коде оркестратора: тема — правда ли сейчас (предпосылки с path:line)."""
     from orchestrator.agents.taskctx import READER
 
-    final, _ = ctx.services.opencode.run(
+    final, _ = ctx.services.engine.run(
         prompts.render(
             "backlog.verify",
             title=t["title"],

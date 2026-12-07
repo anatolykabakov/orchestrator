@@ -58,7 +58,7 @@ class TestTask(unittest.TestCase):
 
     def _ctx(self, oc, dry=False):
         jira = FakeJira([TICKET])
-        services = SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=jira)
+        services = SimpleNamespace(engine=oc, gitlab=FakeGitlab([]), git=None, jira=jira)
         return Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry), jira
 
     def test_bag_block_only_for_bag_tasks(self):
@@ -416,7 +416,7 @@ class TestTaskPipeline(unittest.TestCase):
         from orchestrator.runtime import Runner
 
         oc = Oc({"analysis": "a", "steps": [], "needs": "", "jira_comment": "ответ"})
-        services = SimpleNamespace(opencode=oc, gitlab=FakeGitlab([]), git=None, jira=jira, mattermost=FakeMattermost())
+        services = SimpleNamespace(engine=oc, gitlab=FakeGitlab([]), git=None, jira=jira, mattermost=FakeMattermost())
         st = Settings({"workspace": self.tmp, **settings})
         runner = Runner(
             lambda run_id, dry: Context(st, services, self.ledger, Logger(quiet=True), dry_run=dry, run_id=run_id),

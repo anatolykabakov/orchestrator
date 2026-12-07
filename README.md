@@ -44,11 +44,7 @@ sudo netbird up -m https://vpn.e-kama.com:443   # открыть ссылку SS
 ```bash
 cd ~/atom
 python3 -m unittest discover -s orchestrator/tests -t .        # тесты, офлайн
-python3 -m orchestrator.cli list                               # пайплайны и агенты
-python3 -m orchestrator.cli --dry run mr_review                # dry: наружу ничего
-python3 -m orchestrator.cli run task --ticket ADAS-NNNNN       # live (по умолчанию пишет!)
-python3 -m orchestrator.cli health                             # конфиг, сервисы, модель, свежесть демона
-python3 -m orchestrator.cli runs | audit --run ID | trace ID   # прогоны, журнал эффектов, транскрипт
+python3 -m orchestrator.services.health                     # конфиг, сервисы, модель, свежесть демона
 docker logs -f orchestrator                                    # лог (или var/orchestrator.log)
 ```
 

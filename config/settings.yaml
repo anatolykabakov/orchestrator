@@ -14,7 +14,7 @@ review:
   # схема orchestra: одно ревью (исчерпывающее → фильтр), дальше сопровождение тредов; апрув — когда
   # замечаний нет / мои треды закрыты, обсуждения решены, пайплайн зелёный на head
   approve: true
-  effort: high              # /code-review <effort>, если engines.review: claude
+  effort: high              # /code-review <effort>, если engine: claude
   max_comments_per_mr: 6    # за всю жизнь MR
   max_nits_per_mr: 3
   max_rounds: 1             # моих ответов в треде, дальше — к владельцу аккаунта
@@ -99,14 +99,9 @@ jira_comments:
   max_age_days: 30
   max_tickets_per_run: 3
   max_works: 3               # задач `work` (правка/анализ) за тикет за прогон; остальное — следующим прогоном
-# Движок ходов по юзкейсу (тонкий роутер, agents/taskctx.engine): opencode — qwen локально,
-# claude — Claude Code по подписке `claude`. Юзкейс целиком на одном движке (одна сессия задачи).
-engines:
-  default: opencode
-  # task: claude
-  # review: claude          # первое ревью через /code-review (находит больше, чем qwen)
-  # gitlab_comments: claude
-  # session_review: claude  # ревьюер сессий (agents/infra/session_review): процесс, не код — модель любая
+# Движок ходов модели (bootstrap._engine): opencode — модель coder.opencode_model через opencode;
+# claude — Claude Code по подписке `claude` (модель claude.model)
+engine: opencode
 # модель Claude Code: пусто — по умолчанию (opus); напр. claude-sonnet-5-5 — дешевле по лимитам
 claude:
   model: "claude-sonnet-5-5"

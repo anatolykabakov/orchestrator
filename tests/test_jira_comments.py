@@ -70,7 +70,7 @@ class TestJiraComments(unittest.TestCase):
         self.jira = FakeJira([{"id": "ADAS-1", "title": "Порог", "comments_full": comments}])
 
     def _ctx(self, eng, settings=None):
-        services = SimpleNamespace(jira=self.jira, opencode=eng, gitlab=stub_gitlab())
+        services = SimpleNamespace(jira=self.jira, engine=eng, gitlab=stub_gitlab())
         return Context(
             Settings({"workspace": self.tmp, **(settings or {})}),
             services,

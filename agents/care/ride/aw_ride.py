@@ -126,7 +126,7 @@ def gate(ctx, mr_id: str) -> tuple[dict | None, str]:
 
 def abi(ctx, mr: dict) -> str:
     """Публичные заголовки appware в MR: правка не ломает пакеты, собранные против master? '' — совместимо."""
-    from orchestrator.agents.taskctx import READER, engine
+    from orchestrator.agents.taskctx import READER
 
     gl = ctx.services.gitlab
     ch = gl.cli.json("GET", f"/api/v4/projects/{gl._enc(APPWARE)}/merge_requests/{mr['iid']}/changes") or {}
@@ -135,7 +135,7 @@ def abi(ctx, mr: dict) -> str:
         return ""
     diff = "\n".join(f"--- {c['new_path']}\n{c.get('diff', '')}" for c in pub)[:30000]
     data, _ = work.turn(
-        ctx, engine(ctx, "aw_ride"), prompts.render("aw_ride.abi", mr=mr["id"], diff=diff), "", READER, "aw-abi"
+        ctx, ctx.services.engine, prompts.render("aw_ride.abi", mr=mr["id"], diff=diff), "", READER, "aw-abi"
     )
     if not isinstance(data, dict) or "compatible" not in data:
         return "проверка ABI не разобрана — приложи пояснение или пришли ссылку ещё раз"

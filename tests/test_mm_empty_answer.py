@@ -18,7 +18,7 @@ class TestEmptyAnswer(unittest.TestCase):
         oc = StubEngine(run=lambda prompt, **kw: ("", "ses1"))
         ctx = Context(
             Settings({"chat": {"root": tmp}}),
-            SimpleNamespace(opencode=oc),
+            SimpleNamespace(engine=oc),
             Ledger(os.path.join(tmp, "l.sqlite3")),
             Logger(quiet=True),
             dry_run=False,

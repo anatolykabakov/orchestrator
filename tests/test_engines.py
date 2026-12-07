@@ -53,22 +53,13 @@ class TestRouter(unittest.TestCase):
         self.oc, self.cc = Eng("opencode", {"ses_1"}), Eng("claude", {"uuid-1"})
         self.tmp = tmp
 
-    def ctx(self, engines):
-        services = SimpleNamespace(opencode=self.oc, claude=self.cc)
-        st = Settings({"workspace": self.tmp, "engines": engines})
+    def ctx(self):
+        services = SimpleNamespace(engine=self.oc)
+        st = Settings({"workspace": self.tmp})
         return Context(st, services, self.ledger, Logger(quiet=True), dry_run=False)
 
-    def test_route_by_usecase_default_opencode(self):
-        ctx = self.ctx({"task": "claude"})
-        self.assertIs(taskctx.engine(ctx, "task"), self.cc)
-        self.assertIs(taskctx.engine(ctx, "gitlab_comments"), self.oc)
-        self.assertIs(self.ctx({"default": "claude"}) and taskctx.engine(self.ctx({"default": "claude"}), "x"), self.cc)
-
-    def test_unknown_engine_falls_back_to_opencode(self):
-        self.assertIs(taskctx.engine(self.ctx({"task": "nope"}), "task"), self.oc)
-
     def test_sessions_do_not_mix_between_engines(self):
-        ctx = self.ctx({"task": "claude"})
+        ctx = self.ctx()
         key = "opencode.session.ADAS-1"
         taskctx.save_session(ctx, key, "uuid-1", "t", self.cc)
         self.assertEqual(self.ledger.get_state("claude.session.ADAS-1"), "uuid-1")

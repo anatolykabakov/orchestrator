@@ -432,7 +432,7 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
         mark_seen(ctx, key, r["mr"]["id"], r["mr"].get("sha", ""))
     # статус-ход в ФОРКЕ сессии задачи: видит всю историю, но сессию задачи не засоряет;
     # транскрипт форка — в traces, сам форк удаляем
-    oc = ctx.services.opencode
+    oc = ctx.services.engine
     prompt = prompts.render(
         "digest.status",
         tools=prompts.tools_note(sid),
@@ -475,7 +475,7 @@ def narrate(ctx, units):
         except Exception as e:  # noqa: BLE001
             ctx.log.warn(f"digest events {u['key']}: {type(e).__name__}: {e}")
             u["events"], u["events_partial"] = [], True
-    oc = ctx.services.opencode
+    oc = ctx.services.engine
     if ctx.settings.get("digest.sessions", True):
         budget = {"cold": ctx.settings.get("digest.max_cold_starts")}
         for u in units:
@@ -522,7 +522,7 @@ def narrate(ctx, units):
         "Формат строго `N) текст`.\n\n" + "\n".join(lines)
     )
     try:
-        out = ctx.services.opencode.ask(prompt)
+        out = ctx.services.engine.ask(prompt)
         notes = {}
         for ln in out.splitlines():
             m = re.match(r"\s*(\d+)\)\s*(.+)", ln)

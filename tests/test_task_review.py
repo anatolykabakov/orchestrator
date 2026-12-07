@@ -56,7 +56,7 @@ class TestTaskReview(unittest.TestCase):
         self.cache_s = 0
 
     def _ctx(self, eng, **review):
-        services = SimpleNamespace(jira=self.jira, gitlab=self.gl, opencode=eng)
+        services = SimpleNamespace(jira=self.jira, gitlab=self.gl, engine=eng)
         return Context(
             Settings(
                 {
@@ -316,7 +316,7 @@ class TestFollowup(unittest.TestCase):
         item = R.select(ctx, None)[0]
         self.assertEqual(item.get("mode"), "followup")
         eng = Eng({"items": [{"n": 1, "closed": True, "where": "docs/x.md"}]})
-        ctx.services.opencode = eng
+        ctx.services.engine = eng
         out = R.review_one(ctx, item)
         self.assertTrue(out["done"] and out["followup"])
         self.assertIn("Новых пробелов не ищи", eng.prompts[0])

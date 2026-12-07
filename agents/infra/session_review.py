@@ -294,7 +294,6 @@ def render_md(name: str, sid: str, review: dict, dig: str) -> str:
 
 def review(ctx, sid: str, name: str, export: dict | None = None, dry: bool = False) -> dict:
     """Одна сессия → {summary, outcome, findings, digest, path}. dry — только дайджест, без хода ревьюера."""
-    from orchestrator.agents.taskctx import engine
 
     from orchestrator.agents import prompts
 
@@ -311,7 +310,7 @@ def review(ctx, sid: str, name: str, export: dict | None = None, dry: bool = Fal
     dig = f"## Замер кода (на что ушёл контекст)\n{facts}\n\n{dig}"
     if dry:
         return {"digest": dig}
-    eng = engine(ctx, "session_review")
+    eng = ctx.services.engine
     data = eng.ask_json(prompts.render("session_review.review", who=name, digest=dig), timeout=1800)
     rv = _norm(data)
     rv["digest"] = dig

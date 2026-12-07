@@ -1,4 +1,4 @@
-"""OpencodeService — единый адаптер к opencode на `ctx.services.opencode`.
+"""OpencodeService — единый адаптер к opencode на `ctx.services.engine`.
 
 opencode = движок исполнения на локальном qwen (конфиг оркестратора ~/.config/orc/opencode/opencode.json — XDG_CONFIG_HOME, см. opencode_server.config_dir; ~/.config/opencode — ручной opencode на хосте).
 Формы вызова:
@@ -439,7 +439,7 @@ class OpencodeService(EngineBase):
 
 
 class FakeOpencode(EngineBase):
-    """Заглушка движка для офлайна/тестов (ctx.services.opencode без реального opencode)."""
+    """Заглушка движка для офлайна/тестов (ctx.services.engine без реального opencode)."""
 
     name = "opencode"
 

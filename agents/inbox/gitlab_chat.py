@@ -91,7 +91,7 @@ def _chat(ctx, item, stack):
         query=query,
     )
     try:
-        final, sid = ctx.services.opencode.run(
+        final, sid = ctx.services.engine.run(
             prompt,
             cwd=wt,
             resume=resume,

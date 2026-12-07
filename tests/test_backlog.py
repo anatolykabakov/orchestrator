@@ -18,7 +18,7 @@ def ctx_with(ask=None, run=None):
     return Ctx(
         ledger=led,
         dry_run=False,
-        services=SimpleNamespace(opencode=eng),
+        services=SimpleNamespace(engine=eng),
         log=SimpleNamespace(info=lambda *a: None, warn=lambda *a: None),
     )
 
@@ -64,7 +64,7 @@ class Backlog(unittest.TestCase):
         )
         self.assertEqual(B.ingest_orc(ctx), 0)
         self.assertEqual(B._themes(ctx, "orc"), {})
-        ctx.services.opencode.ask_json = lambda p, **k: {
+        ctx.services.engine.ask_json = lambda p, **k: {
             "items": [{"n": 1, "theme": "", "title": "белый список shell"}]
         }
         self.assertEqual(B.ingest_orc(ctx), 1)  # отложенное взято следующей склейкой
