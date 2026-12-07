@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.agents.care.mr import dep_pin
+from orchestrator.core.errors import Later
 
 from orchestrator.agents.care.tickets import open_items
 from orchestrator.core.context import Context, Logger
@@ -209,6 +210,84 @@ class DepPinTest(unittest.TestCase):
         self.assertEqual([w["key"] for w in led.work_items("queued")], [])
         p = next(p for p in open_items.items(led, "ADAS-55566") if p["kind"] == "step")
         self.assertEqual(p["owner"], open_items.ME)
+
+
+class MrBuildPinTest(unittest.TestCase):
+    """07.12 adcu!3047: пин на сборку tsr!82 до правки в tsr — правка adcu под новый tsr собиралась против старого."""
+
+    OLD = '        self.requires("tsr/2.4.0-5-g80955d8@atom/mr-82")\n'
+
+    def setUp(self):
+        self.wt = tempfile.mkdtemp(prefix="dep_mr_")
+        os.makedirs(os.path.join(self.wt, "conan"))
+        with open(os.path.join(self.wt, "conan", "conanfile.py"), "w") as f:
+            f.write(self.OLD)
+        self.tsr = {
+            "id": "g/tsr!82",
+            "project": "g/tsr",
+            "title": "ADAS-52487: LocalMap",
+            "branch": "orc/ADAS-52487",
+            "sha": "3dd524669cb57de1946b3f9f16ecbb843a1c1a50",
+            "published": [{"ref": "tsr/2.4.0-6-g3dd5246@atom/mr-82"}],
+        }
+        self.ctx = Context(
+            settings=Settings({}),
+            services=SimpleNamespace(gitlab=FakeGitlab([self.tsr]), jira=None),
+            ledger=Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3")),
+            log=Logger(quiet=True),
+            dry_run=False,
+        )
+        p = mock.patch.object(dep_pin, "packages", return_value=PKGS)
+        p.start()
+        self.addCleanup(p.stop)
+        self.mr = {"id": "g/adcu!3047", "title": "ADAS-52487: adcu", "branch": "orc/ADAS-52487"}
+
+    def _conanfile(self):
+        return open(os.path.join(self.wt, "conan", "conanfile.py")).read()
+
+    def test_old_build_repinned_to_head_build(self):
+        notes = dep_pin.refresh(self.ctx, self.mr, self.wt)
+        self.assertIn('"tsr/2.4.0-6-g3dd5246@atom/mr-82"', self._conanfile())
+        self.assertIn("g/tsr!82", notes[0])
+        dep_pin.wait_builds(self.ctx, self.mr, self.wt)  # уже на сборке head — ждать нечего
+
+    def test_head_not_built_yet_waits(self):
+        self.ctx.services.gitlab.mrs[0]["published"] = [{"ref": "tsr/2.4.0-5-g80955d8@atom/mr-82"}]  # head ещё идёт
+        with self.assertRaises(Later):
+            dep_pin.wait_builds(self.ctx, self.mr, self.wt)
+        with self.assertRaises(Later):
+            dep_pin.refresh(self.ctx, self.mr, self.wt)
+        self.assertEqual(self._conanfile(), self.OLD)
+
+    def test_other_ticket_untouched(self):
+        mr = {**self.mr, "title": "ADAS-1: другое", "branch": "orc/ADAS-1"}
+        self.assertEqual(dep_pin.refresh(self.ctx, mr, self.wt), [])
+        self.assertEqual(self._conanfile(), self.OLD)
+
+
+class WorkDeferTest(unittest.TestCase):
+    """Задание ждёт сборку — откладывается без счёта попытки и не берётся до срока; ждёт дольше work_wait_h — сбой."""
+
+    def test_defer_then_claim_after_due(self):
+        from orchestrator.agents.inbox import queue
+
+        now = [1000.0]
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"), clock=lambda: now[0])
+        ctx = Context(Settings({}), SimpleNamespace(), led, Logger(quiet=True), dry_run=False, run_id="r")
+        ctx.report = lambda *a, **k: None
+        led.work_enqueue("t.wait", "k", "{}")
+        row = led.work_claim()[0]
+
+        def later(ctx, p):
+            raise Later("ждём сборку tsr", seconds=600)
+
+        with mock.patch.dict(queue.HANDLERS, {"t.wait": later}):
+            out = queue.run_one(ctx, row)
+        self.assertIn("later", out)
+        self.assertEqual(led.work_claim(), [])  # срок не подошёл
+        now[0] += 601
+        again = led.work_claim()
+        self.assertEqual((again[0]["id"], again[0]["attempts"]), (row["id"], 1))  # попытка не сгорела
 
 
 if __name__ == "__main__":

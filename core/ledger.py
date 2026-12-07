@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS work (
     updated  REAL,
     detail   TEXT,
     owner    INTEGER,
+    not_before REAL,
     UNIQUE (kind, key)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -101,8 +102,11 @@ class Ledger:
             self._db.execute("PRAGMA journal_mode=WAL")
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
-            if "owner" not in {r[1] for r in self._db.execute("PRAGMA table_info(work)")}:
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(work)")}
+            if "owner" not in cols:
                 self._db.execute("ALTER TABLE work ADD COLUMN owner INTEGER")  # база до 28.11
+            if "not_before" not in cols:
+                self._db.execute("ALTER TABLE work ADD COLUMN not_before REAL")  # база до 07.12
 
     def _q(self, sql: str, args=()) -> list:
         """Чтение под замком: строки выбираются целиком, курсор наружу не уходит."""
@@ -183,11 +187,11 @@ class Ledger:
             return cur.lastrowid if cur.rowcount else None
 
     def work_claim(self, limit: int = 1, kind: str = "", skip: str = "") -> list[dict]:
-        """Взять до limit задач queued (старые первыми) → running, attempts+1. kind — только этот вид, skip — кроме
-        этого (посадка отложенного шага — своя джоба land, не за часовой задачей в work)."""
-        where, args = "status='queued'", []
+        """Взять до limit задач queued (старые первыми; отложенные — когда подошёл срок) → running, attempts+1.
+        kind — только этот вид, skip — кроме этого (посадка отложенного шага — своя джоба land)."""
+        where, args = "status='queued' AND (not_before IS NULL OR not_before <= ?)", [self._clock()]
         if kind:
-            where, args = where + " AND kind=?", [kind]
+            where, args = where + " AND kind=?", [*args, kind]
         if skip:
             where, args = where + " AND kind!=?", [*args, skip]
         with self._lock, self._db:
@@ -208,6 +212,15 @@ class Ledger:
     def work_finish(self, wid: int, status: str, detail: str = "") -> None:
         assert status in WORK_STATUSES, status
         self._w("UPDATE work SET status=?, detail=?, updated=? WHERE id=?", (status, detail, self._clock(), wid))
+
+    def work_defer(self, wid: int, seconds: float, detail: str = "") -> None:
+        """Назад в queued не раньше чем через seconds; попытка не сгорает."""
+        now = self._clock()
+        self._w(
+            "UPDATE work SET status='queued', attempts=MAX(attempts-1, 0), not_before=?, detail=?, updated=? "
+            "WHERE id=?",
+            (now + seconds, detail, now, wid),
+        )
 
     def work_requeue(self, max_attempts: int = 3) -> int:
         """Старт демона: running прошлого процесса — interrupted, interrupted — снова queued. → сколько.

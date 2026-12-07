@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 
 from orchestrator.core import ForEach, registry
-from orchestrator.core.errors import SkipItem
+from orchestrator.core.errors import Later, SkipItem
 from orchestrator.agents.inbox import core
 
 HANDLERS: dict = {}
@@ -125,6 +125,21 @@ def _detail(out: dict, limit: int = 2000) -> str:
     return text if len(text) <= limit else json.dumps({k: out[k] for k in list(out)[:5]}, ensure_ascii=False)[:limit]
 
 
+def _defer(ctx, row, e: Later) -> bool:
+    """Задание ждёт внешнего (сборка пакета соседнего MR) — отложить без счёта попытки. Ждёт дольше
+    inbox.work_wait_h — False: дальше как обычный сбой."""
+    import time
+
+    k = f"work.wait.{row['id']}"
+    first = float(ctx.ledger.get_state(k, "0") or 0) or time.time()
+    if time.time() - first > float(ctx.settings.get("inbox.work_wait_h", 3)) * 3600:
+        return False
+    ctx.ledger.set_state(k, str(first))
+    ctx.ledger.work_defer(row["id"], e.seconds, f"ждёт: {e}"[:200])
+    ctx.log.info(f"work#{row['id']} {row['kind']}: {e} — отложено на {e.seconds // 60} мин")
+    return True
+
+
 def run_one(ctx, row):
     fn = HANDLERS.get(row["kind"])
     if fn is None:
@@ -134,6 +149,8 @@ def run_one(ctx, row):
     try:
         out = fn(ctx, json.loads(row.get("payload") or "{}")) or {}
     except Exception as e:  # noqa: BLE001 — задача не теряется: повтор или failed + человеку
+        if isinstance(e, Later) and not ctx.dry_run and _defer(ctx, row, e):
+            return {"id": row["id"], "kind": row["kind"], "later": str(e)[:200]}
         why = f"{type(e).__name__}: {e}"[:200]
         if _env(e):  # служебный хвост с остатком пунктов — не в лог и не в detail
             why = why.split("|остаток|", 1)[0][:200]

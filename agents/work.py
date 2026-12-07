@@ -23,7 +23,7 @@ import os
 from contextlib import ExitStack
 
 
-from orchestrator.core.errors import SkipItem
+from orchestrator.core.errors import Later, SkipItem
 from orchestrator.services.vcs.repo import git_authurl, push_branch, repo_lock, stage_all
 from orchestrator.services.vcs.repo import INFRA_PREFIX, discard, dry_patch, land_check, save_patch
 from orchestrator.agents import prompts
@@ -147,6 +147,20 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
         )
         ctx.log.info(f"{mr['id']}: правки без addressed — откатываю" + (f" (патч {dest})" if dest else ""))
         return False, ""
+    if not ctx.dry_run:  # пины пакетов задачи — на сборки head их MR (dep_pin); сборки нет — Later
+        from orchestrator.agents.care.mr import dep_pin
+
+        try:
+            for note in dep_pin.refresh(ctx, mr, wt.path):
+                ctx.log.info(f"{mr['id']}: {note}")
+        except Later:
+            drop_red(
+                wt.path,
+                os.path.join(tracedir(ctx), f"oc-wait-{str(mr['id']).rsplit('!', 1)[-1]}-{ctx.run_id}.patch"),
+                dirty=lambda: git.dirty(wt.path),
+                undo=lambda: discard(wt.path, "HEAD"),
+            )
+            raise
     check = lambda: land_check(ctx.settings, mr["project"], wt.path, ctx.log)  # noqa: E731
     why = repair_once(ctx, check(), repair, check, mr["id"], dirty=lambda: git.dirty(wt.path))
     if why.startswith("кодер правил lock"):
@@ -364,6 +378,10 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
                 return {}, {n: "нет чекаута ветки MR" for n in ns}, "", False, sid, False
         from orchestrator.agents.taskctx import protected_check, protected_snapshot
 
+        if wt is not None and not ctx.dry_run:  # пакет соседнего MR задачи ещё собирается — правка подождёт
+            from orchestrator.agents.care.mr import dep_pin
+
+            dep_pin.wait_builds(ctx, mr, wt.path)
         guard = protected_snapshot(ctx) if wt is not None else None
         data, sid = turn(
             ctx,

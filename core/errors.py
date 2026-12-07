@@ -17,3 +17,12 @@ class SkipItem(OrcError):
 class EnvFailure(OrcError):
     """Отказ среды (права на каталог, conan-профиль, диск), не задачи: очередь work возвращает строку в queued
     с откатом (attempt не сгорает) — после лимита попыток обычный путь «к человеку»."""
+
+
+class Later(OrcError):
+    """Задание пока нельзя делать — ждёт внешнего (сборка пакета соседнего MR): очередь work откладывает строку на
+    seconds без счёта попытки; ждёт не дольше inbox.work_wait_h, дальше — обычный сбой."""
+
+    def __init__(self, why: str, seconds: int = 600):
+        super().__init__(why)
+        self.seconds = seconds

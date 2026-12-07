@@ -5,6 +5,10 @@
 публикации пайплайном тега) → пин на сборку MR пакета из той же задачи (тикет в заголовке/ветке). На stable его потом
 переводит bump_deps (MR пакета влит и тег выпущен). Сборки MR ещё нет — шаг ждёт (пререквизит build в open_items) и
 продолжается задачей, когда пакет опубликован.
+
+07.12 adcu!3047: пин стоял на сборке tsr!82 ДО правки в tsr (`tsr/2.4.0-5-g80955d8@atom/mr-82`), правка adcu под новый
+tsr собиралась против старого — тест красный, к человеку. Теперь и пин на сборку MR пакета задачи, собранную не с
+head этого MR, переводится на сборку head (mr_pins); её ещё нет — задание ждёт (Later), а не правит вслепую.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ from dataclasses import dataclass
 
 from orchestrator.services.conan.bump import pins, replace_pin, split_ref
 from orchestrator.services.facts import packages
+from orchestrator.core.errors import Later
 from orchestrator.services.vcs.repo import git as run_git
 
 CONANFILES = ("conan/conanfile.py", "conanfile.py")
@@ -51,35 +56,70 @@ def _head_text(wt: str, rel: str) -> str:
 def unreleased(ctx, wt: str) -> list[Unreleased]:
     """Stable-пины, которые ЭТА правка поставила или поменяла (относительно HEAD), на ещё не выпущенные версии.
     Пины, что уже стояли, не наши: 26.11 ADAS-55566 — вся линейка adcu (ldw, LMB, tsr…) ушла «ждать сборку»."""
-    out = []
-    for rel in CONANFILES:
-        path = os.path.join(wt, rel)
-        if not os.path.isfile(path):
-            continue
-        gl = ctx.services.gitlab
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        head = _head_text(wt, rel)
-        for name, project in packages().items():
-            before = set(pins(head, name))
-            for ver, chan in pins(text, name):
-                if (ver, chan) in before or not chan.endswith("/stable") or ver.startswith("["):  # [..] — диапазон
-                    continue
-                if not _released(gl, project, ver, _names(ctx)):
-                    out.append(Unreleased(name, ver, chan, project, path))
-        break
+    rel = _conanfile(wt)
+    if not rel:
+        return []
+    path, gl, out = os.path.join(wt, rel), ctx.services.gitlab, []
+    text, head = _read(path), _head_text(wt, rel)
+    for name, project in packages().items():
+        before = set(pins(head, name))
+        for ver, chan in pins(text, name):
+            if (ver, chan) in before or not chan.endswith("/stable") or ver.startswith("["):  # [..] — диапазон
+                continue
+            if not _released(gl, project, ver, _names(ctx)):
+                out.append(Unreleased(name, ver, chan, project, path))
     return out
 
 
-def source_mr(ctx, key: str, project: str) -> str:
-    """Мой открытый MR пакета по задаче (ключ тикета в заголовке или ветке) → id или ''."""
-    gl = ctx.services.gitlab
-    for m in (gl.open_mrs([project])) or []:
+def _conanfile(wt: str) -> str:
+    return next((rel for rel in CONANFILES if os.path.isfile(os.path.join(wt, rel))), "")
+
+
+def _read(path: str) -> str:
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+_MR_CHAN = re.compile(r"^\w+/mr-(\d+)$")
+_GIT_SHA = re.compile(r"-g([0-9a-f]{7,})$")
+
+
+def mr_pins(ctx, key: str, wt: str) -> list[tuple[Unreleased, str, str]]:
+    """Пины на сборку MR пакета этой задачи (`tsr/…-g80955d8@atom/mr-82`), собранную не с head MR →
+    [(пин, MR, сборка head или '' — ещё не опубликована)]."""
+    rel = _conanfile(wt)
+    if not (rel and key):
+        return []
+    path, out = os.path.join(wt, rel), []
+    text = _read(path)
+    for name, project in packages().items():
+        for ver, chan in pins(text, name):
+            m, built_at = _MR_CHAN.match(chan), _GIT_SHA.search(ver)
+            if not (m and built_at):
+                continue
+            mr = _task_mr(ctx, key, project)
+            head = (mr or {}).get("sha") or ""
+            if not head or mr["id"].rsplit("!", 1)[-1] != m.group(1) or head.startswith(built_at.group(1)):
+                continue  # не MR задачи или пин уже на сборке head
+            ref = mr_build(ctx, mr["id"], name)
+            fresh = _GIT_SHA.search(split_ref(ref)[1]) if ref else None
+            at_head = ref if fresh and head.startswith(fresh.group(1)) else ""
+            out.append((Unreleased(name, ver, chan, project, path), mr["id"], at_head))
+    return out
+
+
+def _task_mr(ctx, key: str, project: str) -> dict | None:
+    """Мой открытый MR пакета по задаче (ключ тикета в заголовке или ветке)."""
+    for m in ctx.services.gitlab.open_mrs([project]) or []:
         if m.get("project") == project and re.search(
             rf"(?<![\w-]){re.escape(key)}(?!\d)", f"{m.get('title', '')} {m.get('branch', '')}"
         ):
-            return m["id"]
-    return ""
+            return m
+    return None
+
+
+def source_mr(ctx, key: str, project: str) -> str:
+    return (_task_mr(ctx, key, project) or {}).get("id", "")
 
 
 def mr_build(ctx, mr_id: str, name: str) -> str:
@@ -137,13 +177,50 @@ def repin(ctx, key: str, wt: str, fresh=()) -> tuple[list[str], list[tuple[Unrel
         if not ref:
             waiting.append((u, mr))
             continue
-        _, ver, chan = split_ref(ref)
-        with open(u.path, encoding="utf-8") as f:
-            text = f.read()
-        with open(u.path, "w", encoding="utf-8") as f:
-            f.write(replace_pin(text, u.name, u.ver, u.chan, ver, chan))
+        _set_pin(u, ref)
         notes.append(
-            f"{u.name}/{u.ver}@{u.chan} ещё не выпущен — пин на сборку {mr} ({u.name}/{ver}@{chan}); на stable "
+            f"{u.name}/{u.ver}@{u.chan} ещё не выпущен — пин на сборку {mr} ({ref}); на stable "
             "переведётся после мержа и тега"
         )
+    for u, mr, ref in mr_pins(ctx, key, wt):
+        if not ref or u.project in fresh:
+            waiting.append((u, mr))
+            continue
+        _set_pin(u, ref)
+        notes.append(f"{u.name}: пин на сборку head {mr} ({ref}) вместо {u.ver}")
     return notes, waiting
+
+
+def _set_pin(u: Unreleased, ref: str) -> None:
+    _, ver, chan = split_ref(ref)
+    text = _read(u.path)
+    with open(u.path, "w", encoding="utf-8") as f:
+        f.write(replace_pin(text, u.name, u.ver, u.chan, ver, chan))
+
+
+def wait_builds(ctx, mr: dict, wt: str) -> None:
+    """До хода кодера: пин на сборку MR пакета задачи не с head, а сборки head ещё нет — Later (очередь отложит
+    задание: правка против старой сборки — красная сборка и к человеку)."""
+    from orchestrator.agents.taskctx import parent_ticket
+
+    waiting = [(u, src) for u, src, ref in mr_pins(ctx, parent_ticket(mr), wt) if not ref]
+    if waiting:
+        raise Later("ждём сборку head: " + ", ".join(f"{u.name} в {src}" for u, src in waiting))
+
+
+def refresh(ctx, mr: dict, wt: str) -> list[str]:
+    """Перед сборкой правки MR задачи: пины пакетов задачи — на сборки их MR (repin). → заметки; ждём — Later.
+    Сбой GitLab — правка как есть (сборка решит)."""
+    from orchestrator.agents.taskctx import parent_ticket
+
+    key = parent_ticket(mr)
+    if not key:
+        return []
+    try:
+        notes, waiting = repin(ctx, key, wt)
+    except Exception as e:  # noqa: BLE001
+        ctx.log.warn(f"{mr['id']}: перепин пакетов не проверен ({type(e).__name__}: {e}) — как есть")
+        return []
+    if waiting:
+        raise Later("ждём сборку: " + ", ".join(f"{u.name} в {src or u.project}" for u, src in waiting))
+    return notes
