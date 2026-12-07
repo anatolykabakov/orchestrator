@@ -341,6 +341,93 @@ class TestFlow(unittest.TestCase):
         ack = json.loads(self.ledger.get_state(status.ACK + status.gl_key("g/lmb!150", "t2")) or "{}")
         self.assertTrue(ack.get("ack"))
 
+    def _other_mr_index(self):
+        other = {"id": "g/lmb!182", "project": "g/lmb", "branch": "orc/ADAS-2", "mine": True, "title": "ADAS-2: x"}
+        return {"mr:g/lmb!182": {"mr": other, "ticket": "ADAS-2", "thread": ""}}
+
+    def test_fix_with_elsewhere_queues_other_mrs(self):
+        """07.12 tsr!82: правка здесь и в соседних MR (tlr!61, adcu!3047) — соседние раньше уходили в deferred."""
+        tri = {
+            "items": [
+                {
+                    "n": 1,
+                    "verdict": "fix",
+                    "task": "убрать сырой режим",
+                    "elsewhere": [{"mr": "lmb!182", "task": "убрать флаг"}],
+                },
+                {"n": 2, "verdict": "ignore"},
+                {"n": 3, "verdict": "ignore"},
+            ]
+        }
+        with mock.patch("orchestrator.agents.inbox.sessions.catalog", return_value=("", self._other_mr_index())):
+            _, gl = self._run(DevOpencode(triage=tri), FakeGit(os.path.join(self.tmp, "lmb")))
+        reply = {r["thread"]: r["text"] for r in gl.replies}["t1"]
+        self.assertTrue(reply.startswith("Поправил в 1234567890ab"), reply)
+        self.assertIn("Взял: lmb!182 — убрать флаг", reply)
+        q = self.ledger.work_items("queued")
+        self.assertEqual([json.loads(r["payload"])["mr"]["id"] for r in q], ["g/lmb!182"])
+        from orchestrator.agents.inbox import status
+
+        # «Поправил…» — не ack: итог работы в lmb!182 придёт отдельной нотой, а не затрёт эту
+        self.assertFalse(self.ledger.get_state(status.ACK + status.gl_key("g/lmb!150", "t1")))
+
+    def test_fix_not_landed_leaves_other_mrs_alone(self):
+        tri = {
+            "items": [
+                {
+                    "n": 1,
+                    "verdict": "fix",
+                    "task": "убрать сырой режим",
+                    "elsewhere": [{"mr": "lmb!182", "task": "убрать флаг"}],
+                },
+            ]
+        }
+        with mock.patch("orchestrator.agents.inbox.sessions.catalog", return_value=("", self._other_mr_index())):
+            oc = DevOpencode(triage=tri, fix={"addressed": [], "skipped": []})
+            self._run(oc, FakeGit(os.path.join(self.tmp, "lmb")))
+        self.assertEqual(self.ledger.work_items("queued"), [])
+
+    def test_owner_reply_in_handed_thread_is_a_decision(self):
+        """Тред отдали мне (human) → мой ответ в нём — решение: снова триаж с пометкой ⚑, ответ демона в тред."""
+        from orchestrator.agents.inbox import gitlab as GC
+
+        mr = _mr()
+        for i, t in enumerate(mr["threads"], 1):
+            t["last_note_id"] = f"n{i}"
+        gl = FakeGitlab([mr])
+        gl.me = lambda: "me"
+        git = FakeGit(os.path.join(self.tmp, "lmb"))
+        services = stub_services(engine=DevOpencode(), gitlab=gl, git=git)
+        ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=False)
+        with mock.patch("orchestrator.agents.work.land_check", return_value=""):
+            gitlab_comments_one(ctx, gl.mrs[0])  # TRIAGE: t2 — human
+        t2 = gl.mrs[0]["threads"][1]
+        self.assertEqual(self.ledger.get_state("fc.human.g/lmb!150#t2"), "n2")
+        self.assertEqual([t["id"] for t in GC._actionable(ctx, gl.mrs[0])], [])  # до моего ответа — тихо
+
+        t2.update(last_author="me", last_note_id="n9", replies=[{"author": "me", "text": "Согласен, убираю"}])
+        self.assertEqual([t["id"] for t in GC._actionable(ctx, gl.mrs[0])], ["t2"])
+
+        oc = DevOpencode(triage={"items": [{"n": 1, "verdict": "answer", "reply": "Убрал."}]})
+        ctx.services.engine = oc
+        with mock.patch("orchestrator.agents.work.land_check", return_value=""):
+            gitlab_comments_one(ctx, gl.mrs[0])
+        self.assertIn("⚑ тред отдавался владельцу", oc.runs[0]["prompt"])
+        self.assertEqual(gl.replies[-1]["thread"], "t2")
+        self.assertEqual(self.ledger.get_state("fc.human.g/lmb!150#t2"), "")  # решение выполнено
+
+    def test_owner_reply_in_ordinary_thread_stays_answered(self):
+        from orchestrator.agents.inbox import gitlab as GC
+
+        mr = _mr()
+        mr["threads"] = [
+            {"id": "t3", "text": "x", "author": "nik", "last_author": "me", "last_note_id": "n5", "path": ""}
+        ]
+        gl = FakeGitlab([mr])
+        gl.me = lambda: "me"
+        ctx = Context(self.settings, stub_services(gitlab=gl), self.ledger, Logger(quiet=True), dry_run=False)
+        self.assertEqual(GC._actionable(ctx, mr), [])
+
     def test_one_turn_fix_push_reply_and_description(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
         oc = DevOpencode()

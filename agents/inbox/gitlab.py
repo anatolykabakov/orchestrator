@@ -80,8 +80,12 @@ def _actionable(ctx, mr):
     me = gl.me()
     out = []
     for t in gl.unresolved_threads(mr["id"]):
-        if _answered(t, me) or core.seen(ctx, "fc_seen", _seen_key(mr, t)) or _qwen_command(ctx, t, me):
+        decision = _owner_decision(ctx, mr, t, me)
+        answered = _answered(t, me) and not decision
+        if answered or core.seen(ctx, "fc_seen", _seen_key(mr, t)) or _qwen_command(ctx, t, me):
             continue
+        if decision:
+            t["owner_decision"] = True
         if _acknowledgement(t, me):
             # 23.11 (ревью сессий appware!377, ход 5): тред, где последнее — короткое «ок/спасибо/согласен» без
             # вопроса, давал ход модели на 6,8 тыс. знаков с итогом ignore; такое — мимо модели
@@ -90,6 +94,20 @@ def _actionable(ctx, mr):
             continue
         out.append(t)
     return out
+
+
+def _handed_key(mr, t) -> str:
+    return f"fc.human.{_origin(mr, t['id'])}"
+
+
+def _owner_decision(ctx, mr, t, me) -> bool:
+    """Тред отдавали мне (вердикт human), и после этого последняя реплика — моя, без @qwen: это моё решение по
+    треду — снова в триаж. Обычный мой ответ ревьюеру в неотданном треде — по-прежнему «отвечен» (_answered).
+    07.12 tsr!82: Шубин «убрать сырой режим» → human (против тикета); мой ответ «согласен» до демона не доходил."""
+    at = ctx.ledger.get_state(_handed_key(mr, t), "") or ""
+    voice = t.get("last_voice") or ""
+    mine = t.get("last_author") == me and not voice.startswith("ai:")
+    return bool(at) and mine and str(t.get("last_note_id", "")) != at
 
 
 _ACK = re.compile(
@@ -201,6 +219,11 @@ def render_threads(threads, root: str = "") -> str:
         where = f"{t['path']}:{t.get('line', 0)}" if t.get("path") else "общий"
         out.append(f"#{n} [{where}] {_say(t.get('author', 'ревьюер'), t['text'])}")
         out += [f"   ↳ {_say(r['author'], r['text'])}" for r in t.get("replies", [])]
+        if t.get("owner_decision"):
+            out.append(
+                "   ⚑ тред отдавался владельцу MR, последняя реплика — его решение: выполни его (fix, правки в других"
+                " MR — в elsewhere; answer), human — только если решение неясно"
+            )
         if root and t.get("path") and t.get("line") and budget > 0:
             code = _snippet(root, t["path"], int(t["line"]))
             if code:
@@ -253,12 +276,13 @@ def _norm(item: dict) -> dict:
         out["body"] = str(item.get("body", "") or "").strip()
         if not out["paths"]:
             verdict = HUMAN
-    if verdict == ELSEWHERE:
+    if verdict in (ELSEWHERE, FIX):  # у fix — правки в соседних MR вдобавок к этой
         out["elsewhere"] = [
             {"mr": str(f.get("mr") or "").strip(), "task": str(f.get("task") or "").strip()}
             for f in (item.get("elsewhere") or [])
             if isinstance(f, dict) and str(f.get("task") or "").strip()
         ]
+    if verdict == ELSEWHERE:
         out["human"] = str(item.get("human", "") or "").strip()
         if not out["elsewhere"]:
             verdict = HUMAN
@@ -769,6 +793,13 @@ def _final(ctx, mr, n: int, t: dict, v: dict, r: _Landed) -> tuple[str, str, dic
             reply = f"Поправил в {r.sha}: {r.addressed[n].rstrip('.')}."
             if v["deferred"]:
                 reply += f"\n\nОстаётся (не закрыто этим MR, к обсуждению): {v['deferred']}"
+            if v.get("elsewhere"):  # правка легла здесь — соседние MR в очередь work (не легла — не трогаем)
+                more, why = _elsewhere(ctx, mr, t, v)
+                if more:
+                    reply += f"\n\n{more}"
+                else:
+                    why = _short(f"здесь поправил, в других MR не взял: {why}", 300)
+                    core.to_human(ctx, mr, _thread_link(mr, t), why, once=f"fcx:{where}")
         elif r.coder_failed:  # ход кодера сорвался — не человеку: следующий прогон повторит
             ctx.log.info(f"итог {where}: fix отложен (кодер не ответил)")
             return None
@@ -805,7 +836,9 @@ def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.
     → (счётчики по вердиктам + skip/posted, id нот ответов по вердиктам — для ссылок в уведомлении)."""
     gl = ctx.services.gitlab
     me = gl.me()
-    last = {t["id"]: _answered(t, me) for t in gl.unresolved_threads(mr["id"])}
+    last = {
+        t["id"]: _answered(t, me) and not _owner_decision(ctx, mr, t, me) for t in gl.unresolved_threads(mr["id"])
+    }
     count = collections.Counter()
     links = {FIX: [], ANSWER: [], SPLIT: [], ELSEWHERE: []}
     for n, (t, v) in enumerate(zip(threads, verdicts), 1):
@@ -860,9 +893,13 @@ def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.
             core.to_human(
                 ctx, mr, _thread_link(mr, t), _short(why, 300), once=f"fc:{where}:{t.get('last_note_id', '')}"
             )
+            if not ctx.dry_run:  # мой следующий ответ в треде — решение (_owner_decision)
+                ctx.ledger.set_state(_handed_key(mr, t), str(t.get("last_note_id", "")))
             count[HUMAN] += 1
         else:
             count["skip"] += 1
+        if verdict != HUMAN and not ctx.dry_run and ctx.ledger.get_state(_handed_key(mr, t), ""):
+            ctx.ledger.set_state(_handed_key(mr, t), "")  # решение выполнено — тред снова обычный
         _mark(ctx, mr, t)
     return count, links
 
