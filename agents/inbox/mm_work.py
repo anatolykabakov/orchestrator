@@ -1,44 +1,34 @@
-"""Чат MM — задания очереди work: задача по тикету (итог в тред), дайджест и описание MR по команде. Разрез mm.py по задачам — 27.11, ревью."""
+"""Задания очереди work от чата: задача по тикету, дайджест и описание MR по команде. Итог — по адресу просьбы
+(payload["to"]: тред MM или тред MR GitLab, inbox/status)."""
 
 from __future__ import annotations
 
 from orchestrator.services import identity
 
-from orchestrator.agents.inbox import queue
+from orchestrator.agents.inbox import queue, status
 from orchestrator.agents.inbox.act import TASK_KIND
-from orchestrator.agents.inbox.mm_base import (  # noqa: F401
-    _query,
-    _reply,
-    _short,
-    root_of,
-)
-from orchestrator.agents.inbox.mm_actions import (  # noqa: F401
-    _mr_link,
-)
+from orchestrator.agents.inbox.actions import _mr_link
+from orchestrator.agents.inbox.mm_base import _query, _short, root_of
 
 DESCRIBE_KIND = "chat.describe"
-
-
 DIGEST_KIND = "chat.digest"
 
 
 @queue.handler(DESCRIBE_KIND)
-def run_describe(ctx, msg) -> dict:
+def run_describe(ctx, p) -> dict:
     from orchestrator.agents.care.mr.precheck import describe
 
-    text = describe(ctx, msg["mr"])
-    _reply(ctx, msg, text)
-    return {"post": msg["post_id"]}
+    text = describe(ctx, p["mr"])
+    return {"to": status.key(p["to"]), "chars": status.finish(ctx, p["to"], text)}
 
 
 @queue.handler(DIGEST_KIND)
-def run_digest(ctx, msg) -> dict:
-    """«@qwen digest»: тот же дайджест, что утром (сбор, статусы задач, текст), — ответом в тред, не в канал."""
+def run_digest(ctx, p) -> dict:
+    """«@qwen digest»: тот же дайджест, что утром (сбор, статусы задач, текст), — ответом сюда, не в канал."""
     from orchestrator.agents.reports.digest import _collect, compose, narrate
 
     text, _ = compose(ctx, narrate(ctx, _collect(ctx)))
-    _reply(ctx, msg, text)
-    return {"post": msg["post_id"], "chars": len(text)}
+    return {"to": status.key(p["to"]), "chars": status.finish(ctx, p["to"], text)}
 
 
 def _request_with_thread(ctx, msg) -> str:
@@ -132,14 +122,16 @@ def _plural(n: int) -> str:
 
 
 @queue.handler(TASK_KIND)
-def run_task(ctx, msg) -> dict:
-    """Задание task.run: пайплайн task по тикету (те же код и промпты, что `orc run task --ticket`), итог — в тред:
-    коротко — MR по репам, сколько правок, что ждём."""
+def run_task(ctx, p) -> dict:
+    """Задание task.run: пайплайн task по тикету (те же код и промпты, что `orc run task --ticket`), итог — по адресу
+    просьбы: коротко — MR по репам, сколько правок, что ждём. Просьба из MM без текста — из треда (с уточнениями)."""
     from orchestrator.agents.task import task_one
 
-    key = msg["ticket"]
-    req = msg.get("request") or _request_with_thread(ctx, msg)
-    task = {"id": key, "request": req, "change": bool(msg.get("change")), "thread": _thread_before(ctx, msg)}
+    key, to = p["ticket"], p["to"]
+    msg = to.get("mm")
+    req = p.get("request") or (_request_with_thread(ctx, msg) if msg else "")
+    thread = p.get("thread") or (_thread_before(ctx, msg) if msg else "")
+    task = {"id": key, "request": req, "change": bool(p.get("change")), "thread": thread}
     out = task_one(ctx, task) or {}
     details = out.get("details") or []
     if any(r.get("repo") for r in details):
@@ -163,5 +155,5 @@ def run_task(ctx, msg) -> dict:
         else:
             parts.append(f"Комментарий в тикет не ушёл. Доуточни здесь: `@qwen продолжи {key}: …`")
         text = "\n\n".join(parts)
-    _reply(ctx, msg, text)
-    return {"post": msg["post_id"], "ticket": key, "opened": out.get("opened", 0)}
+    status.finish(ctx, to, text)
+    return {"to": status.key(to), "ticket": key, "opened": out.get("opened", 0)}

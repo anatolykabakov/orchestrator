@@ -3,7 +3,7 @@ r"""Блок действий чата с обратными косыми Doxyge
 
 import unittest
 
-from orchestrator.agents.inbox.mm_actions import _loads_lenient, actions
+from orchestrator.agents.inbox.actions import _loads_lenient, actions
 
 FENCE = "`" * 3
 

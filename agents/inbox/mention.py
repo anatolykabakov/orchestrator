@@ -113,7 +113,7 @@ def _asks_owner(msg: dict, query: str) -> bool:
 
 def handle(ctx, msg, query: str, thread: str) -> dict:
     """Помогу ли → сессия → решение в ней → исполнитель. Сбой разбора — исключение (повтор, потом пометка)."""
-    from orchestrator.agents.inbox.mm import root_of
+    from orchestrator.agents.inbox.mm_base import root_of
 
     posts = [] if msg.get("dm") else thread_posts(ctx, msg)  # личка: «не ответил» уже проверил опрос
     # после упоминания в треде уже писал я или ассистент — второй ответ не нужен
@@ -209,7 +209,8 @@ def _stay_silent(ctx, msg, query: str, route: dict) -> dict:
 
 def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: bool) -> str:
     """Исполнитель разрешённого решения (answer / fix / read / task / fixes / human). → итоговый вердикт для журнала."""
-    from orchestrator.agents.inbox.mm import _send, queue_task, root_of
+    from orchestrator.agents.inbox.actions import queue_task
+    from orchestrator.agents.inbox.mm_base import _send, root_of
 
     v, root, mr, ticket = d["verdict"], root_of(msg), tgt["mr"], tgt["ticket"]
     if v == "answer":
@@ -227,7 +228,7 @@ def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: 
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "task":
         request = f"{act.thread_link(ctx, msg)} просит: {d['task']}"
-        if queue_task(ctx, msg, ticket, request):
+        if queue_task(ctx, status.mm(msg), ticket, request):
             _send(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "fixes":
@@ -243,7 +244,7 @@ def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
     """Ревью с явными правками по нескольким моим MR: каждая — правка в своём MR по рамке fix_my_mr (сессия этого
     MR, очередь work); что не правка (мерж, ревьюеры, решения) или MR не нашёлся — одной строкой ко мне.
     Автору — какие правки взял. → итоговый вердикт для журнала."""
-    from orchestrator.agents.inbox.mm import _send
+    from orchestrator.agents.inbox.mm_base import _send
 
     taken = []
     left = [d["human"]] if d.get("human") else []

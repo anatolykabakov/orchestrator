@@ -29,7 +29,7 @@ class TestRestore(unittest.TestCase):
         self.assertEqual(R.parse("`conan/conan.lock`"), (["conan/conan.lock"], ""))
         self.assertEqual(R.parse("a.txt, b.txt from release/1.2"), (["a.txt", "b.txt"], "release/1.2"))
         mine = {"mine": True}
-        c = lambda arg, owner=True, mr=mine: SimpleNamespace(arg=arg, owner=owner, mr=mr)  # noqa: E731
+        c = lambda arg, owner=True, mr=mine: SimpleNamespace(arg=arg, owner=owner, tgt={"mr": mr})  # noqa: E731
         self.assertEqual(R.check(None, c("conan/conan.lock")), "")
         self.assertIn("владельца", R.check(None, c("x", owner=False)))
         self.assertIn("чужом", R.check(None, c("x", mr={"mine": False})))
@@ -59,14 +59,14 @@ class TestRestore(unittest.TestCase):
             effect=lambda action, target, fn, **kw: fn(),
         )
         mr = {"id": "g/p!1", "project": "g/p", "branch": "orc/ADAS-1", "target": "master", "mine": True}
-        c = SimpleNamespace(arg="conan/conan.lock", owner=True, mr=mr)
+        c = SimpleNamespace(arg="conan/conan.lock", owner=True, tgt={"mr": mr})
         with mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=wt):
-            out = R.restore_in_thread(ctx, c)
-        self.assertIn("вернул conan/conan.lock к версии master", out["note"])
+            note = R._restore(ctx, c)
+        self.assertIn("вернул conan/conan.lock к версии master", note)
         remote = g("show", "orc/ADAS-1:conan/conan.lock", cwd=origin)
         self.assertEqual(remote, "master lock")  # в ветке MR на origin — версия master
         with mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=wt):
-            self.assertIn("уже как в master", R.restore_in_thread(ctx, c)["note"])
+            self.assertIn("уже как в master", R._restore(ctx, c))
 
 
 if __name__ == "__main__":

@@ -2,10 +2,12 @@
 conan, отказ fix для накатной ветки (17.11: «закинь LMB@mr-182 в ветку из поста» ушло правкой в !182)."""
 
 import unittest
+from dataclasses import replace
 from unittest import mock
 
-from orchestrator.agents.inbox import mm as MM
-from orchestrator.tests._mm_patch import patch_mm
+from orchestrator.agents.capabilities import Call
+from orchestrator.agents.inbox import actions as A
+from orchestrator.agents.inbox import mm_context, status
 from orchestrator.agents.care.ride import ride_pin as RP
 from orchestrator.core import autonomy
 
@@ -82,8 +84,8 @@ class TestChat(unittest.TestCase):
         self.ctx.services.mattermost.thread = lambda root: [{"text": "Накатываем ветку test/2026.47.2 на машину"}]
         self.msg = {"post_id": "p1", "root_id": "r1", "channel_id": "c", "text": ""}
         self.patches = [
-            patch_mm("_send", lambda ctx, msg, text: self.sent.append(text)),
-            mock.patch.object(MM.core, "mark", lambda *a: None),
+            mock.patch.object(A.status, "say", lambda ctx, to, text: self.sent.append(text)),
+            mock.patch.object(A.core, "mark", lambda *a: None),
         ]
         for p in self.patches:
             p.start()
@@ -94,7 +96,8 @@ class TestChat(unittest.TestCase):
 
     def test_fix_refused_for_ride_branch(self):
         msg = {**self.msg, "text": "@qwen закинь local_map_builder/0.4.14-8@atom/mr-182 в test/2026.47.2"}
-        r = MM._take_fix(self.ctx, msg, "добавить пин в test/2026.47.2", {"mr": {"id": "x!182", "mine": True}})
+        c = Call(arg="добавить пин в test/2026.47.2", to=status.mm(msg), text=msg["text"])
+        r = A._take_fix(self.ctx, replace(c, tgt={"mr": {"id": "x!182", "mine": True}}))
         self.assertIn("refused", r)
         self.assertIn("накатная ветка", self.sent[0])
 
@@ -102,7 +105,8 @@ class TestChat(unittest.TestCase):
         msg = {**self.msg, "text": "@qwen закинь local_map_builder/0.4.14-8-g85ad024@atom/mr-182 в ветку из поста"}
         done = {"ok": True, "sha": "306ae495b", "done": ["a → b", "c → d"]}
         with mock.patch.object(RP, "pin", return_value=done) as pin:
-            r = MM._take_pin(self.ctx, msg, "local_map_builder/0.4.14-8-g85ad024@atom/mr-182")
+            arg = "local_map_builder/0.4.14-8-g85ad024@atom/mr-182"
+            r = A._take_pin(self.ctx, Call(arg=arg, to=status.mm(msg), text=msg["text"]))
         pin.assert_called_once_with(
             self.ctx, "test/2026.47.2", ["local_map_builder/0.4.14-8-g85ad024@atom/mr-182"], ref=mock.ANY
         )
@@ -111,7 +115,7 @@ class TestChat(unittest.TestCase):
         self.assertIn("- `c → d`", self.sent[0])
 
     def test_pin_action_parsed(self):
-        _, acts, bad = MM.actions('Закину.\n```json\n{"actions": [{"pin": "test/2026.47.2 lmb/1@atom/mr-1"}]}\n```')
+        _, acts, bad = A.actions('Закину.\n```json\n{"actions": [{"pin": "test/2026.47.2 lmb/1@atom/mr-1"}]}\n```')
         self.assertEqual((acts, bad), ([{"pin": "test/2026.47.2 lmb/1@atom/mr-1"}], False))
 
 
@@ -159,10 +163,10 @@ class TestFacts(unittest.TestCase):
         ]
         msg = {"post_id": "p2", "root_id": "r1", "text": "@qwen сделай саммари"}
         with mock.patch.object(RP, "facts", return_value="# НАКАТНАЯ ВЕТКА test/2026.47.2") as facts:
-            self.assertEqual(MM._ride_facts(ctx, msg, "сделай саммари"), "# НАКАТНАЯ ВЕТКА test/2026.47.2\n\n")
+            self.assertEqual(mm_context._ride_facts(ctx, msg, "сделай саммари"), "# НАКАТНАЯ ВЕТКА test/2026.47.2\n\n")
         facts.assert_called_once_with(ctx, "test/2026.47.2")
         with mock.patch.object(RP, "facts") as facts:
-            self.assertEqual(MM._ride_facts(ctx, {**msg, "root_id": "", "post_id": "r1"}, "что нового"), "")
+            self.assertEqual(mm_context._ride_facts(ctx, {**msg, "root_id": "", "post_id": "r1"}, "что нового"), "")
         facts.assert_not_called()
 
 

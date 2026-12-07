@@ -57,7 +57,9 @@ class TestChannelContext(unittest.TestCase):
 
 class TestTicketOnlyWhenAsked(unittest.TestCase):
     def test_ticket_needs_explicit_ask(self):
-        ask = lambda q: MM._ticket_asked(None, SimpleNamespace(query=q))  # noqa: E731
+        from orchestrator.agents.inbox.actions import _ticket_asked
+
+        ask = lambda q: _ticket_asked(None, SimpleNamespace(query=q))  # noqa: E731
         self.assertTrue(ask("@qwen разбери проблему из этого треда и предложи решение"))  # причина отказа
         self.assertEqual(ask("@qwen заведи задачу и разбери беги"), "")
         self.assertEqual(ask("@qwen оформи это тикетом"), "")

@@ -11,7 +11,7 @@ from unittest import mock
 
 from orchestrator.agents import capabilities as caps
 from orchestrator.agents.care.tickets import open_items as OI
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.inbox import actions as A
 from orchestrator.agents.care.ride import ride_pin as RP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -57,11 +57,15 @@ class TestRegistry(unittest.TestCase):
                 "attach",
             ),
         )
-        self.assertEqual(caps.names("gl"), ("fix", "restore"))
+        self.assertEqual(  # без треда Mattermost (тикет из треда, пин/накат, фон, вложения) — только в MM
+            caps.names("gl"),
+            ("do", "fix", "restore", "aw_task", "aw_migrate", "ride_check", "wait", "unwait", "pause", "resume")
+            + ("close", "to_review", "lessons", "describe", "digest"),
+        )
         lines = caps.hints("mm").splitlines()
         self.assertTrue(lines[0].startswith('- `{"ticket": "<что оформить>"}`'))
         self.assertTrue(any(ln.startswith('- `{"ride_update": ') for ln in lines))
-        _, acts, _ = MM.actions('```json\n{"actions": [{"ride_update": "test/2026.47.2"}, {"merge": "!1"}]}\n```')
+        _, acts, _ = A.actions('```json\n{"actions": [{"ride_update": "test/2026.47.2"}, {"merge": "!1"}]}\n```')
         self.assertEqual(acts, [{"ride_update": "test/2026.47.2"}])  # чего нет в реестре — не действие
 
     def test_can_modes_and_checks(self):
@@ -71,7 +75,7 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(caps.can(ctx, "pin", caps.Call(arg="test/1 без пакета"))[0], "no")
         self.assertEqual(caps.can(ctx, "pin", caps.Call(arg="test/1 lmb/1.0@atom/mr-1"))[0], "auto")
         self.assertEqual(caps.can(ctx, "pin", caps.Call(arg="test/1 lmb/1.0@atom/mr-1", owner=False))[0], "ask")
-        gl = caps.Call(arg="x", mr={"id": "p!1", "mine": None})
+        gl = caps.Call(arg="x", tgt={"mr": {"id": "p!1", "mine": None}})
         self.assertEqual(caps.can(ctx, "fix", gl, "gl"), ("no", "правку в чужом MR не беру — это решает автор"))
         self.assertTrue(any(ln.startswith("ride_update (mm): я — ask") for ln in caps.table(ctx)))
 

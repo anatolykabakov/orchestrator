@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import gitlab as stub_gitlab
+from orchestrator.agents.capabilities import Call
+from orchestrator.agents.inbox import actions as ACT
 from orchestrator.agents.care.tickets import close as CL
 from orchestrator.agents.care.tickets import open_items as OI
 from orchestrator.agents.care.ride import ride_bot as RB
@@ -922,6 +924,9 @@ class TestBagGate(unittest.TestCase):
         self.assertIn("выходы ноды 2/2", BG.render("ADAS-7", "rc_node", res))
 
 
+TO = {"mm": {"post_id": "p"}}
+
+
 class TestMigrateEpic(unittest.TestCase):
     def test_epic_becomes_task_under_it(self):
         from orchestrator.agents.inbox import aw as AW
@@ -967,15 +972,10 @@ class TestMigrateEpic(unittest.TestCase):
             ) as tt,
             mock.patch.object(A, "fetch", return_value=SimpleNamespace(ref="r", _git=lambda *a: "c0ffee")),
             mock.patch.object(A, "passport", return_value=pas),
+            mock.patch.object(AW.status, "say", lambda c, to, t: sent.append(t)),
+            mock.patch.object(ACT, "queue_task", lambda c, to, k, req: queued.append((k, req))),
         ):
-            r = AW.take_migrate(
-                ctx,
-                {"post_id": "p"},
-                "ADAS-52366 rc",
-                {},
-                lambda c, m, t: sent.append(t),
-                lambda c, m, k, req: queued.append((k, req)),
-            )
+            r = AW.take_migrate(ctx, Call(arg="ADAS-52366 rc", to=TO))
         tt.assert_called_once()
         self.assertEqual(r["aw_migrate"], "ADAS-9")
         self.assertEqual(queued[0][0], "ADAS-9")
@@ -1020,7 +1020,7 @@ class TestMigrateEpic(unittest.TestCase):
         }
         queued = []
 
-        def made(ctx_, msg, name, send):
+        def made(ctx_, c, name):
             units.put(led, "ADAS-9", "aw", {"node": "rc_node", "package": "app/atom/rc"})
             return {"aw_tasks": ["rc_node: [ADAS-9](u)"], "ticket": "ADAS-9"}
 
@@ -1028,11 +1028,11 @@ class TestMigrateEpic(unittest.TestCase):
             mock.patch.object(AW, "take_task", side_effect=made) as tt,
             mock.patch.object(A, "fetch", return_value=SimpleNamespace(ref="r", _git=lambda *a: "c0ffee")),
             mock.patch.object(A, "passport", return_value=pas),
+            mock.patch.object(AW.status, "say", lambda *a: None),
+            mock.patch.object(ACT, "queue_task", lambda c, to, k, req: queued.append(k)),
         ):
-            r = AW.take_migrate(ctx, {"post_id": "p"}, "rc", {}, lambda *a: None, lambda c, m, k, req: queued.append(k))
-            r2 = AW.take_migrate(
-                ctx, {"post_id": "p"}, "rc", {}, lambda *a: None, lambda c, m, k, req: queued.append(k)
-            )
+            r = AW.take_migrate(ctx, Call(arg="rc", to=TO))
+            r2 = AW.take_migrate(ctx, Call(arg="rc", to=TO))
         self.assertEqual((r["aw_migrate"], r2["aw_migrate"]), ("ADAS-9", "ADAS-9"))
         tt.assert_called_once()  # второй раз задача уже есть — не заводим дубль
 
@@ -1116,8 +1116,9 @@ class TestAwTaskRetry(unittest.TestCase):
             mock.patch.object(AW.aw_migration, "gate", return_value={"ok": False, "verdict": "todo"}),
             mock.patch.object(AW.aw_migration, "render_passport", return_value=""),
             mock.patch.object(AW, "default_package", return_value=""),
+            mock.patch.object(AW.status, "say", lambda c, to, t: sent.append(t)),
         ):
-            out = AW.take_task(ctx, {"post_id": "p1"}, "rc, blackbox", lambda c, m, t: sent.append(t))
+            out = AW.take_task(ctx, Call(arg="rc, blackbox", to={"mm": {"post_id": "p1"}}))
         self.assertEqual(len(created), 1)
         self.assertTrue(led.done("chat", "p1"))
         self.assertIn("blackbox: не завёл", sent[0])

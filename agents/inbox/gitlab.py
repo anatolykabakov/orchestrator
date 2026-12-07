@@ -13,11 +13,7 @@ dry (--dry-live): ходы и сборка идут, патч → traces, чек
 в лог/traces, наружу ничего, сессия в ledger не пишется.
 Дедуп: fc_seen (вердикт на этом состоянии треда — last_note_id), fc_handled (журнал).
 
-Реплики «@qwen …» в тредах моих MR (пайплайн gitlab_chat, джоба gitlab-chat раз в 5 мин) — тот же адаптер,
-но ход СВОБОДНЫЙ (промпт chat.mr), не триаж. В МОём MR с тикетом — ход сессии задачи (orc-reader, без
-форка: разговор — часть задачи); иначе своя сессия треда (glthread-…) в чекауте MR. Дедуп glc =
-mr#discussion#last_note_id; ответы помечены AGENT_MARK и не двигают состояние треда; qwen_threads отдаёт
-только треды, которые начал ты.
+Реплики «@qwen …» в тредах MR — inbox/gitlab_chat.
 """
 
 from __future__ import annotations
@@ -1030,17 +1026,4 @@ gitlab_comments = registry.pipeline(
         ForEach(gitlab_comments_one, on_error="collect"),
         report,
     ],
-)
-
-
-from orchestrator.agents.inbox.gitlab_chat import (  # noqa: E402,F401 — реэкспорт и регистрация пайплайна gitlab_chat
-    _chat,
-    _chat_actions,
-    _chat_key,
-    chat_one,
-    chat_poll,
-    chat_report,
-    check_fix,
-    fix_in_thread,
-    gitlab_chat,
 )

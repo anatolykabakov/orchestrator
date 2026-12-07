@@ -108,7 +108,7 @@ class TestChatStatus(unittest.TestCase):
         self.ctx.run_id = "r"
         answer = f'Готово.\n```json\n{{"actions": [{{"attach": "{png}"}}, {{"attach": "/etc/hosts"}}, {{"do": "X-1"}}]}}\n```'
         with mock.patch.object(mm, "_turn", return_value=answer):
-            mm.run_queued(self.ctx, {**self.MSG, "bg_task": "графики"})
+            mm.run_queued(self.ctx, {"to": self.TO, "bg_task": "графики"})
         ((pid, text),) = self.mm.posts.items()
         self.assertTrue(text.startswith("Готово.") and "не прикладываю" in text and "actions" not in text)
         self.assertEqual(self.mm.files[pid], [os.path.realpath(png)])

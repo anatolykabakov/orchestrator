@@ -56,6 +56,13 @@ def key(to: dict) -> str:
     return f"jira:{to['jira']['key']}#{to['jira'].get('id', '')}"
 
 
+def request_key(to: dict) -> str:
+    """Ключ самой просьбы (очередь, дедуп): пост MM, реплика-команда GitLab (seen), комментарий Jira."""
+    if "gl" in to and to["gl"].get("seen"):
+        return to["gl"]["seen"]
+    return key(to)
+
+
 def who(to: dict) -> str:
     v = next(iter(to.values()))
     return v.get("author") or v.get("login") or "владельца"

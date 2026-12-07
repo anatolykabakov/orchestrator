@@ -308,7 +308,7 @@ def facts(ctx, branch: str) -> str:
 
 def check_pin(ctx, c) -> str:
     """Проверка «pin» до действия: пакет назван полным ref'ом; названная ветка — накатная (ветку из треда ищет run)."""
-    text = f"{c.arg} {(c.msg or {}).get('text', '')}"
+    text = f"{c.arg} {c.text}"
     if not refs_of(c.arg) and not refs_of(text):
         return "нет пакета в виде `имя/версия@user/канал`"
     named = re.search(r"(?<![\w.-])[\w.-]+/[\w./-]*\d", c.arg)

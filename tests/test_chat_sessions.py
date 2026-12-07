@@ -11,7 +11,9 @@ from unittest import mock
 
 from orchestrator.tests._stubs import gitlab as stub_gitlab
 from orchestrator.tests._stubs import StubEngine
-from orchestrator.agents.inbox import act, core
+from orchestrator.agents.capabilities import Call
+from orchestrator.agents.inbox import act, core, status
+from orchestrator.agents.inbox import actions as A
 from orchestrator.agents.inbox import mention as MN
 from orchestrator.agents.inbox import mm as MM
 from orchestrator.tests._mm_patch import patch_mm
@@ -382,28 +384,29 @@ if __name__ == "__main__":
 
 
 class TestGitlabChatFix(_Base):
-    def test_fix_from_mr_thread_queued_and_replied_there(self):
-        from orchestrator.agents.inbox import gitlab as GC
+    """@qwen в треде MR GitLab: те же действия, что в MM, ответ — в тот же тред MR (адрес gl)."""
 
-        ctx = self.ctx()
-        item = {"id": "t9", "mr": MR33, "last_note_id": 5, "text": "@qwen поправь сравнение"}
-        out = GC._chat_actions(
-            ctx,
-            MR33,
-            item,
-            "opencode.session.mr-x",
-            "",
-            'Поправлю.\n```json\n{"actions": [{"fix": "последняя строка"}]}\n```',
-        )
-        self.assertEqual(out, "Поправлю.\n\nвзял правку — коммит пришлю ответом в этот тред")
+    def _run(self, mr, answer, thread="t9"):
+        text, acts, _ = A.actions(answer, "gl")
+        tgt = {"mr": mr, "ticket": "", "skey": "opencode.session.mr-x", "label": "!33"}
+        ctx, to = self.ctx(), status.gl(mr["id"], thread)
+        status.begin(ctx, to)  # как gitlab_chat: строки действий и ответ — одним сообщением
+        return A.run_actions(ctx, to, "gl", "поправь", text, acts, tgt)
+
+    def test_fix_from_mr_thread_queued_and_replied_there(self):
+        replies = []
+        self.gl.reply_thread = lambda mr, tid, text, role="": replies.append((mr, tid, text)) or "n1"
+        self._run(MR33, 'Поправлю.\n```json\n{"actions": [{"fix": "последняя строка"}]}\n```')
+        self.assertEqual(replies[0][2], "Поправлю.\n\nвзял правку в smoke!33: последняя строка — коммит пришлю сюда")
         row = self.ledger.work_items("queued")[0]
         p = json.loads(row["payload"])
         self.assertEqual(
             (row["kind"], p["items"][0]["to"], p["mr"]["id"]),
             (act.WORK_KIND, {"gl": {"mr": MR33["id"], "thread": "t9"}}, MR33["id"]),
         )
-        replies = []
-        self.gl.reply_thread = lambda mr, tid, text, role="": replies.append((mr, tid, text))
+        replies.clear()
+        self.gl.edit_note = lambda mr, nid, text, role="": replies.append((mr, nid, text))  # «взял…» → итог
+        ctx = self.ctx()
         with (
             mock.patch.object(act, "open_task_session", return_value=("s0", "")),
             mock.patch.object(act, "save_session"),
@@ -415,23 +418,16 @@ class TestGitlabChatFix(_Base):
         ):
             res = act.run_work(ctx, p)
         self.assertTrue(res["done"])
-        self.assertEqual(replies[0][:2], (MR33["id"], "t9"))
+        self.assertEqual(replies[0][:2], (MR33["id"], "n1"))
         self.assertTrue(replies[0][2].startswith("Сделал: последняя строка. Коммит `abc1234` в [smoke!33]"))
         self.assertEqual(self.sent, [])  # не в Mattermost
 
     def test_fix_in_foreign_mr_refused(self):
-        from orchestrator.agents.inbox import gitlab as GC
-
-        out = GC._chat_actions(
-            self.ctx(), {**MR33, "mine": False}, {"id": "t1"}, "k", "", '```json\n{"actions": [{"fix": "x"}]}\n```'
-        )
-        self.assertIn("правку в чужом MR не беру", out)
+        replies = []
+        self.gl.reply_thread = lambda mr, tid, text, role="": replies.append(text) or "n1"
+        self._run({**MR33, "mine": False}, '```json\n{"actions": [{"fix": "x"}]}\n```')
+        self.assertIn("правку в чужом MR не беру", replies[0])
         self.assertEqual(self.ledger.work_items("queued"), [])
-
-    def test_plain_answer_untouched(self):
-        from orchestrator.agents.inbox import gitlab as GC
-
-        self.assertEqual(GC._chat_actions(self.ctx(), MR33, {"id": "t1"}, "k", "", "просто ответ"), "просто ответ")
 
 
 class TestCards(_Base):
@@ -738,11 +734,9 @@ class TestDirectMessages(_Base):
 class TestFixTargetAndBump(_Base):
     def test_fix_mr_from_text_when_talking_about_task(self):
         tgt = {"key": "task:ADAS-7", "skey": "opencode.session.ADAS-7", "mr": None, "ticket": "ADAS-7"}
-        mr = MM._fix_mr(self.ctx(), {"text": "@qwen доделай ADAS-7"}, "детектор input_status в !33", tgt)
+        mr = A._fix_mr(self.ctx(), "@qwen доделай ADAS-7", "детектор input_status в !33", tgt)
         self.assertEqual(mr["id"], MR33["id"])
-        self.assertIsNone(
-            MM._fix_mr(self.ctx(), {"text": "доделай"}, "детектор", tgt)
-        )  # у ADAS-7 MR нет — не угадываем
+        self.assertIsNone(A._fix_mr(self.ctx(), "доделай", "детектор", tgt))  # у ADAS-7 MR нет — не угадываем
 
     def test_bump_resumes_task_waiting_for_package(self):
         from orchestrator.agents.care.tickets import task_wait as TW
@@ -784,10 +778,10 @@ class TestWaitCommands(_Base):
         ctx = self.ctx()
         msg = {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "x"}
         with mock.patch("orchestrator.services.facts.packages", return_value={}):
-            out = MM._take_wait(ctx, msg, "заезда со сборкой с фиксом", tgt, True)
+            out = A._take_wait(ctx, Call("заезда со сборкой с фиксом", to=status.mm(msg), tgt=tgt), True)
         self.assertEqual(out["added"], 1)
         self.assertEqual(P.open_list(self.ledger, "ADAS-7")[0]["kind"], "ride")
-        out = MM._take_wait(ctx, {**msg, "post_id": "p2"}, "заезд был, всё ок", tgt, False)
+        out = A._take_wait(ctx, Call("заезд был, всё ок", to=status.mm({**msg, "post_id": "p2"}), tgt=tgt), False)
         self.assertEqual((out["closed"], out["resumed"]), (1, True))
         self.assertIn("продолжение задачи в очереди", self.sent[-1][1])
 

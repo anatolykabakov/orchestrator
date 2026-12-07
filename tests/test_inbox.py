@@ -89,7 +89,6 @@ class TestGitlabChatAdapter(unittest.TestCase):
     def test_old_glc_marks_respected_and_new_answered(self):
         from unittest import mock
 
-        from orchestrator.agents.inbox import gitlab as G
         from orchestrator.agents.inbox import gitlab_chat as GC
 
         mr = {"id": "g/p!7", "project": "g/p", "branch": "f", "mine": False, "title": "x"}
@@ -97,10 +96,10 @@ class TestGitlabChatAdapter(unittest.TestCase):
         new = {"mr": mr, "id": "t2", "last_note_id": "n5", "text": "@qwen новое"}
         ctx, replies = self._ctx([old, new])
         ctx.ledger.mark("glc", "g/p!7#t1#n1")  # отвечено до переезда
-        fresh = G.chat_poll(ctx, None)
+        fresh = GC.chat_poll(ctx, None)
         self.assertEqual([t["id"] for t in fresh], ["t2"])
         with mock.patch.object(GC, "ensure_repo", return_value=""), mock.patch.object(GC, "repo_lock"):
-            G.chat_one(ctx, fresh[0])
+            GC.chat_one(ctx, fresh[0])
         self.assertEqual(replies, [("g/p!7", "t2", "chat")])
         self.assertTrue(ctx.ledger.done("glc", "g/p!7#t2#n5"))
         self.assertEqual(ctx.ledger.get_state("opencode.session.glthread-g-p-7-t2"), "ses_g")
@@ -109,7 +108,6 @@ class TestGitlabChatAdapter(unittest.TestCase):
         """Ответ «стенд собирается» → слежение; упал — ответ в тред без модели; готов — продолжение хода (24.11)."""
         from unittest import mock
 
-        from orchestrator.agents.inbox import gitlab as G
         from orchestrator.agents.inbox import gitlab_chat as GC
         from orchestrator.services.replay import tool as R
 
@@ -136,24 +134,24 @@ class TestGitlabChatAdapter(unittest.TestCase):
             mock.patch.object(GC, "ensure_repo", return_value=""),
             mock.patch.object(GC, "repo_lock"),
         ):
-            G.chat_one(ctx, G.chat_poll(ctx, None)[0])
+            GC.chat_one(ctx, GC.chat_poll(ctx, None)[0])
             self.assertIn("вернусь в этот тред сам", texts[-1])
             self.assertNotIn("пинговни", texts[-1])
-            self.assertEqual(G.chat_poll(ctx, None), [])  # ещё собирается — молчим
+            self.assertEqual(GC.chat_poll(ctx, None), [])  # ещё собирается — молчим
             state["s-0123456789"] = ("ready", "стенд s-0123456789 собран")
-            cont = G.chat_poll(ctx, None)
+            cont = GC.chat_poll(ctx, None)
             self.assertEqual([c["last_note_id"][:3] for c in cont], ["bg-"])
             self.assertIn("сделай A/B тест", cont[0]["text"])
             self.assertIn("5dca2b53a1", cont[0]["text"])  # факты GitLab, не клон агента
             self.assertIn("повторно не запускай", cont[0]["text"])
-            self.assertEqual(G.chat_poll(ctx, None)[0]["last_note_id"], cont[0]["last_note_id"])  # не потеряно
+            self.assertEqual(GC.chat_poll(ctx, None)[0]["last_note_id"], cont[0]["last_note_id"])  # не потеряно
             n = len(replies)
-            G.chat_one(ctx, cont[0])  # продолжение запускает A/B — следим за ним, в тред не пишем (спам)
+            GC.chat_one(ctx, cont[0])  # продолжение запускает A/B — следим за ним, в тред не пишем (спам)
             self.assertEqual(len(replies), n)
-            self.assertEqual(G.chat_poll(ctx, None), [])
+            self.assertEqual(GC.chat_poll(ctx, None), [])
             state["ab-89abcdef"] = ("failed", "❗ A/B упал: BagError: нет бэга")
             n = len(replies)
-            self.assertEqual(G.chat_poll(ctx, None), [])
+            self.assertEqual(GC.chat_poll(ctx, None), [])
             self.assertEqual(len(replies), n + 1)  # упало — ответ в тред без хода модели
             self.assertIn("нет бэга", texts[-1])
             self.assertEqual(len(prompts_seen), 2)

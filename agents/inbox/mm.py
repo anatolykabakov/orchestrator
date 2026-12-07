@@ -25,7 +25,7 @@ from orchestrator.services import identity  # noqa: F401 — тесты патч
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import resolve_ticket
 
-from orchestrator.agents.inbox import core, queue
+from orchestrator.agents.inbox import core, queue, status
 from orchestrator.agents.inbox.act import TASK_KIND  # noqa: F401 — одно имя вида задания на inbox
 from orchestrator.agents.inbox.mm_base import CHAT_AGENT  # noqa: F401
 from orchestrator.agents.inbox.mm_base import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
@@ -50,24 +50,12 @@ from orchestrator.agents.inbox.mm_context import (  # noqa: F401 — реэкс�
     _target,
     _thread_block,
 )
-from orchestrator.agents.inbox.mm_actions import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
-    MAX_ACTIONS,
+from orchestrator.agents.inbox.actions import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
     UNBACKED_NOTE,
-    WHEN_READY,
-    _ACT_BLOCK,
-    _ASK_TICKET,
-    _CLAIM,
-    _KEY,
-    _WRITE,
-    _aw,
     _do,
     _fix_mr,
-    _gitlab,
     _make_ticket,
     _mr_link,
-    _register,
-    _ride_mr,
-    _run_actions,
     _take_fix,
     _take_hold,
     _take_pin,
@@ -76,9 +64,9 @@ from orchestrator.agents.inbox.mm_actions import (  # noqa: F401 — реэкс�
     _take_task,
     _take_wait,
     _take_work,
-    _ticket_asked,
     actions,
     queue_task,
+    run_actions,
     unbacked_claim,
 )
 from orchestrator.agents.inbox.mm_work import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
@@ -119,10 +107,11 @@ def poll(ctx, _params):
 
 def answer(ctx, msg, query: str) -> dict:
     """Ход chat.mm в сессии нужной работы: ответ — в тред; блок действий (ticket / do / fix / close / pause …) —
-    проверка и рамки кодом, исполнители по порядку (_run_actions). Намерение решает модель, не шаблон фразы: до 03.12
+    проверка и рамки кодом, исполнители по порядку (actions.run_actions). Намерение решает модель, не шаблон фразы: до 03.12
     9 команд ловил регэксп ^…$ до модели — «закрой задачу» без ключа и «мои MR статус» мимо шаблона уходили модели,
     у которой этих действий не было."""
     from orchestrator.agents import capabilities as caps
+    from orchestrator.agents.inbox import aw
 
     tgt = _target(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу
     ticket = resolve_ticket(ctx, query) or tgt.get("ticket", "")  # тикет → подсказать контекст задачи
@@ -134,7 +123,7 @@ def answer(ctx, msg, query: str) -> dict:
         "chat.mm",
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
         thread=_thread_block(ctx, msg),
-        where=prompts.block(tgt.get("where", "")) + card + _ride_facts(ctx, msg, query) + _aw().facts_block(ctx, query),
+        where=prompts.block(tgt.get("where", "")) + card + _ride_facts(ctx, msg, query) + aw.facts_block(ctx, query),
         actions=caps.hints("mm"),
         query=query,
     )
@@ -147,17 +136,16 @@ def answer(ctx, msg, query: str) -> dict:
 
     said = text  # слова модели — до метки «по работе» (27.11: метка с ключом задачи глушила кодовое «взял»)
     text = act.with_label(text, tgt.get("label", "") if tgt.get("key") else "")  # ответ из сессии работы — с меткой
-    if acts:  # модель просит действий оркестратора: тикет / задача в работу / правка / фон — по порядку
-        return _run_actions(ctx, msg, query, text, acts, tgt, said=said)
-    if unbacked_claim(text):
+    if not acts and unbacked_claim(text):
         ctx.log.warn(f"chat {msg['post_id']}: ответ заявляет действие без действия — помечаю")
         text = UNBACKED_NOTE + text
-    return {"post": msg["post_id"], "chars": _reply(ctx, msg, text or "(пустой ответ — переспроси)")}
+    # действия оркестратора (тикет / задача в работу / правка / фон) — по порядку, ответ и их строки — одним сообщением
+    return run_actions(ctx, status.mm(msg), "mm", query, text, acts, tgt, said=said)
 
 
 def _mention_reply(ctx, msg) -> dict:
     """Ход по упоминанию (inbox/mention); сорвался — копленные строки хода не публикуем."""
-    from orchestrator.agents.inbox import mention, status
+    from orchestrator.agents.inbox import mention
 
     if msg.get("dm") and msg.get("context"):  # личка: её последние сообщения
         thread = prompts.block(prompts.render("chat.thread", posts="\n".join(msg["context"])))
@@ -203,8 +191,6 @@ def handle_one(ctx, msg):
     query = _query(ctx, msg)
     if not query:
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
-    from orchestrator.agents.inbox import status
-
     status.begin(ctx, status.mm(msg))  # 👀 и «Смотрю…»; строки действий хода — в один ответ (inbox/status)
     try:
         out = answer(ctx, msg, query)
@@ -215,8 +201,6 @@ def handle_one(ctx, msg):
         status.drop(status.mm(msg))
         _give_up_after(ctx, msg, query, e)
         raise
-    if status.active(status.mm(msg)):  # ход без итогового текста (одни действия) — их строки одним сообщением
-        out["chars"] = status.finish(ctx, status.mm(msg), "")
     if "chars" in out:
         core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
         ctx.ledger.audit(
@@ -238,23 +222,23 @@ def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
     why = f"{type(err).__name__}: {str(err)[:300]}"
     if n >= limit:  # промежуточные сбои молчат (заглушка «Смотрю…» и 👀 остаются), итог — один ответ и ❌
         core.mark(ctx, "chat", msg["post_id"])
-        from orchestrator.agents.inbox import status
-
         status.finish(ctx, status.mm(msg), f"не получилось ({n} попытки): {why}", ok=False)
 
 
 @queue.handler(WORK_KIND)
-def run_queued(ctx, msg) -> dict:
+def run_queued(ctx, p) -> dict:
     """Ход из очереди work: фоновая задача (chat.mm_background) в той же сессии треда, итог — в тред."""
-    task = msg.get("bg_task") or _query(ctx, msg)
+    to = p["to"]
+    msg = to["mm"]
+    task = p.get("bg_task") or _query(ctx, msg)
     text, acts, _broken = actions(_turn(ctx, msg, prompts.render("chat.mm_background", task=task)))
-    from orchestrator.agents.capabilities import Call
-    from orchestrator.agents.inbox.mm_actions import _take_attach
-
     for a in acts:  # фон действий не ставит — только вложения своих файлов (графики, выгрузки бэгов)
         if a.get("attach"):
-            _take_attach(ctx, Call(arg=a["attach"], msg=msg))
-    chars = _reply(ctx, msg, text)
+            try:
+                status.attach(ctx, to, a["attach"])
+            except (ValueError, OSError) as e:
+                text += f"\n\nне прикладываю: {e}"
+    chars = status.finish(ctx, to, text)
     ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", task[:60], run_id=ctx.run_id)
     return {"post": msg["post_id"], "chars": chars}
 

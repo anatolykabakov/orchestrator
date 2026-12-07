@@ -1,7 +1,7 @@
 """Команды чата — через решение модели (03.12): блок actions → проверка и рамки кодом → исполнитель → факт в тред.
 
 До 03.12 9 команд ловил регэксп ^…$ до модели: «закрой задачу» без ключа и «мои MR статус» уходили модели, у которой
-этих действий не было. Здесь — путь после хода модели (actions + _run_actions), как в mm.answer.
+этих действий не было. Здесь — путь после хода модели (actions + run_actions), как в mm.answer.
 """
 
 import os
@@ -12,11 +12,11 @@ from unittest import mock
 
 from orchestrator.agents import capabilities as caps
 from orchestrator.agents.inbox import mm as MM
-from orchestrator.agents.inbox import mm_actions as A
+from orchestrator.agents.inbox import actions as A
+from orchestrator.agents.inbox import status
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.tests._mm_patch import patch_mm
 
 MSG = {"post_id": "p1", "channel_id": "c1", "root_id": "", "author": "anatoly.kabakov", "text": ""}
 NEW = ("close", "to_review", "lessons", "describe", "digest")
@@ -41,18 +41,15 @@ def _block(*acts: str) -> str:
 class ChatCommandsTest(unittest.TestCase):
     def setUp(self):
         self.ctx, self.sent = _ctx(), []
-        for p in (
-            patch_mm("_send", lambda ctx, msg, text: self.sent.append(text)),
-            patch_mm("_reply", lambda ctx, msg, text: self.sent.append(text) or len(text)),
-            mock.patch.object(MM.core, "mark", lambda *a: None),
-        ):
-            p.start()
-            self.addCleanup(p.stop)
+        self.ctx.services.mattermost = SimpleNamespace(reply=lambda ch, text, **kw: self.sent.append(text) or "n1")
+        p = mock.patch.object(MM.core, "mark", lambda *a: None)
+        p.start()
+        self.addCleanup(p.stop)
 
     def _run(self, *acts, tgt=None):
         text, parsed, broken = MM.actions(_block(*acts))
         self.assertFalse(broken)
-        return MM._run_actions(self.ctx, MSG, "запрос", text, parsed, tgt or {})
+        return A.run_actions(self.ctx, status.mm(MSG), "mm", "запрос", text, parsed, tgt or {})
 
     def test_registered_with_prompt_lines(self):
         hints = caps.hints("mm")
@@ -86,7 +83,7 @@ class ChatCommandsTest(unittest.TestCase):
 
     def test_close_by_other_asks(self):
         """Рамки автономии: закрытие по просьбе не владельца — решаю я."""
-        call = caps.Call(arg="ADAS-1", owner=False, msg=MSG)
+        call = caps.Call(arg="ADAS-1", owner=False, to=status.mm(MSG))
         self.assertEqual(caps.can(self.ctx, "close", call, "mm")[0], "ask")
 
     def test_to_review(self):

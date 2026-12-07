@@ -13,6 +13,7 @@ import re
 from orchestrator.services import identity, units
 from orchestrator.services.aw import migration as aw_migration
 from orchestrator.agents import prompts
+from orchestrator.agents.inbox import status
 
 
 def _names(arg: str) -> list[str]:
@@ -29,12 +30,13 @@ def _epic(ctx, node: dict) -> dict | None:
     return m
 
 
-def take_task(ctx, msg, arg: str, send) -> dict:
-    """«aw_task»: по задаче миграции на ноду — под эпиком ноды, на меня, с паспортом."""
+def take_task(ctx, c, arg: str = "") -> dict:
+    """«aw_task»: по задаче миграции на ноду — под эпиком ноды, на меня, с паспортом. arg — ноды (иначе c.arg)."""
+    arg = arg or c.arg
     names = _names(arg)
     src = aw_migration.fetch(ctx, "master")
     if not (names and src):
-        send(ctx, msg, "не завёл: назови ноду (rc, blackbox, radar…)" if not names else "adcu master не получил")
+        status.say(ctx, c.to, "не завёл: назови ноду (rc, blackbox, radar…)" if not names else "adcu master не получил")
         return {"refused": arg}
     main = src.show(aw_migration.MAIN)
     jira, out = ctx.services.jira, []
@@ -67,10 +69,7 @@ def take_task(ctx, msg, arg: str, send) -> dict:
         except Exception as e:  # noqa: BLE001 — 27.11 (ревью): одна нода не роняет остальные и не повторяет весь ход
             out.append(f"{p['var']}: не завёл — {type(e).__name__}: {str(e)[:120]}")
             continue
-        # заведено — пост обработан: повтор хода (сбой дальше) не заводит тот же тикет второй раз
-        from orchestrator.agents.inbox import core
-
-        core.mark(ctx, "chat", msg["post_id"])
+        status.done(ctx, c.to)  # заведено — повтор хода (сбой дальше) не заводит тот же тикет второй раз
         try:
             jira.assign(key, identity.login())
         except Exception:  # noqa: BLE001 — назначу руками
@@ -83,10 +82,10 @@ def take_task(ctx, msg, arg: str, send) -> dict:
             dry=ctx.dry_run,
         )
         out.append(f"{p['var']}: [{key}]({identity.jira_url()}/browse/{key}) под {epic.get('key', 'без эпика')}")
-    send(ctx, msg, "Задачи AW-миграции:\n" + "\n".join(f"- {x}" for x in out))
+    status.say(ctx, c.to, "Задачи AW-миграции:\n" + "\n".join(f"- {x}" for x in out))
     made = [k for x in out for k in re.findall(r"\[([A-Z][A-Z0-9]+-\d+)\]", x)]
     # ticket — для цепочки в одном блоке («заведи и сделай»: aw_task, затем aw_migrate new / без ключа)
-    return {"post": msg["post_id"], "aw_tasks": out, **({"ticket": made[0]} if made else {})}
+    return {"aw_tasks": out, **({"ticket": made[0]} if made else {})}
 
 
 def request_contract(p: dict) -> str:
@@ -121,11 +120,13 @@ def _task_of(ctx, name: str) -> str:
     return ""
 
 
-def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "") -> dict:
+def take_migrate(ctx, c) -> dict:
     """«aw_migrate»: задача миграции в работу — ступень 1 формулы (контракт-тест); гейты — пункты open_items.
     Дали эпик «AW-миграция: X» — в работу берётся не он, а задача под ним (aw_task): эпик — контейнер (ADAS-52330)."""
     from orchestrator.agents.care.tickets import open_items
+    from orchestrator.agents.inbox.actions import queue_task
 
+    arg, tgt, new = c.arg, c.tgt, c.new
     found = re.search(r"[A-Z][A-Z0-9]+-\d+", arg or "")
     key = found.group(0) if found else ""
     if not key and (arg or "").split()[:1] == ["new"]:
@@ -134,16 +135,16 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "")
     if not key and name0:  # «сделай AW-миграцию RC» без ключа: открытая задача ноды или новая под эпиком
         key = _task_of(ctx, name0)
         if not key:
-            made = take_task(ctx, msg, name0, send)
+            made = take_task(ctx, c, name0)
             key = made.get("ticket", "")
         arg = f"{key} {name0}" if key else arg
     key = key or tgt.get("ticket", "")
     if key and _is_epic(ctx, key):
         name = next(iter(_names(arg)), "") or (units.get(ctx.ledger, key, "aw") or {}).get("node", "")
-        made = take_task(ctx, msg, name, send) if name else {}
+        made = take_task(ctx, c, name) if name else {}
         new = [k for x in made.get("aw_tasks", []) for k in re.findall(r"\[([A-Z][A-Z0-9]+-\d+)\]", x)]
         if not new:
-            send(ctx, msg, f"{key} — эпик: работаю по задаче под ним, а её завести не вышло — назови ноду")
+            status.say(ctx, c.to, f"{key} — эпик: работаю по задаче под ним, а её завести не вышло — назови ноду")
             return {"refused": arg}
         for item in open_items.open_list(ctx.ledger, key):  # прежние пункты эпика — теперь у задачи
             if item["kind"] in ("aw_formula", "aw_contract", "aw_gate"):
@@ -152,17 +153,17 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "")
     card = units.get(ctx.ledger, key, "aw") if key else {}
     name = (card or {}).get("node") or next(iter(_names(arg)), "")
     if not (key and name):
-        send(ctx, msg, "не беру: нужна задача AW-миграции (ADAS-N) и нода — заведи `aw_task` или назови обе")
+        status.say(ctx, c.to, "не беру: нужна задача AW-миграции (ADAS-N) и нода — заведи `aw_task` или назови обе")
         return {"refused": arg}
     from orchestrator.agents.inbox import act
 
     if act.task_busy(ctx, key):  # 27.11 (ревью): по тикету уже идёт task.run — второй не ставим
-        send(ctx, msg, f"{key} уже в работе — итог напишу в её тред")
-        return {"post": msg["post_id"], "aw_migrate": key, "busy": True}
+        status.say(ctx, c.to, f"{key} уже в работе — итог напишу в её тред")
+        return {"aw_migrate": key, "busy": True}
     src = aw_migration.fetch(ctx, "master")
     p = aw_migration.passport(src, name) if src else None
     if not p:
-        send(ctx, msg, f"ноды «{name}» в atom_app нет (или adcu не получил)")
+        status.say(ctx, c.to, f"ноды «{name}» в atom_app нет (или adcu не получил)")
         return {"refused": arg}
     units.put(
         ctx.ledger,
@@ -188,19 +189,16 @@ def take_migrate(ctx, msg, arg: str, tgt: dict, send, queue_task, new: str = "")
         owner=open_items.DAEMON,
         src="aw_migrate",
     )
-    if not queue_task(ctx, msg, key, request_contract(p)):  # dry / уже в очереди — «взял» не говорим
-        send(ctx, msg, f"{key}: задание не поставлено (dry или уже в очереди)")
-        return {"post": msg["post_id"], "aw_migrate": key, "queued": None}
-    send(
-        ctx,
-        msg,
-        f"взял {key}: {p['var']} → AW по формуле — сначала контракт-тест полного цикла (legacy), потом реализация "
+    if not queue_task(ctx, c.to, key, request_contract(p)):  # dry / уже в очереди — «взял» не говорим
+        status.say(ctx, c.to, f"{key}: задание не поставлено (dry или уже в очереди)")
+        return {"aw_migrate": key, "queued": None}
+    status.say(ctx, c.to, f"взял {key}: {p['var']} → AW по формуле — сначала контракт-тест полного цикла (legacy), потом реализация "
         f"до зелёного aw-параметра; {len(p['calls'])} вызовов из цикла по паспорту, гейты — кодом",
     )
-    return {"post": msg["post_id"], "aw_migrate": key, "node": p["var"]}
+    return {"aw_migrate": key, "node": p["var"]}
 
 
-def take_ride_check(ctx, msg, arg: str, tgt: dict, send) -> dict:
+def take_ride_check(ctx, c) -> dict:
     """«ride_check»: бэг заезда против чек-листа задачи — есть ли топики раздела «записать» (по индексу архива,
     без скачивания); ручные пункты «проверить» — мне открытыми пунктами."""
     from orchestrator.services.bags.read import env_root
@@ -209,8 +207,9 @@ def take_ride_check(ctx, msg, arg: str, tgt: dict, send) -> dict:
 
     from orchestrator.agents.care.ride import ride_checklist
 
+    arg = c.arg
     found = re.search(r"[A-Z][A-Z0-9]+-\d+", arg or "")
-    key = found.group(0) if found else tgt.get("ticket", "")
+    key = found.group(0) if found else c.tgt.get("ticket", "")
     bag = next(
         (
             x
@@ -221,7 +220,7 @@ def take_ride_check(ctx, msg, arg: str, tgt: dict, send) -> dict:
     )
     cl = units.get(ctx.ledger, key, "ride_checklist") if key else {}
     if not (key and bag and cl):
-        send(ctx, msg, "не разобрал: нужны задача AW-миграции с чек-листом (ADAS-N) и бэг (BAG_…)")
+        status.say(ctx, c.to, "не разобрал: нужны задача AW-миграции с чек-листом (ADAS-N) и бэг (BAG_…)")
         return {"refused": arg}
     res = ride_checklist.check_bag(BagStore(env_root()).topics(bag), cl)
     units.put(ctx.ledger, key, "ride_result", {**res, "bag": bag}, dry=ctx.dry_run)
@@ -237,8 +236,8 @@ def take_ride_check(ctx, msg, arg: str, tgt: dict, send) -> dict:
                     owner=open_items.ME,
                     src="ride_check",
                 )
-    send(ctx, msg, ride_checklist.render_bag(bag, res, cl))
-    return {"post": msg["post_id"], "ride_check": key, "ok": res["ok"]}
+    status.say(ctx, c.to, ride_checklist.render_bag(bag, res, cl))
+    return {"ride_check": key, "ok": res["ok"]}
 
 
 _AW_ASK = re.compile(r"(?i)\bAW\b|appware|миграц")

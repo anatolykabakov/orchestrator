@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from orchestrator.agents.care.tickets import task_review as TR
 from orchestrator.agents.task import _stale_blocks
 from orchestrator.core.ledger import Ledger
-from orchestrator.tests._mm_patch import patch_mm
 
 
 class StaleBlocks(unittest.TestCase):
@@ -53,31 +52,31 @@ class BackgroundIsReadOnly(unittest.TestCase):
     def test_write_task_not_queued(self):
         from unittest import mock
 
-        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.agents.capabilities import Call
+        from orchestrator.agents.inbox import actions as A
 
         sent = []
         ctx = SimpleNamespace(dry_run=False)
         with (
-            patch_mm("_send", lambda c, m, t: sent.append(t)),
-            mock.patch.object(MM.core, "mark", lambda *a, **k: None),
-            mock.patch.object(MM.queue, "enqueue", side_effect=AssertionError("не должно в очередь")),
+            mock.patch.object(A.status, "say", lambda c, to, t: sent.append(t)),
+            mock.patch.object(A.queue, "enqueue", side_effect=AssertionError("не должно в очередь")),
         ):
-            r = MM._take_work(ctx, {"post_id": "p1"}, "Починить джобу node-health и перезапусти демон")
+            r = A._take_work(ctx, Call(arg="Починить джобу node-health и перезапусти демон", to={"mm": {"post_id": "p1"}}))
         self.assertEqual(r["refused"], "write")
         self.assertIn("в фон не беру", sent[0])
 
     def test_read_task_queued(self):
         from unittest import mock
 
-        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.agents.capabilities import Call
+        from orchestrator.agents.inbox import actions as A
 
         ctx = SimpleNamespace(dry_run=False, ledger=SimpleNamespace(audit=lambda *a, **k: None), run_id="r")
         with (
-            patch_mm("_send", lambda *a: None),
-            mock.patch.object(MM.core, "mark", lambda *a, **k: None),
-            mock.patch.object(MM.queue, "enqueue", return_value=7) as q,
+            mock.patch.object(A.status, "say", lambda *a: None),
+            mock.patch.object(A.queue, "enqueue", return_value=7) as q,
         ):
-            r = MM._take_work(ctx, {"post_id": "p2"}, "разбери беги наката за два дня")
+            r = A._take_work(ctx, Call(arg="разбери беги наката за два дня", to={"mm": {"post_id": "p2"}}))
         self.assertEqual(r["queued"], 7)
         q.assert_called_once()
 

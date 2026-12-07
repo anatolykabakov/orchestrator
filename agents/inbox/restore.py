@@ -29,7 +29,7 @@ def parse(arg: str) -> tuple[list[str], str]:
 def check(ctx, c) -> str:
     if not c.owner:
         return "откат файлов к target — только по команде владельца MR"
-    if c.mr is not None and c.mr.get("mine") is not True:
+    if (c.tgt.get("mr") or {}).get("mine") is not True:
         return "в чужом MR файлы не откатываю — это решает автор"
     paths, _ = parse(c.arg)
     if not paths:
@@ -41,13 +41,21 @@ def check(ctx, c) -> str:
 
 
 def restore_in_thread(ctx, c) -> dict:
-    """Пути MR — как в origin/<target>: коммит и push в ветку MR → заметка для ответа в тред."""
+    """«restore»: пути MR — как в origin/<target>, коммит и push в ветку MR; итог строкой в ответ."""
+    from orchestrator.agents.inbox import status
+
+    note = _restore(ctx, c)
+    status.say(ctx, c.to, note)
+    return {"restore": note}
+
+
+def _restore(ctx, c) -> str:
     from orchestrator.agents.taskctx import lockdir
     from orchestrator.services.vcs.checkout import RepoBusy
     from orchestrator.services.vcs.net import git_authurl, push_branch
     from orchestrator.services.vcs.repo import ensure_repo, repo_lock
 
-    mr, gl = c.mr, ctx.services.gitlab
+    mr, gl = c.tgt["mr"], ctx.services.gitlab
     paths, ref = parse(c.arg)
     ref = ref or mr.get("target") or (gl.default_branch(mr["project"]))
     branch = mr.get("branch", "")
@@ -55,15 +63,15 @@ def restore_in_thread(ctx, c) -> dict:
         with repo_lock(lockdir(ctx), mr["project"], wait=False):
             wt = ensure_repo(ctx.settings, gl, mr["project"], branch, ctx.log)
             if not wt:
-                return {"note": f"не откатил: нет чекаута ветки {branch}"}
+                return f"не откатил: нет чекаута ветки {branch}"
             missing = [p for p in paths if run_git(wt, "cat-file", "-e", f"origin/{ref}:{p}").returncode != 0]
             if missing:
-                return {"note": f"не откатил: в {ref} нет {', '.join(missing)}"}
+                return f"не откатил: в {ref} нет {', '.join(missing)}"
             r = run_git(wt, "checkout", f"origin/{ref}", "--", *paths)
             if r.returncode != 0:
-                return {"note": f"не откатил: {(r.stderr or '').strip()[-200:]}"}
+                return f"не откатил: {(r.stderr or '').strip()[-200:]}"
             if not run_git(wt, "diff", "--cached", "--name-only").stdout.strip():
-                return {"note": f"{', '.join(paths)} уже как в {ref} — коммитить нечего"}
+                return f"{', '.join(paths)} уже как в {ref} — коммитить нечего"
             msg = f"Restore {', '.join(paths)} from {ref}"
             run_git(wt, "commit", "-q", "--no-verify", "-m", msg)
             sha = run_git(wt, "rev-parse", "HEAD").stdout.strip()
@@ -76,9 +84,9 @@ def restore_in_thread(ctx, c) -> dict:
                 detail=lambda ok: f"{branch} → {sha[:12]} ({msg})" if ok else f"{branch}: push не удался",
             )
     except RepoBusy:
-        return {"note": "репа сейчас занята другой работой демона — повтори команду чуть позже"}
+        return "репа сейчас занята другой работой демона — повтори команду чуть позже"
     if ok is None:
-        return {"note": f"dry: откатил бы {', '.join(paths)} к {ref}"}
+        return f"dry: откатил бы {', '.join(paths)} к {ref}"
     if not ok:
-        return {"note": f"откатил {', '.join(paths)} к {ref} локально, но push не прошёл — повтори позже"}
-    return {"note": f"вернул {', '.join(paths)} к версии {ref}: коммит `{sha[:9]}` в {branch}"}
+        return f"откатил {', '.join(paths)} к {ref} локально, но push не прошёл — повтори позже"
+    return f"вернул {', '.join(paths)} к версии {ref}: коммит `{sha[:9]}` в {branch}"
