@@ -23,7 +23,7 @@ from orchestrator.core.slots import session_busy, session_chain
 from orchestrator.services import units
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, lockdir, workspace
-from orchestrator.agents.inbox import act, core, sessions
+from orchestrator.agents.inbox import act, core, sessions, status
 
 
 def mode(ctx) -> str:
@@ -128,9 +128,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     route = sessions.route(ctx, eng, who=msg.get("author", "?"), thread=thread, query=query, cat=cat, owner=False)
     if not route.get("help"):
         return _stay_silent(ctx, msg, query, route)
-    from orchestrator.agents.inbox import status
-
-    status.begin(ctx, msg)  # помогу — 👀; строки ниже (_send) — одним сообщением в конце (inbox/status)
+    status.begin(ctx, status.mm(msg))  # помогу — 👀; строки ниже (_send) — одним сообщением в конце (inbox/status)
     key = sessions.resolve(ctx, msg, posts, index) or str(route.get("session") or "").strip()
     tgt = sessions.target(index, key, msg)
     mr, ticket = tgt["mr"], tgt["ticket"]
@@ -186,7 +184,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
         ctx.services.mattermost.permalink(msg["post_id"]),
         dry=ctx.dry_run,
     )
-    status.finish(ctx, msg, "", quiet=True)  # одно сообщение: ответ / «взял»; нечего — молча (👀 до итога работы)
+    status.finish(ctx, status.mm(msg), "", quiet=True)  # одно сообщение: ответ / «взял»; нечего — молча (👀 до итога работы)
     core.mark(ctx, "chat", msg["post_id"], *msg.get("ids", []))
     return {"post": msg["post_id"], "mention": v, "session": tgt["skey"]}
 
@@ -221,7 +219,7 @@ def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: 
         act.queue_work(
             ctx,
             msg["post_id"],
-            [{"n": 1, "task": d["task"], "to": act.to_mm(msg)}],
+            [{"n": 1, "task": d["task"], "to": status.mm(msg)}],
             skey=tgt["skey"],
             ticket=ticket,
             mr=mr if v == "fix" else None,
@@ -269,7 +267,7 @@ def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
         act.queue_work(
             ctx,
             f"{msg['post_id']}#{n}",
-            [{"n": 1, "task": f["task"], "to": act.to_mm(msg)}],
+            [{"n": 1, "task": f["task"], "to": status.mm(msg)}],
             skey=tgt["skey"],
             ticket=tgt["ticket"],
             mr=tgt["mr"],

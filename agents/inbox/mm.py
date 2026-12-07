@@ -166,7 +166,7 @@ def _mention_reply(ctx, msg) -> dict:
     try:
         return mention.handle(ctx, msg, msg["text"].strip(), thread)
     except BaseException:
-        status.drop(msg)  # копленное не публикуем: повтор / пометка решат ниже
+        status.drop(status.mm(msg))  # копленное не публикуем: повтор / пометка решат ниже
         raise
 
 
@@ -205,18 +205,18 @@ def handle_one(ctx, msg):
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
     from orchestrator.agents.inbox import status
 
-    status.begin(ctx, msg)  # 👀 и «Смотрю…»; строки действий хода — в один ответ (inbox/status)
+    status.begin(ctx, status.mm(msg))  # 👀 и «Смотрю…»; строки действий хода — в один ответ (inbox/status)
     try:
         out = answer(ctx, msg, query)
     except SkipItem:
-        status.drop(msg)
+        status.drop(status.mm(msg))
         raise
     except Exception as e:  # noqa: BLE001 — сообщение не теряем, но и не крутим ход модели каждую минуту
-        status.drop(msg)
+        status.drop(status.mm(msg))
         _give_up_after(ctx, msg, query, e)
         raise
-    if status.active(msg):  # ход без итогового текста (одни действия) — их строки одним сообщением
-        out["chars"] = status.finish(ctx, msg, "")
+    if status.active(status.mm(msg)):  # ход без итогового текста (одни действия) — их строки одним сообщением
+        out["chars"] = status.finish(ctx, status.mm(msg), "")
     if "chars" in out:
         core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
         ctx.ledger.audit(
@@ -240,7 +240,7 @@ def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
         core.mark(ctx, "chat", msg["post_id"])
         from orchestrator.agents.inbox import status
 
-        status.finish(ctx, msg, f"не получилось ({n} попытки): {why}", ok=False)
+        status.finish(ctx, status.mm(msg), f"не получилось ({n} попытки): {why}", ok=False)
 
 
 @queue.handler(WORK_KIND)

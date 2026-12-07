@@ -338,7 +338,7 @@ class TestFlow(unittest.TestCase):
         # 05.12 adcu!3047: «Взял» в тред — ack-нота в ledger, итог работы правит её, а не пишет вторую
         from orchestrator.agents.inbox import status
 
-        ack = json.loads(self.ledger.get_state(status.ACK + status.gl_key("g/lmb!150", "t2")) or "{}")
+        ack = json.loads(self.ledger.get_state(status.ACK + status.key(status.gl("g/lmb!150", "t2"))) or "{}")
         self.assertTrue(ack.get("ack"))
 
     def _other_mr_index(self):
@@ -369,7 +369,7 @@ class TestFlow(unittest.TestCase):
         from orchestrator.agents.inbox import status
 
         # «Поправил…» — не ack: итог работы в lmb!182 придёт отдельной нотой, а не затрёт эту
-        self.assertFalse(self.ledger.get_state(status.ACK + status.gl_key("g/lmb!150", "t1")))
+        self.assertFalse(self.ledger.get_state(status.ACK + status.key(status.gl("g/lmb!150", "t1"))))
 
     def test_fix_not_landed_leaves_other_mrs_alone(self):
         tri = {

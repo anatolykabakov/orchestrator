@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.agents.care.ride import ride_port as RP
-from orchestrator.agents.inbox import act
+from orchestrator.agents.inbox import act, status
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -94,7 +94,7 @@ class TestPort(_Base):
 
 class TestRunWork(_Base):
     def test_fix_goes_to_task_mr_and_is_ported(self):
-        item = {"n": 1, "task": "поправь комментарий", "to": act.to_gl(RIDE["id"], "t1")}
+        item = {"n": 1, "task": "поправь комментарий", "to": status.gl(RIDE["id"], "t1")}
         seen = {}
 
         def execute(ctx, eng, sid, mr, prompt_for, tag, message_for=None, ns=()):

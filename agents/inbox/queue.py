@@ -37,7 +37,8 @@ def enqueue(ctx, kind: str, key: str, payload: dict) -> int | None:
     wid = ctx.ledger.work_enqueue(kind, key, json.dumps(payload, ensure_ascii=False))
     from orchestrator.agents.inbox import status
 
-    status.pending(payload)  # ход по запросу поставил работу: заглушка станет «Взял в работу», итог — потом
+    for to in status.addresses(payload):  # ход по просьбе поставил работу: ответ станет «Взял в работу», итог — потом
+        status.pending(to)
     if wid:  # повторная постановка (уже в очереди) — не событие: 114 из 227 записей work.queued были dup (ревью 26.11)
         ctx.ledger.audit("work.queued", f"{kind} {key}", "ok", str(wid), run_id=ctx.run_id)
     return wid
@@ -52,24 +53,15 @@ def _settle_failed(ctx, row, why: str) -> None:
     except ValueError:
         return
     seen = set()
-    for it in (
-        payload.get("items") or [{"to": {"mm": payload}}] if "post_id" in payload else payload.get("items") or []
-    ):
-        to = (it or {}).get("to") or {}
-        g = to.get("gl")
-        if g and g.get("mr") and g.get("thread") and (g["mr"], g["thread"]) not in seen:
-            seen.add((g["mr"], g["thread"]))
-            # 05.12 adcu!3047: «Взял: <другой MR>» в треде — итог ставит очередь; строка сдалась — закрываем и его
-            try:
-                status.finish_gl(ctx, g["mr"], g["thread"], f"Не получилось: {why}", ok=False)
-            except Exception:  # noqa: BLE001 — человеку уходит отчёт и так
-                pass
-        to = to.get("mm")
-        if to and to.get("post_id") and to.get("channel_id"):
-            try:
-                status.finish(ctx, to, f"Не получилось: {why}", ok=False)
-            except Exception:  # noqa: BLE001 — человеку уходит отчёт и так
-                pass
+    for to in status.addresses(payload):
+        if "jira" in to or status.key(to) in seen:  # Jira — отчёт мне, в тикет «не получилось» не пишем
+            continue
+        seen.add(status.key(to))
+        # 05.12 adcu!3047: «Взял: <другой MR>» в треде — итог ставит очередь; строка сдалась — закрываем и его
+        try:
+            status.finish(ctx, to, f"Не получилось: {why}", ok=False)
+        except Exception:  # noqa: BLE001 — человеку уходит отчёт и так
+            pass
 
 
 def take(ctx, _p):

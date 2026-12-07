@@ -40,6 +40,7 @@ class Ctx(SimpleNamespace):
 
 class TestChatStatus(unittest.TestCase):
     MSG = {"post_id": "u1", "channel_id": "c1", "root_id": ""}
+    TO = status.mm(MSG)
 
     def setUp(self):
         self.mm = FakeMM()
@@ -52,22 +53,22 @@ class TestChatStatus(unittest.TestCase):
         )
 
     def test_quick_answer_is_one_message_with_action_lines(self):
-        status.begin(self.ctx, self.MSG)
+        status.begin(self.ctx, self.TO)
         self.assertEqual(self.mm.posts, {})  # без заглушки
         self.assertIn(("u1", "eyes"), self.mm.reactions)
-        status.note(self.ctx, self.MSG, "не делаю «ticket»: не просили")
-        status.finish(self.ctx, self.MSG, "Ответ.")
+        status.say(self.ctx, self.TO, "не делаю «ticket»: не просили")
+        status.finish(self.ctx, self.TO, "Ответ.")
         self.assertEqual(list(self.mm.posts.values()), ["Ответ.\n\nне делаю «ticket»: не просили"])
         self.assertEqual(self.mm.reactions, {("u1", "white_check_mark")})
 
     def test_queued_work_keeps_placeholder_until_result(self):
-        status.begin(self.ctx, self.MSG)
-        status.note(self.ctx, self.MSG, "взял: MR в appware — итог напишу сюда")
-        status.pending({"items": [{"to": {"mm": self.MSG}}]})
-        status.finish(self.ctx, self.MSG, "Сделаю.")
+        status.begin(self.ctx, self.TO)
+        status.say(self.ctx, self.TO, "взял: MR в appware — итог напишу сюда")
+        status.pending(self.TO)
+        status.finish(self.ctx, self.TO, "Сделаю.")
         self.assertEqual(list(self.mm.posts.values()), ["Сделаю.\n\nвзял: MR в appware — итог напишу сюда"])
         self.assertIn(("u1", "eyes"), self.mm.reactions)  # работа идёт
-        status.finish(self.ctx, self.MSG, "Сделал: MR !1")  # итог из очереди (другой прогон — хода нет)
+        status.finish(self.ctx, self.TO, "Сделал: MR !1")  # итог из очереди (другой прогон — хода нет)
         self.assertEqual(list(self.mm.posts.values()), ["Сделал: MR !1"])  # «взял…» поправлен на итог, не новый пост
         self.assertEqual(self.mm.n, 1)
         self.assertEqual(self.mm.reactions, {("u1", "white_check_mark")})
@@ -79,15 +80,15 @@ class TestChatStatus(unittest.TestCase):
         open(png, "wb").write(b"x" * 10)
         os.environ["ORC_PLOTS_DIR"] = plots
         self.addCleanup(os.environ.pop, "ORC_PLOTS_DIR", None)
-        status.begin(self.ctx, self.MSG)
-        status.pending({"items": [{"to": {"mm": self.MSG}}]})
-        status.finish(self.ctx, self.MSG, "Взял в работу")
+        status.begin(self.ctx, self.TO)
+        status.pending(self.TO)
+        status.finish(self.ctx, self.TO, "Взял в работу")
         with self.assertRaises(ValueError):  # чужие файлы не прикладываются
-            status.attach(self.ctx, self.MSG, "/etc/passwd")
+            status.attach(self.ctx, self.TO, "/etc/passwd")
         with self.assertRaises(ValueError):
-            status.attach(self.ctx, self.MSG, os.path.join(plots, "..", "secrets.env"))
-        status.attach(self.ctx, self.MSG, png)  # фоновый ход (run_queued): хода begin нет — заводится
-        status.finish(self.ctx, self.MSG, "Период IMU ровный")
+            status.attach(self.ctx, self.TO, os.path.join(plots, "..", "secrets.env"))
+        status.attach(self.ctx, self.TO, png)  # фоновый ход (run_queued): хода begin нет — заводится
+        status.finish(self.ctx, self.TO, "Период IMU ровный")
         self.assertEqual(self.mm.posts["bot1"], "итог — ниже ↓")
         self.assertEqual(self.mm.posts["bot2"], "Период IMU ровный")
         self.assertEqual(self.mm.files, {"bot2": [os.path.realpath(png)]})
@@ -113,10 +114,10 @@ class TestChatStatus(unittest.TestCase):
         self.assertEqual(self.mm.files[pid], [os.path.realpath(png)])
 
     def test_failure_marks_x(self):
-        status.begin(self.ctx, self.MSG)
-        status.drop(self.MSG)  # промежуточный сбой: ничего не пишем, 👀 остаётся
+        status.begin(self.ctx, self.TO)
+        status.drop(self.TO)  # промежуточный сбой: ничего не пишем, 👀 остаётся
         self.assertEqual(self.mm.posts, {})
-        status.finish(self.ctx, self.MSG, "не получилось (3 попытки): X", ok=False)
+        status.finish(self.ctx, self.TO, "не получилось (3 попытки): X", ok=False)
         self.assertEqual(list(self.mm.posts.values()), ["не получилось (3 попытки): X"])
         self.assertEqual(self.mm.reactions, {("u1", "x")})
 
@@ -146,28 +147,29 @@ class TestGitlabAndMention(TestChatStatus):
     def test_gl_fix_reply_becomes_result_and_keeps_agent_mark(self):
         gl = FakeGL()
         self.ctx.services.gitlab = gl
-        status.begin_gl(self.ctx, "g/p!1", "t1", 77)
+        to = status.gl("g/p!1", "t1")
+        status.begin(self.ctx, to, note=77)
         self.assertIn(("77", "eyes"), gl.awards)
-        status.pending({"items": [{"to": {"gl": {"mr": "g/p!1", "thread": "t1"}}}]})
-        status.finish_gl(self.ctx, "g/p!1", "t1", "Взял правку")
-        status.finish_gl(self.ctx, "g/p!1", "t1", "Сделал: abc123")
+        status.pending(to)
+        status.finish(self.ctx, to, "Взял правку")
+        status.finish(self.ctx, to, "Сделал: abc123")
         self.assertEqual(gl.n, 1)  # одна нота: «взял» поправлена на итог
         self.assertEqual(gl.notes["1"], "Сделал: abc123\n\n<!--qwen-agent-->")  # метка бота на месте
         self.assertEqual(gl.awards, {("77", "white_check_mark")})
 
     def test_mention_queued_work_is_silent_until_result(self):
-        status.begin(self.ctx, self.MSG)
-        status.pending({"items": [{"to": {"mm": self.MSG}}]})
-        self.assertEqual(status.finish(self.ctx, self.MSG, "", quiet=True), 0)
+        status.begin(self.ctx, self.TO)
+        status.pending(self.TO)
+        self.assertEqual(status.finish(self.ctx, self.TO, "", quiet=True), 0)
         self.assertEqual(self.mm.posts, {})
         self.assertIn(("u1", "eyes"), self.mm.reactions)  # работа идёт
-        status.finish(self.ctx, self.MSG, "Сделал: X")
+        status.finish(self.ctx, self.TO, "Сделал: X")
         self.assertEqual(list(self.mm.posts.values()), ["Сделал: X"])
         self.assertEqual(self.mm.reactions, {("u1", "white_check_mark")})
 
     def test_mention_handed_to_owner_drops_eyes(self):
-        status.begin(self.ctx, self.MSG)
-        status.finish(self.ctx, self.MSG, "", quiet=True)
+        status.begin(self.ctx, self.TO)
+        status.finish(self.ctx, self.TO, "", quiet=True)
         self.assertEqual((self.mm.posts, self.mm.reactions), ({}, set()))
 
 

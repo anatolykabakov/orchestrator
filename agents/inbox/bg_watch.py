@@ -23,6 +23,8 @@ import hashlib
 import json
 import time
 
+from orchestrator.agents.inbox import status
+
 PREFIX = "bgwatch."
 WAIT_S = 4 * 3600
 MAX_ROUNDS = 3
@@ -98,14 +100,7 @@ def due(ctx, trigger: str, seen=lambda key: False) -> list[dict]:
             if ready:
                 parts.append("готово: " + "; ".join(r.splitlines()[0] for r in ready))
             parts.append("Что делать дальше — скажи в этом треде (например, после починки — повтори команду).")
-            text = "\n\n".join(parts) + "\n\n" + getattr(gl, "AGENT_MARK", "")
-            ctx.effect(
-                "bg_watch reply",
-                f"{mr['id']}#{thread}",
-                lambda m=mr["id"], t=thread, x=text: gl.reply_thread(m, t, x, role="chat"),
-                audit="gitlab_chat.bg_fail",
-                detail=", ".join(w["ids"])[:60],
-            )
+            status.say(ctx, status.gl(mr["id"], thread), "\n\n".join(parts))
             if not ctx.dry_run:
                 ctx.ledger.del_state(key)
             continue

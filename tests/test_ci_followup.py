@@ -4,6 +4,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 from orchestrator.agents.care.mr import pipeline as P
@@ -62,12 +63,8 @@ class TestCiFollowup(unittest.TestCase):
         self.ev = {"payload": {"mr": self.mr}}
 
     def run_ev(self):
-        orig = act._say
-        act._say = lambda ctx, to, text: self.said.append(text)
-        try:
+        with mock.patch.object(act.status, "say", lambda ctx, to, text: self.said.append(text)):
             return act._ci_followup(self.ctx, self.ev)
-        finally:
-            act._say = orig
 
     def test_red_told_once_then_green_clears(self):
         self.run_ev()

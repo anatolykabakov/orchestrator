@@ -1,97 +1,179 @@
-"""Где запрос из Mattermost: одно сообщение демона в треде (по мотивам Ack в atom-orchestra, kit/chat/status.py).
+"""Ответ на просьбу: куда (адрес `to`) и как — одно сообщение демона на просьбу.
 
-28.11 (тред adas-aw): на одну просьбу демон писал четыре сообщения — каждый отказ действия («не делаю…»,
-«не беру…») и ответ модели отдельно, у долгой работы ещё «Взял…» и потом «Сделал…». Теперь:
-- begin — 👀 на запросе (видно, что взят, ещё до ответа);
-- пока идёт ход, строки действий (_send: отказы, «взял правку», ошибки) не публикуются — копятся (note);
-- finish — ответ модели и строки действий ОДНИМ новым сообщением (уведомление приходит), 👀 → ✅ / ❌;
-- ход поставил работу в очередь (queue.enqueue → pending) — его ответ («Взял в работу: …») запоминается, 👀 остаётся;
-  итог работы (act / run_queued / mm_work) — тот же finish: ЭТО ЖЕ сообщение правится на результат, 👀 → ✅ / ❌.
-Удалять посты наша учётка в Mattermost не может (403) — поэтому без заглушки «Смотрю…» (в orchestra её удаляет
-бот-аккаунт) и итог долгой работы — правкой «Взял…», а не новым постом. Реакции и правка — любезность: сбой
-пишется в лог и запрос не роняет. Состояние — в ledger (chat.ack.<post>), чтобы его нашла очередь work.
+Адрес — откуда пришла просьба: тред Mattermost (`mm`), тред MR GitLab (`gl`), комментарий тикета Jira (`jira`).
+Действия чата и очередь work отвечают по адресу, не зная, какой это вход.
+
+28.11 (тред adas-aw): на одну просьбу демон писал четыре сообщения — каждый отказ действия и ответ модели отдельно,
+у долгой работы ещё «Взял…» и потом «Сделал…». Теперь:
+- begin — 👀 на просьбе (видно, что взята, ещё до ответа);
+- пока идёт ход, строки действий (say: отказы, «взял правку», ошибки) не публикуются — копятся;
+- finish — ответ модели и строки действий ОДНИМ сообщением, 👀 → ✅ / ❌;
+- ход поставил работу в очередь (pending) — его ответ («Взял в работу: …») запоминается, 👀 остаётся; итог работы —
+  тот же finish: ЭТО ЖЕ сообщение правится на результат.
+Удалять посты наша учётка не может (403) — поэтому без заглушки «Смотрю…», и итог долгой работы — правкой «Взял…».
+Реакции и правка — любезность: сбой пишется в лог и просьбу не роняет. Состояние — в ledger (chat.ack.<ключ>),
+чтобы его нашла очередь work в другом прогоне.
 """
 
 from __future__ import annotations
 
+import json
+import os
+
 ACK = "chat.ack."
 EYES, DONE, FAIL = "eyes", "white_check_mark", "x"
-_TURN: dict[str, dict] = {}  # post_id → {"notes": [...], "pending": bool, "files": [пути]} — ход в этом процессе
+_TURN: dict[str, dict] = {}  # ключ просьбы → {"notes": [...], "pending": bool, "files": [пути]} — ход в этом процессе
 
 
-def _pid(msg: dict) -> str:
-    return (msg or {}).get("post_id", "") or ""
+# --- адрес -----------------------------------------------------------------------------------------------------------
+def mm(msg: dict) -> dict:
+    """Тред Mattermost: пост просьбы."""
+    return {"mm": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "thread", "author", "text")}}
 
 
-def _mm(ctx):
-    return ctx.services.mattermost
+def gl(mr_id: str, thread: str, seen: str = "") -> dict:
+    """Тред MR GitLab. seen — ключ дедупа glc реплики-команды (done помечает её обработанной)."""
+    return {"gl": {"mr": mr_id, "thread": thread, **({"seen": seen} if seen else {})}}
+
+
+def jira(key: str, c: dict) -> dict:
+    """Комментарий тикета Jira (ответ — комментарием с упоминанием автора)."""
+    return {
+        "jira": {
+            "key": key,
+            **{k: c.get(k) for k in ("id", "author", "login", "mine")},
+            "body": (c.get("body") or "")[:300],
+        }
+    }
+
+
+def key(to: dict) -> str:
+    """Ключ просьбы: состояние ответа, очередь, дедуп."""
+    if "mm" in to:
+        return to["mm"].get("post_id") or ""
+    if "gl" in to:
+        return f"gl:{to['gl']['mr']}#{to['gl']['thread']}"
+    return f"jira:{to['jira']['key']}#{to['jira'].get('id', '')}"
+
+
+def who(to: dict) -> str:
+    v = next(iter(to.values()))
+    return v.get("author") or v.get("login") or "владельца"
+
+
+def where(to: dict) -> str:
+    if "jira" in to:
+        return f"Jira {to['jira']['key']}"
+    if "gl" in to:
+        return f"тред {to['gl']['mr']}"
+    return "тред MM"
+
+
+# --- каналы: как написать, поправить и отметить реакцией ---------------------------------------------------------------
+class _MM:
+    def __init__(self, ctx, to):
+        self.ctx, self.m, self.api = ctx, to["mm"], ctx.services.mattermost
+
+    def post(self, text, files=None) -> str:
+        extra = {"files": files} if files else {}
+        pid = self.ctx.effect(
+            "reply mattermost",
+            self.m.get("post_id"),
+            lambda: self.api.reply(self.m["channel_id"], text, root_id=self.m.get("root_id") or None, **extra),
+            audit="mm.reply",
+            detail=text[:80] + (f" (+{len(files)} влож.)" if files else ""),
+        )
+        return pid if isinstance(pid, str) else ""
+
+    def edit(self, post_id, text):
+        self.api.edit(post_id, text)
+
+    def react(self, target, emoji, on=True):
+        (self.api.react if on else self.api.unreact)(target, emoji)
+
+
+class _GL:
+    def __init__(self, ctx, to):
+        self.ctx, self.g, self.api = ctx, to["gl"], ctx.services.gitlab
+
+    def _marked(self, text):  # реплики ассистента помечены: qwen_threads не примет их за состояние треда
+        mark = getattr(self.api, "AGENT_MARK", "")
+        return text + ("\n\n" + mark if mark else "")
+
+    def post(self, text, files=None) -> str:
+        g = self.g
+        r = self.ctx.effect(
+            "gitlab_chat reply",
+            f"{g['mr']}#{g['thread']}",
+            lambda: self.api.reply_thread(g["mr"], g["thread"], self._marked(text), role="chat"),
+            audit="gitlab_chat.reply",
+            detail=text[:60],
+        )
+        return r if isinstance(r, str) else ""
+
+    def edit(self, note_id, text):
+        self.api.edit_note(self.g["mr"], note_id, self._marked(text), role="chat")
+
+    def react(self, target, emoji, on=True):
+        (self.api.react_note if on else self.api.unreact_note)(self.g["mr"], str(target), emoji)
+
+
+def _channel(ctx, to):
+    return _MM(ctx, to) if "mm" in to else _GL(ctx, to)
 
 
 def _courtesy(ctx, what: str, fn):
     try:
         return fn()
-    except Exception as e:  # noqa: BLE001 — реакция/заглушка не роняют запрос
+    except Exception as e:  # noqa: BLE001 — реакция/правка не роняют просьбу
         ctx.log.warn(f"chat status: {what} — {type(e).__name__}: {str(e)[:120]}")
         return None
 
 
-def _state(ctx, pid: str) -> dict:
+def _state(ctx, k: str) -> dict:
     try:
-        return ctx.ledger.get_json(ACK + pid, None) or {}
+        return ctx.ledger.get_json(ACK + k, None) or {}
     except Exception:  # noqa: BLE001 — фейковый ledger в тестах
         return {}
 
 
-def _save(ctx, pid: str, st: dict) -> None:
-    import json
-
+def _save(ctx, k: str, st: dict) -> None:
     if hasattr(ctx.ledger, "set_state"):
-        ctx.ledger.set_state(ACK + pid, json.dumps(st) if st else "")
+        ctx.ledger.set_state(ACK + k, json.dumps(st) if st else "")
 
 
-def _post(ctx, msg: dict, text: str, files: list | None = None) -> str:
-    """Сообщение в тред запроса (шлюз эффекта: dry → лог) → id поста ('' — не узнали). files — пути вложений."""
-    mm = _mm(ctx)
-    extra = {"files": files} if files else {}
-    pid = ctx.effect(
-        "reply mattermost",
-        _pid(msg),
-        lambda: mm.reply(msg["channel_id"], text, root_id=msg.get("root_id") or None, **extra),
-        audit="mm.reply",
-        detail=text[:80] + (f" (+{len(files)} влож.)" if files else ""),
-    )
-    return pid if isinstance(pid, str) else ""
-
-
-def begin(ctx, msg: dict) -> None:
-    """Запрос взят: 👀. Строки действий хода — в общий ответ (note)."""
-    pid = _pid(msg)
-    if not pid:
+# --- ход по просьбе ----------------------------------------------------------------------------------------------------
+def begin(ctx, to: dict, note: str = "") -> None:
+    """Просьба взята: 👀 на ней (пост MM / нота-команда GitLab — note). Строки действий хода — в общий ответ."""
+    k = key(to)
+    _TURN[k] = {"notes": [], "pending": False}
+    target = to["mm"].get("post_id") if "mm" in to else str(note or "")
+    if "jira" in to or not target or ctx.dry_run or _state(ctx, k).get("eyes"):
         return
-    _TURN[pid] = {"notes": [], "pending": False}
-    mm = _mm(ctx)
-    if ctx.dry_run or _state(ctx, pid).get("eyes"):
-        return
-    _courtesy(ctx, f"👀 на {pid}", lambda: mm.react(pid, EYES))
-    _save(ctx, pid, {**_state(ctx, pid), "eyes": True})
+    if _courtesy(ctx, f"👀 на {k}", lambda: _channel(ctx, to).react(target, EYES) or True):
+        _save(ctx, k, {**_state(ctx, k), "note": target, "eyes": True})
 
 
-def note(ctx, msg: dict, text: str) -> bool:
-    """Строка действия во время хода — в общий ответ, не отдельным сообщением. False — хода нет (шлём сразу)."""
-    t = _TURN.get(_pid(msg))
-    if t is None:
-        return False
-    t["notes"].append(text.strip())
-    return True
+def say(ctx, to: dict, text: str) -> None:
+    """Строка по просьбе: во время хода — в общий ответ, иначе — отдельным сообщением."""
+    t = _TURN.get(key(to))
+    if t is not None:
+        t["notes"].append(text.strip())
+    elif "jira" in to:
+        from orchestrator.agents.inbox.jira import _answer
+
+        _answer(ctx, to["jira"]["key"], to["jira"], text)
+    else:
+        _channel(ctx, to).post(text)
 
 
-def attach(ctx, msg: dict, path: str) -> str:
-    """Файл из var/plots (orcbags bag_plot/bag_export) — вложением в итог хода. → путь; чужой путь — ValueError.
+def attach(ctx, to: dict, path: str) -> str:
+    """Файл из var/plots (orcbags bag_plot/bag_export) — вложением в итог хода (только MM). → путь; чужой — ValueError.
     Модель путь называет, код проверяет: в тред уходит только то, что выложили наши инструменты."""
-    import os
-
     from orchestrator.services.bags.plot import plots_dir
 
+    if "mm" not in to:
+        raise ValueError("вложения — только в тред Mattermost")
     root = os.path.realpath(plots_dir())
     real = os.path.realpath(os.path.expanduser(path.strip()))
     if os.path.commonpath([root, real]) != root or not os.path.isfile(real):
@@ -99,135 +181,87 @@ def attach(ctx, msg: dict, path: str) -> str:
     mb = os.path.getsize(real) / 1e6
     if mb > float(ctx.settings.get("chat.attach_max_mb", 50)):
         raise ValueError(f"{os.path.basename(real)}: {mb:.0f} МБ — больше chat.attach_max_mb, сузь окно/поля")
-    files = _TURN.setdefault(_pid(msg), {"notes": [], "pending": False}).setdefault("files", [])
+    files = _TURN.setdefault(key(to), {"notes": [], "pending": False}).setdefault("files", [])
     if real not in files and len(files) < 10:  # больше 10 вложений в пост Mattermost не берёт
         files.append(real)
     return real
 
 
-def pending(payload: dict) -> None:
-    """Ход поставил работу в очередь (queue.enqueue): итог придёт позже — заглушка станет «Взял в работу»."""
-    for pid in _posts_of(payload):
-        if pid in _TURN:
-            _TURN[pid]["pending"] = True
+def pending(to: dict) -> None:
+    """Итог придёт позже (работа в очереди, фон стенда): ответ хода станет «Взял в работу», 👀 остаётся."""
+    if key(to) in _TURN:
+        _TURN[key(to)]["pending"] = True
 
 
-def _posts_of(payload: dict) -> set[str]:
-    out = {payload.get("post_id", "")} if isinstance(payload, dict) else set()
-    for it in (payload or {}).get("items") or []:
-        to = (it or {}).get("to") or {}
-        out.add((to.get("mm") or {}).get("post_id", ""))
-        if to.get("gl"):
-            out.add(gl_key(to["gl"].get("mr", ""), to["gl"].get("thread", "")))
-    return {p for p in out if p}
+def addresses(payload: dict) -> list[dict]:
+    """Адреса ответа задания очереди: свой (to) и у пунктов (items[].to)."""
+    out = [it["to"] for it in (payload or {}).get("items") or [] if it.get("to")]
+    return out + ([payload["to"]] if (payload or {}).get("to") else [])
 
 
-def finish(ctx, msg: dict, text: str, ok: bool = True, quiet: bool = False) -> int:
+def finish(ctx, to: dict, text: str, ok: bool = True, quiet: bool = False) -> int:
     """Итог хода/работы одним сообщением. → длина ответа.
-    Ход поставил работу — ответ хода новым сообщением («Взял в работу…»), запомнен, 👀 остаётся.
+    Ход поставил работу — ответ новым сообщением («Взял в работу…»), запомнен, 👀 остаётся.
     Итог работы, когда «Взял…» есть, — правка его на результат; иначе — новое сообщение; 👀 → ✅ / ❌."""
-    pid = _pid(msg)
-    turn = _TURN.pop(pid, None)
+    k = key(to)
+    turn = _TURN.pop(k, None)
     notes = [n for n in (turn or {}).get("notes", []) if n]
     files = (turn or {}).get("files") or []
     body = "\n\n".join(x for x in [(text or "").strip(), "\n".join(notes)] if x)
-    if not body and not files and quiet:  # сказать в тред нечего (упоминание: работа в очереди / к владельцу)
-        st = _state(ctx, pid) if pid else {}
+    if "jira" in to:
+        if body:
+            say(ctx, to, body)
+        return len(body)
+    st = _state(ctx, k)
+    ch = _channel(ctx, to)
+    target = st.get("note") or (to["mm"].get("post_id") if "mm" in to else "")  # на чём 👀
+    if not body and not files and quiet:  # сказать нечего (упоминание: работа в очереди / к владельцу)
         if not (turn and turn["pending"]) and st and not ctx.dry_run:
-            if st.get("eyes") and hasattr(_mm(ctx), "unreact"):
-                _courtesy(ctx, "снять 👀", lambda: _mm(ctx).unreact(pid, EYES))
-            _save(ctx, pid, {})
+            if st.get("eyes"):
+                _courtesy(ctx, "снять 👀", lambda: ch.react(target, EYES, on=False))
+            _save(ctx, k, {})
         return 0
-    body = body or ("📎" if files else "(пустой ответ — переспроси)")
-    body = body[: ctx.settings.get("chat.max_reply_chars", 8000)]
-    st = _state(ctx, pid) if pid else {}
-    mm = _mm(ctx)
+    body = (body or ("📎" if files else "(пустой ответ — переспроси)"))[: ctx.settings.get("chat.max_reply_chars", 8000)]
     if turn and turn["pending"]:
-        new = _post(ctx, msg, body, files)
+        new = ch.post(body, files)
         if new and not ctx.dry_run:
-            _save(ctx, pid, {**st, "ack": new})
+            _save(ctx, k, {**st, "ack": new})
         return len(body)
     edited = False
     if st.get("ack") and not ctx.dry_run:
         # к правке вложение не добавить — с файлами итог новым сообщением, «взял» указывает на него
-        say = "итог — ниже ↓" if files else body
-        edited = bool(_courtesy(ctx, "«взял» → итог", lambda: mm.edit(st["ack"], say) or True)) and not files
+        say_ = "итог — ниже ↓" if files else body
+        edited = bool(_courtesy(ctx, "«взял» → итог", lambda: ch.edit(st["ack"], say_) or True)) and not files
     if not edited:
-        _post(ctx, msg, body, files)
+        ch.post(body, files)
     if st and not ctx.dry_run:
         if st.get("eyes"):
-            _courtesy(ctx, "итог-реакция", lambda: mm.react(pid, DONE if ok else FAIL))
-            _courtesy(ctx, "снять 👀", lambda: mm.unreact(pid, EYES))
-        _save(ctx, pid, {})
+            _courtesy(ctx, "итог-реакция", lambda: ch.react(target, DONE if ok else FAIL))
+            _courtesy(ctx, "снять 👀", lambda: ch.react(target, EYES, on=False))
+        _save(ctx, k, {})
     return len(body)
 
 
-def drop(msg: dict) -> None:
-    """Ход сорвался и повторится: копленное не публикуем, заглушка и 👀 остаются (как в orchestra)."""
-    _TURN.pop(_pid(msg), None)
+def remember_ack(ctx, to: dict, note_id: str) -> None:
+    """Своё «Взял…», отправленное мимо хода (триаж: «Взял: правки в другие MR»), — итог работы поправит его."""
+    if note_id and not ctx.dry_run:
+        _save(ctx, key(to), {**_state(ctx, key(to)), "ack": str(note_id)})
 
 
-def active(msg: dict) -> bool:
-    return _pid(msg) in _TURN
+def drop(to: dict) -> None:
+    """Ход сорвался и повторится: копленное не публикуем, 👀 остаётся."""
+    _TURN.pop(key(to), None)
 
 
-# --- треды @qwen в GitLab MR: то же, реакции — award emoji на ноте-команде, «взял…» — правка своей ноты ---------
-def gl_key(mr_id: str, thread: str) -> str:
-    return f"gl:{mr_id}#{thread}"
+def active(to: dict) -> bool:
+    return key(to) in _TURN
 
 
-def begin_gl(ctx, mr_id: str, thread: str, note_id) -> None:
-    """Команда @qwen взята: 👀 на ноте-команде."""
-    key = gl_key(mr_id, thread)
-    _TURN[key] = {"notes": [], "pending": False}
-    gl = ctx.services.gitlab
-    if ctx.dry_run or not note_id or _state(ctx, key).get("eyes"):
-        return
-    if _courtesy(ctx, f"👀 на {key}", lambda: gl.react_note(mr_id, str(note_id), EYES) or True):
-        _save(ctx, key, {**_state(ctx, key), "note": str(note_id), "eyes": True})
+def done(ctx, to: dict) -> None:
+    """Просьба обработана — повтор хода её не возьмёт (и не повторит уже сделанное действие)."""
+    from orchestrator.agents.inbox import core
 
-
-def watch_gl(mr_id: str, thread: str) -> None:
-    """Итог придёт позже (стенд/A/B в фоне — bg_watch): ответ хода станет «взял…», 👀 остаётся."""
-    t = _TURN.get(gl_key(mr_id, thread))
-    if t is not None:
-        t["pending"] = True
-
-
-def finish_gl(ctx, mr_id: str, thread: str, text: str, ok: bool = True) -> int:
-    """Ответ в тред MR одной нотой (с AGENT_MARK). Ход поставил работу — нота запомнена, 👀 остаётся; итог работы —
-    правка этой ноты; 👀 → ✅ / ❌."""
-    key = gl_key(mr_id, thread)
-    turn = _TURN.pop(key, None)
-    gl = ctx.services.gitlab
-    mark = getattr(gl, "AGENT_MARK", "")
-    body = (text or "").strip() or "(пустой ответ — переспроси)"
-    out = body + ("\n\n" + mark if mark else "")
-    st = _state(ctx, key)
-
-    def post() -> str:
-        r = ctx.effect(
-            "gitlab_chat reply",
-            f"{mr_id}#{thread}",
-            lambda: gl.reply_thread(mr_id, thread, out, role="chat"),
-            audit="gitlab_chat.reply",
-            detail=body[:60],
-        )
-        return r if isinstance(r, str) else ""
-
-    if turn and turn["pending"]:
-        new = post()
-        if new and not ctx.dry_run:
-            _save(ctx, key, {**st, "ack": new})
-        return len(body)
-    edited = False
-    if st.get("ack") and not ctx.dry_run:
-        edited = bool(_courtesy(ctx, "«взял» → итог", lambda: gl.edit_note(mr_id, st["ack"], out, role="chat") or True))
-    if not edited:
-        post()
-    if st and not ctx.dry_run:
-        if st.get("eyes") and st.get("note"):
-            _courtesy(ctx, "итог-реакция", lambda: gl.react_note(mr_id, st["note"], DONE if ok else FAIL))
-            _courtesy(ctx, "снять 👀", lambda: gl.unreact_note(mr_id, st["note"], EYES))
-        _save(ctx, key, {})
-    return len(body)
+    if "mm" in to:
+        core.mark(ctx, "chat", to["mm"]["post_id"])
+    elif "gl" in to and to["gl"].get("seen"):
+        core.mark(ctx, "glc", to["gl"]["seen"])

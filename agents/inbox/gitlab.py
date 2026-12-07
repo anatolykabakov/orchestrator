@@ -50,7 +50,7 @@ from orchestrator.agents.taskctx import (
     tracedir,
     workspace,
 )
-from orchestrator.agents.inbox import core
+from orchestrator.agents.inbox import core, status
 from orchestrator.agents.inbox import hold as holds
 from orchestrator.agents.inbox import split as splitter
 
@@ -869,15 +869,9 @@ def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.
                 count["posted"] += 1
                 links[verdict].append(nid)
                 if verdict == ELSEWHERE and posted and not ctx.dry_run:
-                    # 05.12 adcu!3047: «Взял» ушёл role=fix_comments, а ack-ноту в ledger никто не сохранил —
-                    # итог работы (act._reply/_to_human → status.finish_gl) не нашёл, что править, и завел вторую
-                    # ноту в тред. Тот же ключ, что пишет begin_gl/finish_gl для @qwen: «Взял…» правится на итог.
-                    # Только id своей свежей ноты (posted): чужую last_note_id правкать нельзя.
-                    from orchestrator.agents.inbox import status
-
-                    ctx.ledger.set_state(
-                        status.ACK + status.gl_key(mr["id"], t["id"]), json.dumps({"ack": str(posted)})
-                    )
+                    # 05.12 adcu!3047: «Взял» ушёл мимо хода — итог работы (status.finish) не знал, что править, и
+                    # завёл вторую ноту. Запоминаем свою свежую ноту: «Взял…» правится на итог.
+                    status.remember_ack(ctx, status.gl(mr["id"], t["id"]), posted)
             count[verdict] += 1
         elif verdict == HUMAN:  # в GitLab не пишем
             ctx.ledger.audit("gitlab_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
@@ -970,7 +964,7 @@ def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
                 {
                     "n": 1,
                     "task": f"{f['task']}\n(по ревью {_who(t, mr)} в {mr['id']})",
-                    "to": act.to_gl(mr["id"], t["id"]),
+                    "to": status.gl(mr["id"], t["id"]),
                 }
             ],
             skey=tgt["skey"],

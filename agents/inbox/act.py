@@ -17,7 +17,7 @@ from orchestrator.core.slots import session_chain
 from orchestrator.services import units
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import lockdir, open_task_session, save_session
-from orchestrator.agents.inbox import core, queue
+from orchestrator.agents.inbox import core, queue, status
 
 VERDICTS = ("answer", "fix", "fixes", "read", "task", "ticket", "human", "ignore")
 
@@ -157,24 +157,6 @@ WORK_KIND = "act.work"
 MR_KEYS = ("id", "project", "branch", "target", "title", "web_url", "mine", "sha")
 
 
-def to_mm(msg: dict) -> dict:
-    return {"mm": {k: msg.get(k) for k in ("post_id", "channel_id", "root_id", "author", "text")}}
-
-
-def to_gl(mr_id: str, thread: str) -> dict:
-    return {"gl": {"mr": mr_id, "thread": thread}}
-
-
-def to_jira(key: str, c: dict) -> dict:
-    return {
-        "jira": {
-            "key": key,
-            **{k: c.get(k) for k in ("id", "author", "login", "mine")},
-            "body": (c.get("body") or "")[:300],
-        }
-    }
-
-
 def queue_work(
     ctx,
     key: str,
@@ -185,7 +167,7 @@ def queue_work(
     mr: dict | None = None,
     label: str = "",
 ):
-    """Задание в очередь work. items: [{"n", "task", "to": to_mm(...) | to_gl(...) | to_jira(...)}]; mr — правка
+    """Задание в очередь work. items: [{"n", "task", "to": адрес status.mm / gl / jira}]; mr — правка
     в этом MR (иначе работа на чтение)."""
     return queue.enqueue(
         ctx,
@@ -222,11 +204,6 @@ def thread_link(ctx, msg: dict) -> str:
     return f"[{who} в треде]({url})" if url else f"{who} в треде"
 
 
-def _who(to: dict) -> str:
-    v = next(iter(to.values()))
-    return v.get("author") or v.get("login") or "владельца"
-
-
 # Итог работы — черновик для меня, а не ответ автору: модель сама пишет, что ждёт OK перед публикацией.
 _DRAFT = re.compile(
     r"не (?:опубликовал|публиковал)[^.\n]{0,60}\bOK\b|жду (?:твоего |вашего )?OK|нужен (?:твой |ваш )?OK|черновик (?:ответа|комментария)"
@@ -240,12 +217,7 @@ def _draft_to_owner(ctx, to: dict, text: str, mr: dict | None) -> None:
 
     26.11 ADAS-51624: модель написала итог как черновик («в Jira не публиковал (нужен твой OK), текст ответа ниже»),
     а _reply опубликовал его Даниилу как ответ — комментарий, противоречащий сам себе."""
-    if "jira" in to:
-        where = f"Jira {to['jira']['key']}"
-    elif "gl" in to:
-        where = f"тред {to['gl']['mr']}"
-    else:
-        where = "тред MM"
+    where = status.where(to)
     mm = ctx.services.mattermost
     ctx.effect(
         "draft to owner",
@@ -263,41 +235,7 @@ def _reply(ctx, to: dict, d: dict, mr: dict | None, sha: str) -> None:
     if _DRAFT.search(draft):
         _draft_to_owner(ctx, to, draft, mr)
         return
-    if "jira" in to:
-        from orchestrator.agents.inbox.jira import _answer
-
-        j = to["jira"]
-        _answer(ctx, j["key"], j, done_text(d, mr, sha, jira_link))
-    elif "gl" in to:
-        from orchestrator.agents.inbox import status
-
-        g = to["gl"]  # «взял правку» в треде MR правится на итог, 👀 → ✅ (inbox/status)
-        status.finish_gl(ctx, g["mr"], g["thread"], done_text(d, mr, sha, md_link))
-    else:
-        from orchestrator.agents.inbox import status
-
-        status.finish(ctx, to["mm"], done_text(d, mr, sha, md_link))  # «Взял в работу» снят, итог — новым, ✅
-
-
-def _say(ctx, to: dict, text: str) -> None:
-    """Текст по адресу просьбы (тикет / тред MR / тред MM) — тем же путём, что «Сделал: …»."""
-    if "jira" in to:
-        from orchestrator.agents.inbox.jira import _answer
-
-        _answer(ctx, to["jira"]["key"], to["jira"], text)
-    elif "gl" in to:
-        gl, g = ctx.services.gitlab, to["gl"]
-        ctx.effect(
-            "gitlab_chat reply",
-            f"{g['mr']}#{g['thread']}",
-            lambda: gl.reply_thread(g["mr"], g["thread"], text + "\n\n" + getattr(gl, "AGENT_MARK", ""), role="chat"),
-            audit="gitlab_chat.reply",
-            detail=text[:60],
-        )
-    else:
-        from orchestrator.agents.inbox.mm_base import _send
-
-        _send(ctx, to["mm"], text)
+    status.finish(ctx, to, done_text(d, mr, sha, jira_link if "jira" in to else md_link))  # «Взял…» → итог, 👀 → ✅
 
 
 CI_FOLLOW = "ci.follow."  # MR → {sha, to, at, told}: просившему — итог CI по запушенной правке
@@ -330,29 +268,29 @@ def _ci_followup(ctx, ev) -> str:
         return ""
     gl = ctx.services.gitlab
     ci = gl.ci(mr["id"])
-    status, failed = ci.get("status", ""), ci.get("failed") or []
-    if status in _CI_RUNNING:
+    state, failed = ci.get("status", ""), ci.get("failed") or []
+    if state in _CI_RUNNING:
         return ""
-    if status == "manual" and not failed:  # manual — ещё идут джобы DAG? ждём
+    if state == "manual" and not failed:  # manual — ещё идут джобы DAG? ждём
         if any(j.get("status") in _CI_RUNNING for j in gl.jobs(mr["id"])):
             return ""
     head = (mr.get("sha") or f["sha"])[:9]
     link = f"{mr['web_url']}/pipelines" if mr.get("web_url") else ""
     ours = "" if head.startswith(f["sha"][:9]) else f" (ветка ушла дальше моей правки `{f['sha'][:9]}`)"
-    if failed or status in ("failed", "canceled"):
+    if failed or state in ("failed", "canceled"):
         if f.get("told") == head:
             return ""
-        what = ", ".join(failed) or status
+        what = ", ".join(failed) or state
         text = f"CI на `{head}`{ours} красный: {what}" + (f" — [пайплайн]({link})" if link else "")
         text += ". Разбираюсь; сам флаги и тесты из запроса не откатываю — если чинить нечем, скажу."
         if not ctx.dry_run:
-            _say(ctx, f["to"], text)
+            status.say(ctx, f["to"], text)
             ctx.ledger.set_state(key, json.dumps({**f, "told": head}))
         return f"CI красный — сказал просившему ({what})"
-    if status in ("success", "manual", "skipped"):
+    if state in ("success", "manual", "skipped"):
         text = f"CI на `{head}`{ours} зелёный" + (f" — [пайплайн]({link})" if link else "") + "."
         if not ctx.dry_run:
-            _say(ctx, f["to"], text)
+            status.say(ctx, f["to"], text)
             ctx.ledger.del_state(key)
         return "CI зелёный — сказал просившему"
     return ""
@@ -377,15 +315,7 @@ def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
         return
     text = f"Не получилось: {task[:120].rstrip('.')} — {why[:200]}. Передал Анатолию."
     try:
-        if "gl" in to:
-            from orchestrator.agents.inbox import status
-
-            g = to["gl"]  # «взял» → «Не получилось», 👀 → ❌
-            status.finish_gl(ctx, g["mr"], g["thread"], text, ok=False)
-        elif "mm" in to:
-            from orchestrator.agents.inbox import status
-
-            status.finish(ctx, to["mm"], text, ok=False)  # «Взял в работу» снят, «Не получилось» — новым, ❌
+        status.finish(ctx, to, text, ok=False)  # «Взял…» → «Не получилось», 👀 → ❌
     except Exception as e:  # noqa: BLE001 — строка мне уже ушла
         ctx.log.warn(f"act: в исходный тред не написал ({type(e).__name__}: {e})"[:200])
     core.mark(ctx, "act_fail", f"{tag}:{task[:40]}")
@@ -427,7 +357,7 @@ def run_work(ctx, p) -> dict:
         ctx.ledger.set_state(f"land.infra.{mr['id']}", "")  # причина красной — только этой посадки
     eng = ctx.services.engine
     tasks = "\n".join(f"#{it['n']} {it['task']}" for it in items)
-    who = sorted({_who(it["to"]) for it in items})
+    who = sorted({status.who(it["to"]) for it in items})
     with session_chain(skey, lockdir(ctx)):
         sid, prefix = open_session(ctx, eng, skey, ticket, mr)
 
@@ -502,7 +432,7 @@ def run_work(ctx, p) -> dict:
                 ctx.ledger,
                 unit,
                 "правка" if mr else "разбор",
-                f"по просьбе {_who(it['to'])}: {done[n]['summary'][:120]}" + (f" (коммит {sha[:9]})" if sha else ""),
+                f"по просьбе {status.who(it['to'])}: {done[n]['summary'][:120]}" + (f" (коммит {sha[:9]})" if sha else ""),
                 (mr or {}).get("web_url", ""),
                 dry=ctx.dry_run,
             )

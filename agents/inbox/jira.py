@@ -26,7 +26,7 @@ from orchestrator.services import identity
 from orchestrator.services.disclosure import role_of
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import READER, lockdir, open_task_session, save_session, session_key
-from orchestrator.agents.inbox import act, core
+from orchestrator.agents.inbox import act, core, status
 from orchestrator.agents.inbox.core import ANSWER, HUMAN, IGNORE, WORK
 from orchestrator.agents.care.tickets.ticket_mrs import my_tickets
 
@@ -275,7 +275,7 @@ def _queue_work(ctx, key, ws, comments, mr) -> None:
     """Пункты work одной группы (один MR или на чтение) → общий исполнитель (inbox/act.run_work); итог — ответом
     на каждый комментарий в тикете."""
     items = [
-        {"n": n, "task": v.get("task") or v.get("why") or "", "to": act.to_jira(key, comments[n - 1])} for n, v in ws
+        {"n": n, "task": v.get("task") or v.get("why") or "", "to": status.jira(key, comments[n - 1])} for n, v in ws
     ]
     act.queue_work(
         ctx,

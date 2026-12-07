@@ -110,23 +110,14 @@ def _turn(ctx, msg, prompt: str, tgt: dict | None = None) -> str:
 
 
 def _send(ctx, msg, text: str) -> None:
-    """Ответ в тред Mattermost — через шлюз эффекта (dry → лог, live → отправка → audit mm.reply). Во время хода
-    по запросу (inbox/status) строка не публикуется, а уходит в общий ответ хода — одно сообщение на запрос."""
+    """Строка в тред Mattermost (во время хода — в общий ответ, inbox/status)."""
     from orchestrator.agents.inbox import status
 
-    if status.note(ctx, msg, text):
-        return
-    ctx.effect(
-        "reply mattermost",
-        msg["post_id"],
-        lambda: ctx.services.mattermost.reply(msg["channel_id"], text, root_id=msg.get("root_id") or None),
-        audit="mm.reply",
-        detail=text[:80],
-    )
+    status.say(ctx, status.mm(msg), text)
 
 
 def _reply(ctx, msg, text: str) -> int:
-    """Итог по запросу — одно сообщение (inbox/status.finish: заглушка снята, копленные строки хода — в нём же)."""
+    """Итог по запросу — одно сообщение (inbox/status.finish)."""
     from orchestrator.agents.inbox import status
 
-    return status.finish(ctx, msg, text)
+    return status.finish(ctx, status.mm(msg), text)

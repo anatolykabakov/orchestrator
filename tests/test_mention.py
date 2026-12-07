@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import gitlab as stub_gitlab
-from orchestrator.agents.inbox import act
+from orchestrator.agents.inbox import act, status
 from orchestrator.agents.inbox import mention as MN
 from orchestrator.agents.inbox import mm as MM
 from orchestrator.core.context import Context, Logger
@@ -215,7 +215,7 @@ class TestMention(unittest.TestCase):
             "skey": "opencode.session.mr-x",
             "ticket": "",
             "mr": MR,
-            "items": [{"n": 1, "task": "последняя строка", "to": act.to_mm(MSG)}],
+            "items": [{"n": 1, "task": "последняя строка", "to": status.mm(MSG)}],
         }
         with (
             mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
@@ -243,7 +243,7 @@ class TestMention(unittest.TestCase):
 
     def test_run_work_not_landed_to_me(self):
         ctx = self.ctx([])
-        p = {"skey": "k", "ticket": "", "mr": MR, "items": [{"n": 1, "task": "последняя строка", "to": act.to_mm(MSG)}]}
+        p = {"skey": "k", "ticket": "", "mr": MR, "items": [{"n": 1, "task": "последняя строка", "to": status.mm(MSG)}]}
         with (
             mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
             mock.patch.object(act, "save_session"),

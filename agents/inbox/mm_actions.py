@@ -10,7 +10,7 @@ from orchestrator.services import identity, units
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER
 
-from orchestrator.agents.inbox import core, queue
+from orchestrator.agents.inbox import core, queue, status
 from orchestrator.agents.inbox.act import TASK_KIND
 from orchestrator.agents.inbox.mm_base import (  # noqa: F401
     WORK_KIND,
@@ -330,7 +330,7 @@ def _take_fix(ctx, msg, what: str, tgt: dict) -> dict:
     wid = act.queue_work(
         ctx,
         msg["post_id"],
-        [{"n": 1, "task": what, "to": act.to_mm(msg)}],
+        [{"n": 1, "task": what, "to": status.mm(msg)}],
         skey=tgt["skey"],
         ticket=tgt.get("ticket", ""),
         mr=mr,
@@ -626,10 +626,8 @@ def _take_digest(ctx, c) -> dict:
 
 def _take_attach(ctx, c) -> dict:
     """«attach»: файл orcbags (график PNG, CSV PlotJuggler, .rrd Rerun) — вложением в ответ этого хода."""
-    from orchestrator.agents.inbox import status
-
     try:
-        return {"attach": status.attach(ctx, c.msg, c.arg)}
+        return {"attach": status.attach(ctx, status.mm(c.msg), c.arg)}
     except (ValueError, OSError) as e:  # не тот путь — строкой в тред, ход не повторяем
         _send(ctx, c.msg, f"не прикладываю: {e}")
         return {"refused": str(e)[:200]}
