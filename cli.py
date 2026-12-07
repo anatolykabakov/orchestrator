@@ -57,9 +57,8 @@ if __name__ == "__main__":
         jobs,
         Runner(env.ctx_factory, env.ledger),
         env.log,
-        lock_dir=os.path.join(STATE, "locks"),
         max_concurrency=env.settings.get("loop.max_concurrency", 4),
         priority_jobs=env.settings.get("loop.priority_jobs", ["chat", "gitlab-chat"]),
+        interrupted=restart_now,
     )
-    sched.interrupted = restart_now
-    sched.run_forever(tick_interval=1.0)
+    sched.run_forever()
