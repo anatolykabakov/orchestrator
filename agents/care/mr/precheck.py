@@ -96,7 +96,6 @@ def rules(diff: str, mr: dict) -> list[str]:
     return out
 
 
-@registry.agent("precheck.select")
 def select(ctx, _p):
     from orchestrator.agents.care.events import wake
 
@@ -131,7 +130,6 @@ def select(ctx, _p):
     return out
 
 
-@registry.agent("precheck.one")
 def one(ctx, mr: dict):
     _head_event(ctx, mr)
     found = rules(ctx.services.gitlab.diff(mr["id"]) or "", mr)
@@ -216,7 +214,6 @@ def _head_event(ctx, mr: dict) -> None:
         )
 
 
-@registry.agent("precheck.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"precheck готово: MR={len(results)} находок={sum(r['found'] for r in results)}")

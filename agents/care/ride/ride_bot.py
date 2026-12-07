@@ -150,7 +150,6 @@ def queue_merge(ctx, post: dict, c: dict, reply_to: dict | None = None) -> int |
 # --- джоба ride-bot ---------------------------------------------------------------------------------------------
 
 
-@registry.agent("ride_bot.poll")
 def poll(ctx, _p):
     """Пост наката — на каждом тике до дедлайна, не один раз: работа может стать готовой позже поста
     (18.11: пакет navigation!418 публиковался после поста 2026.47.3). Повторов нет: задание наката уникально
@@ -161,7 +160,6 @@ def poll(ctx, _p):
     return [post]
 
 
-@registry.agent("ride_bot.one")
 def one(ctx, post: dict) -> dict:
     from orchestrator.core import autonomy
 
@@ -294,7 +292,6 @@ def ride_project() -> str:
     return PROJECT
 
 
-@registry.agent("ride_bot.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"ride_bot: постов {len(results)}, докидываю {sum(len(r['queued']) for r in results)}")

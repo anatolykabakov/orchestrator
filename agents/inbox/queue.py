@@ -72,7 +72,6 @@ def _settle_failed(ctx, row, why: str) -> None:
                 pass
 
 
-@registry.agent("work.take")
 def take(ctx, _p):
     n = core.limit(ctx, "inbox", "work_per_run", 1)
     try:
@@ -134,7 +133,6 @@ def _detail(out: dict, limit: int = 2000) -> str:
     return text if len(text) <= limit else json.dumps({k: out[k] for k in list(out)[:5]}, ensure_ascii=False)[:limit]
 
 
-@registry.agent("work.run_one")
 def run_one(ctx, row):
     fn = HANDLERS.get(row["kind"])
     if fn is None:
@@ -213,7 +211,6 @@ def run_one(ctx, row):
     return {"id": row["id"], "kind": row["kind"], **out}
 
 
-@registry.agent("work.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"work готово: {len(results)}")

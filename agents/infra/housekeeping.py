@@ -80,7 +80,6 @@ def _bags(ctx, now: float) -> tuple[int, float]:
     return n, round(gb, 1)
 
 
-@registry.agent("housekeeping.run")
 def run(ctx, _v):
     base = os.path.dirname(ctx.ledger.path)
     now = time.time()

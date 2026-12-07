@@ -12,7 +12,6 @@ import os
 from orchestrator.core import ForEach, Limit, Produce, registry
 
 
-@registry.agent("rides.select")
 def select(ctx, _p):
     mm = ctx.services.mattermost
     from orchestrator.services.integrations.mm_facts import recent_bags
@@ -27,7 +26,6 @@ def select(ctx, _p):
     return fresh
 
 
-@registry.agent("rides.one")
 def one(ctx, item: dict):
     from orchestrator.services.bags.smoke import smoke
     from orchestrator.services.bags.read import env_root
@@ -45,7 +43,6 @@ def one(ctx, item: dict):
     return {"bag": item["bag"]}
 
 
-@registry.agent("rides.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"rides готово: разобрано бэгов {len(results)}")

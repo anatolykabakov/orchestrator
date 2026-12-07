@@ -94,7 +94,6 @@ from orchestrator.agents.inbox.mm_work import (  # noqa: F401 — реэкспо
 )
 
 
-@registry.agent("chat.poll")
 def poll(ctx, _params):
     mm = ctx.services.mattermost
     trigger = ctx.settings.get("chat.trigger", "@qwen")
@@ -198,7 +197,6 @@ def _handle_mention(ctx, msg) -> dict:
         raise SkipItem(f"{msg['post_id']}: упоминание не разобрано ({type(e).__name__}: {e})"[:200]) from e
 
 
-@registry.agent("chat.handle_one")
 def handle_one(ctx, msg):
     if msg.get("from_other"):  # меня упомянул другой (inbox/mention)
         return _handle_mention(ctx, msg)
@@ -261,7 +259,6 @@ def run_queued(ctx, msg) -> dict:
     return {"post": msg["post_id"], "chars": chars}
 
 
-@registry.agent("chat.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"chat готово: ответов={len(results)}")

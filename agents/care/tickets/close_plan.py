@@ -27,7 +27,6 @@ ME, DAEMON, OTHERS = "я", "демон", "другие"
 MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
 
 
-@registry.agent("close_plan.select")
 def select(ctx, _p):
     """Мои открытые задачи + эпики (мои и эпики моих задач)."""
     jira = ctx.services.jira
@@ -249,7 +248,6 @@ def model_step(ctx, t: dict) -> list[dict]:
     return steps
 
 
-@registry.agent("close_plan.one")
 def one(ctx, t: dict) -> dict:
     if t["kind"] == "epic":
         return epic(ctx, t)
@@ -323,7 +321,6 @@ def epic(ctx, e: dict) -> dict:
     return out
 
 
-@registry.agent("close_plan.report")
 def report(ctx, results):
     results = [r for r in results if isinstance(r, dict)]
     mine = sum(1 for r in results for s in r.get("steps") or [] if s["who"] == ME)
@@ -331,7 +328,6 @@ def report(ctx, results):
     return {"units": len(results), "my_steps": mine}
 
 
-@registry.agent("close_plan.order")
 def order(ctx, items):
     return sorted(items, key=lambda t: t["kind"] == "epic")  # эпики после задач: шаги детей уже посчитаны
 

@@ -111,7 +111,6 @@ def discover(ctx, index: dict) -> int:
     return n
 
 
-@registry.agent("mm_follow.select")
 def select(ctx, _p):
     """Отслеживаемые треды: давно не проверенные первыми; заодно — обнаружение новых и снятие закрытых."""
     if not on(ctx):
@@ -174,7 +173,6 @@ def _marks(ctx, unit: str, me: str) -> list[str]:
     return [m for m in out if m]
 
 
-@registry.agent("mm_follow.check")
 def check(ctx, item: dict) -> dict:
     """Новые сообщения треда → info (в карточку) / ask (как упоминание) / noise."""
     from orchestrator.services.disclosure import is_ai
@@ -298,7 +296,6 @@ def _ask(ctx, p: dict, root: str, item: dict) -> None:
         )
 
 
-@registry.agent("mm_follow.report")
 def report(ctx, results):
     results = [r for r in results if isinstance(r, dict)]
     s = {k: sum(r.get(k, 0) for r in results) for k in ("info", "ask", "noise")}

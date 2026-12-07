@@ -39,7 +39,6 @@ def _put(ctx, key: str, val: dict | None) -> None:
         ctx.ledger.set_state(key, json.dumps(val, ensure_ascii=False) if val is not None else "")
 
 
-@registry.agent("watch.poll")
 def poll(ctx, _p) -> dict:
     gl, jira = ctx.services.gitlab, ctx.services.jira
     n = 0
@@ -310,7 +309,6 @@ def _mr(m: dict) -> dict:
     }
 
 
-@registry.agent("events.dispatch")
 def dispatch(ctx, _p) -> dict:
     out = events.dispatch(ctx)
     if out:

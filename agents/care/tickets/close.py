@@ -120,7 +120,6 @@ def _hint(ctx, key: str, st: dict) -> str:
     return "" if text.upper().startswith("OK") else text.splitlines()[0][:300]
 
 
-@registry.agent("jira_close.select")
 def select(ctx, _p):
     """Мои незакрытые тикеты, ещё не закрытые этой джобой."""
     try:
@@ -146,9 +145,6 @@ def aw_blockers(ctx, key: str) -> list[str]:
     ]
 
 
-@registry.agent(
-    "jira_close.one"
-)  # 27.11 (ревью): декоратор стоял на aw_blockers — `orc run jira_close.one` не закрывал
 def one(ctx, key: str):
     st = progress(ctx, key)
     if not st["merged"]:
@@ -229,7 +225,6 @@ def close_by_command(ctx, key: str) -> str:
     return f"{key}: закрыта ({got}), в тикете комментарий со списком MR" if got else f"{key}: dry — не закрываю"
 
 
-@registry.agent("jira_close.report")
 def report(ctx, results):
     results = [r for r in results if r]
     closed = sum(1 for r in results if r.get("closed"))

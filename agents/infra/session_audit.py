@@ -255,7 +255,6 @@ def line(name: str, sid: str, m: dict, fs: list[str]) -> str:
     )
 
 
-@registry.agent("session_audit.select")
 def select(ctx, _p):
     lim = _limits(ctx)
     out = []
@@ -265,7 +264,6 @@ def select(ctx, _p):
     return out
 
 
-@registry.agent("session_audit.one")
 def one(ctx, item):
     sid, name = item["sid"], item["name"]
     exp = _export(ctx, sid)
@@ -336,7 +334,6 @@ def _detail(m: dict, fs: list[str]) -> str:
     )
 
 
-@registry.agent("session_audit.report")
 def report(ctx, results):
     """Один пост «🔎 Аудит сессий» со ссылками на работы; подробности по каждой — ответами в его треде."""
     res = [r for r in results or [] if r]

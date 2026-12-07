@@ -389,7 +389,6 @@ def _off(ctx, unit: str, bag: str, version: str, key: str, summary: str) -> dict
     return {"unit": unit, "verdict": "off", "key": key}
 
 
-@registry.agent("ride_review.select")
 def select(ctx, _p):
     """Свежие беги из каталога бег-навигатора, ещё не разобранные; версии наката — по коммиту прошивки бега
     (один запрос к GitLab на коммит, бег не качаем)."""
@@ -419,7 +418,6 @@ def select(ctx, _p):
     return out
 
 
-@registry.agent("ride_review.one")
 def one(ctx, item: dict):
     """Бег → задачи наката на разбор (бег не из наката — просто отмечен)."""
     if item.get("versions") is None:  # каталог ещё без коммита прошивки — не качаем паспорт, ждём каталог
@@ -430,7 +428,6 @@ def one(ctx, item: dict):
     return {**item, "queued": queued}
 
 
-@registry.agent("ride_review.announce")
 def announce(ctx, results):
     """Новые беги наката → одним сообщением в тред наката AW этой версии (~adas-aw): имя, машина, длительность."""
     from orchestrator.agents.care.ride import aw_ride

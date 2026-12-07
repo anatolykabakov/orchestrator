@@ -121,7 +121,6 @@ def _task_sig(tk: dict) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
-@registry.agent("task.select")
 def select_tickets(ctx, _p):
     """Тикеты к работе: явные (task.tickets), каждый целиком (с комментами) — для промпта анализа.
     Ручной режим по JQL убран 27.11 (ревью): ни одна джоба его не звала, задачи идут из чата и очереди work."""
@@ -183,7 +182,6 @@ def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
     return text or draft
 
 
-@registry.agent("task.run")
 def task_one(ctx, ticket):
     """Тикет → анализ и план → правка по шагам → MR → ответ в тикет (под acting-гейтом). Цепочка ходов —
     под локом сессии задачи (архитектура c)."""
@@ -387,7 +385,6 @@ def _task_one(ctx, ticket):
     }
 
 
-@registry.agent("task.report")
 def report(ctx, results):
     results = [r for r in results if r]
     s = {k: sum(r.get(k, 0) for r in results) for k in ("steps", "opened")}

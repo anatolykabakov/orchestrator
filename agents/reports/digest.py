@@ -461,7 +461,6 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
     return parse_status(final)
 
 
-@registry.agent("digest.narrate")
 def narrate(ctx, units):
     """Статус задач с MR — из их сессий; остальное — один qwen-батч: строка «почему + что делать»
     на каждый MR и тикет-без-MR."""
@@ -733,7 +732,6 @@ def pending_commands(ctx) -> list[str]:
     return out
 
 
-@registry.agent("digest.render")
 def render(ctx, units):
     text, counts = compose(ctx, units)
     # опциональная доставка в Mattermost (под acting-гейтом)

@@ -774,7 +774,6 @@ def check_one(ctx, unit: str, p: dict) -> str:
 
 
 # --- джоба ---------------------------------------------------------------------------------------------------
-@registry.agent("open_items.select")
 def select(ctx, _p):
     """Единицы работы с открытыми пунктами; заодно — перенос прежних пререквизитов и ожиданий (wait)."""
     for unit, old in units.scan(ctx.ledger, "prereqs").items():
@@ -807,7 +806,6 @@ def select(ctx, _p):
     return out
 
 
-@registry.agent("open_items.check")
 def check(ctx, item: dict) -> dict:
     unit = item["unit"]
     closed, blocking, dead = [], [], []
@@ -1074,7 +1072,6 @@ def lines(led, limit: int = 15) -> list[str]:
     return out
 
 
-@registry.agent("open_items.report")
 def report(ctx, results):
     results = [r for r in results if isinstance(r, dict)]
     ctx.log.info(

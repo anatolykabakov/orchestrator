@@ -23,7 +23,6 @@ def _chat_key(item) -> str:
     return f"{item['mr']['id']}#{item['id']}#{item['last_note_id']}"  # дедуп glc — прежний
 
 
-@registry.agent("gitlab_chat.poll")
 def chat_poll(ctx, _params):
     gl = ctx.services.gitlab
     trigger = ctx.settings.get("chat.trigger", "@qwen")
@@ -37,7 +36,6 @@ def chat_poll(ctx, _params):
     return cont + fresh  # продолжения первыми: их ждут дольше
 
 
-@registry.agent("gitlab_chat.handle_one")
 def chat_one(ctx, item):
     with ExitStack() as stack:  # repo_lock чекаута MR — до конца ответа
         return _chat(ctx, item, stack)
@@ -193,7 +191,6 @@ def check_fix(ctx, c) -> str:
     return ""
 
 
-@registry.agent("gitlab_chat.report")
 def chat_report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"gitlab_chat готово: ответов={len(results)}")

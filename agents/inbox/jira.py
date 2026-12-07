@@ -63,7 +63,6 @@ def pending(ctx, comments: list[dict], me: str) -> list[dict]:
     return out
 
 
-@registry.agent("jira_comments.poll")
 def poll(ctx, _params):
     jira = ctx.services.jira
     from orchestrator.agents.care.events import wake
@@ -150,7 +149,6 @@ def _wake_rest(ctx, items) -> None:
         wake.poke(ctx, "jira-comments", it["key"])
 
 
-@registry.agent("jira_comments.handle_one")
 def handle_one(ctx, item):
     """Под локом сессии задачи: триаж комментариев не вклинивается в чужую цепочку ходов (аудит ponytail)."""
     from orchestrator.agents.care.events import wake
@@ -290,7 +288,6 @@ def _queue_work(ctx, key, ws, comments, mr) -> None:
     )
 
 
-@registry.agent("jira_comments.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(

@@ -63,7 +63,6 @@ def poll_builds(ctx) -> int:
     return resumed
 
 
-@registry.agent("land.take")
 def take(ctx, _p):
     try:
         net = ctx.ledger.get_json("netcheck.state", {})
@@ -80,7 +79,6 @@ def take(ctx, _p):
     return rows
 
 
-@registry.agent("land.report")
 def report(ctx, results):
     results = [r for r in results if r]
     if results:

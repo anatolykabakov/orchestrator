@@ -149,7 +149,6 @@ def _adcu() -> str:
 
 
 # --- джоба: пост, сбор ссылок, продвижение ---------------------------------------------------------------------------
-@registry.agent("aw_ride.select")
 def select(ctx, _p):
     from orchestrator.agents.care.ride.ride_bot import latest_post
 
@@ -159,7 +158,6 @@ def select(ctx, _p):
     return [post] if post else []
 
 
-@registry.agent("aw_ride.one")
 def one(ctx, post: dict) -> dict:
     v = post["version"]
     st = _state(ctx, v)

@@ -336,7 +336,6 @@ def audit_facts(m: dict, fs: list[str]) -> str:
     return head + "".join(f"\n- {f}" for f in fs)
 
 
-@registry.agent("session_review.select")
 def select(ctx, _p):
     """Замер (бывший session-audit) свежих сессий → крупные или с находками, ещё не ревьюенные на этом объёме."""
     lim = _lim(ctx)
@@ -362,7 +361,6 @@ def select(ctx, _p):
     return out[: int(lim["per_run"])]
 
 
-@registry.agent("session_review.one")
 def one(ctx, item):
     rv = review(ctx, item["sid"], item["name"])
     if not rv:
@@ -427,7 +425,6 @@ def _detail(r: dict) -> str:
     return "\n\n".join(x for x in rows if x) + f"\n\n_полный отчёт: `{r['path']}`_"
 
 
-@registry.agent("session_review.report")
 def report(ctx, results):
     """Тред дня «🧐 Ревью сессий · ДД.ММ»: корень — сессии дня (правится), замечания по каждой — ответами."""
     from orchestrator.agents.infra.session_audit import label
@@ -488,7 +485,6 @@ def summary(ctx, days: float = 7) -> str:
     return "\n".join(out)
 
 
-@registry.agent("session_review.weekly")
 def weekly(ctx, _p):
     text = summary(ctx, 7)
     ctx.report("session-review", "📋 " + text, once=f"session_review_week:{time.strftime('%G-%V')}")

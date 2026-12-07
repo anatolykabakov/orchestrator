@@ -312,7 +312,6 @@ def digest(ctx) -> str:
     return "\n".join(lines)
 
 
-@registry.agent("backlog.run")
 def run(ctx, _p):
     a = ingest_orc(ctx)
     m = merge_orc(ctx) if a else 0
@@ -322,7 +321,6 @@ def run(ctx, _p):
     return {"orc_added": a, "orc_merged": m, "orc_verified": v, "node_added": b}
 
 
-@registry.agent("backlog.daily")
 def daily(ctx, _p):
     text = digest(ctx)
     ctx.report("backlog", text, once=f"backlog:{time.strftime('%Y-%m-%d')}")

@@ -14,7 +14,6 @@ import json
 import os
 import time
 
-from orchestrator.core import registry
 
 BUILD = "сборка "  # метка бэгов не из наката (группа по коммиту прошивки)
 GAP_MS = 250  # разрыв во времени между плохими кадрами больше этого рвёт окно (нет кадров на входе)
@@ -251,7 +250,6 @@ def evidence(nd: Node, data, res: dict, top: int = 3) -> dict:
 
 
 # --- джоба -------------------------------------------------------------------------------------------------------
-@registry.agent("node_health.select")
 def select(ctx, _p):
     """Свежие бэги (каталог за node_health.days) × включённые ноды, ещё не измеренные; версии — по коммиту прошивки."""
     import datetime as dt
@@ -304,7 +302,6 @@ def select(ctx, _p):
     return kept
 
 
-@registry.agent("node_health.one")
 def one(ctx, item):
     from orchestrator.services.bags import fitness as bag_fitness
     from orchestrator.services.bags.read import env_root
@@ -476,7 +473,6 @@ def runs_of(ctx, n: str) -> list[dict]:
     return out
 
 
-@registry.agent("node_health.report")
 def report(ctx, results):
     """Новые замеры → один тред в день на все ноды и версии (24.11: тред на функцию × коммит — 20 за ночь; затем
     на группу × версию — всё равно по 3–5 в день). Корень — строка на ноду за день (правится), ответ — только бег с

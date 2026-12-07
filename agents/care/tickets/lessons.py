@@ -45,7 +45,6 @@ def _path(ctx, key: str) -> str:
     return os.path.join(d, f"{key}.json")
 
 
-@registry.agent("lessons.select")
 def select(ctx, _p):
     """Тикеты, закрытые jira-close, и задачи на анализ с полными выводами — ещё без уроков. Попутно — уроки,
     чьё окно на вето истекло, принимаются (auto_accept)."""
@@ -78,7 +77,6 @@ def verify(items, known: dict[str, str]) -> list[dict]:
     return out
 
 
-@registry.agent("lessons.one")
 def lessons_one(ctx, key: str):
     jira = ctx.services.jira
     tk = jira.issue(key)
@@ -282,7 +280,6 @@ def _commit(files: list[str], msg: str) -> str:
     return run_git(_ROOT, "rev-parse", "--short", "HEAD").stdout.strip()
 
 
-@registry.agent("lessons.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"lessons готово: тикетов={len(results)} предложений={sum(r['items'] for r in results)}")

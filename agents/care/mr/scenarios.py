@@ -16,7 +16,6 @@ import json
 import subprocess
 import time
 
-from orchestrator.core import registry
 from orchestrator.agents import work
 
 COMMON_TTL = 30 * 60
@@ -123,7 +122,6 @@ def _restore(ctx, mr: dict, rolls: list[dict]) -> bool:
     return bool(work.push(ctx, mr, wt, "restore submodule pins"))
 
 
-@registry.agent("scenarios.check")
 def check(ctx, mr: dict) -> dict:
     gl = ctx.services.gitlab
     rolls = pin_rollbacks(ctx, gl, mr)

@@ -64,7 +64,6 @@ def enabled(ctx) -> bool:
     return bool(ctx.settings.get("task_review.enabled", True))
 
 
-@registry.agent("task_review.select")
 def select(ctx, _p):
     """Мои незакрытые тикеты с MR, у которых набор MR / head-sha поменялся с прошлого ревью."""
     if not enabled(ctx):
@@ -373,7 +372,6 @@ def _mine_open(ctx, mrs: list[dict]) -> list[dict]:
     return out
 
 
-@registry.agent("task_review.one")
 def review_one(ctx, item: dict):
     if item.get("mode") == "followup":
         return followup(ctx, item)
@@ -565,7 +563,6 @@ def _run_queued(ctx, p) -> dict:
     return {"ticket": key, "done": len(done), "left": len(left)}
 
 
-@registry.agent("task_review.report")
 def report(ctx, results):
     results = [r for r in results if r]
     ok = sum(1 for r in results if r.get("done"))

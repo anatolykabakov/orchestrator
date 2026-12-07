@@ -533,7 +533,6 @@ def _held(ctx, mr) -> bool:
     return bool(h)
 
 
-@registry.agent("fix_pipeline.select")
 def select_mrs(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
@@ -559,7 +558,6 @@ def select_mrs(ctx, _params):
     return cands
 
 
-@registry.agent("fix_pipeline.one_mr")
 def fix_pipeline_one(ctx, mr):
     """Первый нужный шаг из STEPS; после него ход по MR закончен (CI перезапустится на новом head)."""
     gl = ctx.services.gitlab
@@ -673,7 +671,6 @@ def _code_fix_locked(ctx, mr, actions):
     }
 
 
-@registry.agent("fix_pipeline.report")
 def report(ctx, results):
     results = [r for r in results if r]
     acts = [a for r in results for a in r["actions"]]

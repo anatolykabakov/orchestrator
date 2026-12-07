@@ -516,7 +516,6 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     )
 
 
-@registry.agent("gitlab_comments.select")
 def select_my_mrs(ctx, _p):
     """Полный обход моих MR раз в 2 ч; между ними — только MR с новыми репликами (watch: mr.note / mr.new)."""
     from orchestrator.agents.care.events import wake
@@ -608,7 +607,6 @@ def _flush_pending(ctx, mr, threads) -> list[dict]:
     return rest
 
 
-@registry.agent("gitlab_comments.one_mr")
 def gitlab_comments_one(ctx, mr):
     """Треды MR, ждущие меня → триаж → правка → описание → ответы. Вся цепочка — под локом сессии задачи:
     между её ходами в ту же сессию не вклинится ход другой джобы (архитектура c)."""
@@ -1015,7 +1013,6 @@ def _commit_msg(threads, addressed) -> str:
 _land = work.land  # посадка правки — общая (agents/work.py)
 
 
-@registry.agent("gitlab_comments.report")
 def report(ctx, results):
     results = [r for r in results if r]
     s = {k: sum(r.get(k, 0) for r in results) for k in ("fixed", "answered", "human", "skipped", "replied")}

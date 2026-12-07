@@ -83,7 +83,6 @@ def _post(ctx, text: str) -> bool:
         return False
 
 
-@registry.agent("netcheck.run")
 def run(ctx, _v):
     st = json.loads(ctx.ledger.get_state("netcheck.state", "") or '{"ok": true}')
     p = probe()

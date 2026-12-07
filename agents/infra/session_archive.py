@@ -28,7 +28,6 @@ def _mr_ref(suffix: str, open_ids: set[str]) -> str:
     return ""
 
 
-@registry.agent("session_archive.select")
 def select(ctx, _p):
     """Ключи сессий, которые можно проверить: тикеты и MR (сессии тредов MM и форки — не трогаем)."""
     out = []
@@ -57,7 +56,6 @@ def _closed_tickets(ctx, keys: list[str]) -> set[str]:
     return done
 
 
-@registry.agent("session_archive.run")
 def run(ctx, items):
     """Закрытые → в архив. MR без тикета: влит/закрыт по GitLab (открытые MR — живые, не трогаем)."""
     gl = ctx.services.gitlab

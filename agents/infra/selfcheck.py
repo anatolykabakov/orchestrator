@@ -86,7 +86,6 @@ def _bag_frame() -> tuple[bool, str]:
     return True, "кадров для проверки нет — пропуск"
 
 
-@registry.agent("selfcheck.run")
 def run(ctx, _v):
     from orchestrator.agents.infra.netcheck import probe
 

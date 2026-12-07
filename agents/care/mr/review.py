@@ -543,7 +543,6 @@ def _approve(ctx, gl, mr, *, findings: int, delta_kind: str, first: bool) -> str
 
 
 # --- один MR ---------------------------------------------------------------------------------------
-@registry.agent("review.select_queue")
 def select_queue(ctx, _params):
     gl = ctx.services.gitlab
     projects = ctx.settings.get("review.projects", [])
@@ -588,7 +587,6 @@ def _cap(ctx):
     return ctx.settings.get("review.max_mrs_per_run", 3)
 
 
-@registry.agent("review.one_mr")
 def review_one(ctx, mr):
     gl = ctx.services.gitlab
     me = gl.me()
@@ -785,7 +783,6 @@ def _review_at(ctx, gl, mr, *, me, st, sha, first, open_mine, talked=False):
     return out
 
 
-@registry.agent("review.report")
 def report(ctx, results):
     results = [r for r in results if r]
     total = sum(len(r["findings"]) for r in results)

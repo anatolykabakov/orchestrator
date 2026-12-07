@@ -77,14 +77,12 @@ def my_requests(ctx) -> list[str]:
     return [f"{a.split('.')[-1]}: {' '.join(str(d or '').split())[:100]}" for a, d in rows if d]
 
 
-@registry.agent("interventions.collect")
 def collect(ctx, _p):
     data = {"commits": my_commits(ctx), "comments": my_comments(ctx), "requests": my_requests(ctx)}
     ctx.log.info("interventions: " + ", ".join(f"{k}={len(v)}" for k, v in data.items()))
     return data
 
 
-@registry.agent("interventions.review")
 def review(ctx, data: dict):
     """Сводка мне + 1–3 кандидата в сценарии (ход модели по списку, без инструментов)."""
 
