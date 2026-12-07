@@ -926,53 +926,26 @@ def _hold(ctx, mr, t, v) -> dict:
 
 
 def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
-    """Правки по треду в других моих MR: каждая — в очередь work своего MR (рамка fix_my_mr, сессия того MR), итог
-    «Сделал» придёт в этот тред. Что не правка (ревьюеры, мерж, пин после релиза) или MR не нашёлся — одной строкой
-    ко мне. → (ответ в тред, '' | почему всё ко мне)."""
-    from orchestrator.agents.inbox import act, sessions
+    """Правки по треду в других моих MR (act.queue_fixes), итог «Сделал» придёт в этот тред; что не правка или MR не
+    нашёлся — одной строкой ко мне. → (ответ в тред, '' | почему всё ко мне)."""
+    from orchestrator.agents.inbox import act
 
-    _, index = sessions.catalog(ctx)
-    me = t.get("last_voice") in ("me", "ai:review")
-    taken, left = [], [v["human"]] if v.get("human") else []
-    for n, f in enumerate(v["elsewhere"], 1):
-        key = sessions.match(index, f["mr"])
-        tgt = sessions.target(index, key, {}) if key.startswith("mr:") else None
-        if not tgt or not tgt["mr"]:
-            left.append(f"{f['mr'] or '?'}: {f['task'][:120]} (MR не нашёлся среди моих открытых)")
-            continue
-        if tgt["mr"]["id"] == mr["id"]:
-            left.append(f"{f['task'][:120]} (это сам MR — правка здесь, не в другом)")
-            continue
-        pd = act.policy(
-            ctx,
-            {"verdict": "fix", "task": f["task"], "reply": "", "why": "", "mr": ""},
-            owner=me,
-            mr=tgt["mr"],
-            ticket=tgt["ticket"],
-        )
-        if pd["verdict"] != "fix":
-            left.append(f"{tgt['label']}: {f['task'][:120]} ({pd.get('why', '')[:80]})")
-            continue
-        act.queue_work(
-            ctx,
-            f"{_origin(mr, t['id'])}:{t.get('last_note_id', '')}#{n}",
-            [
-                {
-                    "n": 1,
-                    "task": f"{f['task']}\n(по ревью {_who(t, mr)} в {mr['id']})",
-                    "to": status.gl(mr["id"], t["id"]),
-                }
-            ],
-            skey=tgt["skey"],
-            ticket=tgt["ticket"],
-            mr=tgt["mr"],
-        )
-        taken.append((tgt["mr"]["id"].rsplit("/", 1)[-1], f["task"]))
+    taken, left = act.queue_fixes(
+        ctx,
+        v["elsewhere"],
+        status.gl(mr["id"], t["id"]),
+        f"{_origin(mr, t['id'])}:{t.get('last_note_id', '')}",
+        owner=t.get("last_voice") in ("me", "ai:review"),
+        here=mr["id"],
+        note=f"\n(по ревью {_who(t, mr)} в {mr['id']})",
+    )
+    left = ([v["human"]] if v.get("human") else []) + left
     if not taken:
         return "", "; ".join(left)[:300] or "правки в других MR не взяты"
     if left:
         core.to_human(ctx, mr, _thread_link(mr, t), _short("; ".join(left), 200), once=f"fcx:{_origin(mr, t['id'])}")
-    reply = "Взял: " + "; ".join(f"{lbl} — {task.rstrip('.')}" for lbl, task in taken) + ". Отпишусь здесь, как запушу."
+    took = "; ".join(f"{lbl} — {task.rstrip('.')}" for lbl, task, _ in taken)
+    reply = f"Взял: {took}. Отпишусь здесь, как запушу."
     if left:
         reply += "\n\nОстальное — за мной: " + "; ".join(x.split(" (")[0] for x in left) + "."
     return reply, ""

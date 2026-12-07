@@ -76,6 +76,19 @@ def where(to: dict) -> str:
     return "тред MM"
 
 
+def link(ctx, to: dict, url: str = "") -> str:
+    """Markdown-ссылка на просьбу — для строк мне: пост MM, тред MR (url — веб-адрес MR), комментарий Jira."""
+    if "mm" in to:
+        from orchestrator.agents.inbox.act import thread_link
+
+        return thread_link(ctx, to["mm"])
+    if "gl" in to:
+        return f"[тред {to['gl']['mr']}]({url})"
+    from orchestrator.agents.inbox.jira import _url
+
+    return f"[{to['jira']['key']}]({_url(to['jira']['key'])})"
+
+
 # --- каналы: как написать, поправить и отметить реакцией ---------------------------------------------------------------
 class _MM:
     def __init__(self, ctx, to):

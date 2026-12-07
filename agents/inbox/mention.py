@@ -241,39 +241,14 @@ def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: 
 
 
 def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
-    """Ревью с явными правками по нескольким моим MR: каждая — правка в своём MR по рамке fix_my_mr (сессия этого
-    MR, очередь work); что не правка (мерж, ревьюеры, решения) или MR не нашёлся — одной строкой ко мне.
-    Автору — какие правки взял. → итоговый вердикт для журнала."""
+    """Ревью с явными правками по нескольким моим MR (act.queue_fixes); что не правка или MR не нашёлся — одной
+    строкой ко мне. Автору — какие правки взял. → итоговый вердикт для журнала."""
     from orchestrator.agents.inbox.mm_base import _send
 
-    taken = []
-    left = [d["human"]] if d.get("human") else []
-    for n, f in enumerate(d["fixes"], 1):
-        key = sessions.match(index, f["mr"])
-        tgt = sessions.target(index, key, msg) if key.startswith("mr:") else None
-        if not tgt or not tgt["mr"]:
-            left.append(f"{f['mr'] or '?'}: {f['task'][:120]} (MR не нашёлся среди моих открытых)")
-            continue
-        pd = act.policy(
-            ctx,
-            {"verdict": "fix", "task": f["task"], "reply": "", "why": "", "mr": ""},
-            owner=False,
-            mr=tgt["mr"],
-            ticket=tgt["ticket"],
-            can_work=can_work,
-        )
-        if pd["verdict"] != "fix":
-            left.append(f"{tgt['label']}: {f['task'][:120]} ({pd.get('why', '')[:80]})")
-            continue
-        act.queue_work(
-            ctx,
-            f"{msg['post_id']}#{n}",
-            [{"n": 1, "task": f["task"], "to": status.mm(msg)}],
-            skey=tgt["skey"],
-            ticket=tgt["ticket"],
-            mr=tgt["mr"],
-        )
-        taken.append((tgt["label"], f["task"], pd.get("notify")))
+    taken, left = act.queue_fixes(
+        ctx, d["fixes"], status.mm(msg), msg["post_id"], owner=False, can_work=can_work, index=index
+    )
+    left = ([d["human"]] if d.get("human") else []) + left
     if taken:
         took = "; ".join(f"{lbl} — {t[:90]}" for lbl, t, _ in taken)
         _send(ctx, msg, f"взял правки: {took} — пришлю, как запушу")

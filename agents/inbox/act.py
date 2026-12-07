@@ -183,6 +183,46 @@ def queue_work(
     )
 
 
+def queue_fixes(
+    ctx,
+    fixes: list[dict],
+    to: dict,
+    key: str,
+    *,
+    owner: bool,
+    can_work=True,
+    here: str = "",
+    note: str = "",
+    index=None,
+):
+    """Правки из одной просьбы по нескольким моим MR (тред ревью — gitlab, упоминание в MM — mention): каждая — в
+    очередь work своего MR (рамка fix_my_mr, сессия того MR), итог придёт по адресу to. here — MR самой просьбы
+    (правка в нём — не сюда). → (взятые [(MR, правка, notify)], не взятые строки «что — почему»)."""
+    from orchestrator.agents.inbox import sessions
+
+    if index is None:
+        _, index = sessions.catalog(ctx)
+    taken, left = [], []
+    for n, f in enumerate(fixes, 1):
+        k = sessions.match(index, f["mr"])
+        tgt = sessions.target(index, k, to.get("mm") or {}) if k.startswith("mr:") else None
+        if not tgt or not tgt["mr"]:
+            left.append(f"{f['mr'] or '?'}: {f['task'][:120]} (MR не нашёлся среди моих открытых)")
+            continue
+        if tgt["mr"]["id"] == here:
+            left.append(f"{f['task'][:120]} (это сам MR — правка здесь, не в другом)")
+            continue
+        d = {"verdict": "fix", "task": f["task"], "reply": "", "why": "", "mr": ""}
+        pd = policy(ctx, d, owner=owner, mr=tgt["mr"], ticket=tgt["ticket"], can_work=can_work)
+        if pd["verdict"] != "fix":
+            left.append(f"{tgt['label']}: {f['task'][:120]} ({pd.get('why', '')[:80]})")
+            continue
+        item = {"n": 1, "task": f["task"] + note, "to": to}
+        queue_work(ctx, f"{key}#{n}", [item], skey=tgt["skey"], ticket=tgt["ticket"], mr=tgt["mr"])
+        taken.append((tgt["label"], f["task"], pd.get("notify")))
+    return taken, left
+
+
 def open_session(ctx, eng, skey: str, ticket: str, mr: dict | None) -> tuple[str, str]:
     """Сессия работы для хода: задача / MR — open_task_session (тёплая — дельта, холодная — восстановление
     контекста), иначе — сессия треда как есть. → (sid, префикс промпта)."""
@@ -303,11 +343,8 @@ def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
         j = to["jira"]
         _human(ctx, j["key"], j, {"why": why or task})
         return
-    if "gl" in to:
-        link = f"[тред {to['gl']['mr']}]({(mr or {}).get('web_url', '')})"
-        tag = f"{to['gl']['mr']}#{to['gl']['thread']}"
-    else:
-        link, tag = thread_link(ctx, to["mm"]), to["mm"].get("post_id", "")
+    tag = status.key(to).removeprefix("gl:")  # ключ прежний: дедуп уже отправленных «к тебе»
+    link = status.link(ctx, to, (mr or {}).get("web_url", ""))
     core.to_human(ctx, "просьба", link, f"{task[:100]} — {why}", once=f"act-work:{tag}:{task[:40]}")
     # в исходный тред — тоже: там висит «Взял… отпишусь, как запушу» (20.11 navigation!418 — провал был виден
     # только мне, тред молчал)
@@ -416,11 +453,10 @@ def run_work(ctx, p) -> dict:
             )
             _reply(ctx, it["to"], d, mr, "" if clean else sha)
             if done[n].get("left"):  # сделано частично: несделанное — и владельцу
-                link = thread_link(ctx, it["to"]["mm"]) if "mm" in it["to"] else (mr or {}).get("web_url", "")
                 core.to_human(
                     ctx,
                     "просьба",
-                    link,
+                    status.link(ctx, it["to"], (mr or {}).get("web_url", "")),
                     f"{it['task'][:100]} — не сделано: {done[n]['left'][:300]}",
                     once=f"act-partial:{n}:{it['task'][:40]}",
                 )
