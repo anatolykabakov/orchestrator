@@ -346,7 +346,8 @@ class TestTaskReplySummary(unittest.TestCase):
     def test_short(self):
         from unittest import mock
 
-        from orchestrator.agents.inbox import mm
+        from orchestrator.agents.inbox import mm_work
+        from orchestrator.services import identity
 
         t = "[ADAS-52978]: Python user guide"
         det = [
@@ -369,10 +370,10 @@ class TestTaskReplySummary(unittest.TestCase):
             {"n": 5, "action": "анализ", "status": "готово"},
         ]
         with (
-            mock.patch.object(mm.identity, "gitlab_url", return_value="https://gl"),
-            mock.patch.object(mm.identity, "jira_url", return_value="https://jira"),
+            mock.patch.object(identity, "gitlab_url", return_value="https://gl"),
+            mock.patch.object(identity, "jira_url", return_value="https://jira"),
         ):
-            text = mm._task_summary("ADAS-52978", det)
+            text = mm_work._task_summary("ADAS-52978", det)
         self.assertEqual(
             text,
             "ADAS-52978 — MR: [appware!369](https://gl/adas/software/appware/-/merge_requests/369)"
@@ -380,7 +381,7 @@ class TestTaskReplySummary(unittest.TestCase):
             " релиза (итог — в [тикете](https://jira/browse/ADAS-52978))",
         )
         self.assertEqual(
-            [mm._plural(n) for n in (1, 2, 5, 11, 21, 22)], ["правка", "правки", "правок", "правок", "правка", "правки"]
+            [mm_work._plural(n) for n in (1, 2, 5, 11, 21, 22)], ["правка", "правки", "правок", "правок", "правка", "правки"]
         )
 
 

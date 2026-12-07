@@ -17,7 +17,7 @@ import json
 import re
 import time
 
-from orchestrator.core import Produce, registry
+from orchestrator.core import registry
 from orchestrator.agents import prompts
 
 STATE = "backlog."
@@ -327,5 +327,5 @@ def daily(ctx, _p):
     return {"text": text}
 
 
-backlog = registry.pipeline("backlog", [Produce(lambda ctx: None), run])
-backlog_daily = registry.pipeline("backlog_daily", [Produce(lambda ctx: None), daily])
+backlog = registry.pipeline("backlog", [run])
+backlog_daily = registry.pipeline("backlog_daily", [daily])

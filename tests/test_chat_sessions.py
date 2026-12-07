@@ -14,6 +14,7 @@ from orchestrator.tests._stubs import StubEngine
 from orchestrator.agents.capabilities import Call
 from orchestrator.agents.inbox import act, core, status
 from orchestrator.agents.inbox import actions as A
+from orchestrator.agents.inbox import mm_base
 from orchestrator.agents.inbox import mention as MN
 from orchestrator.agents.inbox import mm as MM
 from orchestrator.tests._mm_patch import patch_mm
@@ -721,7 +722,7 @@ class TestDirectMessages(_Base):
         self.assertEqual(MN2.poll(ctx), [])  # разобрано — не берём снова
 
     def test_dm_thread_key_per_channel(self):
-        self.assertEqual(MM.thread_key(self.DM), "opencode.session.thread-dm-dmc")
+        self.assertEqual(mm_base.thread_key(self.DM), "opencode.session.thread-dm-dmc")
 
     def test_dms_can_be_switched_off(self):
         self.mm.poll_mentions_of_me = lambda **kw: []

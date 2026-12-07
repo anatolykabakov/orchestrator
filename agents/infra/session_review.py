@@ -25,7 +25,7 @@ import re
 import sys
 import time
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.agents.infra import session_audit as audit
 
 REPORTS = os.path.join(paths.ROOT, "var", "reports", "session-review")
@@ -492,9 +492,9 @@ def weekly(ctx, _p):
 
 
 session_review = registry.pipeline(
-    "session_review", [Produce(lambda ctx: None), select, ForEach(one, on_error="collect"), report]
+    "session_review", [select, ForEach(one, on_error="collect"), report]
 )
-session_review_week = registry.pipeline("session_review_week", [Produce(lambda ctx: None), weekly])
+session_review_week = registry.pipeline("session_review_week", [weekly])
 
 
 def main(argv=None):

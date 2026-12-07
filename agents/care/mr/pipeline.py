@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import fnmatch
 
-from orchestrator.core import ForEach, Limit, Produce
+from orchestrator.core import ForEach, Limit
 from orchestrator.core import registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import build_ok, precommit_fix, repo_lock
@@ -682,7 +682,6 @@ def report(ctx, results):
 fix_pipeline = registry.pipeline(
     "fix_pipeline",
     [
-        Produce(lambda ctx: None),
         select_mrs,
         Limit(lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3)),
         ForEach(fix_pipeline_one, on_error="collect"),

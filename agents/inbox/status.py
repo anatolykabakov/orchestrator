@@ -260,10 +260,6 @@ def drop(to: dict) -> None:
     _TURN.pop(key(to), None)
 
 
-def active(to: dict) -> bool:
-    return key(to) in _TURN
-
-
 def done(ctx, to: dict) -> None:
     """Просьба обработана — повтор хода её не возьмёт (и не повторит уже сделанное действие)."""
     from orchestrator.agents.inbox import core

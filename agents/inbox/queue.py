@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.agents.inbox import core
 
@@ -211,5 +211,5 @@ def report(ctx, results):
 
 work_queue = registry.pipeline(
     "work",
-    [Produce(lambda ctx: None), take, ForEach(run_one, on_error="collect"), report],
+    [take, ForEach(run_one, on_error="collect"), report],
 )

@@ -17,7 +17,7 @@ import os
 import subprocess
 import sys
 
-from orchestrator.core import Produce, registry
+from orchestrator.core import registry
 
 PREFERRED = ("ChassisCommand", "LinuxStats", "ACCPlannerState")
 PACKAGES = ("protobuf", "numpy", "pyyaml", "mattermostdriver", "jira", "python-gitlab")
@@ -109,4 +109,4 @@ def run(ctx, _v):
     return {"checks": {k: v[0] for k, v in checks.items()}, "versions": cur, "changed": changed}
 
 
-selfcheck = registry.pipeline("selfcheck", [Produce(lambda ctx: None), run])
+selfcheck = registry.pipeline("selfcheck", [run])

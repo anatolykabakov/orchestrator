@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.services import units
 from orchestrator.agents.inbox import queue
 from orchestrator.agents.care.tickets import open_items as OI
@@ -88,5 +88,5 @@ def report(ctx, results):
 
 land_queue = registry.pipeline(
     "land",
-    [Produce(lambda ctx: None), take, ForEach(queue.run_one, on_error="collect"), report],
+    [take, ForEach(queue.run_one, on_error="collect"), report],
 )

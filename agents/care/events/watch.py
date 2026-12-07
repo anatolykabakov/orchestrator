@@ -17,7 +17,7 @@ import re
 import json
 import time
 
-from orchestrator.core import Produce, events, registry
+from orchestrator.core import events, registry
 from orchestrator.services import units
 
 MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
@@ -316,8 +316,8 @@ def dispatch(ctx, _p) -> dict:
     return {"handled": len(out)}
 
 
-watch = registry.pipeline("watch", [Produce(lambda ctx: None), poll])
-events_pipeline = registry.pipeline("events", [Produce(lambda ctx: None), dispatch])
+watch = registry.pipeline("watch", [poll])
+events_pipeline = registry.pipeline("events", [dispatch])
 
 
 # --- обработчики ---------------------------------------------------------------------------------------------

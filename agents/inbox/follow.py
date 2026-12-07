@@ -21,7 +21,7 @@ import os
 import re
 import time
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.services import units
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, workspace
@@ -82,7 +82,7 @@ def discover(ctx, index: dict) -> int:
         return 0
     if not ctx.dry_run:
         ctx.ledger.set_state("mm.follow_discover.at", str(time.time()))
-    from orchestrator.agents.inbox.mm import _from_daemon
+    from orchestrator.agents.inbox.mm_base import _from_daemon
 
     after = (dt.date.today() - dt.timedelta(days=1)).isoformat()
     n = 0
@@ -272,7 +272,7 @@ def check(ctx, item: dict) -> dict:
 def _ask(ctx, p: dict, root: str, item: dict) -> None:
     """Вопрос/просьба ко мне без @ — тем же путём, что упоминание (помогу ли → сессия → решение)."""
     from orchestrator.agents.inbox import mention
-    from orchestrator.agents.inbox.mm import _thread_block
+    from orchestrator.agents.inbox.mm_context import _thread_block
 
     if core.seen(ctx, "chat", p["post_id"]):
         return
@@ -305,5 +305,5 @@ def report(ctx, results):
 
 mm_follow = registry.pipeline(
     "mm_follow",
-    [Produce(lambda ctx: None), select, ForEach(check, on_error="collect"), report],
+    [select, ForEach(check, on_error="collect"), report],
 )

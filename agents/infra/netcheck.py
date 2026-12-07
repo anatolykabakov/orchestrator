@@ -17,7 +17,7 @@ import ssl
 import urllib.error
 import urllib.request
 
-from orchestrator.core import Produce, registry
+from orchestrator.core import registry
 
 
 def _targets():
@@ -146,4 +146,4 @@ def _auth_check(ctx) -> dict:
     return res
 
 
-netcheck = registry.pipeline("netcheck", [Produce(lambda ctx: None), run])
+netcheck = registry.pipeline("netcheck", [run])

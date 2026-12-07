@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Limit, registry
 
 
 def select(ctx, _p):
@@ -52,7 +52,6 @@ def report(ctx, results):
 rides = registry.pipeline(
     "rides",
     [
-        Produce(lambda ctx: None),
         select,
         Limit(lambda ctx: ctx.settings.get("rides.max_per_run", 2)),
         ForEach(one, on_error="collect"),

@@ -26,7 +26,7 @@ import datetime as dt
 import re
 import time
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.core.context import mr_short
 from orchestrator.services import units
 from orchestrator.agents.inbox import queue
@@ -298,7 +298,7 @@ def report(ctx, results):
     return {"posts": len(results), "details": results}
 
 
-ride_bot = registry.pipeline("ride_bot", [Produce(lambda ctx: None), poll, ForEach(one, on_error="collect"), report])
+ride_bot = registry.pipeline("ride_bot", [poll, ForEach(one, on_error="collect"), report])
 
 
 # --- задание ride.merge -----------------------------------------------------------------------------------------

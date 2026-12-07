@@ -24,7 +24,7 @@ import re
 import os
 import subprocess
 import time
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.services.disclosure import role_of
 from orchestrator.services.vcs.repo import dry_patch, land_check, save_patch, stage_all
 from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree
@@ -395,7 +395,6 @@ def report(ctx, results):
 task = registry.pipeline(
     "task",
     [
-        Produce(lambda ctx: None),
         select_tickets,
         ForEach(task_one, on_error="collect"),
         report,

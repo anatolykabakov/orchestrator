@@ -5,7 +5,7 @@ core.py — общее (выбор бегов, годность, оценка т
 Архитектура и как добавить ноду/функцию — docs/node_health.md.
 """
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.agents.care.node_health import (
     fn,
     lmb,
@@ -26,5 +26,5 @@ from orchestrator.agents.care.node_health.core import (  # noqa: F401 — пуб
 from orchestrator.agents.care.node_health.lmb import PARITY, measure  # noqa: F401 — совместимость (тесты LMB)
 
 node_health = registry.pipeline(
-    "node_health", [Produce(lambda ctx: None), select, ForEach(one, on_error="collect"), report]
+    "node_health", [select, ForEach(one, on_error="collect"), report]
 )

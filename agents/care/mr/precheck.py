@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import re
 
-from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Limit, registry
 
 _HUNK_FILE = re.compile(r"^\+\+\+ (\S+)$", re.M)
 
@@ -222,5 +222,5 @@ def report(ctx, results):
 
 precheck = registry.pipeline(
     "precheck",
-    [Produce(lambda ctx: None), select, Limit(lambda ctx: 5), ForEach(one, on_error="collect"), report],
+    [select, Limit(lambda ctx: 5), ForEach(one, on_error="collect"), report],
 )

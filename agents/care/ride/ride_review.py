@@ -15,7 +15,7 @@ import os
 import re
 import time
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.services import units
 from orchestrator.agents import prompts, work
 from orchestrator.agents.inbox import queue
@@ -456,5 +456,5 @@ def announce(ctx, results):
 
 ride_review = registry.pipeline(
     "ride_review",
-    [Produce(lambda ctx: None), select, ForEach(one, on_error="collect"), announce],
+    [select, ForEach(one, on_error="collect"), announce],
 )

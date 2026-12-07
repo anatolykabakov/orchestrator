@@ -24,7 +24,7 @@ import json
 import os
 import re
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import ensure_repo, repo_lock
 from orchestrator.services.engines.opencode import _extract_json
@@ -794,7 +794,6 @@ def report(ctx, results):
 mr_review = registry.pipeline(
     "mr_review",
     [
-        Produce(lambda ctx: None),  # источник: игнорируем job-params
         select_queue,
         ForEach(review_one, on_error="collect"),  # лимит ходов модели — внутри review_one (_BUDGET)
         report,

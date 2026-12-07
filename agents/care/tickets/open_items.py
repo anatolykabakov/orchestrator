@@ -27,7 +27,7 @@ import re
 import threading
 import time
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.services import identity, units
 
 ME, DAEMON, OTHERS = "я", "демон", "другие"
@@ -1082,7 +1082,7 @@ def report(ctx, results):
 
 
 open_items = registry.pipeline(
-    "open_items", [Produce(lambda ctx: None), select, ForEach(check, on_error="collect"), report]
+    "open_items", [select, ForEach(check, on_error="collect"), report]
 )
 
 

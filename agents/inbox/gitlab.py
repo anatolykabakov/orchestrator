@@ -25,7 +25,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from orchestrator.core import Filter, ForEach, Limit, Produce, registry
+from orchestrator.core import Filter, ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import repo_lock
 from orchestrator.services.vcs.repo import discard
@@ -1016,7 +1016,6 @@ def report(ctx, results):
 gitlab_comments = registry.pipeline(
     "gitlab_comments",
     [
-        Produce(lambda ctx: None),
         select_my_mrs,
         Filter(lambda m: m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))),
         Limit(

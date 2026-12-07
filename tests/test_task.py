@@ -628,7 +628,7 @@ class TestEmptyPlanAndThread(unittest.TestCase):
 
     def test_owner_clarification_in_thread_reaches_task(self):
         from types import SimpleNamespace
-        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.agents.inbox import mm_work
         from orchestrator.core.settings import Settings
 
         posts = [
@@ -644,7 +644,7 @@ class TestEmptyPlanAndThread(unittest.TestCase):
         ]
         mm = SimpleNamespace(thread=lambda r: posts, me=lambda: SimpleNamespace(username="me"))
         ctx = SimpleNamespace(settings=Settings({}), services=SimpleNamespace(mattermost=mm))
-        out = MM._request_with_thread(ctx, {"post_id": "q", "root_id": "q", "text": "@qwen сделай ADAS-1"})
+        out = mm_work._request_with_thread(ctx, {"post_id": "q", "root_id": "q", "text": "@qwen сделай ADAS-1"})
         self.assertIn("переводим tsr/tlr на контейнер", out)
         self.assertNotIn("взял", out)
         self.assertNotIn("против", out)

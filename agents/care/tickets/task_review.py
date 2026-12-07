@@ -33,7 +33,7 @@ import time
 
 from orchestrator.services import units
 from orchestrator.services.disclosure import plain, role_of
-from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.agents import prompts, work
 from orchestrator.agents.inbox import queue
@@ -576,7 +576,6 @@ def report(ctx, results):
 task_review = registry.pipeline(
     "task_review",
     [
-        Produce(lambda ctx: None),
         select,
         Limit(lambda ctx: ctx.settings.get("task_review.max_per_run", 2)),
         ForEach(review_one, on_error="collect"),

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import time
 
-from orchestrator.core import Produce, registry
+from orchestrator.core import registry
 
 TRACES_DAYS = 14
 RUNS_DAYS = 30
@@ -133,4 +133,4 @@ def run(ctx, _v):
     return out
 
 
-housekeeping = registry.pipeline("housekeeping", [Produce(lambda ctx: None), run])
+housekeeping = registry.pipeline("housekeeping", [run])

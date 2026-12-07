@@ -19,67 +19,15 @@ inbox/jira в ней же) → в тред ссылка. dry: тикет не з
 
 from __future__ import annotations
 
-from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
-from orchestrator.services import identity  # noqa: F401 — тесты патчат mm.identity
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import resolve_ticket
 
 from orchestrator.agents.inbox import core, queue, status
-from orchestrator.agents.inbox.act import TASK_KIND  # noqa: F401 — одно имя вида задания на inbox
-from orchestrator.agents.inbox.mm_base import CHAT_AGENT  # noqa: F401
-from orchestrator.agents.inbox.mm_base import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
-    WORK_KIND,
-    _DAEMON_POST,
-    _from_daemon,
-    _query,
-    _reply,
-    _send,
-    _short,
-    _turn,
-    root_of,
-    thread_key,
-)
-from orchestrator.agents.inbox.mm_context import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
-    HISTORY_Q,
-    _card,
-    _channel_block,
-    _posts_text,
-    _ride_branch,
-    _ride_facts,
-    _target,
-    _thread_block,
-)
-from orchestrator.agents.inbox.actions import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
-    UNBACKED_NOTE,
-    _do,
-    _fix_mr,
-    _make_ticket,
-    _mr_link,
-    _take_fix,
-    _take_hold,
-    _take_pin,
-    _take_ride_merge,
-    _take_ride_update,
-    _take_task,
-    _take_wait,
-    _take_work,
-    actions,
-    queue_task,
-    run_actions,
-    unbacked_claim,
-)
-from orchestrator.agents.inbox.mm_work import (  # noqa: F401 — реэкспорт (тесты, mention, follow)
-    DESCRIBE_KIND,
-    DIGEST_KIND,
-    _done,
-    _plural,
-    _request_with_thread,
-    _task_summary,
-    run_describe,
-    run_digest,
-    run_task,
-)
+from orchestrator.agents.inbox.actions import UNBACKED_NOTE, actions, run_actions, unbacked_claim
+from orchestrator.agents.inbox.mm_base import WORK_KIND, _from_daemon, _query, _short, _turn
+from orchestrator.agents.inbox.mm_context import HISTORY_Q, _card, _ride_facts, _target, _thread_block
 
 
 def poll(ctx, _params):
@@ -252,7 +200,6 @@ def report(ctx, results):
 chat = registry.pipeline(
     "chat",
     [
-        Produce(lambda ctx: None),
         poll,
         Limit(lambda ctx: ctx.settings.get("chat.max_per_run", 5)),
         ForEach(handle_one, on_error="collect"),

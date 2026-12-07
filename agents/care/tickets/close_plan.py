@@ -18,7 +18,7 @@ import re
 import os
 import time
 
-from orchestrator.core import ForEach, Produce, registry
+from orchestrator.core import ForEach, registry
 from orchestrator.services import units
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, workspace
@@ -334,7 +334,7 @@ def order(ctx, items):
 
 close_plan = registry.pipeline(
     "close_plan",
-    [Produce(lambda ctx: None), select, order, ForEach(one, on_error="collect"), report],
+    [select, order, ForEach(one, on_error="collect"), report],
 )
 
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import time
 
-from orchestrator.core import Produce, registry
+from orchestrator.core import registry
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, workspace
 
@@ -128,4 +128,4 @@ def review(ctx, data: dict):
     return {"counts": {k: len(v) for k, v in data.items()}, "ideas": ideas}
 
 
-interventions = registry.pipeline("interventions", [Produce(lambda ctx: None), collect, review])
+interventions = registry.pipeline("interventions", [collect, review])

@@ -8,7 +8,9 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from orchestrator.agents.inbox import act
 from orchestrator.agents.inbox import mm as MM
+from orchestrator.services import identity
 from orchestrator.tests._mm_patch import patch_mm
 from orchestrator.agents.inbox import queue as Q
 from orchestrator.core.context import Context, Logger
@@ -264,8 +266,8 @@ class TestTicketFromThread(unittest.TestCase):
         self.mm.permalink = lambda pid: f"https://mm/pl/{pid}"
         ctx = self.ctx({"summary": "Разложить appware", "description": "пересказ без ссылок"})
         with (
-            mock.patch.object(MM.identity, "login", return_value="me"),
-            mock.patch.object(MM.identity, "jira_url", return_value="https://jira"),
+            mock.patch.object(identity, "login", return_value="me"),
+            mock.patch.object(identity, "jira_url", return_value="https://jira"),
             patch_mm("resolve_ticket", return_value=""),
         ):
             MM.handle_one(ctx, self.MSG)
@@ -281,8 +283,8 @@ class TestTicketFromThread(unittest.TestCase):
             settings={"inbox": {"ticket_project": "LMB", "ticket_type": "Bug"}},
         )
         with (
-            mock.patch.object(MM.identity, "login", return_value="me"),
-            mock.patch.object(MM.identity, "jira_url", return_value="https://jira"),
+            mock.patch.object(identity, "login", return_value="me"),
+            mock.patch.object(identity, "jira_url", return_value="https://jira"),
         ):
             with patch_mm("resolve_ticket", return_value=""):
                 out = MM.handle_one(ctx, self.MSG)
@@ -305,8 +307,8 @@ class TestTicketFromThread(unittest.TestCase):
     def _live(self, turn, answer=None):
         ctx = self.ctx(answer or {"summary": "Поля DaDebug", "description": "d"}, turn=turn)
         with (
-            mock.patch.object(MM.identity, "login", return_value="me"),
-            mock.patch.object(MM.identity, "jira_url", return_value="https://jira"),
+            mock.patch.object(identity, "login", return_value="me"),
+            mock.patch.object(identity, "jira_url", return_value="https://jira"),
             patch_mm("resolve_ticket", return_value=""),
             mock.patch.object(self.jira, "search", return_value=[{"summary": "Поля DaDebug"}], create=True),
         ):
@@ -317,7 +319,7 @@ class TestTicketFromThread(unittest.TestCase):
         out = self._live('Заведу и возьму.\n```json\n{"actions": [{"ticket": "поля DaDebug"}, {"do": "new"}]}\n```')
         key = out["actions"][0]["ticket"]["ticket"]
         rows = self.ledger.work_items("queued")
-        self.assertEqual([(r["kind"], r["key"]) for r in rows], [(MM.TASK_KIND, f"{key}#p1")])
+        self.assertEqual([(r["kind"], r["key"]) for r in rows], [(act.TASK_KIND, f"{key}#p1")])
         # 28.11: одно сообщение на запрос — текст модели, под ним строки действий (inbox/status)
         self.assertEqual(len(self.replies), 1, self.replies)
         text = self.replies[0][1]
@@ -384,8 +386,8 @@ class TestTicketFromThread(unittest.TestCase):
             settings={"inbox": {"ticket_fields": {"customfield_10111": "1455"}, "chat_attempts": 2}},
         )
         with (
-            mock.patch.object(MM.identity, "login", return_value="me"),
-            mock.patch.object(MM.identity, "jira_url", return_value="https://jira"),
+            mock.patch.object(identity, "login", return_value="me"),
+            mock.patch.object(identity, "jira_url", return_value="https://jira"),
             patch_mm("resolve_ticket", return_value=""),
         ):
             MM.handle_one(ctx, self.MSG)
@@ -397,7 +399,7 @@ class TestTicketFromThread(unittest.TestCase):
             with (
                 self.assertRaises(RuntimeError),
                 patch_mm("resolve_ticket", return_value=""),
-                mock.patch.object(MM.identity, "login", return_value="me"),
+                mock.patch.object(identity, "login", return_value="me"),
             ):
                 MM.handle_one(
                     self.ctx({"summary": "s", "description": "d"}, settings={"inbox": {"chat_attempts": 2}}), msg
@@ -472,7 +474,7 @@ class TestTaskFromChat(unittest.TestCase):
         self.assertTrue(self.ledger.done("chat", "p1"))
         with (
             mock.patch("orchestrator.agents.task.task_one", return_value=self.RESULT) as task,
-            mock.patch.object(MM.identity, "gitlab_url", return_value="https://g"),
+            mock.patch.object(identity, "gitlab_url", return_value="https://g"),
         ):
             res = Q.work_queue(self.ctx(), None)
         task.assert_called_once()
@@ -516,7 +518,7 @@ class TestTaskFromChat(unittest.TestCase):
         res = {**self.RESULT, "needs": "тег adas-spec с !155"}
         with (
             mock.patch("orchestrator.agents.task.task_one", return_value=res),
-            mock.patch.object(MM.identity, "gitlab_url", return_value="https://g"),
+            mock.patch.object(identity, "gitlab_url", return_value="https://g"),
         ):
             Q.work_queue(self.ctx(), None)
         self.assertIn("ждём: тег adas-spec с !155", self.replies[-1][1])

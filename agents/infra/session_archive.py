@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from orchestrator.core import Produce, registry
+from orchestrator.core import registry
 
 PREFIX = "opencode.session."
 ARCHIVE = "opencode.session.archive."
@@ -105,5 +105,5 @@ def _mr_gone(ctx, gl, suffix: str) -> bool:
 
 session_archive = registry.pipeline(
     "session_archive",
-    [Produce(lambda ctx: None), select, run],
+    [select, run],
 )

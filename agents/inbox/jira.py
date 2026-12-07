@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import time
 
-from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.services.disclosure import role_of
@@ -300,7 +300,6 @@ def report(ctx, results):
 jira_comments = registry.pipeline(
     "jira_comments",
     [
-        Produce(lambda ctx: None),
         poll,
         Limit(lambda ctx: ctx.settings.get("jira_comments.max_tickets_per_run", 3), rest=_wake_rest),
         ForEach(handle_one, on_error="collect"),

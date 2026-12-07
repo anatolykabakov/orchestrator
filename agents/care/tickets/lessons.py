@@ -23,7 +23,7 @@ import os
 import re
 import time
 
-from orchestrator.core import ForEach, Limit, Produce, registry
+from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.agents import prompts, work
@@ -288,5 +288,5 @@ def report(ctx, results):
 
 lessons = registry.pipeline(
     "lessons",
-    [Produce(lambda ctx: None), select, Limit(lambda ctx: 2), ForEach(lessons_one, on_error="collect"), report],
+    [select, Limit(lambda ctx: 2), ForEach(lessons_one, on_error="collect"), report],
 )
