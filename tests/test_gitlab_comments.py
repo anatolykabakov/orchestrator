@@ -153,6 +153,11 @@ class TestParse(unittest.TestCase):
             "Верно: line (a.cpp:1).",
         )
 
+    def test_norm_human_keeps_model_reason(self):
+        """07.12 tsr!82: причина вердикта human — в поле human; терялась, владелец получал «решать тебе»."""
+        v = _norm({"verdict": "human", "human": "противоречит тикету ADAS-1"})
+        self.assertEqual((v["verdict"], v["why"]), ("human", "противоречит тикету ADAS-1"))
+
     def test_norm_drops_nothing_deferred(self):
         self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "Ничего — закрывает"})["deferred"], "")
         self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "склейка у DA"})["deferred"], "склейка у DA")

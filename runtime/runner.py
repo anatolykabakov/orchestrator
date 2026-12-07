@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass
 
@@ -21,12 +22,16 @@ class RunOutcome:
     detail: str = ""
 
 
+PENDING = "notify.pending"  # недоставленные ❗ (Mattermost не ответил) — досылаются следующим уведомлением любой джобы
+
+
 def _notify(ctx, job: str, name: str, dry_run: bool):
     """Что сделал прогон → одно сообщение в Mattermost (`notify.channel`; self — ЛС себе).
     Только live, только если есть строки, не для джоб из `notify.skip_jobs` (чаты, дайджест).
-    Сбой доставки прогон не роняет."""
-    lines = ctx.reports
-    if dry_run or not lines:
+    Сбой доставки прогон не роняет: ❗ уходят в очередь PENDING и досылаются следующим уведомлением — повторного
+    прогона может не быть (07.12: тред tsr!82 уже помечен обработанным, ❗ «к тебе» потерялась на TLS-таймауте)."""
+    pending = [] if dry_run else (ctx.ledger.get_json(PENDING, []) or [])
+    if dry_run or not (ctx.reports or pending):
         return
     st = ctx.settings
     target = st.get("notify.channel")
@@ -34,20 +39,46 @@ def _notify(ctx, job: str, name: str, dry_run: bool):
     if not target or not mm or job in (st.get("notify.skip_jobs", []) or []):
         _mark_once(ctx)  # доставлять некуда по конфигу — не повторять каждый тик
         return
-    head = f"**{job if job != '-' else name}**"
-    items = ctx.report_items
+    if pending and _send(ctx, "недоставленное", pending, mm, target):
+        for it in pending:
+            ctx.ledger.mark("notify", it["once"])
+        ctx.ledger.set_state(PENDING, "[]")
+    if not ctx.reports:
+        return
+    if _send(ctx, job if job != "-" else name, ctx.report_items, mm, target, ctx.reports):
+        _mark_once(ctx)
+    else:
+        _queue(ctx, [it for it in ctx.report_items if it.get("once")])
+
+
+def _send(ctx, head: str, items: list, mm, target: str, lines=None) -> bool:
+    """Доставить строки отчёта; False — Mattermost не ответил."""
+    lines = lines if lines is not None else [f"{it['ref']} — {it['text']}" if it["ref"] else it["text"] for it in items]
     try:
-        if st.get("notify.threads", True) and len(items) == len(lines):
+        if ctx.settings.get("notify.threads", True) and len(items) == len(lines):
             from . import notify  # уровни: лог / тред единицы работы / канал
 
-            notify.deliver(ctx, job if job != "-" else name, items, mm, target, _chunks)
+            notify.deliver(ctx, head, items, mm, target, _chunks)
         else:
-            for msg in _chunks(head, [f"• {ln}" for ln in lines]):
+            for msg in _chunks(f"**{head}**", [f"• {ln}" for ln in lines]):
                 mm.post(target, msg)
-    except Exception as e:  # noqa: BLE001 — уведомление вторично; ❗ не помечены — следующий тик пришлёт снова
+    except Exception as e:  # noqa: BLE001 — уведомление вторично
         ctx.log.warn(f"notify: не отправилось ({type(e).__name__}: {e})")
-        return
-    _mark_once(ctx)
+        return False
+    return True
+
+
+def _queue(ctx, items: list) -> None:
+    """❗ этого прогона — в очередь досылки (без дублей по ключу once, без служебных полей deliver)."""
+    pending = ctx.ledger.get_json(PENDING, []) or []
+    have = {it["once"] for it in pending}
+    for it in items:
+        if it["once"] not in have:
+            have.add(it["once"])
+            pending.append({k: v for k, v in it.items() if not k.startswith("_")})
+    ctx.ledger.set_state(PENDING, json.dumps(pending, ensure_ascii=False))
+    if items:
+        ctx.log.info(f"notify: {len(items)} ❗ в очереди досылки")
 
 
 def _mark_once(ctx):

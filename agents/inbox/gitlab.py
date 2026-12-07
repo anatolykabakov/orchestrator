@@ -269,6 +269,9 @@ def _norm(item: dict) -> dict:
         verdict = HUMAN
     if verdict == FIX and _git_op(out["task"]):
         verdict, out["why"] = HUMAN, _git_op(out["task"])
+    if verdict == HUMAN and not out.get("why"):
+        # пояснение модели — в «❗ к тебе» и лог (07.12: tsr!82 — причина в поле human терялась, пришло «решать тебе»)
+        out["why"] = str(item.get("human", "") or "").strip()
     return {"verdict": verdict, **out}
 
 
@@ -645,7 +648,7 @@ def _gitlab_comments_one(ctx, mr):
         if hold_n:  # «пока ничего не правьте» — пауза на весь MR, этим ходом ничего не трогаем
             return _hold(ctx, mr, threads[hold_n - 1], verdicts[hold_n - 1])
         for t, v in zip(threads, verdicts):
-            ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {v['task'][:100]}")
+            ctx.log.info(f"триаж {_origin(mr, t['id'])}: {v['verdict']} {(v['task'] or v.get('why', ''))[:100]}")
         if wt and any(v["verdict"] == FIX for v in verdicts):
             from orchestrator.services.vcs.repo import build_configured
 
@@ -855,7 +858,7 @@ def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.
                 or "триаж: решать тебе"
             )
             core.to_human(
-                ctx, mr, _thread_link(mr, t), _short(why, 100), once=f"fc:{where}:{t.get('last_note_id', '')}"
+                ctx, mr, _thread_link(mr, t), _short(why, 300), once=f"fc:{where}:{t.get('last_note_id', '')}"
             )
             count[HUMAN] += 1
         else:

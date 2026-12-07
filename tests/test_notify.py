@@ -223,6 +223,50 @@ class TestOnceAfterDelivery(unittest.TestCase):
             self.assertEqual(led.done("notify", "k1"), marked)
 
 
+class TestPendingNotify(unittest.TestCase):
+    """07.12: ❗ не доставлена (TLS-таймаут), а тред уже обработан — повторного прогона нет. Досылается следующим
+    уведомлением любой джобы, даже без своих строк."""
+
+    def test_failed_flag_is_resent_by_next_run(self):
+        from orchestrator.runtime import runner as RN
+
+        class MM(FakeMattermost):
+            def __init__(self, fail):
+                super().__init__()
+                self.fail, self.sent = fail, []
+
+            def post(self, target, msg):
+                if self.fail:
+                    raise OSError("mm down")
+                self.sent.append(msg)
+
+        led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+
+        def ctx(mm):
+            return Context(
+                Settings({"notify": {"channel": "c", "threads": False}}),
+                SimpleNamespace(mattermost=mm),
+                led,
+                Logger(quiet=True),
+                dry_run=False,
+            )
+
+        c = ctx(MM(True))
+        c.report("ADAS-1", "❗ к тебе: тред", once="k1")
+        c.report("ADAS-1", "ребейз", once="")
+        RN._notify(c, "gitlab-comments", "p", False)
+        self.assertEqual([it["once"] for it in led.get_json(RN.PENDING)], ["k1"])
+
+        RN._notify(c, "gitlab-comments", "p", False)  # снова сбой — без дублей в очереди
+        self.assertEqual(len(led.get_json(RN.PENDING)), 1)
+
+        mm = MM(False)
+        RN._notify(ctx(mm), "fix-pipeline", "p", False)  # у прогона своих строк нет
+        self.assertTrue(any("❗ к тебе: тред" in m for m in mm.sent))
+        self.assertTrue(led.done("notify", "k1"))
+        self.assertEqual(led.get_json(RN.PENDING), [])
+
+
 class TestReviewNotifyFixes(unittest.TestCase):
     """Ревью 26.11: п.58 (разные треды — одна подпись), п.7 (подпись до доставки), п.57 (корень демона — команда)."""
 
