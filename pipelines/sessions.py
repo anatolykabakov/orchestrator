@@ -1,9 +1,10 @@
 """Ревью сессий модели и бэклог доработок — выключенные джобы.
 
-    session_audit / session_review: на что ушёл контекст -> замечания «где -> что видно -> как исправить»
-    session_review_week:            повторяющиеся замечания за неделю
-    backlog / backlog_daily:        замечания -> темы -> проверка по коду оркестратора
+session_audit / session_review: на что ушёл контекст -> замечания «где -> что видно -> как исправить»
+session_review_week:            повторяющиеся замечания за неделю
+backlog / backlog_daily:        замечания -> темы -> проверка по коду оркестратора
 """
+
 from orchestrator.agents.infra import backlog as B
 from orchestrator.agents.infra import session_audit as SA
 from orchestrator.agents.infra import session_review as SR

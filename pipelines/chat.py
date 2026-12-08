@@ -7,6 +7,7 @@
 - длинное (анализ, правка, задача) — не здесь: задание в очередь work, в треде «взял», итог придёт туда же;
 - что разрешено — решает код по автору и рамкам автономии (agents/capabilities, inbox/act.policy), не модель.
 """
+
 from orchestrator.agents.inbox import mm
 from orchestrator.core import ForEach, Limit, registry
 

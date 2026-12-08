@@ -34,6 +34,7 @@ packages = [
     "orchestrator.agents.care.ride",
     "orchestrator.agents.care.tickets",
     "orchestrator.agents.inbox",
+    "orchestrator.agents.inbox.gitlab",
     "orchestrator.agents.infra",
     "orchestrator.agents.reports",
     "orchestrator.agents.task",

@@ -1,7 +1,8 @@
 """Предпроверка моих MR по памяти ревьюеров (lock, пин mr-N, удалённые ключи, гайдлайны AW) — выключена.
 
-    мои MR -> cap 5 -> (на MR: проверки) -> отчёт
+мои MR -> cap 5 -> (на MR: проверки) -> отчёт
 """
+
 from orchestrator.agents.care.mr import precheck as P
 from orchestrator.core import ForEach, Limit, registry
 

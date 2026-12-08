@@ -617,21 +617,21 @@ class TestAutonomy(_Base):
 
 class TestGitlabCommentsPolicy(_Base):
     def test_default_table_keeps_verdicts_ask_sends_to_me(self):
-        from orchestrator.agents.inbox import gitlab as GC
+        from orchestrator.agents.inbox.gitlab.triage import _policy
 
         fix = {"verdict": "fix", "task": "вынеси константу", "reply": "", "deferred": "", "desc": ""}
         ans = {"verdict": "answer", "task": "", "reply": "порог из ТЗ", "deferred": "", "desc": ""}
         t = {"id": "t1", "last_voice": "zein"}
-        self.assertEqual(GC._policy(self.ctx(), MR33, t, fix)["verdict"], "fix")  # эталонный прогон не меняется
-        self.assertEqual(GC._policy(self.ctx(), MR33, t, ans)["verdict"], "answer")
+        self.assertEqual(_policy(self.ctx(), MR33, t, fix)["verdict"], "fix")  # эталонный прогон не меняется
+        self.assertEqual(_policy(self.ctx(), MR33, t, ans)["verdict"], "answer")
         ctx = self.ctx(settings={"autonomy": {"fix_my_mr": {"other": "ask"}}})
-        v = GC._policy(ctx, MR33, t, fix)
+        v = _policy(ctx, MR33, t, fix)
         self.assertEqual(v["verdict"], "human")
         self.assertIn("рамкам автономии", v["why"])
-        self.assertEqual(GC._policy(ctx, MR33, {"id": "t2", "last_voice": "me"}, fix)["verdict"], "fix")  # моя просьба
+        self.assertEqual(_policy(ctx, MR33, {"id": "t2", "last_voice": "me"}, fix)["verdict"], "fix")  # моя просьба
         # замечание нашего ревьюера — тоже моя просьба (adcu!2930, 19.11)
-        self.assertEqual(GC._policy(ctx, MR33, {"id": "t3", "last_voice": "ai:review"}, fix)["verdict"], "fix")
-        self.assertEqual(GC._policy(self.ctx(), {**MR33, "mine": False}, t, fix)["verdict"], "human")
+        self.assertEqual(_policy(ctx, MR33, {"id": "t3", "last_voice": "ai:review"}, fix)["verdict"], "fix")
+        self.assertEqual(_policy(self.ctx(), {**MR33, "mine": False}, t, fix)["verdict"], "human")
 
 
 class TestSessionLabel(_Base):
@@ -826,16 +826,16 @@ class TestQwenInReviewerThread(_Base):
         self.assertEqual(got[0]["transcript"], [])
 
     def test_review_flow_skips_my_command(self):
-        from orchestrator.agents.inbox import gitlab as GC
+        from orchestrator.agents.inbox.gitlab.queue import _qwen_command
 
         t = {"notes": [{"author": "peter", "body": "x"}, {"author": "me", "body": "@qwen сделай правку"}]}
-        self.assertTrue(GC._qwen_command(self.ctx(), t, "me"))
-        self.assertFalse(GC._qwen_command(self.ctx(), {"notes": [{"author": "me", "body": "ответ"}]}, "me"))
+        self.assertTrue(_qwen_command(self.ctx(), t, "me"))
+        self.assertFalse(_qwen_command(self.ctx(), {"notes": [{"author": "me", "body": "ответ"}]}, "me"))
 
     def test_review_flow_skips_my_command_in_mr_model_thread(self):
         """25.11 lmb!150: треды gitlab_comments из mr_model — author/text + replies, без notes; команда @qwen
         в ответе должна уходить gitlab_chat, иначе на неё отвечали обе джобы."""
-        from orchestrator.agents.inbox import gitlab as GC
+        from orchestrator.agents.inbox.gitlab.queue import _qwen_command
 
         t = {
             "author": "daniil",
@@ -845,19 +845,19 @@ class TestQwenInReviewerThread(_Base):
                 {"author": "me", "text": "@qwen проверь, возьми в работу"},
             ],
         }
-        self.assertTrue(GC._qwen_command(self.ctx(), t, "me"))
+        self.assertTrue(_qwen_command(self.ctx(), t, "me"))
         t["replies"].append({"author": "daniil", "text": "@qwen глянь"})
-        self.assertFalse(GC._qwen_command(self.ctx(), t, "me"))
-        self.assertTrue(GC._qwen_command(self.ctx(), {"author": "me", "text": "@qwen сделай", "replies": []}, "me"))
-        self.assertFalse(GC._qwen_command(self.ctx(), {"author": "me", "text": "замечание", "replies": []}, "me"))
+        self.assertFalse(_qwen_command(self.ctx(), t, "me"))
+        self.assertTrue(_qwen_command(self.ctx(), {"author": "me", "text": "@qwen сделай", "replies": []}, "me"))
+        self.assertFalse(_qwen_command(self.ctx(), {"author": "me", "text": "замечание", "replies": []}, "me"))
 
 
 class TestAnsweredByAnyAssistant(unittest.TestCase):
     def test_chat_reply_counts_as_answered(self):
-        from orchestrator.agents.inbox import gitlab as GC
+        from orchestrator.agents.inbox.gitlab.queue import _answered
 
-        self.assertTrue(GC._answered({"last_voice": "ai:chat"}, "me"))
-        self.assertTrue(GC._answered({"last_voice": "ai:fix_comments"}, "me"))
-        self.assertFalse(GC._answered({"last_voice": "me"}, "me"))
-        self.assertFalse(GC._answered({"last_voice": "peter"}, "me"))
-        self.assertFalse(GC._answered({"last_voice": "ai:review"}, "me"))
+        self.assertTrue(_answered({"last_voice": "ai:chat"}, "me"))
+        self.assertTrue(_answered({"last_voice": "ai:fix_comments"}, "me"))
+        self.assertFalse(_answered({"last_voice": "me"}, "me"))
+        self.assertFalse(_answered({"last_voice": "peter"}, "me"))
+        self.assertFalse(_answered({"last_voice": "ai:review"}, "me"))

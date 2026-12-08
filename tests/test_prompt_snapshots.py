@@ -46,7 +46,7 @@ class Snap(unittest.TestCase):
 
 class TestGitlabCommentsPrompts(Snap):
     def test_triage_fix_description(self):
-        from orchestrator.agents.inbox import gitlab as GC
+        from orchestrator.agents.inbox.gitlab.one import gitlab_comments_one
         from orchestrator.tests import test_gitlab_comments as TG
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -70,7 +70,7 @@ class TestGitlabCommentsPrompts(Snap):
             dry_run=False,
         )
         with mock.patch("orchestrator.agents.work.land_check", return_value=""):
-            GC.gitlab_comments_one(ctx, gl.mrs[0])
+            gitlab_comments_one(ctx, gl.mrs[0])
         self.check("gitlab_comments", [r["prompt"] for r in oc.runs], tmp)
 
 

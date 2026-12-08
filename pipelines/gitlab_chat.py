@@ -6,6 +6,7 @@
 - действия — те же возможности, что у чата MM (inbox/actions), отчёт — по адресу треда (inbox/status);
 - свои ответы помечены и не двигают состояние треда — не будят сами себя.
 """
+
 from orchestrator.agents.inbox import gitlab_chat as GC
 from orchestrator.core import ForEach, Limit, registry
 

@@ -1,10 +1,11 @@
 """Накат — выключенные джобы; накат по просьбе идёт заданием ride.merge в work (pipelines/work).
 
-    ride_bot:    пост бота наката -> мои готовые и помеченные работы -> задания ride.merge
-    aw_ride:     пост ~adas-aw -> MR из треда (гейт: апрувы, CI, ABI) -> ветка appware, пакет, MR в накат adcu
-    ride_review: беги наката -> разбор по ехавшим задачам -> правки в MR / итог в канал
-    rides:       заезды -> разбор
+ride_bot:    пост бота наката -> мои готовые и помеченные работы -> задания ride.merge
+aw_ride:     пост ~adas-aw -> MR из треда (гейт: апрувы, CI, ABI) -> ветка appware, пакет, MR в накат adcu
+ride_review: беги наката -> разбор по ехавшим задачам -> правки в MR / итог в канал
+rides:       заезды -> разбор
 """
+
 from orchestrator.agents.care.ride import aw_ride as AW
 from orchestrator.agents.care.ride import ride_bot as RB
 from orchestrator.agents.care.ride import ride_review as RR

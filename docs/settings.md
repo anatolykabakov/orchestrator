@@ -32,8 +32,8 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/care/mr/review.py`, `agents/inbox/gitlab.py`, `agents/care/mr/pipeline.py` |
-| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/care/mr/review.py _cap`, `agents/inbox/gitlab.py`, `agents/care/mr/pipeline.py` |
+| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/care/mr/review.py`, `agents/inbox/gitlab/queue.py`, `agents/care/mr/pipeline.py` |
+| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/care/mr/review.py _cap`, `pipelines/` |
 | `review.approve` | `true` | Выключатель апрува | `agents/care/mr/review.py blockers` |
 | `review.effort` | `high` | Уровень `/code-review <effort>`, если `engine: claude` | `agents/care/mr/review.py` |
 | `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/care/mr/review.py _filter` |
@@ -44,7 +44,7 @@
 
 | Ключ | По умолчанию | Что делает | Кто читает |
 |---|---|---|---|
-| `gitlab_comments.max_fixes_per_mr` | `5` | Сколько тредов с вердиктом `fix` уходит кодеру за один ход; остальные — без ответа и без дедупа, их берёт следующий прогон | `agents/inbox/gitlab.py` |
+| `gitlab_comments.max_fixes_per_mr` | `5` | Сколько тредов с вердиктом `fix` уходит кодеру за один ход; остальные — без ответа и без дедупа, их берёт следующий прогон | `agents/inbox/gitlab/one.py` |
 
 ### `inbox` — общее у адаптеров входа (`agents/inbox/`)
 
@@ -92,7 +92,7 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `chat.trigger` | `@qwen` | Триггер в моих сообщениях (и в тредах GitLab для `gitlab_chat`) | `agents/inbox/mm.py`, `agents/inbox/gitlab.py` (`gitlab_chat`) |
+| `chat.trigger` | `@qwen` | Триггер в моих сообщениях (и в тредах GitLab для `gitlab_chat`) | `agents/inbox/mm.py`, `agents/inbox/gitlab_chat.py` |
 | `chat.root` | `~` | Рабочая папка сессии (cwd bash/read/write); пусто — дом | `agents/inbox/mm.py` |
 | `chat.max_per_run` | `5` | Сообщений за тик | `agents/inbox/mm.py` |
 | `chat.poll_limit` | `20` | Сколько последних упоминаний смотреть | `agents/inbox/mm.py` |
@@ -210,9 +210,9 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `gitlab_chat.max_per_run` | `2` | Команд `@qwen` в GitLab за тик | `agents/inbox/gitlab.py` (`gitlab_chat`) |
-| `gitlab_chat.poll_limit` | `10` | Сколько тредов смотреть | `agents/inbox/gitlab.py` (`gitlab_chat`) |
-| `gitlab_chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/gitlab.py` (`gitlab_chat`) |
+| `gitlab_chat.max_per_run` | `2` | Команд `@qwen` в GitLab за тик | `agents/inbox/gitlab_chat.py` |
+| `gitlab_chat.poll_limit` | `10` | Сколько тредов смотреть | `agents/inbox/gitlab_chat.py` |
+| `gitlab_chat.max_reply_chars` | `8000` | Обрезка ответа | `agents/inbox/gitlab_chat.py` |
 | `task.tickets` | `""` | Явные тикеты через запятую (ставит `cli run task --ticket`) | `agents/task/ select` |
 | `task.max_nudges` | `1` | Реплик «доделай» той же сессией при незакрытых шагах | `agents/task/` |
 | `task.prefetch_bags` | `true` | Индексировать бэги из описания задачи заранее | `agents/task/ _prefetch_bags` |

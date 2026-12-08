@@ -8,7 +8,7 @@ import unittest.mock
 from types import SimpleNamespace
 
 from orchestrator.agents import taskctx
-from orchestrator.agents.inbox.gitlab import triage_turn
+from orchestrator.agents.inbox.gitlab.triage import triage_turn
 from orchestrator.agents.inbox.gitlab_chat import chat_one as handle_one
 from orchestrator.agents.care.mr.review import review_one
 from orchestrator.core.context import Context, Logger
@@ -276,9 +276,7 @@ class TestDryForks(unittest.TestCase):
         led = Ledger(os.path.join(tmp, "l.sqlite3"))
         led.set_state("opencode.session.ADAS-1", "ses_live")
         eng = Eng()
-        ctx = Context(
-            Settings({"workspace": tmp}), SimpleNamespace(engine=eng), led, Logger(quiet=True), dry_run=True
-        )
+        ctx = Context(Settings({"workspace": tmp}), SimpleNamespace(engine=eng), led, Logger(quiet=True), dry_run=True)
         with unittest.mock.patch.object(T, "_has_changes", return_value=True):
             T.coder_turn(ctx, "p", key="opencode.session.ADAS-1", sid="ses_live", repo_path=tmp, tag="t", eng=eng)
         self.assertTrue(eng.calls[0].get("fork"))

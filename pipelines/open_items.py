@@ -6,6 +6,7 @@
 Пункты: «❗ к тебе», шаги «до закрытия», пререквизиты задачи (мерж, релиз, сборка, ревью, апрув, ответ…).
 Мерж и бамп пина закрываются сразу событиями (events), сборки задачи — джобой land; здесь — раз в 30 мин всё.
 """
+
 from orchestrator.agents.care.tickets import open_items as OI
 from orchestrator.core import ForEach, registry
 

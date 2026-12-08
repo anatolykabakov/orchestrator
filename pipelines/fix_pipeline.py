@@ -10,6 +10,7 @@
 - play / retry_job — ручные джобы из fix_pipeline.play_manual, повтор инфра-сбоя;
 - ci — lock-check -> conan-lock-update · линт -> code-style-apply · код -> dev, посадка work.land.
 """
+
 from orchestrator.agents.care.mr import pipeline as FP
 from orchestrator.core import ForEach, Limit, registry
 

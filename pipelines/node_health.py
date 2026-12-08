@@ -1,7 +1,8 @@
 """Здоровье нод по требованиям на заездах — выключена.
 
-    ноды (node_health.nodes) -> (на ноду: требования против записи) -> отчёт в канал
+ноды (node_health.nodes) -> (на ноду: требования против записи) -> отчёт в канал
 """
+
 from orchestrator.agents.care import node_health as NH
 from orchestrator.core import ForEach, registry
 

@@ -1,10 +1,11 @@
 """Служебные джобы: сеть, чистка, сессии, самопроверка.
 
-    netcheck:        wt0, DNS и HTTPS GitLab/Jira -> только смена состояния в канал (раз в 5 мин)
-    housekeeping:    трейсы > 14 дн., прогоны ok > 30 дн., ротация лога > 50 МБ (04:30)
-    session_archive: сессии тикетов и MR -> закрытые и влитые — в архив, карточка остаётся (07:30)
-    selfcheck:       тесты, чтение кадра бэга, версии пакетов -> ❗ в канал (выключена)
+netcheck:        wt0, DNS и HTTPS GitLab/Jira -> только смена состояния в канал (раз в 5 мин)
+housekeeping:    трейсы > 14 дн., прогоны ok > 30 дн., ротация лога > 50 МБ (04:30)
+session_archive: сессии тикетов и MR -> закрытые и влитые — в архив, карточка остаётся (07:30)
+selfcheck:       тесты, чтение кадра бэга, версии пакетов -> ❗ в канал (выключена)
 """
+
 from orchestrator.agents.infra import housekeeping as HK
 from orchestrator.agents.infra import netcheck as NC
 from orchestrator.agents.infra import selfcheck as SC

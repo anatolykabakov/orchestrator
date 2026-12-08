@@ -61,7 +61,9 @@ class BackgroundIsReadOnly(unittest.TestCase):
             mock.patch.object(A.status, "say", lambda c, to, t: sent.append(t)),
             mock.patch.object(A.queue, "enqueue", side_effect=AssertionError("не должно в очередь")),
         ):
-            r = A._take_work(ctx, Call(arg="Починить джобу node-health и перезапусти демон", to={"mm": {"post_id": "p1"}}))
+            r = A._take_work(
+                ctx, Call(arg="Починить джобу node-health и перезапусти демон", to={"mm": {"post_id": "p1"}})
+            )
         self.assertEqual(r["refused"], "write")
         self.assertIn("в фон не беру", sent[0])
 
@@ -118,7 +120,7 @@ class AlreadyLanded(unittest.TestCase):
 
 class Acknowledgement(unittest.TestCase):
     def test_short_approval_without_question(self):
-        from orchestrator.agents.inbox.gitlab import _acknowledgement
+        from orchestrator.agents.inbox.gitlab.queue import _acknowledgement
 
         t = lambda body, who="roman": {"notes": [{"author": "me", "body": "поправил"}, {"author": who, "body": body}]}
         self.assertTrue(_acknowledgement(t("Ок, спасибо"), "me"))

@@ -547,7 +547,7 @@ def select_queue(ctx, _params):
     projects = ctx.settings.get("review.projects", [])
     queue = gl.review_queue  # прод: MR где я ревьюер; fake: все
     from orchestrator.agents.inbox import hold
-    from orchestrator.agents.inbox.gitlab import _by_id
+    from orchestrator.agents.inbox.gitlab.queue import _by_id
     from orchestrator.agents.care.events import wake
 
     if gl.targets:

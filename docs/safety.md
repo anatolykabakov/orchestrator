@@ -24,7 +24,7 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 
 **Push только после зелёной проверки.** `services/vcs/repo.py build_ok`: скрипт `config/verify/<group__proj>.sh`,
 иначе `settings.builds.<проект>`. С `require=True` нет команды = не проверено = не пушим:
-- `agents/work.py land` (из `agents/inbox/gitlab.py`) — `require=True`; красная/не настроена — откат, тред человеку;
+- `agents/work.py land` (из `agents/inbox/gitlab/one.py`) — `require=True`; красная/не настроена — откат, тред человеку;
 - `agents/task/` (приземление правки по репе) — `require=True`;
 - `agents/care/mr/pipeline.py _merge_resolve` (слияние target с разрешением конфликтов моделью) — `require=True`.
 
@@ -84,7 +84,7 @@ GitLab вернул состояние апрувов, я ещё не апрув
 «Мой MR» — я автор **или** в Assignees: `services/gitlab_api/live.py open_mrs` (два запроса
 `author_username` и `assignee_username`) и `_mr_dict` (`mine = me in {author, *assignees}`).
 
-- `gitlab_comments` — только `mine` (`agents/inbox/gitlab.py`, фильтр пайплайна).
+- `gitlab_comments` — только `mine` (`agents/inbox/gitlab/queue.py select_my_mrs`).
 - `fix_pipeline` и `bump_deps` — только `mine`; исключение — явный `cli run fix_pipeline --mr <URL>`
   (`agents/care/mr/pipeline.py select_mrs`, `targeted`). Сессия чужого MR — по MR, не по тикету (`taskctx.session_key`).
 - `gitlab_chat` — команды `@qwen` в тредах моих MR, где первое сообщение моё, и мои же `@qwen` в чужих MR: там

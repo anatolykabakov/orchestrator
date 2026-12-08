@@ -1,10 +1,11 @@
 """Тикеты — выключенные джобы.
 
-    jira_close:  мои тикеты, все MR смержены -> «Готово» / вопрос «закрыть?»
-    close_plan:  что сделать, чтобы закрыть задачи и эпики -> шаги «до закрытия»
-    task_review: тикет против всех его MR -> пробелы в work / к тебе
-    lessons:     уроки закрытых задач -> предложения в рунбуки
+jira_close:  мои тикеты, все MR смержены -> «Готово» / вопрос «закрыть?»
+close_plan:  что сделать, чтобы закрыть задачи и эпики -> шаги «до закрытия»
+task_review: тикет против всех его MR -> пробелы в work / к тебе
+lessons:     уроки закрытых задач -> предложения в рунбуки
 """
+
 from orchestrator.agents.care.tickets import close as CL
 from orchestrator.agents.care.tickets import close_plan as CP
 from orchestrator.agents.care.tickets import lessons as LS

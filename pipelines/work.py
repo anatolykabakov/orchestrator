@@ -9,6 +9,7 @@
 - сбой — повтор, после inbox.work_attempts — failed и «❗ к тебе»; итог — по адресу просьбы (inbox/status);
 - без приоритета на слот модели: ответы чата идут вперёд.
 """
+
 from orchestrator.agents.inbox import queue
 from orchestrator.core import ForEach, registry
 

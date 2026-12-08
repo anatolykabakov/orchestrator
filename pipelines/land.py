@@ -6,6 +6,7 @@
 Отдельная полоса, не work: посадка по дождавшейся сборке не стоит за часовой задачей (04.12 ADAS-52487).
 Модель — только если сборка красная (ход «почини»); по патчу нельзя — полное продолжение в work.
 """
+
 from orchestrator.agents.care.tickets import task_land
 from orchestrator.agents.inbox import queue
 from orchestrator.core import ForEach, registry

@@ -7,6 +7,7 @@
 - словарь решений общий с чатом и тредами GitLab (inbox/act.VERDICTS);
 - идёт task.run по тикету — не висим на локе, тикет — следующим прогоном.
 """
+
 from orchestrator.agents.inbox import jira
 from orchestrator.core import ForEach, Limit, registry
 

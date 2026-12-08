@@ -552,7 +552,7 @@ def select_mrs(ctx, _params):
     else:
         # полный обход раз в час (target ушёл вперёд — событием не видно); между ними — MR с событием CI / мержа
         from orchestrator.agents.care.events import wake
-        from orchestrator.agents.inbox.gitlab import _by_id
+        from orchestrator.agents.inbox.gitlab.queue import _by_id
 
         g = wake.gate(ctx, "fix-pipeline")
         if g is None:

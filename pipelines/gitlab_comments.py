@@ -17,16 +17,17 @@
 
 dry-run: триаж и правка идут, push и ответы — нет; правка — патчем в var/traces.
 """
-from orchestrator.agents.inbox import gitlab as GL
+
+from orchestrator.agents.inbox.gitlab import one, queue, report
 from orchestrator.core import ForEach, Limit, registry
 
 gitlab_comments = registry.pipeline(
     "gitlab_comments",
     [
-        GL.select_my_mrs,  # wake.gitlab-comments или полный обход раз в 120 мин (event_jobs)
-        Limit("review.max_mrs_per_run", 3, rest=GL.wake_rest),
-        ForEach(GL.gitlab_comments_one, on_error="collect"),
-        GL.report,
+        queue.select_my_mrs,  # wake.gitlab-comments или полный обход раз в 120 мин (event_jobs)
+        Limit("review.max_mrs_per_run", 3, rest=queue.wake_rest),
+        ForEach(one.gitlab_comments_one, on_error="collect"),
+        report.report,
     ],
     "Ревью-треды моих MR: ответ, правка с проверкой сборкой, отчёт",
 )
