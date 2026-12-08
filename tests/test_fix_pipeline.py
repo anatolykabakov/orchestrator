@@ -203,6 +203,24 @@ class TestFixPipeline(unittest.TestCase):
         with self.assertRaises(SkipItem):  # на том же head второй раз не жмём
             FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
 
+    def test_style_failed_plays_style_apply_once(self):
+        """08.12 adcu!3047: code-style красный, clang-format в pre-commit репы нет — жмём code-style-apply (CI сам
+        форматирует и коммитит)."""
+        mr = {
+            **MR,
+            "behind": False,
+            "sha": "abc123",
+            "ci": {"status": "failed", "failed": ["code-style"], "kind": "lint"},
+            "manual": [{"id": 7, "name": "code-style-apply"}, {"id": 9, "name": "conan-lock-update"}],
+        }
+        ctx, gl = self._ctx(mr)
+        ctx.dry_run = False
+        out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+        self.assertEqual(out["actions"], ["style-apply"])
+        self.assertEqual(gl.played, [("g/p!1", 7)])
+        with self.assertRaises(SkipItem):  # на том же head второй раз не жмём
+            FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
+
     def test_lock_check_failed_without_button_goes_to_human(self):
         mr = {**MR, "behind": False, "ci": {"status": "failed", "failed": ["conan-lock-check"], "kind": "lint"}}
         ctx, gl = self._ctx(mr)

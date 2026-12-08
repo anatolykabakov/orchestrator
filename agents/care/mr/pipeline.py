@@ -348,6 +348,11 @@ def _do_ci(ctx, gl, mr, ci):
         ctx.ledger.set_state(nkey, str(n + 1))
         ctx.ledger.mark("fp_push", tag)
     if ci.get("kind") == "lint":
+        # 08.12 adcu!3047: в pre-commit репы clang-format нет («как в CI не получить») — а в CI есть кнопка,
+        # которая форматирует и коммитит сама
+        pat = ctx.settings.get("fix_pipeline.style_apply_job", "*style-apply*")
+        if _ci_fixer(ctx, gl, mr, ci.get("failed") or [], pat, "style-apply", "CI отформатирует и закоммитит"):
+            return _done(mr, "style-apply")
         changed = _lint_fix(ctx, mr)
         _note(ctx, mr, "lint-fix", f"{mr['id']}: {', '.join(changed)}" if changed else mr["id"])
         ctx.report(mr, f"lint-fix (clang-format, pre-commit): {len(changed)} файл(ов), push")
@@ -362,24 +367,32 @@ def _do_ci(ctx, gl, mr, ci):
 def _lock_update(ctx, gl, mr, lock_failed):
     """Упала проверка lockfile → нажать ручную lock-update: CI перегенерирует lock и закоммитит
     (CI Robot), новый пайплайн. Раз на head MR; кнопки нет — к человеку."""
-    tag = f"{mr['id']}@{mr.get('sha', '')[:12]}"
-    if ctx.ledger.done("fp_lockupd", tag):
-        raise SkipItem(f"{mr['id']}: {', '.join(lock_failed)} упал, lock-update на этом head уже нажимал — жду")
     pat = ctx.settings.get("fix_pipeline.lock_update_job", "*lock-update*")
-    upd = [j for j in gl.manual_jobs(mr["id"]) if fnmatch.fnmatch(j["name"], pat)]
-    if not upd:
+    if not _ci_fixer(ctx, gl, mr, lock_failed, pat, "lock-update", "CI перегенерирует lock", mark="fp_lockupd"):
         _human(ctx, mr, f"{', '.join(lock_failed)} упал, а ручной джобы обновления lock нет")
-    ctx.effect(
-        f"play manual job «{upd[0]['name']}»",
-        mr["id"],
-        lambda: gl.play_job(mr["id"], upd[0]["id"]),
-        audit="fix_pipeline.lock_update",
-        detail=upd[0]["name"],
-        mark=("fp_lockupd", tag),
-    )
-    _note(ctx, mr, "lock-update", f"{mr['id']}: {', '.join(lock_failed)} → {upd[0]['name']}")
-    ctx.report(mr, f"{', '.join(lock_failed)} упал — нажал «{upd[0]['name']}» (CI перегенерирует lock)")
     return _done(mr, "lock-update")
+
+
+def _ci_fixer(ctx, gl, mr, failed, pat: str, kind: str, what: str, mark: str = "") -> bool:
+    """Ручная джоба CI, которая сама чинит и коммитит (CI Robot): conan-lock-update, code-style-apply. Раз на head
+    MR — нажать; уже нажимал — SkipItem (ждём её коммит). → False — такой кнопки в пайплайне нет."""
+    tag, mark = f"{mr['id']}@{mr.get('sha', '')[:12]}", mark or f"fp_{kind}"
+    if ctx.ledger.done(mark, tag):
+        raise SkipItem(f"{mr['id']}: {', '.join(failed)} упал, {kind} на этом head уже нажимал — жду")
+    job = next((j for j in gl.manual_jobs(mr["id"]) if fnmatch.fnmatch(j["name"], pat)), None)
+    if not job:
+        return False
+    ctx.effect(
+        f"play manual job «{job['name']}»",
+        mr["id"],
+        lambda: gl.play_job(mr["id"], job["id"]),
+        audit=f"fix_pipeline.{kind.replace('-', '_')}",
+        detail=job["name"],
+        mark=(mark, tag),
+    )
+    _note(ctx, mr, kind, f"{mr['id']}: {', '.join(failed)} → {job['name']}")
+    ctx.report(mr, f"{', '.join(failed)} упал — нажал «{job['name']}» ({what})")
+    return True
 
 
 def _do_subdrift(ctx, gl, mr, paths):
