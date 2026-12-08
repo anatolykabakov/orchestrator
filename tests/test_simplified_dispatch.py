@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.agents.care.tickets import open_items as OI
-from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN, SPLIT, Landed
+from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN, SPLIT, Outcome
 from orchestrator.agents.inbox.gitlab.reply import final_reply
 from orchestrator.tests._stubs import gitlab as stub_gitlab, services as stub_services
 
@@ -61,7 +61,7 @@ class TestFinalVerdict(unittest.TestCase):
         return {"verdict": verdict, "reply": "", "deferred": "", "desc": "", "task": "", **kw}
 
     def final(self, v, **landed):
-        return final_reply(_ctx(), self.MR, 1, self.T, v, Landed(**landed))
+        return final_reply(_ctx(), self.MR, 1, self.T, v, Outcome(**landed))
 
     def test_fix_landed_reply_names_commit(self):
         verdict, reply, _ = self.final(self.v(FIX), sha="abc1234", landed=True, addressed={1: "поправил имя."})

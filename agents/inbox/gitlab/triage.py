@@ -23,7 +23,8 @@ from orchestrator.agents.inbox import core
 from orchestrator.agents.inbox import hold as holds
 from orchestrator.agents.inbox.gitlab.describe import DESC_PENDING, desc_for_triage, desc_sent
 from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, IGNORE, SPLIT, ALIASES
-from orchestrator.agents.inbox.gitlab.threads import clean, seen_key, turn
+from orchestrator.services.vcs.repo import discard
+from orchestrator.agents.inbox.gitlab.threads import origin, clean, seen_key, turn
 
 
 def _say(author: str, text: str) -> str:
@@ -225,3 +226,27 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     by_n = core.by_n(data, norm)
     empty = {"verdict": HUMAN, "task": "", "deferred": "", "reply": "", "desc": ""}
     return [by_n.get(n, empty) for n in range(1, len(threads) + 1)], sid
+
+
+def triage(ctx, mr, threads, wt, repo, sid0, eng) -> tuple[list[dict], str]:
+    """Вердикт на каждый тред → (вердикты, сессия). Из прошлой попытки, если треды не менялись (сорвалось не на модели:
+    push / прокси / сборка), иначе ход reader; затем рамки автономии — модель решает «что», код — «можно ли».
+    Триаж только читает: защищённые пути тронул — стоп, чекаут после него грязный — откат."""
+    cached = cached_verdicts(ctx, mr, threads) if sid0 else None
+    if cached:
+        verdicts, sid = cached, sid0
+        ctx.log.info(f"{mr['id']}: триаж из прошлой попытки (новых реплик нет) — сразу к правке")
+    else:
+        from orchestrator.agents.taskctx import protected_check, protected_snapshot
+
+        guard = protected_snapshot(ctx)
+        verdicts, sid = triage_turn(ctx, mr, threads, repo, sid0, eng)
+        protected_check(ctx, guard, f"триаж {mr['id']}", allow=wt.path if wt else "")
+        store_verdicts(ctx, mr, threads, verdicts)
+    verdicts = [policy(ctx, mr, t, v) for t, v in zip(threads, verdicts)]  # рамки автономии (inbox/act)
+    if wt and ctx.services.git.dirty(wt.path):
+        ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
+        discard(wt.path, "HEAD")
+    for t, v in zip(threads, verdicts):
+        ctx.log.info(f"триаж {origin(mr, t['id'])}: {v['verdict']} {(v['task'] or v.get('why', ''))[:100]}")
+    return verdicts, sid

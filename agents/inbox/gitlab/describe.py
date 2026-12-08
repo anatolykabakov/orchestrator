@@ -7,7 +7,7 @@ import re
 
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, tracedir, workspace
-from orchestrator.agents.inbox.gitlab.models import FIX, SPLIT, Landed
+from orchestrator.agents.inbox.gitlab.models import FIX, SPLIT, Outcome
 from orchestrator.agents.inbox.gitlab.threads import clean
 
 
@@ -109,7 +109,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     )
 
 
-def describe_mr(ctx, mr, verdicts, r: Landed, sid: str, eng) -> bool:
+def describe_mr(ctx, mr, verdicts, r: Outcome, sid: str, eng) -> bool:
     """Правка описания MR по тому, что реально в ветке: desc у fix — когда правка легла (иначе описание
     расходится с кодом), у split — когда разделение вышло, у answer/прочих — как есть. → описание поправлено."""
     notes = [

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import collections
 
-from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, Landed
+
+from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, Outcome
 
 
-def report_mr(ctx, mr, links: dict, r: Landed) -> None:
+def report_mr(ctx, mr, links: dict, r: Outcome) -> None:
     """Строка «что сделал» по MR для уведомления: ссылки на ответы и разделения."""
     parts = [
         ctx.links(mr, links[verdict], label, after)
@@ -27,6 +29,7 @@ def report(ctx, results):
     s = {k: sum(r.get(k, 0) for r in results) for k in ("fixed", "answered", "human", "skipped", "replied")}
     ctx.log.info(
         f"gitlab-comments готово: MR={len(results)} правка={s['fixed']} ответ={s['answered']} "
-        f"человеку={s['human']} пропуск={s['skipped']}"
+        f"человеку={s['human']} пропуск={s['skipped']} | "
+        + " ".join(f"{k}={v}" for k, v in collections.Counter(r.get("status", "?") for r in results).items())
     )
     return {"mrs": len(results), **s, "details": results}

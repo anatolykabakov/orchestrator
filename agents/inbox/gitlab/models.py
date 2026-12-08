@@ -1,4 +1,4 @@
-"""Словарь триажа тредов и итог правки за ход (Landed) — общий вход описания, ответов и отчёта."""
+"""Словарь триажа тредов и итог правки за ход (Outcome) — общий вход описания, ответов и отчёта."""
 
 from __future__ import annotations
 
@@ -23,10 +23,14 @@ ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
 
 
 @dataclass
-class Landed:
-    """Итог правки MR за ход — общий вход описания, ответов по тредам и отчёта (n — номер треда с 1)."""
+class Outcome:
+    """Итог MR за ход — общий вход описания, ответов по тредам и отчёта (n — номер треда с 1)."""
 
+    status: str = (
+        ""  # triaged | pushed | would_push | not_landed | env_failed | coder_failed | nothing_addressed (hold — reply.hold_mr)
+    )
     sha: str = ""
+    pushed: bool = False  # push посадки прошёл (сырой итог work.land)
     landed: bool = False  # правка реально в ветке (dry — зелёная)
     addressed: dict = field(default_factory=dict)  # n → что поправлено
     skipped: dict = field(default_factory=dict)  # n → почему кодер пропустил

@@ -9,7 +9,7 @@ from orchestrator.agents.inbox import core, status
 from orchestrator.agents.inbox import hold as holds
 from orchestrator.agents.inbox.gitlab.describe import drop_desc_mentions
 from orchestrator.agents.inbox.gitlab.fix import not_in_commit
-from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, SPLIT, Landed
+from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, SPLIT, Outcome
 from orchestrator.agents.inbox.gitlab.queue import is_answered, owner_decision
 from orchestrator.agents.inbox.gitlab.threads import (
     handed_key,
@@ -67,7 +67,7 @@ def save_pending(ctx, mr, threads, addressed: dict, sha: str) -> None:
     ctx.ledger.set_state(pending_key(mr), json.dumps(state, ensure_ascii=False))
 
 
-def final_reply(ctx, mr, n: int, t: dict, v: dict, r: Landed) -> tuple[str, str, dict] | None:
+def final_reply(ctx, mr, n: int, t: dict, v: dict, r: Outcome) -> tuple[str, str, dict] | None:
     """Итоговый вердикт треда после правки и разделения → (вердикт, ответ, v); None — тред отложен на следующий
     прогон (без ответа и дедупа). Правка не легла / разделение не вышло / «в другом MR» не нашлось — человеку."""
     verdict, reply = v["verdict"], v["reply"]
@@ -131,7 +131,7 @@ def final_reply(ctx, mr, n: int, t: dict, v: dict, r: Landed) -> tuple[str, str,
     return verdict, reply, v
 
 
-def reply_threads(ctx, mr, threads, verdicts, r: Landed) -> tuple[collections.Counter, dict]:
+def reply_threads(ctx, mr, threads, verdicts, r: Outcome) -> tuple[collections.Counter, dict]:
     """Ответы в треды MR (fix/answer/split/elsewhere), «человеку» — в ЛС, остальное — только дедуп.
     → (счётчики по вердиктам + skip/posted, id нот ответов по вердиктам — для ссылок в уведомлении)."""
     gl = ctx.services.gitlab
@@ -211,7 +211,16 @@ def hold_mr(ctx, mr, t, v) -> dict:
         once=f"hold:{origin(mr, t['id'])}:{t.get('last_note_id', '')}",
     )
     mark_seen(ctx, mr, t)
-    return {"mr": mr["id"], "fixed": 0, "answered": 0, "human": 1, "skipped": 0, "pushed": False, "replied": 0}
+    return {
+        "mr": mr["id"],
+        "status": "hold",
+        "fixed": 0,
+        "answered": 0,
+        "human": 1,
+        "skipped": 0,
+        "pushed": False,
+        "replied": 0,
+    }
 
 
 def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:

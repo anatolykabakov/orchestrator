@@ -113,3 +113,35 @@ def commit_msg(threads, addressed) -> str:
 
 
 land = work.land  # посадка правки — общая (agents/work.py)
+
+
+def implement(ctx, mr, wt, threads, verdicts, repo, sid, eng) -> tuple[dict, dict, bool, str]:
+    """Правка → (addressed, skipped, кодер упал, сессия). git rm --cached для файлов из .gitignore оркестратор делает
+    сам, остальные fix — ход dev. Кодер не ответил — addressed пуст, треды на правку повторит следующий прогон."""
+    untracked = untrack_ignored(ctx, wt.path, verdicts)
+    addressed, skipped, failed = {}, {}, False
+    if any(v["verdict"] == FIX for v in verdicts):
+        addressed, skipped, sid = fix_turn(ctx, mr, threads, verdicts, repo, sid, eng)
+        if addressed is None:
+            failed, addressed = True, {}
+            ctx.log.warn(f"{mr['id']}: кодер не ответил — треды на правку повторю в следующий прогон")
+        for n, why in skipped.items():
+            ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
+    if not failed:
+        for n, done in untracked.items():  # git rm --cached сделал оркестратор — пункт закрыт им
+            addressed[n] = "; ".join(x for x in (done, addressed.get(n, "")) if x)
+            skipped.pop(n, None)
+    return addressed, skipped, failed, sid
+
+
+def land_fix(ctx, mr, wt, threads, addressed, repo, sid, eng) -> tuple[bool, str, str, str]:
+    """Посадка — work.land (пины, lock, стиль, сборка, ход починки в той же сессии, push с lease)
+    → (pushed, sha, причина падения среды сборки, сессия). Среда упала — правка не виновата, повтор позже."""
+    box = {"sid": sid}
+    repair = work.repairer(ctx, eng, box, repo, "fix-repair", mr["project"], wt.path)
+    infra_key = f"land.infra.{mr['id']}"
+    if not ctx.dry_run:
+        ctx.ledger.set_state(infra_key, "")  # причина красной — только этой посадки
+    pushed, sha = land(ctx, mr, wt, bool(addressed), commit_msg(threads, addressed), repair=repair)
+    env_failed = "" if pushed else ctx.ledger.get_state(infra_key, "") or ""
+    return bool(pushed), sha, env_failed, box["sid"]
