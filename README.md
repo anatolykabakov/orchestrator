@@ -93,6 +93,71 @@ flowchart TD
 моделью не тратится: задание откладывается и проверяется снова. Что было до упрощения и почему так —
 [`docs/pipelines-proposal.md`](docs/pipelines-proposal.md).
 
+## Джобы
+
+Расписание — `config/jobs.yaml`, планировщик — `runtime/loop` (до 4 джоб параллельно, 2 слота модели: фоновым — 1,
+`chat` и `gitlab-chat` — вне очереди). Джобы MR без события ходят только в свои ключи из `wake.*`; полный обход —
+раз в `event_jobs` (мин).
+
+```mermaid
+flowchart LR
+    subgraph SRC["внешнее"]
+        GL[(GitLab)] ~~~ JR[(Jira)] ~~~ MM[(Mattermost)]
+    end
+
+    subgraph OBS["наблюдение"]
+        W["watch · 10м<br/>снимок моих MR и тикетов → события"] --> E["events · 1м<br/>диспетчер: mr.head / CI / merged / bump"]
+        NC["netcheck · 5м<br/>NetBird, GitLab/Jira достижимы"]
+    end
+    GL & JR --> W
+    E -->|wake.‹джоба›| GCJ & FPJ & JCJ & MRJ
+    E -->|mr.merged → task.resume| WQ
+
+    subgraph INB["входящие от людей"]
+        CHJ["chat · 1м ⚡<br/>@qwen в MM"]
+        GCH["gitlab-chat · 5м ⚡<br/>@qwen в тредах GitLab"]
+        GCJ["gitlab-comments · 5м (полный 120м)<br/>ревью-треды моих MR"]
+        JCJ["jira-comments · 5м (полный 120м)<br/>комментарии в моих тикетах"]
+        MMF["mm-follow · 5м<br/>треды MM по моей работе"]
+    end
+    MM --> CHJ & MMF
+    GL --> GCH
+
+    subgraph MRS["доводка MR"]
+        FPJ["fix-pipeline · 5м (полный 60м)<br/>ребейз · пины · CI-кнопки · retry · код"]
+        MRJ["mr-review · 10м (полный 180м)<br/>ревью, где я ревьюер"]
+    end
+
+    subgraph QUE["очереди заданий (ledger: work)"]
+        WQ["work · 1м<br/>task.run/resume · act.work · ride.merge · read<br/>Later → отложено, ждёт условия"]
+        LQ["land · 1м<br/>task.land: посадка шага по патчу,<br/>опрос пунктов «сборка» раз в 2м"]
+    end
+    CHJ & GCH & GCJ & JCJ & MMF -->|задания| WQ
+
+    OIJ["open-items · 30м<br/>пререквизиты, «к тебе», напоминания"] -->|дождались| WQ
+    OIJ -->|сборка вышла| LQ
+
+    subgraph SVC["служебные"]
+        SA["session-archive · 07:30<br/>сессии влитых MR → архив"]
+        HK["housekeeping · 04:30<br/>трейсы, прогоны, ротация лога"]
+    end
+
+    subgraph OFF["выключены в jobs.yaml"]
+        direction TB
+        X1["ride-bot · aw-ride · ride-review"] ~~~ X2["task-review · precheck · jira-close"] ~~~ X3["digest · close-plan · interventions · lessons"] ~~~ X4["selfcheck · session-review(-week) · backlog(-daily) · node-health"]
+    end
+
+    classDef off fill:#f3f4f6,stroke:#9ca3af,color:#6b7280;
+    classDef pri fill:#fef3c7,stroke:#d97706,color:#78350f;
+    classDef q fill:#dcfce7,stroke:#16a34a,color:#14532d;
+    class X1,X2,X3,X4 off;
+    class CHJ,GCH pri;
+    class WQ,LQ q;
+```
+
+⚡ — приоритетные (`loop.priority_jobs`): слот модели им не занимают фоновые ходы. Кто ходит в модель и как —
+схема выше; накат по просьбе без поста — задание `ride.merge` в `work` (ждёт пост), не джоба `ride-bot`.
+
 ## Как запущено
 
 Docker-контейнер `orchestrator` на gmktec (`deploy/`), запуск — `python3 -m orchestrator.cli daemon` из `~/atom`.
