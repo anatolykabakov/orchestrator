@@ -157,6 +157,27 @@ class TestGitlabAndMention(TestChatStatus):
         self.assertEqual(gl.notes["1"], "Сделал: abc123\n\n<!--qwen-agent-->")  # метка бота на месте
         self.assertEqual(gl.awards, {("77", "white_check_mark")})
 
+    def test_one_request_two_works_and_ci_stay_in_one_note(self):
+        """08.12 tsr!82: «Убери так же в tlr» → задания в tlr и adcu; было: «Сделал» + «CI зелёный» + «Сделал» +
+        «CI красный» четырьмя нотами. Теперь одна нота: итоги дописываются, строка CI по MR — последняя."""
+        gl = FakeGL()
+        self.ctx.services.gitlab = gl
+        to = status.gl("g/tsr!82", "t1")
+        status.remember_ack(self.ctx, to, gl.reply_thread("g/tsr!82", "t1", "Взял: tlr, adcu"))
+        status.finish(self.ctx, to, "Сделал: tlr")
+        status.update(self.ctx, to, "CI tlr зелёный", tag="g/tlr!61")
+        status.finish(self.ctx, to, "Сделал: adcu")
+        status.update(self.ctx, to, "CI adcu красный", tag="g/adcu!3047")
+        status.update(self.ctx, to, "CI adcu зелёный", tag="g/adcu!3047")
+        self.assertEqual(gl.n, 1)
+        self.assertEqual(
+            gl.notes["1"],
+            "Сделал: tlr\n\nСделал: adcu\n\nCI tlr зелёный\n\nCI adcu зелёный\n\n<!--qwen-agent-->",
+        )
+        status.begin(self.ctx, to, note=90)  # новая просьба в том же треде — свой ответ
+        status.finish(self.ctx, to, "Ответ")
+        self.assertEqual(gl.n, 2)
+
     def test_mention_queued_work_is_silent_until_result(self):
         status.begin(self.ctx, self.TO)
         status.pending(self.TO)

@@ -324,13 +324,13 @@ def _ci_followup(ctx, ev) -> str:
         text = f"CI на `{head}`{ours} красный: {what}" + (f" — [пайплайн]({link})" if link else "")
         text += ". Разбираюсь; сам флаги и тесты из запроса не откатываю — если чинить нечем, скажу."
         if not ctx.dry_run:
-            status.say(ctx, f["to"], text)
+            status.update(ctx, f["to"], text, tag=mr["id"])
             ctx.ledger.set_state(key, json.dumps({**f, "told": head}))
         return f"CI красный — сказал просившему ({what})"
     if state in ("success", "manual", "skipped"):
         text = f"CI на `{head}`{ours} зелёный" + (f" — [пайплайн]({link})" if link else "") + "."
         if not ctx.dry_run:
-            status.say(ctx, f["to"], text)
+            status.update(ctx, f["to"], text, tag=mr["id"])
             ctx.ledger.del_state(key)
         return "CI зелёный — сказал просившему"
     return ""
