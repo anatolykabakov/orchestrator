@@ -194,6 +194,7 @@ docker logs -f orchestrator                                    # лог (или 
 | `config/prompts/`, `runbooks/`, `skills/` | тексты для модели (правка без перезапуска) |
 | `config/verify/`, `config/lock/` | сборка перед push, перегенерация conan lock по репам |
 | `pipelines/` | пайплайны джоб — по модулю-оглавлению: строка потока, порядок, шаги из `agents/` |
+| `docs/style.md` | стиль кода: оглавление → сценарий → стадии, правила в шапке, dataclass со статусом |
 | `agents/` | шаги и исполнители: `inbox/` (входящие), `care/` (MR, тикеты, события), `task/`, `reports/`, `infra/`; `work.py` — правка, коммит, push |
 | `core/`, `runtime/`, `services/` | реестр, ledger, планировщик; адаптеры GitLab/Jira/MM, opencode, MCP (`orcgitlab`, `orcbags`) |
 | `var/` | состояние: `ledger.sqlite3`, лог, `traces/` |
