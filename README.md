@@ -31,65 +31,67 @@ Python: события и дедуп, ребейз через API GitLab, пин
 
 ```mermaid
 flowchart TD
-    EV["events (1м) + watch (10м): поллинг GitLab / Jira / MM → wake.‹джоба›: список MR"] --> GC & FP & JC
+    EV["events (1м) + watch (10м): поллинг GitLab / Jira / MM → wake.‹джоба›"] --> GC & FP & JC
 
-    subgraph GC_["gitlab-comments (5м + по событиям)"]
-        GC["треды, ждущие меня: fc_seen-дедуп, команда владельца, head сдвинулся"]
-        GC --> GC1(["reader · триаж: fix / answer / human / elsewhere / split / hold / ignore"])
-        GC1 --> GC2["dep_pin: пины пакетов задачи на сборку head (нет сборки → Later)<br/>git rm --cached для файлов из .gitignore"]
-        GC2 --> GC3(["dev · fix_turn: правки по fix-тредам (≤5 за ход)"])
-        GC3 --> GC4["land_check: lock локально → pre-commit / clang-format → сборка verify"]
-        GC4 -.красная.-> GC4r(["dev · repair: лог сборки → правка"])
-        GC4 --> GC5["push (lease, догон CI-lock) → ответы в треды, описание MR<br/>elsewhere → очередь work · human → мне"]
-        GC3 -.split.-> GC6(["dev · split_fix"])
+    subgraph IN_["входы · один словарь решений: answer / fix / fixes / read / task / human / ignore"]
+        GC["gitlab-comments (5м): треды, ждущие меня"] --> GC1(["reader · триаж тредов<br/>+ split / hold (только MR)"])
+        CH["chat (1м) · gitlab-chat (5м): @qwen"] --> CH1(["reader · ответ + действия"])
+        JC["jira-comments (5м)"] --> JC1(["reader · разбор комментария"])
     end
 
-    subgraph FP_["fix-pipeline (5м + по событиям)"]
-        FP["assess: отстал / конфликт / красный CI / устаревшие пины"]
-        FP --> FP1["ребейз API GitLab; конфликт → merge target + сборка (lock локально)"]
-        FP1 -.конфликт в коде / красная.-> FP1c(["dev · merge / merge-fix"])
-        FP --> FP2["bump_deps: новая сборка пакета задачи → пин, push"]
-        FP --> FP3["красный CI: lock-check → conan-lock-update<br/>линт → code-style-apply или clang-format · инфра → retry"]
-        FP3 -.код.-> FP3c(["dev · _code_fix в сессии задачи"])
+    subgraph Q_["очередь work (1м) · задание + условие «ждём» (Later: ждёт без счёта попыток)"]
+        A0["act.work: fixes — правка в соседнем MR<br/>ждёт сборку head пакетов задачи"]
+        T0["task.run / task.resume<br/>ждёт пререквизиты open-items"]
+        R0["ride.merge: накат<br/>ждёт пост наката и, «когда готов», гейт формулы (≤72 ч)"]
     end
 
-    subgraph CH_["chat (1м, @qwen в MM) · gitlab-chat (5м, @qwen в GitLab)"]
-        CH["упоминание + тред + контекст: тикет, MR, карточка работы"]
-        CH --> CH1(["reader · ответ + блок действий"])
-        CH1 --> CH2["действия: task / ride_merge / pin / ride_update / wait …<br/>→ очередь work, статус-заметка в треде"]
+    GC1 -->|fix| GC3(["dev · fix_turn: правки по тредам"])
+    GC1 -->|fixes| A0
+    GC1 -.split.-> GC6(["dev · split_fix"])
+    CH1 --> T0 & R0 & A0
+    JC1 -->|fix / read| A0
+
+    subgraph LAND_["единый путь правки · work.land"]
+        L1["dep_pin.sync: пины задачи → сборка head (нет → Later)"] --> L2["land_check: local_lock → pre-commit / clang-format → сборка verify"]
+        L2 -.красная.-> L2r(["dev · repair"]) --> L2
+        L2 --> L3["commit → push (lease, догон CI-lock) → отчёт по адресу задания"]
     end
 
-    subgraph WK_["work (1м): очередь заданий"]
-        T0["task.run / task.resume"] --> T1(["reader · plan: тикет → шаги по репам"])
-        T1 --> T2["на репу: ветка orc/ADAS-N, dep_pin"]
-        T2 --> T3(["dev · implement → коммиты"])
-        T3 --> T4["land_check (+ dev repair) → push, MR (зависимые → Draft) → итог в Jira / тред"]
-        A0["act.work (elsewhere из треда)"] --> A1(["dev · правка в соседнем MR"])
-        A1 --> A2["land_check → push → ответ в исходный тред"]
-        R0["ride.merge (накат)"] --> R1["squash MR в ветку наката, lock ветки"]
-        R1 -.конфликт.-> R1c(["dev · ride-conflict"])
-        R1 --> R2["«чужое не тронуто» → сборка + тесты → MR в накат, ответ в тред бота"]
+    GC3 --> L1
+    A0 --> A1(["dev · правка"]) --> L1
+
+    subgraph FP_["fix-pipeline (5м): детерминированно, модель — только на код"]
+        FP["assess: отстал / конфликт / красный CI / пины"]
+        FP --> FP1["ребейз API; конфликт → merge target → сборка (local_lock)"]
+        FP1 -.конфликт в коде.-> FP1c(["dev · merge"])
+        FP1 -.красная после слияния.-> FP1r(["dev · merge-fix → land_check"])
+        FP --> FP2["bump_deps: пин @atom/mr-N → сборка head источника"]
+        FP --> FP3["CI: lock-check → conan-lock-update · линт → code-style-apply · инфра → retry"]
+        FP3 -.код.-> FP3c(["dev · fix CI"]) --> L1
     end
 
-    GC5 --> A0
-    CH2 --> T0 & R0
+    T0 --> T1(["reader · plan: шаги по репам"]) --> T3(["dev · implement"])
+    T3 --> T4["dep_pin.repin → land_check (+ repair) → push, новый MR · итог в Jira"]
+    R0 --> R1["squash в ветку наката, lock ветки, «чужое не тронуто», сборка+тесты → MR в накат"]
+    R1 -.конфликт.-> R1c(["dev · ride-conflict"])
 
-    JC["jira-comments (5м)"] --> JC1(["reader · разбор комментария"]) --> JC2["ответ в Jira / задача в work"]
-    MR["mr-review (10м)"] --> MR1(["reader · ревью: замечания, закрытие тредов"])
-    OI["open-items (30м) · land (1м)"] --> OI1["правила закрытия, шаги демона → work, посадка отложенного шага"]
+    MR["mr-review (10м)"] --> MR1(["reader · ревью"])
+    OI["open-items (30м) · land (1м)"] --> OI1["пререквизиты задач: проверка, закрытие → task.resume / посадка шага по патчу"]
+    OI1 --> T0
 
     classDef llm fill:#dbeafe,stroke:#2563eb,color:#1e3a8a;
     classDef coder fill:#fee2e2,stroke:#dc2626,color:#7f1d1d;
-    class GC1,CH1,T1,JC1,MR1 llm;
-    class GC3,GC4r,GC6,FP1c,FP3c,T3,A1,R1c coder;
+    class GC1,CH1,JC1,T1,MR1 llm;
+    class GC3,GC6,A1,L2r,FP1c,FP1r,FP3c,T3,R1c coder;
 ```
 
 Итого на прогон: `gitlab-comments` — 1 триаж на MR (кэш, пока нет новых реплик) + 1 ход кодера на правки
 (+1–2 на починку сборки); `fix-pipeline` — 0 на ребейз / пины / lock / линт, 1 ход кодера на конфликт в коде
-или красный CI по коду; `chat` — 1 ход reader на упоминание, работа — в очередь; `task` — 1 план + по ходу
-кодера на репу (продолжение — без нового плана); `act.work` — 1 ход кодера на MR (ждёт сборку
-пакета-источника); `ride.merge` — 0, при конфликте с правками дня 1 ход кодера; `mr-review`,
-`jira-comments` — по 1 ходу reader.
+или красный CI по коду (+1 repair); `chat` — 1 ход reader на упоминание, работа — в очередь; `task` — 1 план +
+по ходу кодера на репу (продолжение — без нового плана); `act.work` — 1 ход кодера на MR; `ride.merge` — 0, при
+конфликте 1 ход кодера; `mr-review`, `jira-comments` — по 1 ходу reader. Ожидание (сборка, пост наката, гейт)
+моделью не тратится: задание откладывается и проверяется снова. Что было до упрощения и почему так —
+[`docs/pipelines-proposal.md`](docs/pipelines-proposal.md).
 
 ## Как запущено
 
