@@ -284,6 +284,17 @@ class MrBuildPinTest(unittest.TestCase):
         self.assertEqual(self._conanfile(), self.OLD)
 
 
+class BuildShaTest(unittest.TestCase):
+    def test_build_sha_both_formats(self):
+        from orchestrator.services.conan.bump import build_sha, from_head
+
+        self.assertEqual(build_sha("2.4.0-8-g2d2fe03"), "2d2fe03")
+        self.assertEqual(build_sha("2.8.0-dev.69+g963f6c95@atom/mr-399"), "963f6c95")
+        self.assertEqual(build_sha("2.4.0"), "")
+        self.assertTrue(from_head("2.8.0-dev.70+gd866eb1a", "d866eb1ad0f1"))
+        self.assertFalse(from_head("2.8.0-dev.69+g963f6c95", "d866eb1ad0f1"))
+
+
 class WorkDeferTest(unittest.TestCase):
     """Задание ждёт сборку — откладывается без счёта попытки и не берётся до срока; ждёт дольше work_wait_h — сбой."""
 

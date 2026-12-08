@@ -17,7 +17,7 @@ import os
 import re
 from dataclasses import dataclass
 
-from orchestrator.services.conan.bump import pins, replace_pin, split_ref
+from orchestrator.services.conan.bump import build_sha, from_head, pins, replace_pin, split_ref
 from orchestrator.services.facts import packages
 from orchestrator.core.errors import Later
 from orchestrator.services.vcs.repo import git as run_git
@@ -81,7 +81,6 @@ def _read(path: str) -> str:
 
 
 _MR_CHAN = re.compile(r"^\w+/mr-(\d+)$")
-_GIT_SHA = re.compile(r"[-+]g([0-9a-f]{7,})$")  # git describe -g…, semver appware +g…
 
 
 def mr_pins(ctx, key: str, wt: str) -> list[tuple[Unreleased, str, str]]:
@@ -94,16 +93,15 @@ def mr_pins(ctx, key: str, wt: str) -> list[tuple[Unreleased, str, str]]:
     text = _read(path)
     for name, project in packages().items():
         for ver, chan in pins(text, name):
-            m, built_at = _MR_CHAN.match(chan), _GIT_SHA.search(ver)
-            if not (m and built_at):
+            m = _MR_CHAN.match(chan)
+            if not (m and build_sha(ver)):
                 continue
             mr = _task_mr(ctx, key, project)
             head = (mr or {}).get("sha") or ""
-            if not head or mr["id"].rsplit("!", 1)[-1] != m.group(1) or head.startswith(built_at.group(1)):
+            if not head or mr["id"].rsplit("!", 1)[-1] != m.group(1) or from_head(ver, head):
                 continue  # не MR задачи или пин уже на сборке head
-            ref = mr_build(ctx, mr["id"], name)
-            fresh = _GIT_SHA.search(split_ref(ref)[1]) if ref else None
-            at_head = ref if fresh and head.startswith(fresh.group(1)) else ""
+            ref = mr_build(ctx, mr["id"], name, head)
+            at_head = ref if ref and from_head(split_ref(ref)[1], head) else ""
             out.append((Unreleased(name, ver, chan, project, path), mr["id"], at_head))
     return out
 
@@ -122,9 +120,26 @@ def source_mr(ctx, key: str, project: str) -> str:
     return (_task_mr(ctx, key, project) or {}).get("id", "")
 
 
-def mr_build(ctx, mr_id: str, name: str) -> str:
+def published(ctx, mr_id: str, sha: str = "") -> list[dict]:
+    """Публикации последнего пайплайна MR (из лога conan upload) — одно место для dep_pin и bump_deps.
+    С head sha — кэш в ledger: лог читается раз на head."""
+    import json
+
+    key = f"bump.pub.{mr_id}@{sha[:12]}"
+    cached = ctx.ledger.get_state(key, "") if sha and hasattr(ctx.ledger, "get_state") else ""
+    if cached:
+        return json.loads(cached)
+    pubs = ctx.services.gitlab.published(mr_id, _names(ctx)) or []
+    # кэш — только сборки с этого head: сразу после push «последний пайплайн» ещё старый, и его сборка под ключом
+    # нового head держалась бы до следующего push
+    if sha and not ctx.dry_run and any(from_head(split_ref(p.get("ref", ""))[1], sha) for p in pubs):
+        ctx.ledger.set_state(key, json.dumps(pubs))
+    return pubs
+
+
+def mr_build(ctx, mr_id: str, name: str, sha: str = "") -> str:
     """Ссылка на сборку пакета, опубликованную последним пайплайном MR (`rc/0.0.0-3-gabc@atom/mr-1`) или ''."""
-    refs = [p["ref"] for p in ctx.services.gitlab.published(mr_id, _names(ctx)) or [] if p.get("ref")]
+    refs = [p["ref"] for p in published(ctx, mr_id, sha) if p.get("ref")]
     refs = [r for r in refs if split_ref(r)[0] == name]
     return refs[-1] if refs else ""
 

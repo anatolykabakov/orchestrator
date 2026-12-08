@@ -36,13 +36,15 @@ def build_contents(gl, ref: str) -> str:
 def _contains(gl, project: str, fix_sha: str, pin: str) -> str:
     """Есть ли коммит фикса в версии пина: «да» / «нет» / «?» (по тегам или по merge-base для сборок -g<hash>)."""
     ver, _, _ch = pin.partition("@")
-    m = re.search(r"[-+]g([0-9a-f]{7,40})$", ver)
-    if m:  # сборка из ветки: коммит фикса — предок коммита сборки?
+    from orchestrator.services.conan.bump import build_sha
+
+    built = build_sha(ver)
+    if built:  # сборка из ветки: коммит фикса — предок коммита сборки?
         try:
             mb = (
                 gl.cli.json(
                     "GET",
-                    f"/api/v4/projects/{_enc(project)}/repository/merge_base?" f"refs[]={fix_sha}&refs[]={m.group(1)}",
+                    f"/api/v4/projects/{_enc(project)}/repository/merge_base?" f"refs[]={fix_sha}&refs[]={built}",
                 )
                 or {}
             )

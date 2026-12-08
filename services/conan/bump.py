@@ -29,6 +29,23 @@ def parse_uploads(trace: str) -> list[tuple[str, str]]:
     return out
 
 
+_BUILT_AT = re.compile(r"[-+]g([0-9a-f]{7,40})$")
+
+
+def build_sha(ver: str) -> str:
+    """Коммит, с которого собрана версия пакета: git describe `…-g<sha>` или semver appware `…+g<sha>`
+    (08.12 replay!77: «+g» не узнавался в dep_pin); `@канал` отрезается; релиз — ''."""
+    m = _BUILT_AT.search((ver or "").split("@", 1)[0])
+    return m.group(1) if m else ""
+
+
+def from_head(ver: str, head_sha: str) -> bool:
+    """Сборка собрана с этого head MR. Внутри канала @atom/mr-N только она и актуальна: число коммитов после
+    тега после сквоша/ребейза уменьшается (navigation!254: 0.15.0-22-gacea22ec → 0.15.0-3-g9812325e)."""
+    sha = build_sha(ver)
+    return bool(sha and head_sha and head_sha.startswith(sha))
+
+
 def split_ref(ref: str) -> tuple[str, str, str]:
     """`ldw/0.2.0-4-g01f9150@atom/mr-29` → ('ldw', '0.2.0-4-g01f9150', 'atom/mr-29')."""
     name, rest = ref.split("/", 1)

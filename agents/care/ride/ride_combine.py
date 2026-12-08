@@ -26,7 +26,6 @@ from orchestrator.agents.inbox import queue
 from orchestrator.services.vcs.repo import git as _git
 
 KIND = "ride.combine"
-_HASH = re.compile(r"[-+]g([0-9a-f]{7,40})(?=@|$)")
 PUBLISH = ("publish", "cpp_publish")
 
 
@@ -85,8 +84,10 @@ def run_combine(ctx, p: dict) -> dict:
         ctx.report(unit, f"❗ к тебе: накат {post['version']} — не совместил {who}: {why}", once=f"combine:{k}")
         return {"refused": why}
 
-    h = _HASH.search(item["their"].split("@", 1)[0] + "@")
-    if not h:
+    from orchestrator.services.conan.bump import build_sha
+
+    pin_sha = build_sha(item["their"])
+    if not pin_sha:
         return fail("в их пине нет git-хеша (не сборка ветки) — совмещать не из чего")
     branch = branch_name(post["version"], unit, item["pkg"])
     # 24.11 navigation!426: ensure_repo (переключает ветку общего чекаута) шёл ДО repo_lock — совмещение увело клон
@@ -113,9 +114,9 @@ def run_combine(ctx, p: dict) -> dict:
         )
         if f.returncode != 0:
             return fail("fetch репы пакета не прошёл")
-        their_sha = _git(base, "rev-parse", "--verify", "-q", h.group(1) + "^{commit}").stdout.strip()
+        their_sha = _git(base, "rev-parse", "--verify", "-q", pin_sha + "^{commit}").stdout.strip()
         if not their_sha:
-            return fail(f"коммита {h.group(1)} их пина нет ни в одной ветке {project}")
+            return fail(f"коммита {pin_sha} их пина нет ни в одной ветке {project}")
         mref = f"refs/orc-ride/mr-{iid}"
         target = mr.get("target") or "dev"
         mb = _git(base, "merge-base", mref, f"origin/{target}").stdout.strip()

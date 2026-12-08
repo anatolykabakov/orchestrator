@@ -24,10 +24,19 @@ import json
 import os
 import re
 
+from orchestrator.agents.care.mr import dep_pin
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.build_gate import local_lock
 from orchestrator.services.vcs.repo import discard
-from orchestrator.services.conan.bump import drop_from_lock, is_forward, pins, replace_pin, split_ref, version_key
+from orchestrator.services.conan.bump import (  # noqa: F401 — from_head: реэкспорт для тестов
+    drop_from_lock,
+    from_head,
+    is_forward,
+    pins,
+    replace_pin,
+    split_ref,
+    version_key,
+)
 from orchestrator.core.context import mr_short as _short
 from orchestrator.agents import work
 from orchestrator.agents.taskctx import parent_ticket
@@ -58,18 +67,11 @@ def fresh_packages(ctx) -> list[dict]:
     """Пакеты, опубликованные моими открытыми MR (на их текущем head). Раз на прогон."""
     if ctx.run_id in _RUN_CACHE:
         return _RUN_CACHE[ctx.run_id]
-    gl = ctx.services.gitlab
-    names = ctx.settings.get("fix_pipeline.publish_jobs", ["publish", "cpp_publish"]) or []
     out = []
-    for m in gl.open_mrs(None):
+    for m in ctx.services.gitlab.open_mrs(None):
         if not m.get("mine", True):
             continue
-        key = f"bump.pub.{m['id']}@{m.get('sha', '')[:12]}"
-        cached = ctx.ledger.get_state(key, "") if hasattr(ctx.ledger, "get_state") else ""
-        pubs = json.loads(cached) if cached else gl.published(m["id"], names)
-        if pubs and not cached and not ctx.dry_run:
-            ctx.ledger.set_state(key, json.dumps(pubs))
-        for p in pubs:
+        for p in dep_pin.published(ctx, m["id"], m.get("sha", "")):
             out.append({**p, "producer": m})
     _RUN_CACHE.clear()
     _RUN_CACHE[ctx.run_id] = out
@@ -83,27 +85,6 @@ def _conanfile(ctx, mr) -> tuple[str, str]:
         if txt:
             return path, txt
     return "", ""
-
-
-def _source_pubs(ctx, src: str, sha: str, names) -> list[dict]:
-    """Публикации MR-источника на его head (из лога conan upload). Лог читается раз на head (ledger)."""
-    key = f"bump.pub.{src}@{sha[:12]}"
-    cached = ctx.ledger.get_state(key, "") if sha and hasattr(ctx.ledger, "get_state") else ""
-    if cached:
-        return json.loads(cached)
-    pubs = ctx.services.gitlab.published(src, names)
-    if pubs and sha and not ctx.dry_run:
-        ctx.ledger.set_state(key, json.dumps(pubs))
-    return pubs
-
-
-def from_head(ver: str, head_sha: str) -> bool:
-    """Сборка `…-g<hash>` собрана с этого head MR. Внутри одного канала @atom/mr-N только она и актуальна:
-    число коммитов после тега после сквоша/ребейза уменьшается (navigation!254: 31 коммит → 1,
-    0.15.0-22-gacea22ec → 0.15.0-3-g9812325e), и сравнение версий считало свежую сборку «не вперёд».
-    Хеш — git describe (`-g<hash>`) или метаданные semver (`+g<hash>`, appware)."""
-    m = re.search(r"[-+]g([0-9a-f]{7,40})$", ver or "")
-    return bool(m and head_sha and head_sha.startswith(m.group(1)))
 
 
 def _head_build(ctx, p: dict, ver: str) -> bool:
@@ -147,7 +128,7 @@ def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
                 pub = next(
                     (
                         p
-                        for p in _source_pubs(ctx, src, st.get("sha", ""), names)
+                        for p in dep_pin.published(ctx, src, st.get("sha", ""))
                         if split_ref(p["ref"])[0] == name and split_ref(p["ref"])[2] == old_chan
                     ),
                     None,
