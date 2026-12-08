@@ -93,12 +93,6 @@ def want(ctx, key: str, mr: dict, desc: str = "", owner: bool = True) -> None:
     )
 
 
-def when_ready(ctx, key: str, mr: dict, desc: str = "") -> None:
-    """«Катать, когда будет готов»: гейт формулы AW позеленеет — open_items поставит ride.want (owner — я)."""
-    card = units.get(ctx.ledger, key, "ride") or {}
-    units.put(ctx.ledger, key, "ride", {**card, "when_ready": True, "mr": mr, "desc": desc}, dry=ctx.dry_run)
-
-
 def _mr_open(ctx, mr: dict) -> bool | None:
     """Открыт ли MR сейчас (None — не узнать: GitLab не ответил / офлайн-фейк)."""
     gl = ctx.services.gitlab
@@ -145,6 +139,35 @@ def queue_merge(ctx, post: dict, c: dict, reply_to: dict | None = None) -> int |
             "reply_to": reply_to or {},
         },
     )
+
+
+def queue_next(ctx, c: dict, reply_to: dict | None = None, when_ready: bool = False) -> int | None:
+    """Моя просьба катать, а поста наката нет (или «когда будет готов»): задание ride.merge с условием — ждёт пост
+    с запасом до дедлайна (и зелёный гейт формулы при when_ready); дальше тот же путь, что с постом."""
+    return queue.enqueue(
+        ctx,
+        RIDE_KIND,
+        f"next:{c['mr']['id']}",
+        {"key": c["key"], "mr": c["mr"], "desc": c.get("desc", ""), "reply_to": reply_to or {}, "when_ready": when_ready},
+    )
+
+
+NEXT_WAIT_H = 72  # «в ближайший накат»: посты по рабочим дням — с запасом на выходные
+
+
+def _next_post(ctx, p: dict) -> dict | None:
+    """Условие задания без поста: MR открыт, гейт зелёный (when_ready), есть пост с запасом на сборку → пост;
+    MR уже не открыт → None; иначе Later."""
+    from orchestrator.core.errors import Later
+
+    if _mr_open(ctx, p["mr"]) is False:
+        return None
+    if p.get("when_ready") and not (units.get(ctx.ledger, p["key"], "ride") or {}).get("gate_green"):
+        raise Later(f"{p['key']}: ждём зелёный гейт формулы", 1800, wait_h=NEXT_WAIT_H)
+    post = latest_post(ctx)
+    if not post or minutes_left(post["ts"], post["deadline"]) < BUILD_MIN:
+        raise Later(f"{p['key']}: ждём пост наката", 900, wait_h=NEXT_WAIT_H)
+    return post
 
 
 # --- джоба ride-bot ---------------------------------------------------------------------------------------------
@@ -359,7 +382,10 @@ def ride_text(
 def run_merge(ctx, p: dict) -> dict:
     from orchestrator.agents.care.ride.ride_pin import ride_work
 
-    post, mr, key = p["post"], p["mr"], p["key"]
+    mr, key = p["mr"], p["key"]
+    post = p.get("post") or _next_post(ctx, p)
+    if post is None:
+        return {"refused": f"{mr['id']} уже не открыт (смержен/закрыт)"}
     left = minutes_left(post["ts"], post["deadline"])
     if left < BUILD_MIN / 2:
         ctx.report(

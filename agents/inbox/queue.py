@@ -132,7 +132,8 @@ def _defer(ctx, row, e: Later) -> bool:
 
     k = f"work.wait.{row['id']}"
     first = float(ctx.ledger.get_state(k, "0") or 0) or time.time()
-    if time.time() - first > float(ctx.settings.get("inbox.work_wait_h", 3)) * 3600:
+    limit = e.wait_h if e.wait_h is not None else float(ctx.settings.get("inbox.work_wait_h", 3))
+    if time.time() - first > limit * 3600:
         return False
     ctx.ledger.set_state(k, str(first))
     ctx.ledger.work_defer(row["id"], e.seconds, f"ждёт: {e}"[:200])

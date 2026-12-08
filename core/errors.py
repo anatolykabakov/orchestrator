@@ -20,9 +20,11 @@ class EnvFailure(OrcError):
 
 
 class Later(OrcError):
-    """Задание пока нельзя делать — ждёт внешнего (сборка пакета соседнего MR): очередь work откладывает строку на
-    seconds без счёта попытки; ждёт не дольше inbox.work_wait_h, дальше — обычный сбой."""
+    """Задание пока нельзя делать — ждёт внешнего (сборка пакета соседнего MR, пост наката): очередь work откладывает
+    строку на seconds без счёта попытки; ждёт не дольше wait_h (по умолчанию inbox.work_wait_h), дальше — обычный сбой.
+    Условие ожидания — данные задания: обработчик проверяет его первым делом и бросает Later, пока не выполнено."""
 
-    def __init__(self, why: str, seconds: int = 600):
+    def __init__(self, why: str, seconds: int = 600, wait_h: float | None = None):
         super().__init__(why)
         self.seconds = seconds
+        self.wait_h = wait_h

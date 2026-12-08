@@ -330,7 +330,7 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
     from orchestrator.services.aw import migration as aw_migration
     from orchestrator.agents import prompts
     from orchestrator.agents.inbox import aw
-    from orchestrator.agents.care.ride import bag_gate, ride_bot, ride_checklist
+    from orchestrator.agents.care.ride import bag_gate, ride_checklist
 
     gl = ctx.services.gitlab
     mrs = [m for m in gl.mrs_for_ticket(unit, repo=aw_migration.PROJECT) if m.get("mine") is True]
@@ -406,11 +406,6 @@ def _aw_check(ctx, unit: str, item: dict, kind: str, node: str) -> str:
         units.put(ctx.ledger, unit, "ride", ride, dry=ctx.dry_run)
         bag_gate.queue_gate(ctx, unit, node, mrs[0])
         add(ctx, unit, "ride_check", node, f"заезд {node} по чек-листу: записать и проверить", owner=ME, src="aw")
-        if ride.get("when_ready") and not ride.get("want"):  # ты просил «катать, когда будет готов»
-            ride_bot.want(ctx, unit, mrs[0], mrs[0].get("title", ""), owner=True)
-            ctx.report(
-                unit, f"{unit}: формула зелёная — {mrs[0]['id'].rsplit('/', 1)[-1]} в ближайший накат (ты просил)"
-            )
     return f"формула зелёная на {mrs[0]['id'].rsplit('/', 1)[-1]} — дальше свежие беги и накат"
 
 

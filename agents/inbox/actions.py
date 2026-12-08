@@ -384,7 +384,7 @@ WHEN_READY = re.compile(
 
 def _take_ride_merge(ctx, c) -> dict:
     """«ride_merge»: мой MR adcu — в ветку накатного бота (care/ride_bot). Пост есть и до дедлайна успеваем —
-    задание сейчас; иначе — пометка «катать в ближайший накат», джоба ride-bot докинет на следующий пост."""
+    задание сейчас; иначе — то же задание ждёт ближайший пост (и зелёный гейт формулы, если «когда будет готов»)."""
     from orchestrator.agents.care.ride import ride_bot
 
     what, tgt, msg = c.arg, c.tgt, c.to["mm"]
@@ -397,18 +397,19 @@ def _take_ride_merge(ctx, c) -> dict:
     name = mr["id"].rsplit("/", 1)[-1]
     # «…в накат, когда будет готов» — только если так написал я: 08.12 ADAS-52487 модель сама дописала «когда будет
     # готов» в аргумент («MR не влиты, пины @atom/mr-N») — накат и есть катка несмерженного, проверки — ride_work
-    if WHEN_READY.search(c.text or ""):
-        ride_bot.when_ready(ctx, key, mr, mr.get("title", ""))
-        status.say(ctx, c.to, f"{key}: катаю, когда гейт формулы позеленеет — {name} в ближайший накат")
-        return {"ride_when_ready": key}
-    post = ride_bot.latest_post(ctx)
     card = {"key": key, "mr": mr, "desc": mr.get("title", ""), "owner": True}
+    reply_to = {"channel": msg.get("channel_id"), "root": root_of(msg)}
+    if WHEN_READY.search(c.text or ""):
+        wid = ride_bot.queue_next(ctx, card, reply_to, when_ready=True)
+        status.say(ctx, c.to, f"{key}: катаю, когда гейт формулы позеленеет — {name} в ближайший накат")
+        return {"ride_when_ready": key, "queued": wid}
+    post = ride_bot.latest_post(ctx)
     bg = units.get(ctx.ledger, key, "bag_gate") or {}
     if not bg.get("ready"):  # накат дорогой: катаю по твоей просьбе, но говорю, что на свежих бегах не проверено
         checked = bg.get("offline") or "проверки не было"
         status.say(ctx, c.to, f"на свежих бегах {key} не проверен ({checked}) — катаю по твоей просьбе")
     if post and ride_bot.minutes_left(post["ts"], post["deadline"]) >= ride_bot.BUILD_MIN:
-        wid = ride_bot.queue_merge(ctx, post, card, reply_to={"channel": msg.get("channel_id"), "root": root_of(msg)})
+        wid = ride_bot.queue_merge(ctx, post, card, reply_to=reply_to)
         status.say(
             ctx,
             c.to,
@@ -416,9 +417,9 @@ def _take_ride_merge(ctx, c) -> dict:
             "проверю сборку adcu, тесты и что чужие ноды и пины не тронуты; итог — в тред бота",
         )
         return {"ride_merge": post["branch"], "queued": wid}
-    ride_bot.want(ctx, key, mr, mr.get("title", ""), owner=True)
+    wid = ride_bot.queue_next(ctx, card, reply_to)
     status.say(ctx, c.to, f"поста наката сейчас нет (или дедлайн прошёл) — {key} докину в ближайший накат, с теми же проверками")
-    return {"ride_want": key}
+    return {"ride_want": key, "queued": wid}
 
 
 def _ride_mr(ctx, text: str, tgt: dict) -> dict | None:
