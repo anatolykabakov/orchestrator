@@ -135,6 +135,33 @@ class TestPushWithLease(_Remote):
         self.assertEqual(self._remote("feat"), theirs)
 
 
+class TestCatchUpLocks(_Remote):
+    """08.12 adcu!3047: правка собралась, а push упал — CI дописал conan.lock в ветку. Только lock — правка поверх
+    и push; чужой код — не трогаем."""
+
+    def test_ci_lock_commit_rebased_and_pushed(self):
+        other = self._clone("ci")
+        sh(other, "checkout", "-q", "feat")
+        lock = json.dumps({"requires": ["x/1.1", "y/1.0"]}, indent=1) + "\n"
+        ci = self._commit(other, "conan.lock", lock, "lock", push="feat")
+        self._commit(self.wt_path, "a.cpp", "int a = 5;\n", "ours")
+        self.assertFalse(self.svc.push_with_lease(self.wt, "feat"))
+        with mock.patch.object(G, "git_authurl", return_value=self.bare):
+            self.assertTrue(self.svc.catch_up_locks(self.wt, "feat"))
+        self.assertEqual(self.wt.remote_sha, ci)
+        self.assertTrue(self.svc.push_with_lease(self.wt, "feat"))
+        self.assertEqual(sh(self.bare, "rev-parse", "feat~1").strip(), ci)  # CI-коммит сохранён, наш — сверху
+
+    def test_foreign_code_commit_is_not_rebased(self):
+        other = self._clone("colleague")
+        sh(other, "checkout", "-q", "feat")
+        theirs = self._commit(other, "b.cpp", "int b;\n", "colleague", push="feat")
+        self._commit(self.wt_path, "a.cpp", "int a = 6;\n", "ours")
+        with mock.patch.object(G, "git_authurl", return_value=self.bare):
+            self.assertFalse(self.svc.catch_up_locks(self.wt, "feat"))
+        self.assertEqual(self._remote("feat"), theirs)
+
+
 class TestRebaseOnto(_Remote):
     def _lock(self, x, y):
         pad = [f"p{i}/1.0" for i in range(4)]  # правки не в соседних строках — построчно сливаются

@@ -26,6 +26,7 @@ import re
 
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import lock_update
+from orchestrator.services.vcs.build_gate import lock_by_ci
 from orchestrator.services.vcs.repo import discard
 from orchestrator.services.conan.bump import drop_from_lock, is_forward, pins, replace_pin, split_ref, version_key
 from orchestrator.core.context import mr_short as _short
@@ -680,6 +681,16 @@ def _apply(ctx, mr, bumps: list[dict], what: str) -> str:
     path = os.path.join(wt.path, bumps_pins[0]["path"])
     with open(path, encoding="utf-8") as f:
         text = f.read()
+    # 08.12 adcu!3047: бамп решён по голове MR до ожидания блокировки репы, а за это время правка задачи уже
+    # поставила тот же пин — коммит «Bump tlr» из одного lock уронил conan-lock-check. Сверяем с веткой сейчас.
+    stale = [b for b in bumps_pins if (b["old_ver"], b["old_chan"]) not in pins(text, b["name"])]
+    bumps_pins = [b for b in bumps_pins if b not in stale]
+    if stale:
+        ctx.log.info(f"{mr['id']}: в ветке пин уже другой — не бампаю: {', '.join(b['name'] for b in stale)}")
+    if not bumps_pins and not subs:
+        return f"bump: пины уже в ветке ({what})"
+    if not bumps_pins:
+        return _land_bump(ctx, mr, wt, subs, what)
     for b in bumps_pins:
         text = replace_pin(text, b["name"], b["old_ver"], b["old_chan"], b["new_ver"], b["new_chan"])
     with open(path, "w", encoding="utf-8") as f:
@@ -708,7 +719,12 @@ def _apply(ctx, mr, bumps: list[dict], what: str) -> str:
         git._git(wt.path, "checkout", "--", ".")
         ctx.report(mr, f"❗ к тебе: bump {what} — lockfile не перегенерировался", once=f"bump-lock:{mr['id']}:{what}")
         raise SkipItem(f"{mr['id']}: bump {what} — lockfile не перегенерировался; к человеку")
-    return _land_bump(ctx, mr, wt, bumps, what)
+    if regen and mr["project"] in lock_by_ci(ctx.settings):
+        # lock в MR пишет CI-джоба conan-lock-update (как у правок, build_gate.land_check): свой — только для проверки
+        # графа; в коммите он расходился с CI — conan-lock-check красный (08.12 adcu!3047)
+        lock_dir = os.path.dirname(bumps_pins[0]["path"]) or "."
+        git._git(wt.path, "checkout", "HEAD", "--", os.path.join(lock_dir, "conan.lock"))
+    return _land_bump(ctx, mr, wt, subs + bumps_pins, what)
 
 
 def _land_bump(ctx, mr, wt, bumps: list[dict], what: str) -> str:

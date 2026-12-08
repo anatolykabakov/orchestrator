@@ -289,6 +289,14 @@ def foreign_recent(ctx, mr: dict, window_s: int = FOREIGN_WINDOW_S) -> list[str]
     ]
 
 
+def _push_lease(git, wt, branch: str) -> bool:
+    """push с lease; отклонён из-за коммита CI в lockfile'ах — правка поверх него и ещё раз (git.catch_up_locks)."""
+    if git.push_with_lease(wt, branch):
+        return True
+    catch_up = getattr(git, "catch_up_locks", None)  # фейки тестов его не знают
+    return bool(catch_up and catch_up(wt, branch) and git.push_with_lease(wt, branch))
+
+
 def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "") -> bool | None:
     """acting-гейт → push с lease в ветку MR. → True запушено, False push отклонён, None — acting не пустил
     (dry). seen — ключ сессии задачи: после пуша сессия знает новый head (свой пуш — не «коммиты не от тебя»)."""
@@ -296,7 +304,7 @@ def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "
     ok = ctx.effect(
         what,
         ref or mr["id"],
-        lambda: bool(git.push_with_lease(wt, mr.get("branch", ""))),
+        lambda: _push_lease(git, wt, mr.get("branch", "")),
         audit="git.push",
         audit_target=mr["id"],
         detail=lambda ok: f"{mr.get('branch', '')}" if ok else f"{mr.get('branch', '')}: push отклонён (lease/права)",

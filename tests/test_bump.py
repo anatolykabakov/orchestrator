@@ -64,7 +64,7 @@ class TestPure(unittest.TestCase):
 
 class FakeGit:
     def __init__(self, root):
-        self.root, self.pushed, self.committed = root, False, []
+        self.root, self.pushed, self.committed, self.calls = root, False, [], []
 
     def prepared_checkout(self, project, branch):
         return SimpleNamespace(path=self.root, remote_sha="old", project=project)
@@ -78,6 +78,7 @@ class FakeGit:
         return True
 
     def _git(self, *a):
+        self.calls.append(a[1:])
         return SimpleNamespace(stdout="", returncode=0)
 
 
@@ -216,6 +217,33 @@ class TestFlow(unittest.TestCase):
                 BD.apply(ctx, self.gl.get_mr("g/soc!2819"), BD.plan(ctx, self.gl.get_mr("g/soc!2819")))
         self.assertFalse(self.git.pushed)
         self.assertTrue(any("lockfile не перегенерировался" in r for r in ctx.reports))
+
+
+class TestBumpAgainstBranch(unittest.TestCase):
+    """08.12 adcu!3047: бамп решён по старой голове, а правка задачи уже поставила тот же пин — коммит «Bump» из одного
+    lock уронил conan-lock-check; lock adcu пишет CI — свой в коммит не кладём."""
+
+    setUp, _ctx = TestFlow.setUp, TestFlow._ctx
+
+    def test_pin_already_in_branch_is_not_bumped(self):
+        ctx = self._ctx()
+        bumps = BD.plan(ctx, self.gl.get_mr("g/soc!2819"))
+        path = os.path.join(self.tmp, "conan", "conanfile.py")
+        with open(path, "w") as f:
+            f.write(CONAN.replace("ldw/0.2.0@atom/stable", "ldw/0.2.0-4-g01f9150@atom/mr-29"))
+        with mock.patch.object(BD, "lock_update", return_value=True) as lock:
+            out = BD.apply(ctx, self.gl.get_mr("g/soc!2819"), bumps)
+        self.assertIn("уже в ветке", out)
+        lock.assert_not_called()
+        self.assertEqual((self.git.committed, self.git.pushed), ([], False))
+
+    def test_lock_by_ci_project_commits_conanfile_only(self):
+        open(os.path.join(self.tmp, "conan", "conan.lock"), "w").write("{}")
+        ctx = self._ctx(lock_ci_update=["g/soc"])
+        with mock.patch.object(BD, "lock_update", return_value=True):
+            BD.apply(ctx, self.gl.get_mr("g/soc!2819"), BD.plan(ctx, self.gl.get_mr("g/soc!2819")))
+        self.assertIn(("checkout", "HEAD", "--", os.path.join("conan", "conan.lock")), self.git.calls)
+        self.assertTrue(self.git.pushed)
 
 
 STABLE_CONAN = """        self.requires("ldw/0.2.0-4-g01f9150@atom/mr-29")

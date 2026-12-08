@@ -388,6 +388,27 @@ class GitService:
             self.log.info(f"push упал: {(r.stderr or r.stdout)[:160]}")
         return r.returncode == 0
 
+    def catch_up_locks(self, wt: "Worktree", source_branch: str) -> bool:
+        """Push отклонён: ветку сдвинули ТОЛЬКО коммиты в lockfile'ах (CI-джоба conan-lock-update после смены пина) —
+        наш коммит переносится поверх них (rebase_onto сливает lockfile'ы), lease — на новую голову. → True — можно
+        пушить снова; любой другой чужой коммит или конфликт — False (чужое не трогаем).
+        08.12 adcu!3047: правка по ревью собралась, а push упал — CI за это время дописал conan.lock."""
+        if not wt.remote_sha:
+            return False
+        new = self.fetch_ref(wt, source_branch)
+        if not new or new == wt.remote_sha:
+            return False
+        changed = self._git(wt.path, "diff", "--name-only", wt.remote_sha, new).stdout.split()
+        if not changed or not all(_is_lockfile(f, LOCKFILES) for f in changed):
+            return False
+        ok, why = self.rebase_onto(wt, new)
+        if self.log:
+            done = "перенёс правку" if ok else why
+            self.log.info(f"push: ветку сдвинул только lock ({', '.join(changed)}) — {done}")
+        if ok:
+            wt.remote_sha = new
+        return ok
+
     def prepared_checkout(self, project: str, source_branch: str) -> "Worktree | None":
         """Базовый чекаут, поставленный ensure_repo на ветку MR и очищенный (checkout -- ., fetch,
         checkout -B branch FETCH_HEAD). opencode резолвит правки кодера в базу (наш git-worktree от
