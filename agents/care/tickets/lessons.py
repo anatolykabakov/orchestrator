@@ -23,7 +23,6 @@ import os
 import re
 import time
 
-from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.agents import prompts, work
@@ -284,9 +283,3 @@ def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"lessons готово: тикетов={len(results)} предложений={sum(r['items'] for r in results)}")
     return {"tickets": len(results), "details": results}
-
-
-lessons = registry.pipeline(
-    "lessons",
-    [select, Limit(lambda ctx: 2), ForEach(lessons_one, on_error="collect"), report],
-)

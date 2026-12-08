@@ -38,6 +38,7 @@ packages = [
     "orchestrator.agents.reports",
     "orchestrator.agents.task",
     "orchestrator.core",
+    "orchestrator.pipelines",
     "orchestrator.runtime",
     "orchestrator.services",
     "orchestrator.services.aw",

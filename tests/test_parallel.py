@@ -10,7 +10,7 @@ from unittest import mock
 from orchestrator.core import Ledger, registry, slots
 from orchestrator.runtime import loop as L
 
-registry.load_all("orchestrator.agents")  # pipeline джоб резолвится; Runner — заглушка
+registry.load_all()  # pipeline джоб резолвится; Runner — заглушка
 
 
 class _Log:

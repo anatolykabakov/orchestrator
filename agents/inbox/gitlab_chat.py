@@ -12,7 +12,6 @@ import os
 import re
 from contextlib import ExitStack
 
-from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import RepoBusy, ensure_repo, repo_lock
 from orchestrator.agents import capabilities as caps
@@ -149,14 +148,3 @@ def chat_report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"gitlab_chat готово: ответов={len(results)}")
     return {"handled": len(results), "details": results}
-
-
-gitlab_chat = registry.pipeline(
-    "gitlab_chat",
-    [
-        chat_poll,
-        Limit(lambda ctx: ctx.settings.get("gitlab_chat.max_per_run", 2)),
-        ForEach(chat_one, on_error="collect"),
-        chat_report,
-    ],
-)

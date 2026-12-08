@@ -13,6 +13,7 @@ jobs:
 
   # чат-ассистент: мои @qwen в любом канале → ответ тредом (дедуп по post_id)
   chat:
+    description: Мои @qwen в Mattermost — ответ тредом, действия, работа в очередь
     pipeline: chat
     trigger:
       interval: 1m
@@ -21,6 +22,7 @@ jobs:
   # work из комментариев Jira (jira.work) → второй ход сессии задачи, итог — в тикет.
   # Без приоритета на слот модели (её нет в loop.priority_jobs) — быстрые ответы чата идут вперёд
   work:
+    description: Очередь заданий — задачи, правки в MR, накат, работа на чтение
     pipeline: work
     trigger:
       interval: 1m
@@ -28,6 +30,7 @@ jobs:
   # посадка отложенного шага задачи (care/tickets/task_land): свои пункты «сборка пакета» — раз в 2 мин, дождались —
   # сохранённый патч → перепин → сборка → push/MR без нового плана; не стоит в work за длинной задачей
   land:
+    description: Посадка отложенного шага задачи по патчу, когда вышла сборка пакета
     pipeline: land
     trigger:
       interval: 1m
@@ -35,12 +38,14 @@ jobs:
   # '@qwen ...' в тредах моих MR → ответ в тот же тред: адаптер GitLab (agents/inbox/gitlab.py), свободный ход
   # chat.mr, дедуп glc по тредам; имя джобы прежнее — его знают loop.priority_jobs и notify.skip_jobs
   gitlab-chat:
+    description: Упоминания @qwen в тредах GitLab — ответ в тред, действия как у чата
     pipeline: gitlab_chat
     trigger:
       interval: 5m
 
   # комментарии людей в моих тикетах Jira → ответ в тикет / «к тебе» (как треды ревью в MR)
   jira-comments:
+    description: Комментарии в моих тикетах Jira — ответ в тикет, работа в очередь
     pipeline: jira_comments
     trigger:
       interval: 5m
@@ -49,6 +54,7 @@ jobs:
   # анализ — выводы в моих комментариях против «Результата» (новый комментарий)
   # открытые пункты работы («к тебе», шаги до закрытия, пререквизиты): закрытие по правилам, демон делает свои шаги, напоминания
   open-items:
+    description: Открытые пункты работы — проверка, закрытие, продолжение задач, напоминания
     pipeline: open_items
     trigger:
       interval: 30m
@@ -62,6 +68,7 @@ jobs:
 
   # треды MM по моей работе (где отвечал чат, со ссылкой на мой MR/тикет): новое без @ — в карточку / как упоминание
   mm-follow:
+    description: Треды MM по моей работе — новое без упоминания в карточку или как упоминание
     pipeline: mm_follow
     trigger:
       interval: 5m
@@ -80,18 +87,21 @@ jobs:
 
   # опросчик моей работы: снимок моих MR и тикетов → события (новый head, CI, мерж, статус тикета) — core/events
   watch:
+    description: Опрос моих MR и тикетов — изменения в события
     pipeline: watch
     trigger:
       interval: 10m
 
   # диспетчер событий → обработчики (откат пина по mr.head, продолжение задач по mr.merged, шаги «до закрытия»)
   events:
+    description: Диспетчер событий — разбудить джобы, продолжить задачи
     pipeline: events
     trigger:
       interval: 1m
 
   # сессии влитых MR и закрытых тикетов → opencode.session.archive.* (карточка остаётся)
   session-archive:
+    description: Сессии влитых MR и закрытых тикетов в архив
     pipeline: session_archive
     trigger:
       daily: "07:30"
@@ -149,18 +159,21 @@ jobs:
 
   # ревью MR где я ревьюер → подтверждённые findings (дедуп по head-sha)
   mr-review:
+    description: Ревью MR, где я ревьюер — замечания, сопровождение тредов, апрув
     pipeline: mr_review
     trigger:
       interval: 10m
 
   # мои MR: адресовать нерешённые ревью-комменты и запушить
   gitlab-comments:
+    description: Ревью-треды моих MR — ответ, правка с проверкой сборкой, отчёт
     pipeline: gitlab_comments
     trigger:
       interval: 5m
 
   # мои MR: rebase/retry/lint-fix/код-фикс до мёржабл
   fix-pipeline:
+    description: Мои MR до мержабельного — ребейз, пины, кнопки CI, retry, починка кода
     pipeline: fix_pipeline
     trigger:
       interval: 5m
@@ -200,12 +213,14 @@ jobs:
 
   # корп-сеть через NetBird (wt0): GitLab/Jira достижимы; сообщает только смену состояния
   netcheck:
+    description: Корп-сеть NetBird — GitLab и Jira достижимы
     pipeline: netcheck
     trigger:
       interval: 5m
 
   # суточная чистка: трейсы старше 14 дн., прогоны ok старше 30 дн., поворот лога > 50 МБ (agents/infra/housekeeping)
   housekeeping:
+    description: Суточная чистка трейсов, прогонов и лога
     pipeline: housekeeping
     trigger:
       daily: "04:30"

@@ -27,7 +27,6 @@ import re
 import threading
 import time
 
-from orchestrator.core import ForEach, registry
 from orchestrator.services import identity, units
 
 ME, DAEMON, OTHERS = "я", "демон", "другие"
@@ -1074,11 +1073,6 @@ def report(ctx, results):
         f"демон взял {sum(r['started'] for r in results)}, продолжено {sum(1 for r in results if r.get('resumed'))}"
     )
     return {"units": len(results)}
-
-
-open_items = registry.pipeline(
-    "open_items", [select, ForEach(check, on_error="collect"), report]
-)
 
 
 from orchestrator.core import context as _context  # noqa: E402

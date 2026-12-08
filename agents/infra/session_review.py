@@ -25,7 +25,6 @@ import re
 import sys
 import time
 
-from orchestrator.core import ForEach, registry
 from orchestrator.agents.infra import session_audit as audit
 
 REPORTS = os.path.join(paths.ROOT, "var", "reports", "session-review")
@@ -489,12 +488,6 @@ def weekly(ctx, _p):
     text = summary(ctx, 7)
     ctx.report("session-review", "📋 " + text, once=f"session_review_week:{time.strftime('%G-%V')}")
     return {"text": text}
-
-
-session_review = registry.pipeline(
-    "session_review", [select, ForEach(one, on_error="collect"), report]
-)
-session_review_week = registry.pipeline("session_review_week", [weekly])
 
 
 def main(argv=None):

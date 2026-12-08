@@ -20,7 +20,6 @@ from __future__ import annotations
 import re
 import time
 
-from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services import identity
 from orchestrator.services.disclosure import role_of
@@ -142,7 +141,7 @@ def _decide(ctx, v: dict, c: dict, by_mr: dict) -> dict:
     return out
 
 
-def _wake_rest(ctx, items) -> None:
+def wake_rest(ctx, items) -> None:
     from orchestrator.agents.care.events import wake
 
     for it in items:
@@ -295,14 +294,3 @@ def report(ctx, results):
         f"тебе={sum(r[HUMAN] for r in results)}"
     )
     return {"tickets": len(results), "details": results}
-
-
-jira_comments = registry.pipeline(
-    "jira_comments",
-    [
-        poll,
-        Limit(lambda ctx: ctx.settings.get("jira_comments.max_tickets_per_run", 3), rest=_wake_rest),
-        ForEach(handle_one, on_error="collect"),
-        report,
-    ],
-)

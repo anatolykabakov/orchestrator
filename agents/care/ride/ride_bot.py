@@ -26,7 +26,6 @@ import datetime as dt
 import re
 import time
 
-from orchestrator.core import ForEach, registry
 from orchestrator.core.context import mr_short
 from orchestrator.services import units
 from orchestrator.agents.inbox import queue
@@ -319,9 +318,6 @@ def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"ride_bot: постов {len(results)}, докидываю {sum(len(r['queued']) for r in results)}")
     return {"posts": len(results), "details": results}
-
-
-ride_bot = registry.pipeline("ride_bot", [poll, ForEach(one, on_error="collect"), report])
 
 
 # --- задание ride.merge -----------------------------------------------------------------------------------------

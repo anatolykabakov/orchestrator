@@ -10,6 +10,7 @@ from unittest import mock
 
 from orchestrator.agents.inbox import act
 from orchestrator.agents.inbox import mm as MM
+from orchestrator.pipelines.work import work as WORK
 from orchestrator.services import identity
 from orchestrator.tests._mm_patch import patch_mm
 from orchestrator.agents.inbox import queue as Q
@@ -116,7 +117,7 @@ class TestMmQueue(unittest.TestCase):
                 [("r0", "взял: разобрать беги 08_20 — раскачка руля на прямой — " "делаю в фоне, итог напишу сюда")],
             )
             self.assertTrue(self.ledger.done("chat", "p1"))
-            res = Q.work_queue(self.ctx(oc), None)
+            res = WORK(self.ctx(oc), None)
         self.assertEqual(res["done"], 1)
         self.assertIn("# ФОНОВАЯ ЗАДАЧА из этого треда\nразобрать беги 08_20", oc.prompts[1])
         self.assertEqual(oc.kw[1]["resume"], "ses_c")  # та же сессия треда
@@ -137,10 +138,10 @@ class TestMmQueue(unittest.TestCase):
         with patch_mm("resolve_ticket", return_value=""):
             MM.handle_one(ctx, self.MSG)
             oc.fail = 5
-            Q.work_queue(self.ctx(oc), None)
+            WORK(self.ctx(oc), None)
             self.assertEqual(self.ledger.work_items("queued")[0]["attempts"], 1)  # повторю
             c2 = self.ctx(oc)
-            Q.work_queue(c2, None)
+            WORK(c2, None)
         self.assertEqual(self.ledger.work_items("failed")[0]["key"], "p1")
         self.assertTrue(any("❗ к тебе" in r for r in c2.reports))
 
@@ -476,7 +477,7 @@ class TestTaskFromChat(unittest.TestCase):
             mock.patch("orchestrator.agents.task.task_one", return_value=self.RESULT) as task,
             mock.patch.object(identity, "gitlab_url", return_value="https://g"),
         ):
-            res = Q.work_queue(self.ctx(), None)
+            res = WORK(self.ctx(), None)
         task.assert_called_once()
         self.assertEqual(task.call_args[0][1]["id"], "ADAS-54775")
         self.assertEqual(task.call_args[0][1]["request"], self.MSG["text"].replace("@qwen", "").strip())
@@ -520,7 +521,7 @@ class TestTaskFromChat(unittest.TestCase):
             mock.patch("orchestrator.agents.task.task_one", return_value=res),
             mock.patch.object(identity, "gitlab_url", return_value="https://g"),
         ):
-            Q.work_queue(self.ctx(), None)
+            WORK(self.ctx(), None)
         self.assertIn("ждём: тег adas-spec с !155", self.replies[-1][1])
 
     def test_jira_comment_says_what_we_wait_for(self):

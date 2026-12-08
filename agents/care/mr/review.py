@@ -24,7 +24,6 @@ import json
 import os
 import re
 
-from orchestrator.core import ForEach, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import ensure_repo, repo_lock
 from orchestrator.services.engines.opencode import _extract_json
@@ -789,13 +788,3 @@ def report(ctx, results):
     posted = sum(r["posted"] for r in results)
     ctx.log.info(f"ревью готово: MR={len(results)} findings={total} posted={posted}")
     return {"reviewed": len(results), "findings": total, "posted": posted, "details": results}
-
-
-mr_review = registry.pipeline(
-    "mr_review",
-    [
-        select_queue,
-        ForEach(review_one, on_error="collect"),  # лимит ходов модели — внутри review_one (_BUDGET)
-        report,
-    ],
-)

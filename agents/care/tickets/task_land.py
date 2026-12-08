@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import time
 
-from orchestrator.core import ForEach, registry
 from orchestrator.services import units
 from orchestrator.agents.inbox import queue
 from orchestrator.agents.care.tickets import open_items as OI
@@ -84,9 +83,3 @@ def report(ctx, results):
     if results:
         ctx.log.info(f"land готово: {len(results)}")
     return {"done": len(results), "details": results}
-
-
-land_queue = registry.pipeline(
-    "land",
-    [take, ForEach(queue.run_one, on_error="collect"), report],
-)

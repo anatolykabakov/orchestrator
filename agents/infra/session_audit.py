@@ -18,7 +18,6 @@ import re
 import sys
 import time
 
-from orchestrator.core import ForEach, registry
 
 DEFAULTS = {
     "total_chars": 250_000,  # больше — «перегружено» (qwen ~128k токенов ≈ 400 тыс. знаков с ответами)
@@ -349,11 +348,6 @@ def report(ctx, results):
         mm.post_thread(target, f"**{label(ctx, r['name'])}**\n{_detail(r['m'], r['fs'])}", root)
         ctx.ledger.mark("notify", r["once"])
     return {"audited": len(res), "reported": len(hot)}
-
-
-session_audit = registry.pipeline(
-    "session_audit", [select, ForEach(one, on_error="collect"), report]
-)
 
 
 def main(argv=None):

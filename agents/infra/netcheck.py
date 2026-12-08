@@ -17,7 +17,6 @@ import ssl
 import urllib.error
 import urllib.request
 
-from orchestrator.core import registry
 
 
 def _targets():
@@ -144,6 +143,3 @@ def _auth_check(ctx) -> dict:
     if not ctx.dry_run:
         ctx.ledger.set_state("netcheck.auth", json.dumps(res))
     return res
-
-
-netcheck = registry.pipeline("netcheck", [run])

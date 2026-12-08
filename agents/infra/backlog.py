@@ -17,7 +17,6 @@ import json
 import re
 import time
 
-from orchestrator.core import registry
 from orchestrator.agents import prompts
 
 STATE = "backlog."
@@ -325,7 +324,3 @@ def daily(ctx, _p):
     text = digest(ctx)
     ctx.report("backlog", text, once=f"backlog:{time.strftime('%Y-%m-%d')}")
     return {"text": text}
-
-
-backlog = registry.pipeline("backlog", [run])
-backlog_daily = registry.pipeline("backlog_daily", [daily])

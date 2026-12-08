@@ -15,7 +15,6 @@ import os
 import re
 import time
 
-from orchestrator.core import ForEach, registry
 from orchestrator.services import units
 from orchestrator.agents import prompts, work
 from orchestrator.agents.inbox import queue
@@ -452,9 +451,3 @@ def announce(ctx, results):
                 ctx.ledger.mark("ride_bag_announced", f"{v}:{b['bag']}")
         posted += len(bags)
     return {"announced": posted}
-
-
-ride_review = registry.pipeline(
-    "ride_review",
-    [select, ForEach(one, on_error="collect"), announce],
-)

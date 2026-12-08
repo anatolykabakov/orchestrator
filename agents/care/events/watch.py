@@ -17,7 +17,7 @@ import re
 import json
 import time
 
-from orchestrator.core import events, registry
+from orchestrator.core import events
 from orchestrator.services import units
 
 MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
@@ -314,10 +314,6 @@ def dispatch(ctx, _p) -> dict:
     if out:
         ctx.log.info(f"events: обработано {len(out)}: " + ", ".join(f"{e['kind']} {e['unit']}" for e in out[:8]))
     return {"handled": len(out)}
-
-
-watch = registry.pipeline("watch", [poll])
-events_pipeline = registry.pipeline("events", [dispatch])
 
 
 # --- обработчики ---------------------------------------------------------------------------------------------

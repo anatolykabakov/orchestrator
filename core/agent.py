@@ -47,8 +47,8 @@ def _coerce(x) -> Agent:
 class Pipeline(Agent):
     """Прогнать value слева направо (выход одного = вход следующего)."""
 
-    def __init__(self, name: str | None, steps: Iterable):
-        self.name = name
+    def __init__(self, name: str | None, steps: Iterable, description: str = ""):
+        self.name, self.description = name, description
         self.steps = [_coerce(s) for s in steps]
 
     def run(self, ctx, value):
@@ -58,7 +58,7 @@ class Pipeline(Agent):
         return value
 
     def __or__(self, other):
-        return Pipeline(self.name, self.steps + [_coerce(other)])
+        return Pipeline(self.name, self.steps + [_coerce(other)], self.description)
 
 
 class ForEach(Agent):
@@ -146,14 +146,15 @@ class Filter(Agent):
 
 
 class Limit(Agent):
-    """Первые n элементов (n может быть callable(ctx)->int). rest(ctx, отсечённые) — что сделать с остатком (разбудить
-    на следующий прогон: иначе событие уже снято, и остаток ждал полного обхода — до 2 ч, 27.11 ревью)."""
+    """Первые n элементов: n — число или ключ настройки (`Limit("chat.max_per_run", 5)` — с умолчанием default).
+    rest(ctx, отсечённые) — что сделать с остатком (разбудить на следующий прогон: иначе событие уже снято, и остаток
+    ждал полного обхода — до 2 ч, 27.11 ревью)."""
 
-    def __init__(self, n, rest: Callable | None = None):
-        self.n, self.rest = n, rest
+    def __init__(self, n, default: int = 0, rest: Callable | None = None):
+        self.n, self.default, self.rest = n, default, rest
 
     def run(self, ctx, items):
-        n = self.n(ctx) if callable(self.n) else self.n
+        n = int(ctx.settings.get(self.n, self.default)) if isinstance(self.n, str) else self.n
         items = list(items or [])
         if self.rest and items[n:]:
             self.rest(ctx, items[n:])

@@ -24,7 +24,6 @@ import re
 import os
 import subprocess
 import time
-from orchestrator.core import ForEach, registry
 from orchestrator.services.disclosure import role_of
 from orchestrator.services.vcs.repo import dry_patch, land_check, save_patch, stage_all
 from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree
@@ -446,13 +445,3 @@ def report(ctx, results):
     s = {k: sum(r.get(k, 0) for r in results) for k in ("steps", "opened")}
     ctx.log.info(f"task готово: тикетов={len(results)} шагов={s['steps']} MR={s['opened']}")
     return {"tickets": len(results), **s, "details": results}
-
-
-task = registry.pipeline(
-    "task",
-    [
-        select_tickets,
-        ForEach(task_one, on_error="collect"),
-        report,
-    ],
-)

@@ -33,7 +33,6 @@ import time
 
 from orchestrator.services import units
 from orchestrator.services.disclosure import plain, role_of
-from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.agents import prompts, work
 from orchestrator.agents.inbox import queue
@@ -571,14 +570,3 @@ def report(ctx, results):
         f"в работу={sum(r.get('queued', 0) for r in results)} тебе={sum(r.get('human', 0) for r in results)}"
     )
     return {"tickets": len(results), "clean": ok, "details": results}
-
-
-task_review = registry.pipeline(
-    "task_review",
-    [
-        select,
-        Limit(lambda ctx: ctx.settings.get("task_review.max_per_run", 2)),
-        ForEach(review_one, on_error="collect"),
-        report,
-    ],
-)

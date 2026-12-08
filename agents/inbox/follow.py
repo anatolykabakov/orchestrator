@@ -21,7 +21,6 @@ import os
 import re
 import time
 
-from orchestrator.core import ForEach, registry
 from orchestrator.services import units
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, workspace
@@ -301,9 +300,3 @@ def report(ctx, results):
     s = {k: sum(r.get(k, 0) for r in results) for k in ("info", "ask", "noise")}
     ctx.log.info(f"mm_follow готово: тредов {len(results)}, info={s['info']} ask={s['ask']} noise={s['noise']}")
     return {"threads": len(results), **s}
-
-
-mm_follow = registry.pipeline(
-    "mm_follow",
-    [select, ForEach(check, on_error="collect"), report],
-)

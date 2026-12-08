@@ -46,7 +46,7 @@ def build_environment(state_dir: str, quiet: bool = False, live: bool = False) -
 
         disclosure.POLISH = editor.make(settings, services.engine)
 
-    registry.load_all("orchestrator.agents")  # импорт модулей агентов — они сами регистрируются
+    registry.load_all()  # agents/ (обработчики, возможности) и pipelines/ — регистрируются при импорте
     return Environment(settings, services, ledger, log)
 
 

@@ -17,7 +17,6 @@ import os
 import subprocess
 import sys
 
-from orchestrator.core import registry
 
 PREFERRED = ("ChassisCommand", "LinuxStats", "ACCPlannerState")
 PACKAGES = ("protobuf", "numpy", "pyyaml", "mattermostdriver", "jira", "python-gitlab")
@@ -107,6 +106,3 @@ def run(ctx, _v):
     if not ctx.dry_run:
         ctx.ledger.set_state("selfcheck.versions", json.dumps(cur))
     return {"checks": {k: v[0] for k, v in checks.items()}, "versions": cur, "changed": changed}
-
-
-selfcheck = registry.pipeline("selfcheck", [run])

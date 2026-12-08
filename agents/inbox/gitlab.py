@@ -25,7 +25,6 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from orchestrator.core import Filter, ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.repo import repo_lock
 from orchestrator.services.vcs.repo import discard
@@ -556,20 +555,26 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
 
 
 def select_my_mrs(ctx, _p):
-    """Полный обход моих MR раз в 2 ч; между ними — только MR с новыми репликами (watch: mr.note / mr.new)."""
+    """Мои MR с открытыми тредами. Полный обход раз в 2 ч; между ними — только MR с новыми репликами
+    (watch: mr.note / mr.new)."""
     from orchestrator.agents.care.events import wake
 
     gl = ctx.services.gitlab
     if gl.targets:  # явный --mr
-        return gl.open_mrs()
-    g = wake.gate(ctx, "gitlab-comments")
-    if g is None:
-        return []
-    full, keys = g
-    projects = ctx.settings.get("review.projects", [])
-    if full:
-        return gl.open_mrs(projects or None)
-    return _by_id(ctx, gl, keys)
+        mrs = gl.open_mrs()
+    else:
+        g = wake.gate(ctx, "gitlab-comments")
+        if g is None:
+            return []
+        full, keys = g
+        mrs = gl.open_mrs(ctx.settings.get("review.projects", []) or None) if full else _by_id(ctx, gl, keys)
+    return [m for m in mrs if m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))]
+
+
+def wake_rest(ctx, mrs) -> None:
+    """MR сверх лимита прогона — разбудить на следующий (событие уже снято, иначе ждали бы полного обхода)."""
+    for m in mrs:
+        _wake_again(ctx, m)
 
 
 def _wake_again(ctx, mr) -> None:
@@ -1111,18 +1116,3 @@ def report(ctx, results):
         f"человеку={s['human']} пропуск={s['skipped']}"
     )
     return {"mrs": len(results), **s, "details": results}
-
-
-gitlab_comments = registry.pipeline(
-    "gitlab_comments",
-    [
-        select_my_mrs,
-        Filter(lambda m: m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))),
-        Limit(
-            lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3),
-            rest=lambda ctx, mrs: [_wake_again(ctx, m) for m in mrs],
-        ),
-        ForEach(gitlab_comments_one, on_error="collect"),
-        report,
-    ],
-)

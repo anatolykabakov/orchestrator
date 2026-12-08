@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import re
 
-from orchestrator.core import ForEach, Limit, registry
 
 _HUNK_FILE = re.compile(r"^\+\+\+ (\S+)$", re.M)
 
@@ -218,9 +217,3 @@ def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"precheck готово: MR={len(results)} находок={sum(r['found'] for r in results)}")
     return {"mrs": len(results)}
-
-
-precheck = registry.pipeline(
-    "precheck",
-    [select, Limit(lambda ctx: 5), ForEach(one, on_error="collect"), report],
-)

@@ -20,7 +20,6 @@ import os
 import re
 import tempfile
 
-from orchestrator.core import ForEach, registry
 from orchestrator.agents import prompts, work
 from orchestrator.agents.inbox import queue
 from orchestrator.services.vcs.repo import git as _git
@@ -464,6 +463,3 @@ def _queue_adcu(ctx, v: str, st: dict, ref: str) -> None:
         "Собираю MR в накатную ветку adcu " + post["branch"] + ":\n" + "\n".join(f"- {s}" for s in lines),
         st.get("post_id", ""),
     )
-
-
-aw_ride = registry.pipeline("aw_ride", [select, ForEach(one, on_error="collect")])

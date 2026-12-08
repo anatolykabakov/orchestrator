@@ -18,8 +18,6 @@ import re
 import time
 from collections import Counter
 
-from orchestrator.core import Produce
-from orchestrator.core import registry
 from orchestrator.agents import prompts
 from orchestrator.agents.care.tickets.ticket_mrs import my_tickets
 from orchestrator.agents.taskctx import (
@@ -365,7 +363,7 @@ def _tickets(ctx) -> tuple[list[dict], str]:
         return got.get("tickets") or [], f"{why} — задачи из кэша от {time.strftime('%d.%m %H:%M', time.localtime(at))}"
 
 
-def _collect(ctx) -> list[dict]:
+def collect(ctx) -> list[dict]:
     gl = ctx.services.gitlab
     tickets, note = _tickets(ctx)
     notes = [note] if note else []
@@ -877,6 +875,3 @@ def compose(ctx, units):
     text = "\n".join(out)
     ctx.log.info(out[0])  # в лог — только шапка; полный текст печатает CLI
     return text, counts
-
-
-digest = registry.pipeline("digest", [Produce(_collect), narrate, render])

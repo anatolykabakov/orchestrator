@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 
-from orchestrator.core import ForEach, registry
 from orchestrator.core.errors import Later, SkipItem
 from orchestrator.agents.inbox import core
 
@@ -225,9 +224,3 @@ def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"work готово: {len(results)}")
     return {"done": len(results), "details": results}
-
-
-work_queue = registry.pipeline(
-    "work",
-    [take, ForEach(run_one, on_error="collect"), report],
-)

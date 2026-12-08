@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 import time
 
-from orchestrator.core import registry
 
 TRACES_DAYS = 14
 RUNS_DAYS = 30
@@ -131,6 +130,3 @@ def run(ctx, _v):
         + (f", лог {out['log']}" if out["log"] else "")
     )
     return out
-
-
-housekeeping = registry.pipeline("housekeeping", [run])

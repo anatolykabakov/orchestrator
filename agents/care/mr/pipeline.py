@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import fnmatch
 
-from orchestrator.core import ForEach, Limit
-from orchestrator.core import registry
 from orchestrator.core.errors import Later, SkipItem
 from orchestrator.services.vcs.repo import discard, repo_lock
 from orchestrator.services.vcs.repo import git as run_git
@@ -681,14 +679,3 @@ def report(ctx, results):
     diag = sum(r["diagnose_steps"] for r in results)
     ctx.log.info(f"fix-pipeline готово: MR={len(results)} " f"actions={acts} diagnose_tool_calls={diag}")
     return {"mrs": len(results), "actions": acts, "diagnose_steps": diag, "details": results}
-
-
-fix_pipeline = registry.pipeline(
-    "fix_pipeline",
-    [
-        select_mrs,
-        Limit(lambda ctx: ctx.settings.get("review.max_mrs_per_run", 3)),
-        ForEach(fix_pipeline_one, on_error="collect"),
-        report,
-    ],
-)

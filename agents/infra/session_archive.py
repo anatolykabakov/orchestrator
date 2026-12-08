@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 
-from orchestrator.core import registry
 
 PREFIX = "opencode.session."
 ARCHIVE = "opencode.session.archive."
@@ -101,9 +100,3 @@ def _mr_gone(ctx, gl, suffix: str) -> bool:
             except Exception:  # noqa: BLE001
                 return False
     return False
-
-
-session_archive = registry.pipeline(
-    "session_archive",
-    [select, run],
-)

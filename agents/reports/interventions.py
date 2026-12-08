@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import time
 
-from orchestrator.core import registry
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, workspace
 
@@ -126,6 +125,3 @@ def review(ctx, data: dict):
             "interventions.last", json.dumps({"at": time.time(), **data, "ideas": ideas}, ensure_ascii=False)
         )
     return {"counts": {k: len(v) for k, v in data.items()}, "ideas": ideas}
-
-
-interventions = registry.pipeline("interventions", [collect, review])

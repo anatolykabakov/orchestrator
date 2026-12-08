@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 
-from orchestrator.core import ForEach, Limit, registry
 
 
 def select(ctx, _p):
@@ -47,14 +46,3 @@ def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"rides готово: разобрано бэгов {len(results)}")
     return {"bags": len(results)}
-
-
-rides = registry.pipeline(
-    "rides",
-    [
-        select,
-        Limit(lambda ctx: ctx.settings.get("rides.max_per_run", 2)),
-        ForEach(one, on_error="collect"),
-        report,
-    ],
-)

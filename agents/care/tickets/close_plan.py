@@ -18,7 +18,6 @@ import re
 import os
 import time
 
-from orchestrator.core import ForEach, registry
 from orchestrator.services import units
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, workspace
@@ -330,12 +329,6 @@ def report(ctx, results):
 
 def order(ctx, items):
     return sorted(items, key=lambda t: t["kind"] == "epic")  # эпики после задач: шаги детей уже посчитаны
-
-
-close_plan = registry.pipeline(
-    "close_plan",
-    [select, order, ForEach(one, on_error="collect"), report],
-)
 
 
 def lines(led, key: str) -> list[str]:

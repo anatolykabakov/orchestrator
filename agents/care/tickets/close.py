@@ -16,7 +16,6 @@ from __future__ import annotations
 import re
 
 from orchestrator.services import units
-from orchestrator.core import ForEach, registry
 from orchestrator.agents import prompts
 from orchestrator.agents.care.tickets import task_review
 from orchestrator.agents.care.tickets.ticket_mrs import all_mrs, my_tickets
@@ -233,9 +232,3 @@ def report(ctx, results):
         f"спрошено={sum(1 for r in results if r.get('asked'))}"
     )
     return {"tickets": len(results), "closed": closed, "details": results}
-
-
-jira_close = registry.pipeline(
-    "jira_close",
-    [select, ForEach(one, on_error="collect"), report],
-)

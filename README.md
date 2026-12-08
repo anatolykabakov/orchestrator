@@ -193,7 +193,8 @@ docker logs -f orchestrator                                    # лог (или 
 | `config/jobs.yaml` | расписание |
 | `config/prompts/`, `runbooks/`, `skills/` | тексты для модели (правка без перезапуска) |
 | `config/verify/`, `config/lock/` | сборка перед push, перегенерация conan lock по репам |
-| `agents/` | юзкейсы: `inbox/` (входящие), `care/` (MR, тикеты, события), `task/`, `reports/`, `infra/`; `work.py` — правка, коммит, push |
+| `pipelines/` | пайплайны джоб — по модулю-оглавлению: строка потока, порядок, шаги из `agents/` |
+| `agents/` | шаги и исполнители: `inbox/` (входящие), `care/` (MR, тикеты, события), `task/`, `reports/`, `infra/`; `work.py` — правка, коммит, push |
 | `core/`, `runtime/`, `services/` | реестр, ledger, планировщик; адаптеры GitLab/Jira/MM, opencode, MCP (`orcgitlab`, `orcbags`) |
 | `var/` | состояние: `ledger.sqlite3`, лог, `traces/` |
 | `deploy/` | Dockerfile, compose, entrypoint, restart, сторож |

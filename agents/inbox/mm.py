@@ -19,7 +19,6 @@ inbox/jira в ней же) → в тред ссылка. dry: тикет не з
 
 from __future__ import annotations
 
-from orchestrator.core import ForEach, Limit, registry
 from orchestrator.core.errors import SkipItem
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import resolve_ticket
@@ -195,14 +194,3 @@ def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(f"chat готово: ответов={len(results)}")
     return {"handled": len(results), "details": results}
-
-
-chat = registry.pipeline(
-    "chat",
-    [
-        poll,
-        Limit(lambda ctx: ctx.settings.get("chat.max_per_run", 5)),
-        ForEach(handle_one, on_error="collect"),
-        report,
-    ],
-)
