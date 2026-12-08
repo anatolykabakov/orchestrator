@@ -120,13 +120,13 @@ class AlreadyLanded(unittest.TestCase):
 
 class Acknowledgement(unittest.TestCase):
     def test_short_approval_without_question(self):
-        from orchestrator.agents.inbox.gitlab.queue import _acknowledgement
+        from orchestrator.agents.inbox.gitlab.queue import acknowledgement
 
         t = lambda body, who="roman": {"notes": [{"author": "me", "body": "поправил"}, {"author": who, "body": body}]}
-        self.assertTrue(_acknowledgement(t("Ок, спасибо"), "me"))
-        self.assertTrue(_acknowledgement(t("LGTM 👍"), "me"))
-        self.assertFalse(_acknowledgement(t("Ок, но поправь ещё имя?"), "me"))
-        self.assertFalse(_acknowledgement(t("Ок, только надо переименовать"), "me"))
-        self.assertFalse(_acknowledgement(t("Спасибо"), "roman" if False else "me") and False)
-        self.assertFalse(_acknowledgement(t("Спасибо", who="me"), "me"))
-        self.assertFalse(_acknowledgement(t("Почему не pod?"), "me"))
+        self.assertTrue(acknowledgement(t("Ок, спасибо"), "me"))
+        self.assertTrue(acknowledgement(t("LGTM 👍"), "me"))
+        self.assertFalse(acknowledgement(t("Ок, но поправь ещё имя?"), "me"))
+        self.assertFalse(acknowledgement(t("Ок, только надо переименовать"), "me"))
+        self.assertFalse(acknowledgement(t("Спасибо"), "roman" if False else "me") and False)
+        self.assertFalse(acknowledgement(t("Спасибо", who="me"), "me"))
+        self.assertFalse(acknowledgement(t("Почему не pod?"), "me"))

@@ -16,14 +16,14 @@ SPLIT = splitter.SPLIT  # вынести часть MR в отдельный MR 
 ELSEWHERE = "elsewhere"  # замечание в этом MR, правки — в других моих MR (кросс-репо, navigation!418 → lmb!182)
 # словарь триажа общий со всеми входами (inbox/act.VERDICTS): «fixes» — правки в других моих MR; «elsewhere» —
 # прежнее слово (кэш вердиктов fc.verdict.* за сутки)
-_ALIASES = {"fixes": ELSEWHERE}
+ALIASES = {"fixes": ELSEWHERE}
 
 
 ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
 
 
 @dataclass
-class _Landed:
+class Landed:
     """Итог правки MR за ход — общий вход описания, ответов по тредам и отчёта (n — номер треда с 1)."""
 
     sha: str = ""

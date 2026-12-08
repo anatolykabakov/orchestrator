@@ -7,7 +7,7 @@ import re
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import DEV
 from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN
-from orchestrator.agents.inbox.gitlab.threads import _short, _turn, _who
+from orchestrator.agents.inbox.gitlab.threads import short, turn, who_where
 
 
 def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
@@ -19,7 +19,7 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
         if v["verdict"] == FIX
     )
     rules, sent = prompts.rules(ctx, sid, "gitlab_comments.fix_rules", "Правила правки по ревью")
-    data, sid = _turn(
+    data, sid = turn(
         ctx,
         prompts.render("gitlab_comments.fix", repo=repo, tasks=tasks, rules=rules),
         sid=sid,
@@ -38,7 +38,7 @@ def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
 _TASK_PATH = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.[A-Za-z]{1,5})(?::\d+(?:-\d+)?)?(?=[\s:,;)»]|$)")
 
 
-def _not_in_commit(task: str, files: list) -> list[str]:
+def not_in_commit(task: str, files: list) -> list[str]:
     """Файлы из задания правки, ни один из которых не изменён в коммите → их список ([] — есть хоть один или
     коммит неизвестен). Задание может назвать путь короче репо-пути — сравнение по хвосту."""
     named = list(dict.fromkeys(_TASK_PATH.findall(task or "")))
@@ -51,7 +51,7 @@ def _not_in_commit(task: str, files: list) -> list[str]:
 _RM_CACHED = re.compile(r"git rm (?:-\w+ )*--cached(?: -\w+)*\s+(?:--\s+)?`?([\w./-]+)`?")
 
 
-def _untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
+def untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
     """Задание «git rm --cached <файл>» (файл есть в .gitignore, но закоммичен) делает сам оркестратор: у кодера в
     песочнице git не запускается, а правкой файлов индекс не изменить (08.12 tlr!61: CMakeUserPresets.json — «запуск
     команды не одобрен» → к человеку). Только отслеживаемые и игнорируемые файлы — иначе задание остаётся кодеру.
@@ -83,14 +83,14 @@ def _untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
     return done
 
 
-def _commit_files(path: str) -> list[str]:
+def commit_files(path: str) -> list[str]:
     """Файлы последнего коммита в чекауте."""
     from orchestrator.services.vcs.repo import git as run_git
 
     return run_git(path, "diff", "--name-only", "HEAD~1", "HEAD").stdout.split()
 
 
-def _commit_msg(threads, addressed) -> str:
+def commit_msg(threads, addressed) -> str:
     """Сообщение коммита правок: заголовок + пункт на тред (где, кто — что сделано). Пункт целиком (до 600
     симв.), перенос по 72: обрезка на 100 давала «процесс, о которо…» — по истории не понять, что поменялось."""
     import textwrap
@@ -98,7 +98,7 @@ def _commit_msg(threads, addressed) -> str:
     lines = [
         "\n".join(
             textwrap.wrap(
-                f"- {_who(threads[n - 1])}: {_short(addressed[n], 600)}",
+                f"- {who_where(threads[n - 1])}: {short(addressed[n], 600)}",
                 72,
                 subsequent_indent="  ",
                 break_long_words=False,
@@ -112,4 +112,4 @@ def _commit_msg(threads, addressed) -> str:
     return head + ("\n\n" + "\n".join(lines) if lines else "")
 
 
-_land = work.land  # посадка правки — общая (agents/work.py)
+land = work.land  # посадка правки — общая (agents/work.py)

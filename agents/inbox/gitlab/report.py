@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 
-from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, _Landed
+from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, Landed
 
 
-def _report(ctx, mr, links: dict, r: _Landed) -> None:
+def report_mr(ctx, mr, links: dict, r: Landed) -> None:
     """Строка «что сделал» по MR для уведомления: ссылки на ответы и разделения."""
     parts = [
         ctx.links(mr, links[verdict], label, after)

@@ -547,7 +547,7 @@ def select_queue(ctx, _params):
     projects = ctx.settings.get("review.projects", [])
     queue = gl.review_queue  # прод: MR где я ревьюер; fake: все
     from orchestrator.agents.inbox import hold
-    from orchestrator.agents.inbox.gitlab.queue import _by_id
+    from orchestrator.agents.inbox.gitlab.queue import by_id
     from orchestrator.agents.care.events import wake
 
     if gl.targets:
@@ -558,7 +558,7 @@ def select_queue(ctx, _params):
         if g is None:
             return []
         full, keys = g
-        found = queue(projects or None) if full else _by_id(ctx, gl, keys)
+        found = queue(projects or None) if full else by_id(ctx, gl, keys)
     mrs = [m for m in found if not (m.get("mine") and hold.active(ctx, m))]  # мой MR на паузе
     ctx.log.info(f"очередь ревью: {len(mrs)} MR")
     return mrs

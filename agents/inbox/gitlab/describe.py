@@ -7,11 +7,11 @@ import re
 
 from orchestrator.agents import prompts
 from orchestrator.agents.taskctx import READER, tracedir, workspace
-from orchestrator.agents.inbox.gitlab.models import FIX, SPLIT, _Landed
-from orchestrator.agents.inbox.gitlab.threads import _clean
+from orchestrator.agents.inbox.gitlab.models import FIX, SPLIT, Landed
+from orchestrator.agents.inbox.gitlab.threads import clean
 
 
-def _drop_desc_mentions(reply: str) -> str:
+def drop_desc_mentions(reply: str) -> str:
     """Фразы модели про описание MR («Описание привожу в соответствие») — вон: о правке описания
     пишет оркестратор, и только если она прошла."""
     parts = re.split(r"(?<=[.!?])\s+", reply.strip())
@@ -21,17 +21,17 @@ def _drop_desc_mentions(reply: str) -> str:
 DESC_CAP = 4000
 
 
-_DESC_PENDING: dict[str, tuple[str, str]] = {}
+DESC_PENDING: dict[str, tuple[str, str]] = {}
 
 
-def _desc_sent(ctx, sid_before: str, sid_after: str) -> None:
-    got = _DESC_PENDING.pop(sid_before, None)
+def desc_sent(ctx, sid_before: str, sid_after: str) -> None:
+    got = DESC_PENDING.pop(sid_before, None)
     if got and sid_after and not ctx.dry_run:
         ctx.ledger.set_state(f"fc.desc_sent.{sid_after}", got[0])
         ctx.ledger.set_state(f"fc.desc_text.{sid_after}", got[1])
 
 
-def _desc_for_triage(ctx, mr, sid: str) -> str:
+def desc_for_triage(ctx, mr, sid: str) -> str:
     """Описание MR в триаж: уже отправленное в эту сессию и не изменившееся — строкой «не менялось»; длинное —
     с обрезкой (аудит сессий 21.11: 23 тыс. знаков описания на тред в 338 знаков, 59% промпта — повтор)."""
     import hashlib
@@ -40,15 +40,15 @@ def _desc_for_triage(ctx, mr, sid: str) -> str:
 
     import difflib
 
-    text = plain(_clean(mr.get("description", ""))) or "(пусто)"
+    text = plain(clean(mr.get("description", ""))) or "(пусто)"
     h = hashlib.sha1(text.encode()).hexdigest()[:12]
     key = f"fc.desc_sent.{sid}"
     if sid and ctx.ledger.get_state(key, "") == h:
         return "(описание MR не менялось с прошлого хода этой сессии — оно выше)"
     prev = ctx.ledger.get_state(f"fc.desc_text.{sid}", "") if sid else ""
-    # «описание уже в сессии» — отмечаем ПОСЛЕ хода (_desc_sent): ход не дошёл до сервера — описания в сессии нет
+    # «описание уже в сессии» — отмечаем ПОСЛЕ хода (desc_sent): ход не дошёл до сервера — описания в сессии нет
     # (ревью 26.11: следующий триаж получал «оно выше», а выше ничего не было)
-    _DESC_PENDING[sid] = (h, text)
+    DESC_PENDING[sid] = (h, text)
     if prev:
         # 26.11 (ревью сессий 25.11, 52774): описание правит сам бот после фиксов — хеш другой, и в ходы 4, 8, 10
         # уходил весь текст (~4,8 тыс. с шапкой) ради пары строк. Прошлая версия уже в сессии — только изменения
@@ -109,7 +109,7 @@ def _update_description(ctx, mr, notes: list[str], sid: str, done: list[str] = (
     )
 
 
-def _describe(ctx, mr, verdicts, r: _Landed, sid: str, eng) -> bool:
+def describe_mr(ctx, mr, verdicts, r: Landed, sid: str, eng) -> bool:
     """Правка описания MR по тому, что реально в ветке: desc у fix — когда правка легла (иначе описание
     расходится с кодом), у split — когда разделение вышло, у answer/прочих — как есть. → описание поправлено."""
     notes = [

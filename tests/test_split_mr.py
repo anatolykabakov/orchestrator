@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.agents.inbox.gitlab.models import HUMAN, SPLIT
-from orchestrator.agents.inbox.gitlab.triage import _norm
+from orchestrator.agents.inbox.gitlab.triage import norm
 from orchestrator.agents.inbox import split as S
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -157,9 +157,9 @@ class TestSplit(unittest.TestCase):
         self.assertIn("CMakeLists.txt", r["files"])
 
     def test_norm_and_pick(self):
-        v = _norm({"verdict": "split", "paths": "sim/, tools/loop.py", "title": "B"})
+        v = norm({"verdict": "split", "paths": "sim/, tools/loop.py", "title": "B"})
         self.assertEqual((v["verdict"], v["paths"]), (SPLIT, ["sim/", "tools/loop.py"]))
-        self.assertEqual(_norm({"verdict": "split"})["verdict"], HUMAN)
+        self.assertEqual(norm({"verdict": "split"})["verdict"], HUMAN)
         self.assertEqual(
             S.pick(["a/b.cpp", "sim/x.cpp", "src/PerceptionShift.cpp"], ["sim/**", "*Shift*"]),
             ["sim/x.cpp", "src/PerceptionShift.cpp"],

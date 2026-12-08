@@ -9,7 +9,7 @@ from unittest import mock
 
 from orchestrator.tests._stubs import services as stub_services
 from orchestrator.agents.inbox.gitlab.one import gitlab_comments_one
-from orchestrator.agents.inbox.gitlab.triage import _norm, render_threads
+from orchestrator.agents.inbox.gitlab.triage import norm, render_threads
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -147,50 +147,48 @@ class TestParse(unittest.TestCase):
         self.assertIn("h3. Шаги", d["description"])
 
     def test_drop_desc_mentions(self):
-        from orchestrator.agents.inbox.gitlab.describe import _drop_desc_mentions
+        from orchestrator.agents.inbox.gitlab.describe import drop_desc_mentions
 
         self.assertEqual(
-            _drop_desc_mentions("Верно: line (a.cpp:1). Описание привожу в соответствие."),
+            drop_desc_mentions("Верно: line (a.cpp:1). Описание привожу в соответствие."),
             "Верно: line (a.cpp:1).",
         )
 
     def test_norm_human_keeps_model_reason(self):
         """07.12 tsr!82: причина вердикта human — в поле human; терялась, владелец получал «решать тебе»."""
-        v = _norm({"verdict": "human", "human": "противоречит тикету ADAS-1"})
+        v = norm({"verdict": "human", "human": "противоречит тикету ADAS-1"})
         self.assertEqual((v["verdict"], v["why"]), ("human", "противоречит тикету ADAS-1"))
 
     def test_norm_fixes_is_shared_word_for_other_mrs(self):
         """Словарь триажа общий с чатом: «fixes» — правки в других моих MR; «elsewhere» — из кэша вердиктов."""
         one = [{"mr": "g/lmb!182", "task": "поднять пин"}]
         for word, field in (("fixes", "fixes"), ("elsewhere", "elsewhere")):
-            v = _norm({"verdict": word, field: one})
+            v = norm({"verdict": word, field: one})
             self.assertEqual((v["verdict"], v["elsewhere"]), ("elsewhere", one))
-        self.assertEqual(_norm({"verdict": "fix", "task": "x", "fixes": one})["elsewhere"], one)
+        self.assertEqual(norm({"verdict": "fix", "task": "x", "fixes": one})["elsewhere"], one)
 
     def test_norm_drops_nothing_deferred(self):
-        self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "Ничего — закрывает"})["deferred"], "")
-        self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "склейка у DA"})["deferred"], "склейка у DA")
+        self.assertEqual(norm({"verdict": "fix", "task": "x", "deferred": "Ничего — закрывает"})["deferred"], "")
+        self.assertEqual(norm({"verdict": "fix", "task": "x", "deferred": "склейка у DA"})["deferred"], "склейка у DA")
 
     def test_desc_resent_as_diff_when_bot_edits_it(self):
         """26.11 (52774): бот правит описание после фикса — в следующий ход уходит только изменение."""
-        from orchestrator.agents.inbox.gitlab.describe import _desc_for_triage, _desc_sent
+        from orchestrator.agents.inbox.gitlab.describe import desc_for_triage, desc_sent
 
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.db"))
         ctx = SimpleNamespace(ledger=led, dry_run=False)
         base = "\n".join(f"- пункт {i}: " + "текст " * 10 for i in range(40))
-        first = _desc_for_triage(ctx, {"description": base}, "ses_1")
+        first = desc_for_triage(ctx, {"description": base}, "ses_1")
         self.assertIn("пункт 39", first)
-        self.assertIn(
-            "пункт 39", _desc_for_triage(ctx, {"description": base}, "ses_1")
-        )  # ход не прошёл — снова целиком
-        _desc_sent(ctx, "ses_1", "ses_1")  # ход прошёл — описание в сессии
-        self.assertIn("не менялось", _desc_for_triage(ctx, {"description": base}, "ses_1"))
-        changed = _desc_for_triage(ctx, {"description": base + "\n- новый пункт: срез по дуге"}, "ses_1")
+        self.assertIn("пункт 39", desc_for_triage(ctx, {"description": base}, "ses_1"))  # ход не прошёл — снова целиком
+        desc_sent(ctx, "ses_1", "ses_1")  # ход прошёл — описание в сессии
+        self.assertIn("не менялось", desc_for_triage(ctx, {"description": base}, "ses_1"))
+        changed = desc_for_triage(ctx, {"description": base + "\n- новый пункт: срез по дуге"}, "ses_1")
         self.assertIn("изменения", changed)
         self.assertIn("+- новый пункт: срез по дуге", changed)
         self.assertNotIn("пункт 5:", changed)
-        _desc_sent(ctx, "ses_1", "ses_1")
-        other = _desc_for_triage(ctx, {"description": "совсем другое"}, "ses_1")  # переписано целиком — текстом
+        desc_sent(ctx, "ses_1", "ses_1")
+        other = desc_for_triage(ctx, {"description": "совсем другое"}, "ses_1")  # переписано целиком — текстом
         self.assertEqual(other, "совсем другое")
 
     def test_norm_submodule_pointer_move_goes_to_human(self):
@@ -199,21 +197,21 @@ class TestParse(unittest.TestCase):
             "Перевести сабмодуль depend/atom_addon с head ветки b63b2e129 на коммит master аддона 899b0252 "
             "(merge-коммит !341, проверен: правило GNSSInfo есть на master/config.atom_app.cfg:57). Больше ничего не меняется."
         )
-        v = _norm({"verdict": "fix", "task": t})
+        v = norm({"verdict": "fix", "task": t})
         self.assertEqual(v["verdict"], "human")
         self.assertIn("depend/atom_addon → 899b0252", v["why"])
         # правка кода рядом со сдвигом сабмодуля — обычная правка
         mixed = "Поднять сабмодуль depend/atom_addon до 899b0252 и поправить src/node.cpp под новое правило"
-        self.assertEqual(_norm({"verdict": "fix", "task": mixed})["verdict"], "fix")
+        self.assertEqual(norm({"verdict": "fix", "task": mixed})["verdict"], "fix")
         self.assertEqual(
-            _norm({"verdict": "fix", "task": "Обновить комментарий про сабмодуль в README"})["verdict"], "fix"
+            norm({"verdict": "fix", "task": "Обновить комментарий про сабмодуль в README"})["verdict"], "fix"
         )
 
     def test_norm(self):
-        self.assertEqual(_norm({"verdict": "fix", "task": "x"})["verdict"], "fix")
-        self.assertEqual(_norm({"verdict": "fix", "task": ""})["verdict"], "human")
-        self.assertEqual(_norm({"verdict": "answer", "reply": ""})["verdict"], "human")
-        self.assertEqual(_norm({"verdict": "мусор"})["verdict"], "human")
+        self.assertEqual(norm({"verdict": "fix", "task": "x"})["verdict"], "fix")
+        self.assertEqual(norm({"verdict": "fix", "task": ""})["verdict"], "human")
+        self.assertEqual(norm({"verdict": "answer", "reply": ""})["verdict"], "human")
+        self.assertEqual(norm({"verdict": "мусор"})["verdict"], "human")
 
     def test_render_has_replies(self):
         r = render_threads(_mr()["threads"])
@@ -398,7 +396,7 @@ class TestFlow(unittest.TestCase):
 
     def test_owner_reply_in_handed_thread_is_a_decision(self):
         """Тред отдали мне (human) → мой ответ в нём — решение: снова триаж с пометкой ⚑, ответ демона в тред."""
-        from orchestrator.agents.inbox.gitlab.queue import _actionable
+        from orchestrator.agents.inbox.gitlab.queue import actionable
 
         mr = _mr()
         for i, t in enumerate(mr["threads"], 1):
@@ -412,10 +410,10 @@ class TestFlow(unittest.TestCase):
             gitlab_comments_one(ctx, gl.mrs[0])  # TRIAGE: t2 — human
         t2 = gl.mrs[0]["threads"][1]
         self.assertEqual(self.ledger.get_state("fc.human.g/lmb!150#t2"), "n2")
-        self.assertEqual([t["id"] for t in _actionable(ctx, gl.mrs[0])], [])  # до моего ответа — тихо
+        self.assertEqual([t["id"] for t in actionable(ctx, gl.mrs[0])], [])  # до моего ответа — тихо
 
         t2.update(last_author="me", last_note_id="n9", replies=[{"author": "me", "text": "Согласен, убираю"}])
-        self.assertEqual([t["id"] for t in _actionable(ctx, gl.mrs[0])], ["t2"])
+        self.assertEqual([t["id"] for t in actionable(ctx, gl.mrs[0])], ["t2"])
 
         oc = DevOpencode(triage={"items": [{"n": 1, "verdict": "answer", "reply": "Убрал."}]})
         ctx.services.engine = oc
@@ -426,7 +424,7 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(self.ledger.get_state("fc.human.g/lmb!150#t2"), "")  # решение выполнено
 
     def test_owner_reply_in_ordinary_thread_stays_answered(self):
-        from orchestrator.agents.inbox.gitlab.queue import _actionable
+        from orchestrator.agents.inbox.gitlab.queue import actionable
 
         mr = _mr()
         mr["threads"] = [
@@ -435,13 +433,13 @@ class TestFlow(unittest.TestCase):
         gl = FakeGitlab([mr])
         gl.me = lambda: "me"
         ctx = Context(self.settings, stub_services(gitlab=gl), self.ledger, Logger(quiet=True), dry_run=False)
-        self.assertEqual(_actionable(ctx, mr), [])
+        self.assertEqual(actionable(ctx, mr), [])
 
     def test_owner_command_buried_by_status_reply_is_pending(self):
         """07.12 tsr!82: «Убери так же в tlr» ждало занятую сессию, затем итог прошлого задания (роль chat) встал
         последним — тред считался отвеченным. Неразобранная команда держит тред до ответа правок по ревью."""
-        from orchestrator.agents.inbox.gitlab.queue import _actionable
-        from orchestrator.agents.inbox.gitlab.threads import _mark
+        from orchestrator.agents.inbox.gitlab.queue import actionable
+        from orchestrator.agents.inbox.gitlab.threads import mark_seen
         from orchestrator.services.disclosure import mark
 
         mr = _mr()
@@ -467,20 +465,20 @@ class TestFlow(unittest.TestCase):
         gl = FakeGitlab([mr])
         gl.me = lambda: "me"
         ctx = Context(self.settings, stub_services(gitlab=gl), self.ledger, Logger(quiet=True), dry_run=False)
-        threads = _actionable(ctx, mr)
+        threads = actionable(ctx, mr)
         self.assertEqual([(t["id"], t["command_id"]) for t in threads], [("t7", "n3")])
-        _mark(ctx, mr, threads[0])
-        self.assertEqual(_actionable(ctx, mr), [])  # разобрана — больше не держит
+        mark_seen(ctx, mr, threads[0])
+        self.assertEqual(actionable(ctx, mr), [])  # разобрана — больше не держит
         mr["threads"][0]["replies"] = mr["threads"][0]["replies"][:2]  # команда уже отвечена правками
         mr["threads"][0]["last_note_id"] = "n2"
-        self.assertEqual(_actionable(ctx, mr), [])
+        self.assertEqual(actionable(ctx, mr), [])
 
     def test_handed_thread_retriaged_after_new_commit(self):
         """08.12 tlr!61: тред отдан мне (human), потом в MR новый коммит закрыл вопрос — тред снова в триаж,
         закэшированный вердикт не берётся; без нового коммита — тихо."""
-        from orchestrator.agents.inbox.gitlab.queue import _actionable
-        from orchestrator.agents.inbox.gitlab.threads import _handed_key, _head_key, _mark
-        from orchestrator.agents.inbox.gitlab.triage import _cached_verdicts, _store_verdicts
+        from orchestrator.agents.inbox.gitlab.queue import actionable
+        from orchestrator.agents.inbox.gitlab.threads import handed_key, head_key, mark_seen
+        from orchestrator.agents.inbox.gitlab.triage import cached_verdicts, store_verdicts
 
         mr = _mr()
         mr["sha"] = "aaa"
@@ -498,15 +496,15 @@ class TestFlow(unittest.TestCase):
         gl.me = lambda: "me"
         ctx = Context(self.settings, stub_services(gitlab=gl), self.ledger, Logger(quiet=True), dry_run=False)
         t = mr["threads"][0]
-        _mark(ctx, mr, t)
-        self.ledger.set_state(_handed_key(mr, t), "n1")
-        self.ledger.set_state(_head_key(mr, t), "aaa")
-        self.assertEqual(_actionable(ctx, mr), [])
+        mark_seen(ctx, mr, t)
+        self.ledger.set_state(handed_key(mr, t), "n1")
+        self.ledger.set_state(head_key(mr, t), "aaa")
+        self.assertEqual(actionable(ctx, mr), [])
         mr["sha"] = "bbb"
-        threads = _actionable(ctx, mr)
+        threads = actionable(ctx, mr)
         self.assertEqual([x["id"] for x in threads], ["t8"])
-        _store_verdicts(ctx, mr, threads, [{"verdict": "human"}])
-        self.assertIsNone(_cached_verdicts(ctx, mr, threads))
+        store_verdicts(ctx, mr, threads, [{"verdict": "human"}])
+        self.assertIsNone(cached_verdicts(ctx, mr, threads))
 
     def test_one_turn_fix_push_reply_and_description(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
@@ -668,7 +666,7 @@ class TestVerdictCache(unittest.TestCase):
     """Сорвавшаяся попытка (push/прокси) — повтор без триажа, пока в треде нет новых реплик."""
 
     def test_cache_hit_until_new_reply(self):
-        from orchestrator.agents.inbox.gitlab.triage import _cached_verdicts, _store_verdicts
+        from orchestrator.agents.inbox.gitlab.triage import cached_verdicts, store_verdicts
 
         tmp = tempfile.mkdtemp(prefix="vc_")
         ctx = Context(
@@ -677,22 +675,22 @@ class TestVerdictCache(unittest.TestCase):
         mr = _mr()
         threads = mr["threads"][:1]
         v = [{"verdict": "fix", "task": "t", "deferred": "", "reply": "", "desc": ""}]
-        self.assertIsNone(_cached_verdicts(ctx, mr, threads))
-        _store_verdicts(ctx, mr, threads, v)
-        self.assertEqual(_cached_verdicts(ctx, mr, threads), v)
+        self.assertIsNone(cached_verdicts(ctx, mr, threads))
+        store_verdicts(ctx, mr, threads, v)
+        self.assertEqual(cached_verdicts(ctx, mr, threads), v)
         newer = [{**threads[0], "last_note_id": "новая-реплика"}]
-        self.assertIsNone(_cached_verdicts(ctx, mr, newer))
+        self.assertIsNone(cached_verdicts(ctx, mr, newer))
 
 
 class TestVoices(unittest.TestCase):
     def test_answered_by_voice(self):
-        from orchestrator.agents.inbox.gitlab.queue import _answered
+        from orchestrator.agents.inbox.gitlab.queue import is_answered
 
-        self.assertTrue(_answered({"last_voice": "ai:fix_comments"}, "me"))
-        self.assertFalse(_answered({"last_voice": "me"}, "me"))  # мой ответ без подписи — реагируем
-        self.assertFalse(_answered({"last_voice": "ai:review"}, "me"))  # ассистент ревью — реагируем
-        self.assertFalse(_answered({"last_voice": "zein"}, "me"))
-        self.assertTrue(_answered({"last_author": "me"}, "me"))  # без разметки — как раньше
+        self.assertTrue(is_answered({"last_voice": "ai:fix_comments"}, "me"))
+        self.assertFalse(is_answered({"last_voice": "me"}, "me"))  # мой ответ без подписи — реагируем
+        self.assertFalse(is_answered({"last_voice": "ai:review"}, "me"))  # ассистент ревью — реагируем
+        self.assertFalse(is_answered({"last_voice": "zein"}, "me"))
+        self.assertTrue(is_answered({"last_author": "me"}, "me"))  # без разметки — как раньше
 
 
 if __name__ == "__main__":
@@ -701,11 +699,11 @@ if __name__ == "__main__":
 
 class CommitMsgTest(unittest.TestCase):
     def test_lists_threads(self):
-        from orchestrator.agents.inbox.gitlab.fix import _commit_msg
+        from orchestrator.agents.inbox.gitlab.fix import commit_msg
 
         threads = [{"path": "a.cpp", "line": 3, "author": "zein"}, {"author": "ivan"}]
-        msg = _commit_msg(threads, {1: "убрал persistent", 2: "переименовал"})
+        msg = commit_msg(threads, {1: "убрал persistent", 2: "переименовал"})
         self.assertTrue(msg.startswith("fix: review comments (2)\n\n"))
         self.assertIn("- zein (a.cpp:3): убрал persistent", msg)
         self.assertIn("- ivan: переименовал", msg)
-        self.assertEqual(_commit_msg(threads, {}), "fix: address review comments")
+        self.assertEqual(commit_msg(threads, {}), "fix: address review comments")

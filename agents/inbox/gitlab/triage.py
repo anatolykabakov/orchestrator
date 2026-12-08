@@ -21,9 +21,9 @@ from orchestrator.agents.taskctx import (
 )
 from orchestrator.agents.inbox import core
 from orchestrator.agents.inbox import hold as holds
-from orchestrator.agents.inbox.gitlab.describe import _DESC_PENDING, _desc_for_triage, _desc_sent
-from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, IGNORE, SPLIT, _ALIASES
-from orchestrator.agents.inbox.gitlab.threads import _clean, _seen_key, _turn
+from orchestrator.agents.inbox.gitlab.describe import DESC_PENDING, desc_for_triage, desc_sent
+from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, IGNORE, SPLIT, ALIASES
+from orchestrator.agents.inbox.gitlab.threads import clean, seen_key, turn
 
 
 def _say(author: str, text: str) -> str:
@@ -31,7 +31,7 @@ def _say(author: str, text: str) -> str:
     реплика ассистента — «ассистент»."""
     from orchestrator.services.disclosure import is_ai, plain
 
-    return f"{'ассистент' if is_ai(text or '') else author}: {plain(_clean(text))}"
+    return f"{'ассистент' if is_ai(text or '') else author}: {plain(clean(text))}"
 
 
 SNIPPET_LINES, SNIPPETS_CAP = 12, 12000
@@ -92,10 +92,10 @@ def _git_op(task: str) -> str:
     return f"git: сабмодуль {path} → {sha[:9]} (fetch+checkout в нём, add, commit — правкой кода не сделать)"
 
 
-def _norm(item: dict) -> dict:
+def norm(item: dict) -> dict:
     """Пункт триажа → {verdict, task, deferred, reply, desc[, paths, title]}. Мусор/без текста → human."""
     v = str(item.get("verdict", "")).lower()
-    v = _ALIASES.get(v.strip(), v)
+    v = ALIASES.get(v.strip(), v)
     verdict = next((x for x in (holds.HOLD, SPLIT, ELSEWHERE, FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
     out = {k: str(item.get(k, "") or "").strip() for k in ("task", "deferred", "reply", "desc")}
     if verdict == SPLIT:
@@ -129,7 +129,7 @@ def _norm(item: dict) -> dict:
     return {"verdict": verdict, **out}
 
 
-def _policy(ctx, mr, t, v: dict) -> dict:
+def policy(ctx, mr, t, v: dict) -> dict:
     """Вердикт триажа треда → общая политика (inbox/act: мой MR, рамки автономии core/autonomy). Чья просьба —
     по последней реплике треда (я / другие). Таблица по умолчанию вердикты не меняет (правка в моём MR и ответ —
     сами); «ask» в рамках — тред уходит ко мне с причиной, «off» — пропуск. Ревьюер-ассистент — тоже я."""
@@ -153,10 +153,10 @@ VERDICT_TTL = 24 * 3600  # решение триажа по треду живё�
 
 
 def _verdict_key(mr, t) -> str:
-    return f"fc.verdict.{_seen_key(mr, t)}"  # тред + его последняя реплика: новая реплика — новый триаж
+    return f"fc.verdict.{seen_key(mr, t)}"  # тред + его последняя реплика: новая реплика — новый триаж
 
 
-def _cached_verdicts(ctx, mr, threads):
+def cached_verdicts(ctx, mr, threads):
     """Решения прошлого триажа по всем тредам (если тредов не трогали и не протухло) или None."""
     if any(t.get("head_moved") for t in threads):  # новый коммит после «human» — вердикт пересматриваем
         return None
@@ -172,7 +172,7 @@ def _cached_verdicts(ctx, mr, threads):
     return out
 
 
-def _store_verdicts(ctx, mr, threads, verdicts) -> None:
+def store_verdicts(ctx, mr, threads, verdicts) -> None:
     if ctx.dry_run:
         return
     for t, v in zip(threads, verdicts):
@@ -201,7 +201,7 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
         repo=repo,
         resume=" " + prompts.text("session.tools_resume") if resumed(eng, sid) else "",
         title=mr.get("title", ""),
-        description=_desc_for_triage(ctx, mr, sid),
+        description=desc_for_triage(ctx, mr, sid),
         threads=render_threads(threads, os.path.join(workspace(ctx), repo) if repo else ""),
     )
     # одна роль на сессию: триаж и правка в одной сессии под orc-dev — opencode при смене агента заново вставляет
@@ -209,12 +209,12 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
     # Триаж только читает: промпт «ничего не правь», грязный клон откатывается, ручные чекауты сторожит guard
     agent = DEV if ctx.settings.get("gitlab_comments.one_role", True) else READER
     sid0 = sid
-    data, sid = _turn(ctx, prompt, sid=sid, agent=agent, tag="triage", eng=eng)
+    data, sid = turn(ctx, prompt, sid=sid, agent=agent, tag="triage", eng=eng)
     if data:
-        _desc_sent(ctx, sid0, sid)
+        desc_sent(ctx, sid0, sid)
     else:
-        _DESC_PENDING.pop(sid0, None)
-    if data and not isinstance(data.get("items"), list) and sid and not ctx.dry_run:  # пустой — уже просили в _turn
+        DESC_PENDING.pop(sid0, None)
+    if data and not isinstance(data.get("items"), list) and sid and not ctx.dry_run:  # пустой — уже просили в turn
         # ответ есть, но без items (битый JSON → взят вложенный пункт): без этого все треды молча уходили человеку
         ctx.log.info(f"триаж {mr['id']}: в ответе нет items")
         again, sid = work.finish(ctx, eng or ctx.services.engine, sid, agent, "triage")
@@ -222,6 +222,6 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
         if not isinstance(data.get("items"), list):
             ctx.log.info(f"триаж {mr['id']}: разборного итога нет — треды человеку")
     prompts.mark_sent(ctx, sid, sent + sent2 + sent3)
-    by_n = core.by_n(data, _norm)
+    by_n = core.by_n(data, norm)
     empty = {"verdict": HUMAN, "task": "", "deferred": "", "reply": "", "desc": ""}
     return [by_n.get(n, empty) for n in range(1, len(threads) + 1)], sid

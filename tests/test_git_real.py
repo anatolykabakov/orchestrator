@@ -140,7 +140,7 @@ class TestUntrackIgnored(unittest.TestCase):
     только если файл закоммичен и есть в .gitignore."""
 
     def test_only_tracked_and_ignored_file_is_untracked(self):
-        from orchestrator.agents.inbox.gitlab.fix import _untrack_ignored
+        from orchestrator.agents.inbox.gitlab.fix import untrack_ignored
 
         d = tempfile.mkdtemp()
         sh(d, "init", "-q")
@@ -156,7 +156,7 @@ class TestUntrackIgnored(unittest.TestCase):
             {"verdict": "fix", "task": "Убрать из индекса: `git rm --cached CMakeUserPresets.json`"},
             {"verdict": "fix", "task": "git rm --cached keep.txt"},
         ]
-        done = _untrack_ignored(ctx, d, v)
+        done = untrack_ignored(ctx, d, v)
         self.assertEqual(list(done), [1])
         self.assertIn("уже сделал оркестратор", v[0]["task"])
         status = sh(d, "status", "--porcelain", "--", "CMakeUserPresets.json").strip()
@@ -166,7 +166,7 @@ class TestUntrackIgnored(unittest.TestCase):
 
     def test_human_thread_command_from_why(self):
         """08.12 tlr!61: смешанный тред (git rm + решения владельца) триаж отдаёт human — git rm делаем всё равно."""
-        from orchestrator.agents.inbox.gitlab.fix import _untrack_ignored
+        from orchestrator.agents.inbox.gitlab.fix import untrack_ignored
 
         d = tempfile.mkdtemp()
         sh(d, "init", "-q")
@@ -178,7 +178,7 @@ class TestUntrackIgnored(unittest.TestCase):
         open(os.path.join(d, ".gitignore"), "w").write("CMakeUserPresets.json\n")
         why = "Нужны действия владельца: (1) `git rm --cached CMakeUserPresets.json`: файл в .gitignore; (2) README"
         v = [{"verdict": "human", "task": "", "why": why}]
-        self.assertEqual(list(_untrack_ignored(mock.Mock(dry_run=False), d, v)), [1])
+        self.assertEqual(list(untrack_ignored(mock.Mock(dry_run=False), d, v)), [1])
         self.assertEqual(v[0]["task"], "")  # кодеру задания нет
         status = sh(d, "status", "--porcelain", "--", "CMakeUserPresets.json").strip()
         self.assertEqual(status, "D  CMakeUserPresets.json")

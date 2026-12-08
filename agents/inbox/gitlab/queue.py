@@ -5,23 +5,23 @@ from __future__ import annotations
 import re
 
 from orchestrator.agents.inbox import core
-from orchestrator.agents.inbox.gitlab.threads import _handed_key, _head_key, _origin, _seen_key
+from orchestrator.agents.inbox.gitlab.threads import handed_key, head_key, origin, seen_key
 
 
-def _actionable(ctx, mr):
+def actionable(ctx, mr):
     """Треды, ждущие меня: открыт, последний коммент не мой, вердикт на этом состоянии не вынесен."""
     gl = ctx.services.gitlab
     me = gl.me()
     out = []
     trig = str(ctx.settings.get("chat.trigger", "@qwen")).lower()
     for t in gl.unresolved_threads(mr["id"]):
-        decision = _owner_decision(ctx, mr, t, me)
+        decision = owner_decision(ctx, mr, t, me)
         cmd = _open_command(t, me, trig)
-        if cmd and core.seen(ctx, "fc_seen", f"{_origin(mr, t['id'])}#{cmd}"):
+        if cmd and core.seen(ctx, "fc_seen", f"{origin(mr, t['id'])}#{cmd}"):
             cmd = ""
-        answered = _answered(t, me) and not decision and not cmd
+        answered = is_answered(t, me) and not decision and not cmd
         moved = _head_moved(ctx, mr, t)
-        if answered or (core.seen(ctx, "fc_seen", _seen_key(mr, t)) and not moved) or _qwen_command(ctx, t, me):
+        if answered or (core.seen(ctx, "fc_seen", seen_key(mr, t)) and not moved) or qwen_command(ctx, t, me):
             continue
         if moved:
             t["head_moved"] = True
@@ -29,11 +29,11 @@ def _actionable(ctx, mr):
             t["owner_decision"] = True
         if cmd:
             t["command_id"] = cmd
-        if _acknowledgement(t, me):
+        if acknowledgement(t, me):
             # 23.11 (ревью сессий appware!377, ход 5): тред, где последнее — короткое «ок/спасибо/согласен» без
             # вопроса, давал ход модели на 6,8 тыс. знаков с итогом ignore; такое — мимо модели
             ctx.log.info(f"{mr['id']}: тред {t['id'][:8]} — одобрение без вопроса, пропускаю")
-            core.mark(ctx, "fc_seen", _seen_key(mr, t))
+            core.mark(ctx, "fc_seen", seen_key(mr, t))
             continue
         out.append(t)
     return out
@@ -57,15 +57,15 @@ def _open_command(t, me, trig: str) -> str:
 def _head_moved(ctx, mr, t) -> bool:
     """Тред отдан мне (human), а в MR с тех пор новый коммит: правка могла закрыть вопрос — снова триаж.
     08.12 tlr!61: Шубин «Зачем опция?» → human; опцию убрали заданием из tsr!82, тред остался без ответа."""
-    at = ctx.ledger.get_state(_head_key(mr, t), "") or ""
-    return bool(at and mr.get("sha") and at != mr["sha"] and ctx.ledger.get_state(_handed_key(mr, t), ""))
+    at = ctx.ledger.get_state(head_key(mr, t), "") or ""
+    return bool(at and mr.get("sha") and at != mr["sha"] and ctx.ledger.get_state(handed_key(mr, t), ""))
 
 
-def _owner_decision(ctx, mr, t, me) -> bool:
+def owner_decision(ctx, mr, t, me) -> bool:
     """Тред отдавали мне (вердикт human), и после этого последняя реплика — моя, без @qwen: это моё решение по
-    треду — снова в триаж. Обычный мой ответ ревьюеру в неотданном треде — по-прежнему «отвечен» (_answered).
+    треду — снова в триаж. Обычный мой ответ ревьюеру в неотданном треде — по-прежнему «отвечен» (is_answered).
     07.12 tsr!82: Шубин «убрать сырой режим» → human (против тикета); мой ответ «согласен» до демона не доходил."""
-    at = ctx.ledger.get_state(_handed_key(mr, t), "") or ""
+    at = ctx.ledger.get_state(handed_key(mr, t), "") or ""
     voice = t.get("last_voice") or ""
     mine = t.get("last_author") == me and not voice.startswith("ai:")
     return bool(at) and mine and str(t.get("last_note_id", "")) != at
@@ -77,7 +77,7 @@ _ACK = re.compile(
 )
 
 
-def _acknowledgement(t, me) -> bool:
+def acknowledgement(t, me) -> bool:
     """Последняя реплика — чужое короткое одобрение без вопроса и просьбы."""
     notes = t.get("notes") or []
     last = notes[-1] if notes else {}
@@ -89,7 +89,7 @@ def _acknowledgement(t, me) -> bool:
     )
 
 
-def _qwen_command(ctx, t, me) -> bool:
+def qwen_command(ctx, t, me) -> bool:
     """Последняя реплика — моя команда агенту (@qwen) — её ведёт gitlab_chat, а не правки по ревью."""
     trig = str(ctx.settings.get("chat.trigger", "@qwen")).lower()
     # тред gitlab_comments (mr_model): первая реплика — author/text, дальше replies[{author, text}]; поля notes
@@ -118,7 +118,7 @@ def _to_bot(text: str) -> bool:
     return bool(_COMMAND.search(text or ""))
 
 
-def _answered(t, me) -> bool:
+def is_answered(t, me) -> bool:
     """Последнее слово в треде — за ассистентом? Реплики пользователя без подписи ИИ и ассистента ревью — ждут
     ответа, как реплики людей."""
     v = t.get("last_voice")
@@ -151,24 +151,24 @@ def select_my_mrs(ctx, _p):
         if g is None:
             return []
         full, keys = g
-        mrs = gl.open_mrs(ctx.settings.get("review.projects", []) or None) if full else _by_id(ctx, gl, keys)
+        mrs = gl.open_mrs(ctx.settings.get("review.projects", []) or None) if full else by_id(ctx, gl, keys)
     return [m for m in mrs if m.get("mine") and any(not t.get("resolved") for t in m.get("threads", []))]
 
 
 def wake_rest(ctx, mrs) -> None:
     """MR сверх лимита прогона — разбудить на следующий (событие уже снято, иначе ждали бы полного обхода)."""
     for m in mrs:
-        _wake_again(ctx, m)
+        wake_again(ctx, m)
 
 
-def _wake_again(ctx, mr) -> None:
+def wake_again(ctx, mr) -> None:
     """Работа по MR осталась на следующий прогон — разбудить gitlab-comments по нему (agents/care/wake)."""
     from orchestrator.agents.care.events import wake
 
     wake.poke(ctx, "gitlab-comments", mr.get("id", ""))
 
 
-def _by_id(ctx, gl, keys) -> list[dict]:
+def by_id(ctx, gl, keys) -> list[dict]:
     """MR по id (детали и треды) — только те, по которым было событие."""
     out = []
     for k in sorted(keys):
