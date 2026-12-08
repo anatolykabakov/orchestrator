@@ -728,6 +728,7 @@ def _gitlab_comments_one(ctx, mr):
                 f"остальные {len(postponed)} в следующий прогон"
             )
         to_fix = [dict(v, verdict="later") if n in postponed else v for n, v in enumerate(verdicts, 1)]
+        untracked = _untrack_ignored(ctx, wt.path, to_fix) if wt else {}
         if wt and any(v["verdict"] == FIX for v in to_fix):
             addressed, skipped, sid = fix_turn(ctx, mr, threads, to_fix, repo, sid, eng)
             if addressed is None:
@@ -736,6 +737,10 @@ def _gitlab_comments_one(ctx, mr):
                 _wake_again(ctx, mr)
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
+            if not coder_failed:
+                for n, done in untracked.items():  # git rm --cached сделал оркестратор — пункт закрыт им
+                    addressed[n] = "; ".join(x for x in (done, addressed.get(n, "")) if x)
+                    skipped.pop(n, None)
         box = {"sid": sid}
         repair = work.repairer(ctx, eng, box, repo, "fix-repair", mr["project"], wt.path) if wt else None
         infra_key = f"land.infra.{mr['id']}"
@@ -896,6 +901,36 @@ def _not_in_commit(task: str, files: list) -> list[str]:
         return []
     hit = any(f == p or f.endswith("/" + p) or p.endswith("/" + f) for p in named for f in files)
     return [] if hit else named
+
+
+_RM_CACHED = re.compile(r"git rm (?:-\w+ )*--cached(?: -\w+)*\s+(?:--\s+)?`?([\w./-]+)`?")
+
+
+def _untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
+    """Задание «git rm --cached <файл>» (файл есть в .gitignore, но закоммичен) делает сам оркестратор: у кодера в
+    песочнице git не запускается, а правкой файлов индекс не изменить (08.12 tlr!61: CMakeUserPresets.json — «запуск
+    команды не одобрен» → к человеку). Только отслеживаемые и игнорируемые файлы — иначе задание остаётся кодеру.
+    Кодеру — пометка, что сделано. → {n: что сделано}."""
+    from orchestrator.services.vcs.repo import git as run_git
+
+    if ctx.dry_run:
+        return {}
+    done: dict[int, str] = {}
+    for n, v in enumerate(verdicts, 1):
+        if v["verdict"] != FIX:
+            continue
+        gone = []
+        for f in dict.fromkeys(_RM_CACHED.findall(v.get("task") or "")):
+            tracked = run_git(path, "ls-files", "--error-unmatch", "--", f).returncode == 0
+            ignored = run_git(path, "check-ignore", "-q", "--no-index", "--", f).returncode == 0
+            if tracked and ignored and run_git(path, "rm", "-q", "--cached", "--", f).returncode == 0:
+                gone.append(f)
+        if gone:
+            names = ", ".join(gone)
+            ctx.log.info(f"фикс #{n}: git rm --cached {names} — сделал оркестратор")
+            done[n] = f"убрал из репы {names} (он в .gitignore, на диске остался)"
+            v["task"] += f"\n(git rm --cached {names} уже сделал оркестратор — не повторяй; остальное — как в задании.)"
+    return done
 
 
 def _commit_files(path: str) -> list[str]:

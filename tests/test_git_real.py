@@ -135,6 +135,36 @@ class TestPushWithLease(_Remote):
         self.assertEqual(self._remote("feat"), theirs)
 
 
+class TestUntrackIgnored(unittest.TestCase):
+    """08.12 tlr!61: «git rm --cached CMakeUserPresets.json» — кодеру git в песочнице не дают; делает оркестратор,
+    только если файл закоммичен и есть в .gitignore."""
+
+    def test_only_tracked_and_ignored_file_is_untracked(self):
+        from orchestrator.agents.inbox import gitlab as GC
+
+        d = tempfile.mkdtemp()
+        sh(d, "init", "-q")
+        sh(d, "config", "user.email", "t@t")
+        sh(d, "config", "user.name", "t")
+        for f in ("CMakeUserPresets.json", "keep.txt"):
+            open(os.path.join(d, f), "w").write("{}\n")
+        sh(d, "add", "-A")
+        sh(d, "commit", "-qm", "base")
+        open(os.path.join(d, ".gitignore"), "w").write("CMakeUserPresets.json\n")
+        ctx = mock.Mock(dry_run=False)
+        v = [
+            {"verdict": "fix", "task": "Убрать из индекса: `git rm --cached CMakeUserPresets.json`"},
+            {"verdict": "fix", "task": "git rm --cached keep.txt"},
+        ]
+        done = GC._untrack_ignored(ctx, d, v)
+        self.assertEqual(list(done), [1])
+        self.assertIn("уже сделал оркестратор", v[0]["task"])
+        status = sh(d, "status", "--porcelain", "--", "CMakeUserPresets.json").strip()
+        self.assertEqual(status, "D  CMakeUserPresets.json")
+        self.assertTrue(os.path.exists(os.path.join(d, "CMakeUserPresets.json")))  # на диске остался
+        self.assertEqual(sh(d, "status", "--porcelain", "--", "keep.txt").strip(), "")  # не в .gitignore — не трогаем
+
+
 class TestCatchUpLocks(_Remote):
     """08.12 adcu!3047: правка собралась, а push упал — CI дописал conan.lock в ветку. Только lock — правка поверх
     и push; чужой код — не трогаем."""
