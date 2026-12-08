@@ -81,7 +81,7 @@ def _read(path: str) -> str:
 
 
 _MR_CHAN = re.compile(r"^\w+/mr-(\d+)$")
-_GIT_SHA = re.compile(r"-g([0-9a-f]{7,})$")
+_GIT_SHA = re.compile(r"[-+]g([0-9a-f]{7,})$")  # git describe -g…, semver appware +g…
 
 
 def mr_pins(ctx, key: str, wt: str) -> list[tuple[Unreleased, str, str]]:

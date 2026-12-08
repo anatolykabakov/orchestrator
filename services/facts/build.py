@@ -36,7 +36,7 @@ def build_contents(gl, ref: str) -> str:
 def _contains(gl, project: str, fix_sha: str, pin: str) -> str:
     """Есть ли коммит фикса в версии пина: «да» / «нет» / «?» (по тегам или по merge-base для сборок -g<hash>)."""
     ver, _, _ch = pin.partition("@")
-    m = re.search(r"-g([0-9a-f]{7,40})$", ver)
+    m = re.search(r"[-+]g([0-9a-f]{7,40})$", ver)
     if m:  # сборка из ветки: коммит фикса — предок коммита сборки?
         try:
             mb = (

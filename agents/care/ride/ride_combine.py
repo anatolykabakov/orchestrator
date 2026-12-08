@@ -26,7 +26,7 @@ from orchestrator.agents.inbox import queue
 from orchestrator.services.vcs.repo import git as _git
 
 KIND = "ride.combine"
-_HASH = re.compile(r"-g([0-9a-f]{7,40})(?=@|$)")
+_HASH = re.compile(r"[-+]g([0-9a-f]{7,40})(?=@|$)")
 PUBLISH = ("publish", "cpp_publish")
 
 

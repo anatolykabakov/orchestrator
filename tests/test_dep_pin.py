@@ -259,6 +259,25 @@ class MrBuildPinTest(unittest.TestCase):
             dep_pin.refresh(self.ctx, self.mr, self.wt)
         self.assertEqual(self._conanfile(), self.OLD)
 
+    def test_semver_build_of_old_head_waits(self):
+        """08.12 replay!77: appware/2.8.0-dev.69+g963f6c95@atom/mr-399 (semver «+g») не узнавался — правка под
+        новый API appware собралась против старой сборки и ушла человеку."""
+        with open(os.path.join(self.wt, "conan", "conanfile.py"), "w") as f:
+            f.write('        self.requires("appware/2.8.0-dev.69+g963f6c95@atom/mr-399")\n')
+        aw = {
+            "id": "adas/software/appware!399",
+            "project": "adas/software/appware",
+            "title": "ADAS-52487: CreateNode",
+            "branch": "orc/ADAS-52487",
+            "sha": "d866eb1ad0f1aaaa",
+            "published": [{"ref": "appware/2.8.0-dev.69+g963f6c95@atom/mr-399"}],
+        }
+        self.ctx.services.gitlab.mrs.append(aw)
+        with self.assertRaises(Later):
+            dep_pin.wait_builds(self.ctx, self.mr, self.wt)
+        aw["published"] = [{"ref": "appware/2.8.0-dev.70+gd866eb1a@atom/mr-399"}]
+        dep_pin.wait_builds(self.ctx, self.mr, self.wt)  # сборка head есть — не ждём
+
     def test_other_ticket_untouched(self):
         mr = {**self.mr, "title": "ADAS-1: другое", "branch": "orc/ADAS-1"}
         self.assertEqual(dep_pin.refresh(self.ctx, mr, self.wt), [])

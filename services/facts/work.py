@@ -114,7 +114,7 @@ def cleanup(gl, draft_days: int = 14, idle_days: int = 21) -> list[str]:
 def _ver_ref(gl, project: str, ver: str) -> str:
     """Версия пакета → git-ref в его репо: «-g<hash>» → hash; иначе тег v<ver> или <ver>."""
     v = ver.split("@")[0]
-    m = re.search(r"-g([0-9a-f]{7,40})$", v)
+    m = re.search(r"[-+]g([0-9a-f]{7,40})$", v)
     if m:
         return m.group(1)
     for t in (f"v{v}", v):
