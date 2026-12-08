@@ -164,6 +164,25 @@ class TestUntrackIgnored(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(d, "CMakeUserPresets.json")))  # на диске остался
         self.assertEqual(sh(d, "status", "--porcelain", "--", "keep.txt").strip(), "")  # не в .gitignore — не трогаем
 
+    def test_human_thread_command_from_why(self):
+        """08.12 tlr!61: смешанный тред (git rm + решения владельца) триаж отдаёт human — git rm делаем всё равно."""
+        from orchestrator.agents.inbox import gitlab as GC
+
+        d = tempfile.mkdtemp()
+        sh(d, "init", "-q")
+        sh(d, "config", "user.email", "t@t")
+        sh(d, "config", "user.name", "t")
+        open(os.path.join(d, "CMakeUserPresets.json"), "w").write("{}\n")
+        sh(d, "add", "-A")
+        sh(d, "commit", "-qm", "base")
+        open(os.path.join(d, ".gitignore"), "w").write("CMakeUserPresets.json\n")
+        why = "Нужны действия владельца: (1) `git rm --cached CMakeUserPresets.json`: файл в .gitignore; (2) README"
+        v = [{"verdict": "human", "task": "", "why": why}]
+        self.assertEqual(list(GC._untrack_ignored(mock.Mock(dry_run=False), d, v)), [1])
+        self.assertEqual(v[0]["task"], "")  # кодеру задания нет
+        status = sh(d, "status", "--porcelain", "--", "CMakeUserPresets.json").strip()
+        self.assertEqual(status, "D  CMakeUserPresets.json")
+
 
 class TestCatchUpLocks(_Remote):
     """08.12 adcu!3047: правка собралась, а push упал — CI дописал conan.lock в ветку. Только lock — правка поверх

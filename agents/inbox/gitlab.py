@@ -737,10 +737,10 @@ def _gitlab_comments_one(ctx, mr):
                 _wake_again(ctx, mr)
             for n, why in skipped.items():
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
-            if not coder_failed:
-                for n, done in untracked.items():  # git rm --cached сделал оркестратор — пункт закрыт им
-                    addressed[n] = "; ".join(x for x in (done, addressed.get(n, "")) if x)
-                    skipped.pop(n, None)
+        if not coder_failed:
+            for n, done in untracked.items():  # git rm --cached сделал оркестратор — пункт закрыт им
+                addressed[n] = "; ".join(x for x in (done, addressed.get(n, "")) if x)
+                skipped.pop(n, None)
         box = {"sid": sid}
         repair = work.repairer(ctx, eng, box, repo, "fix-repair", mr["project"], wt.path) if wt else None
         infra_key = f"land.infra.{mr['id']}"
@@ -864,6 +864,8 @@ def _final(ctx, mr, n: int, t: dict, v: dict, r: _Landed) -> tuple[str, str, dic
             return None
         else:  # кодер пропустил / правки нет / сборка красная
             verdict = HUMAN
+    if verdict == HUMAN and n in r.addressed and r.landed:  # часть треда (git rm --cached) сделал оркестратор
+        v = {**v, "why": f"{r.addressed[n]} — в {r.sha}. Остальное: {v.get('why', '')}"}
     if verdict == SPLIT:
         if n not in r.splits:  # одно разделение за прогон
             ctx.log.info(f"итог {where}: split отложен (одно за прогон)")
@@ -910,17 +912,19 @@ def _untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
     """Задание «git rm --cached <файл>» (файл есть в .gitignore, но закоммичен) делает сам оркестратор: у кодера в
     песочнице git не запускается, а правкой файлов индекс не изменить (08.12 tlr!61: CMakeUserPresets.json — «запуск
     команды не одобрен» → к человеку). Только отслеживаемые и игнорируемые файлы — иначе задание остаётся кодеру.
-    Кодеру — пометка, что сделано. → {n: что сделано}."""
+    Кодеру — пометка, что сделано. Human-тред — команда из why (смешанный тред: остальное владельцу, с пометкой).
+    → {n: что сделано}."""
     from orchestrator.services.vcs.repo import git as run_git
 
     if ctx.dry_run:
         return {}
     done: dict[int, str] = {}
     for n, v in enumerate(verdicts, 1):
-        if v["verdict"] != FIX:
+        if v["verdict"] not in (FIX, HUMAN):  # human: тред смешанный — остальное владельцу, git rm сделаю тут
             continue
         gone = []
-        for f in dict.fromkeys(_RM_CACHED.findall(v.get("task") or "")):
+        text = (v.get("task") if v["verdict"] == FIX else v.get("why")) or ""
+        for f in dict.fromkeys(_RM_CACHED.findall(text)):
             tracked = run_git(path, "ls-files", "--error-unmatch", "--", f).returncode == 0
             ignored = run_git(path, "check-ignore", "-q", "--no-index", "--", f).returncode == 0
             if tracked and ignored and run_git(path, "rm", "-q", "--cached", "--", f).returncode == 0:
@@ -929,7 +933,8 @@ def _untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
             names = ", ".join(gone)
             ctx.log.info(f"фикс #{n}: git rm --cached {names} — сделал оркестратор")
             done[n] = f"убрал из репы {names} (он в .gitignore, на диске остался)"
-            v["task"] += f"\n(git rm --cached {names} уже сделал оркестратор — не повторяй; остальное — как в задании.)"
+            if v["verdict"] == FIX:
+                v["task"] += f"\n(git rm --cached {names} уже сделал оркестратор — не повторяй; остальное — как в задании.)"
     return done
 
 
