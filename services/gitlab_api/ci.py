@@ -75,6 +75,14 @@ def _is_publish(name: str, names) -> bool:
     return name in (names or []) or name.startswith("publish")
 
 
+
+_LINT = ("lint", "clang", "format", "style")
+
+
+def _is_lint(name: str) -> bool:
+    """Джоба линта/формата по имени (code-style, clang-format, lint…)."""
+    return any(k in name.lower() for k in _LINT)
+
 class CiMixin:
     # --- CI / pipeline (fix_pipeline) ------------------------------------
     def _pipeline_jobs(self, proj: str, pipeline_id) -> list[dict]:
@@ -117,9 +125,15 @@ class CiMixin:
     def _failed_jobs(self, proj: str, pipeline_id) -> list[dict]:
         """Реально упавшие джобы пайплайна (не allow_failure). Агрегатный статус пайплайна
         бывает manual/running при manual-джобах в DAG, даже если ранний job уже упал — поэтому
-        красноту определяем по джобам, а не по pl['status']."""
+        красноту определяем по джобам, а не по pl['status']. Линт — красный и при allow_failure: ревьюер его
+        смотрит, а чинится он clang-format без модели (08.12 adcu!3047: code-style allow_failure красный на
+        новых строках — fix-pipeline его не видел)."""
         jobs = self._pipeline_jobs(proj, pipeline_id)
-        return [j for j in jobs if j.get("status") == "failed" and not j.get("allow_failure")]
+        return [
+            j
+            for j in jobs
+            if j.get("status") == "failed" and (not j.get("allow_failure") or _is_lint(j.get("name", "")))
+        ]
 
     def ci(self, mr_id: str) -> dict:
         pl = self._latest_pipeline(mr_id)
@@ -140,7 +154,7 @@ class CiMixin:
                 # раннер сам оборвал джобу (таймаут, сбой раннера) — не код: перезапуск, а не кодер
                 # (navigation!418, 20.11: cpp_build «execution took longer than 1h» ушёл кодеру по имени «build»)
                 out["kind"] = "infra"
-            elif any(k in names for k in ("lint", "clang", "format", "style", "conan-lock")):
+            elif any(_is_lint(n) for n in out["failed"]) or "conan-lock" in names:
                 out["kind"] = "lint"
             elif any(
                 k in names

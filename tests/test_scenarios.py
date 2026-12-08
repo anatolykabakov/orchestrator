@@ -182,3 +182,19 @@ class TestCiKindFromTrace(unittest.TestCase):
         self.assertEqual(g.ci("g/nav!418")["kind"], "infra")
         g._failed_jobs = lambda proj, pl: [{"id": 7, "name": "cpp_build", "failure_reason": "script_failure"}]
         self.assertEqual(g.ci("g/nav!418")["kind"], "code")
+
+    def test_allowed_to_fail_lint_is_red(self):
+        """08.12 adcu!3047: code-style (allow_failure) красный на новых строках, pl=manual — fix-pipeline не видел."""
+        from orchestrator.services.gitlab_api.ci import CiMixin
+
+        jobs = [
+            {"id": 1, "name": "code-style", "status": "failed", "allow_failure": True},
+            {"id": 2, "name": "secret_detection", "status": "failed", "allow_failure": True},
+            {"id": 3, "name": "build eng TDA4 SOC", "status": "manual", "allow_failure": True},
+        ]
+        g = self._gl("")
+        g._latest_pipeline = lambda mr_id: {"id": 1, "status": "manual"}
+        g._pipeline_jobs = lambda proj, pl: jobs
+        g._failed_jobs = CiMixin._failed_jobs.__get__(g)
+        ci = g.ci("g/adcu!3047")
+        self.assertEqual((ci["status"], ci["failed"], ci["kind"]), ("failed", ["code-style"], "lint"))
