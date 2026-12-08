@@ -184,6 +184,38 @@ class TestUntrackIgnored(unittest.TestCase):
         self.assertEqual(status, "D  CMakeUserPresets.json")
 
 
+class TestMergeBuildLock(unittest.TestCase):
+    """08.12 adcu!3047: после подъёма пинов lock в ветке ждёт CI conan-lock-update — сборка после слияния
+    перегенерирует его только для себя и возвращает как в ветке."""
+
+    def test_lock_regenerated_for_build_then_restored(self):
+        from orchestrator.agents.care.mr import merge as M
+
+        d = tempfile.mkdtemp()
+        sh(d, "init", "-q")
+        sh(d, "config", "user.email", "t@t")
+        sh(d, "config", "user.name", "t")
+        lock = os.path.join(d, "conan.lock")
+        open(lock, "w").write("old\n")
+        sh(d, "add", "-A")
+        sh(d, "commit", "-qm", "base")
+        seen = []
+
+        def regen(project, path, log=None):
+            open(lock, "w").write("new\n")
+            return True
+
+        ctx = mock.Mock(settings=Settings({}))
+        with (
+            mock.patch.object(M, "lock_update", side_effect=regen),
+            mock.patch.object(M, "build_ok", side_effect=lambda *a, **k: seen.append(open(lock).read()) or True),
+        ):
+            self.assertTrue(M._build_ok(ctx, "adas/mw/adcu/adcu_soc_sw", d))
+            self.assertTrue(M._build_ok(ctx, "g/other", d))
+        self.assertEqual(seen, ["new\n", "old\n"])  # adcu — со свежим lock, прочие — как есть
+        self.assertEqual(open(lock).read(), "old\n")
+
+
 class TestCatchUpLocks(_Remote):
     """08.12 adcu!3047: правка собралась, а push упал — CI дописал conan.lock в ветку. Только lock — правка поверх
     и push; чужой код — не трогаем."""

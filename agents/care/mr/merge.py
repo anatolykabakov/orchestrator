@@ -213,7 +213,7 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
         sync_submodules(wt.path, ctx.services.gitlab, ctx.log)
         if not build_configured(ctx.settings, mr["project"], wt.path):  # не «красная»: проверить нечем
             return False, f"нет verify для {mr['project']} (config/verify) — не пушу; итог — {preview}"
-        if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
+        if not _build_ok(ctx, mr["project"], wt.path):
             # смысловой конфликт: текст слился, но target поменял контракт, а код MR о нём не знает
             # (navigation!254: dev перевёл DaDebug на POD, AW-нода MR слала сырую структуру) — один ход
             # кодера с ошибками сборки и коммитами target, затем verify ещё раз
@@ -233,6 +233,23 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
         git.merge_abort(wt)
         if not pushed:  # чекаут — как в origin; итог (если был) — в preview-ветке
             discard(wt.path, wt.remote_sha)
+
+
+def _build_ok(ctx, project: str, path: str) -> bool:
+    """Сборка ветки после слияния. lock_by_ci (adcu): lock в ветке пишет CI-джоба conan-lock-update, после подъёма
+    пинов он отстаёт до её прогона — строгий install падал «not in lockfile» (08.12 adcu!3047). Перегенерация — только
+    для локальной сборки (как build_gate.land_check), в коммит не идёт."""
+    from orchestrator.services.vcs.build_gate import lock_by_ci
+    from orchestrator.services.vcs.repo import git as run_git
+
+    local = project in lock_by_ci(ctx.settings)
+    if local and lock_update(project, path, ctx.log) is False:
+        return False
+    try:
+        return build_ok(ctx.settings, project, path, ctx.log, require=True)
+    finally:
+        for f in touched_locks(path) if local else []:
+            run_git(path, "checkout", "HEAD", "--", f)
 
 
 def _target_commits(git, wt, base: str, tsha: str, limit: int = 30) -> str:
@@ -284,7 +301,7 @@ def _merge_repair(ctx, mr, wt, target, base, tsha, key, sid, prefix, eng) -> tup
     if not files:
         return False, "кодер не дал правок", sid
     precommit_fix(wt.path, files, ctx.log, amend=True)
-    if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log, require=True):
+    if not _build_ok(ctx, mr["project"], wt.path):
         return False, "правка кодера не помогла", sid
     ctx.log.info(f"{mr['id']}: после слияния {target} — починил ({len(files)} файл(ов)): {cause[:160]}")
     return True, cause or f"{len(files)} файл(ов)", sid
