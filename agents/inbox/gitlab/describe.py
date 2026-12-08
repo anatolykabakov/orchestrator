@@ -113,12 +113,12 @@ def describe_mr(ctx, mr, verdicts, r: Outcome, sid: str, eng) -> bool:
     """Правка описания MR по тому, что реально в ветке: desc у fix — когда правка легла (иначе описание
     расходится с кодом), у split — когда разделение вышло, у answer/прочих — как есть. → описание поправлено."""
     notes = [
-        v["desc"]
-        for n, v in enumerate(verdicts, 1)
-        if v["desc"]
-        and n not in r.postponed
-        and (v["verdict"] != FIX or (r.landed and n in r.addressed))
-        and (v["verdict"] != SPLIT or (r.splits.get(n) or {}).get("ok"))
+        v.desc
+        for v in verdicts
+        if v.desc
+        and v.n not in r.postponed
+        and (v.verdict != FIX or (r.landed and v.n in r.addressed))
+        and (v.verdict != SPLIT or (r.splits.get(v.n) or {}).get("ok"))
     ]
     done = [r.addressed[n] for n in sorted(r.addressed)] if r.landed else []
     return _update_description(ctx, mr, notes, sid, done, eng) if (notes or done) and sid else False

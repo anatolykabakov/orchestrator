@@ -134,6 +134,7 @@ class TestJiraCommentsPrompts(Snap):
                 git=SimpleNamespace(
                     prepared_checkout=lambda p, b: SimpleNamespace(path=os.path.join(tmp, "lmb"), project=p),
                     dirty=lambda p: False,
+                    fetch_ref=lambda wt, b: "",
                 ),
             ),
             Ledger(os.path.join(tmp, "l.sqlite3")),

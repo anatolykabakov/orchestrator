@@ -617,21 +617,24 @@ class TestAutonomy(_Base):
 
 class TestGitlabCommentsPolicy(_Base):
     def test_default_table_keeps_verdicts_ask_sends_to_me(self):
+        from orchestrator.agents.inbox.gitlab.models import Verdict
         from orchestrator.agents.inbox.gitlab.triage import policy
 
-        fix = {"verdict": "fix", "task": "вынеси константу", "reply": "", "deferred": "", "desc": ""}
-        ans = {"verdict": "answer", "task": "", "reply": "порог из ТЗ", "deferred": "", "desc": ""}
         t = {"id": "t1", "last_voice": "zein"}
-        self.assertEqual(policy(self.ctx(), MR33, t, fix)["verdict"], "fix")  # эталонный прогон не меняется
-        self.assertEqual(policy(self.ctx(), MR33, t, ans)["verdict"], "answer")
+        fix = Verdict("fix", task="вынеси константу", thread=t, n=1)
+        ans = Verdict("answer", reply="порог из ТЗ", thread=t, n=1)
+        self.assertEqual(policy(self.ctx(), MR33, fix).verdict, "fix")  # эталонный прогон не меняется
+        self.assertEqual(policy(self.ctx(), MR33, ans).verdict, "answer")
         ctx = self.ctx(settings={"autonomy": {"fix_my_mr": {"other": "ask"}}})
-        v = policy(ctx, MR33, t, fix)
-        self.assertEqual(v["verdict"], "human")
-        self.assertIn("рамкам автономии", v["why"])
-        self.assertEqual(policy(ctx, MR33, {"id": "t2", "last_voice": "me"}, fix)["verdict"], "fix")  # моя просьба
+        v = policy(ctx, MR33, fix)
+        self.assertEqual(v.verdict, "human")
+        self.assertIn("рамкам автономии", v.why)
+        mine = fix.but(thread={"id": "t2", "last_voice": "me"})
+        self.assertEqual(policy(ctx, MR33, mine).verdict, "fix")  # моя просьба
         # замечание нашего ревьюера — тоже моя просьба (adcu!2930, 19.11)
-        self.assertEqual(policy(ctx, MR33, {"id": "t3", "last_voice": "ai:review"}, fix)["verdict"], "fix")
-        self.assertEqual(policy(self.ctx(), {**MR33, "mine": False}, t, fix)["verdict"], "human")
+        review = fix.but(thread={"id": "t3", "last_voice": "ai:review"})
+        self.assertEqual(policy(ctx, MR33, review).verdict, "fix")
+        self.assertEqual(policy(self.ctx(), {**MR33, "mine": False}, fix).verdict, "human")
 
 
 class TestSessionLabel(_Base):

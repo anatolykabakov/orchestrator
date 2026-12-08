@@ -167,7 +167,7 @@ class TaskSessionTest(unittest.TestCase):
         oc = RecOpencode(known={"ses_task"}, json_data={"items": [{"n": 1, "verdict": "human"}]})
         threads = [{"id": "t1", "path": "ekf.cpp", "line": 220, "text": "почему float"}]
         out, _ = triage_turn(self.ctx(oc), MR, threads, "lmb", taskctx.task_session(self.ctx(oc), key))
-        self.assertEqual(out[0]["verdict"], "human")
+        self.assertEqual(out[0].verdict, "human")
         self.assertEqual(len(oc.calls), 1)
         call = oc.calls[0]
         self.assertEqual(

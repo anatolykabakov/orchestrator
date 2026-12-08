@@ -9,7 +9,7 @@ from orchestrator.agents.inbox import core, status
 from orchestrator.agents.inbox import hold as holds
 from orchestrator.agents.inbox.gitlab.describe import drop_desc_mentions
 from orchestrator.agents.inbox.gitlab.fix import not_in_commit
-from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, SPLIT, Outcome
+from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, SPLIT, Outcome, Verdict
 from orchestrator.agents.inbox.gitlab.queue import is_answered, owner_decision
 from orchestrator.agents.inbox.gitlab.threads import (
     handed_key,
@@ -56,9 +56,9 @@ def flush_pending(ctx, mr, threads) -> list[dict]:
     return rest
 
 
-def save_pending(ctx, mr, threads, addressed: dict, sha: str) -> None:
+def save_pending(ctx, mr, verdicts: list[Verdict], addressed: dict, sha: str) -> None:
     """Ответы по запушенной правке — в ledger до рассылки: обрыв хода не теряет их (flush_pending)."""
-    done = {threads[n - 1]["id"]: (n, threads[n - 1]) for n in addressed if 0 < n <= len(threads)}
+    done = {v.thread["id"]: (v.n, v.thread) for v in verdicts if v.n in addressed}
     state = {
         "sha": sha,
         "items": {tid: f"Поправил в {sha}: {addressed[n].rstrip('.')}." for tid, (n, _) in done.items()},
@@ -67,27 +67,27 @@ def save_pending(ctx, mr, threads, addressed: dict, sha: str) -> None:
     ctx.ledger.set_state(pending_key(mr), json.dumps(state, ensure_ascii=False))
 
 
-def final_reply(ctx, mr, n: int, t: dict, v: dict, r: Outcome) -> tuple[str, str, dict] | None:
+def final_reply(ctx, mr, v: Verdict, r: Outcome) -> tuple[str, str, Verdict] | None:
     """Итоговый вердикт треда после правки и разделения → (вердикт, ответ, v); None — тред отложен на следующий
     прогон (без ответа и дедупа). Правка не легла / разделение не вышло / «в другом MR» не нашлось — человеку."""
-    verdict, reply = v["verdict"], v["reply"]
+    n, t, verdict, reply = v.n, v.thread, v.verdict, v.reply
     where = origin(mr, t["id"])
     if n in r.postponed:  # сверх лимита правок
         ctx.log.info(f"итог {where}: fix отложен (лимит правок за ход)")
         return None
     if verdict == FIX:
-        missing = not_in_commit(v.get("task", ""), r.files)
+        missing = not_in_commit(v.task, r.files)
         if n in r.addressed and r.landed and missing:
             # 07.12 tlr!61: кодер «вернул двойные пробелы» в README, правка схлопнулась (README не в коммите), а в тред
             # ушло «Поправил в e68f485d» — отчёт кодера сверяем с коммитом
             ctx.log.info(f"итог {where}: fix не в коммите ({', '.join(missing)})")
-            return HUMAN, "", {**v, "why": f"кодер отчитался, но {', '.join(missing)} в коммите {r.sha} не изменён"}
+            return HUMAN, "", v.but(why=f"кодер отчитался, но {', '.join(missing)} в коммите {r.sha} не изменён")
         if n in r.addressed and r.landed:
             reply = f"Поправил в {r.sha}: {r.addressed[n].rstrip('.')}."
-            if v["deferred"]:
-                reply += f"\n\nОстаётся (не закрыто этим MR, к обсуждению): {v['deferred']}"
-            if v.get("elsewhere"):  # правка легла здесь — соседние MR в очередь work (не легла — не трогаем)
-                more, why = _elsewhere(ctx, mr, t, v)
+            if v.deferred:
+                reply += f"\n\nОстаётся (не закрыто этим MR, к обсуждению): {v.deferred}"
+            if v.elsewhere:  # правка легла здесь — соседние MR в очередь work (не легла — не трогаем)
+                more, why = _elsewhere(ctx, mr, v)
                 if more:
                     reply += f"\n\n{more}"
                 else:
@@ -104,7 +104,7 @@ def final_reply(ctx, mr, n: int, t: dict, v: dict, r: Outcome) -> tuple[str, str
         else:  # кодер пропустил / правки нет / сборка красная
             verdict = HUMAN
     if verdict == HUMAN and n in r.addressed and r.landed:  # часть треда (git rm --cached) сделал оркестратор
-        v = {**v, "why": f"{r.addressed[n]} — в {r.sha}. Остальное: {v.get('why', '')}"}
+        v = v.but(why=f"{r.addressed[n]} — в {r.sha}. Остальное: {v.why}")
     if verdict == SPLIT:
         if n not in r.splits:  # одно разделение за прогон
             ctx.log.info(f"итог {where}: split отложен (одно за прогон)")
@@ -119,19 +119,19 @@ def final_reply(ctx, mr, n: int, t: dict, v: dict, r: Outcome) -> tuple[str, str
             )
             target = f"в {s['mr']}{how}" if s.get("mr") else "в отдельный MR"
             reply = (
-                f"Разделил: {v.get('title') or 'вторая часть'} — {target}; здесь в {s['sha']} эти файлы "
-                f"({len(s['files'])}) вернул как в целевой ветке." + (f"\n\n{v['reply']}" if v["reply"] else "")
+                f"Разделил: {v.title or 'вторая часть'} — {target}; здесь в {s['sha']} эти файлы "
+                f"({len(s['files'])}) вернул как в целевой ветке." + (f"\n\n{v.reply}" if v.reply else "")
             )
         else:
-            v, verdict = {**v, "why": f"разделение не вышло: {s.get('why', '')}"}, HUMAN
+            v, verdict = v.but(why=f"разделение не вышло: {s.get('why', '')}"), HUMAN
     if verdict == ELSEWHERE:
-        reply, why = _elsewhere(ctx, mr, t, v)
+        reply, why = _elsewhere(ctx, mr, v)
         if not reply:
-            v, verdict = {**v, "why": why}, HUMAN
+            v, verdict = v.but(why=why), HUMAN
     return verdict, reply, v
 
 
-def reply_threads(ctx, mr, threads, verdicts, r: Outcome) -> tuple[collections.Counter, dict]:
+def reply_threads(ctx, mr, verdicts: list[Verdict], r: Outcome) -> tuple[collections.Counter, dict]:
     """Ответы в треды MR (fix/answer/split/elsewhere), «человеку» — в ЛС, остальное — только дедуп.
     → (счётчики по вердиктам + skip/posted, id нот ответов по вердиктам — для ссылок в уведомлении)."""
     gl = ctx.services.gitlab
@@ -140,15 +140,16 @@ def reply_threads(ctx, mr, threads, verdicts, r: Outcome) -> tuple[collections.C
     head = (gl.get_mr(mr["id"]) or {}).get("sha", "")  # голова после правок этого хода
     count = collections.Counter()
     links = {FIX: [], ANSWER: [], SPLIT: [], ELSEWHERE: []}
-    for n, (t, v) in enumerate(zip(threads, verdicts), 1):
-        final = final_reply(ctx, mr, n, t, v, r)
+    for v in verdicts:
+        n, t = v.n, v.thread
+        final = final_reply(ctx, mr, v, r)
         if final is None:
             continue
         verdict, reply, v = final
         where = origin(mr, t["id"])
         ctx.log.info(f"итог {where}: {verdict}")
         if verdict in links:
-            if v["desc"]:
+            if v.desc:
                 reply = drop_desc_mentions(reply)
                 if r.desc_done:
                     reply += "\n\nОписание MR поправлено."  # desc — задание ходу описания, не текст
@@ -178,9 +179,9 @@ def reply_threads(ctx, mr, threads, verdicts, r: Outcome) -> tuple[collections.C
             ctx.ledger.audit("gitlab_comments.human", mr["id"], "ok", t["id"][:8], run_id=ctx.run_id)
             why = (
                 r.skipped.get(n)
-                or v.get("why")
-                or (v["task"] and f"правка не легла: {v['task']}")
-                or v["reply"]
+                or v.why
+                or (v.task and f"правка не легла: {v.task}")
+                or v.reply
                 or "триаж: решать тебе"
             )
             core.to_human(ctx, mr, thread_link(mr, t), short(why, 300), once=f"fc:{where}:{t.get('last_note_id', '')}")
@@ -197,10 +198,11 @@ def reply_threads(ctx, mr, threads, verdicts, r: Outcome) -> tuple[collections.C
     return count, links
 
 
-def hold_mr(ctx, mr, t, v) -> dict:
+def hold_mr(ctx, mr, v: Verdict) -> dict:
     """Ревьюер/я попросили пока не править: пауза на MR (inbox/hold), тред паузы — мне строкой, остальные треды не
     трогаем и не помечаем — после снятия паузы их разберёт следующий прогон."""
-    why = v.get("reply") or v.get("task") or "просят пока ничего не править"
+    t = v.thread
+    why = v.reply or v.task or "просят пока ничего не править"
     holds.put(ctx, mr, t, why)
     ctx.log.info(f"{mr['id']}: пауза по просьбе {t.get('last_author', '?')} — правок нет: {why[:100]}")
     core.to_human(
@@ -223,21 +225,22 @@ def hold_mr(ctx, mr, t, v) -> dict:
     }
 
 
-def _elsewhere(ctx, mr, t, v) -> tuple[str, str]:
+def _elsewhere(ctx, mr, v: Verdict) -> tuple[str, str]:
     """Правки по треду в других моих MR (act.queue_fixes), итог «Сделал» придёт в этот тред; что не правка или MR не
     нашёлся — одной строкой ко мне. → (ответ в тред, '' | почему всё ко мне)."""
     from orchestrator.agents.inbox import act
 
+    t = v.thread
     taken, left = act.queue_fixes(
         ctx,
-        v["elsewhere"],
+        v.elsewhere,
         status.gl(mr["id"], t["id"]),
         f"{origin(mr, t['id'])}:{t.get('last_note_id', '')}",
         owner=t.get("last_voice") in ("me", "ai:review"),
         here=mr["id"],
         note=f"\n(по ревью {who_where(t, mr)} в {mr['id']})",
     )
-    left = ([v["human"]] if v.get("human") else []) + left
+    left = ([v.human] if v.human else []) + left
     if not taken:
         return "", "; ".join(left)[:300] or "правки в других MR не взяты"
     if left:

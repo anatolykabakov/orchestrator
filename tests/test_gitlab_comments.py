@@ -84,6 +84,9 @@ class FakeGit:
     def rev_parse(self, path, ref):
         return "1234567890abcdef"
 
+    def fetch_ref(self, wt, branch):  # target не зафетчился — правим без rebase
+        return ""
+
 
 def _mr():
     return {
@@ -157,19 +160,19 @@ class TestParse(unittest.TestCase):
     def test_norm_human_keeps_model_reason(self):
         """07.12 tsr!82: причина вердикта human — в поле human; терялась, владелец получал «решать тебе»."""
         v = norm({"verdict": "human", "human": "противоречит тикету ADAS-1"})
-        self.assertEqual((v["verdict"], v["why"]), ("human", "противоречит тикету ADAS-1"))
+        self.assertEqual((v.verdict, v.why), ("human", "противоречит тикету ADAS-1"))
 
     def test_norm_fixes_is_shared_word_for_other_mrs(self):
         """Словарь триажа общий с чатом: «fixes» — правки в других моих MR; «elsewhere» — из кэша вердиктов."""
         one = [{"mr": "g/lmb!182", "task": "поднять пин"}]
         for word, field in (("fixes", "fixes"), ("elsewhere", "elsewhere")):
             v = norm({"verdict": word, field: one})
-            self.assertEqual((v["verdict"], v["elsewhere"]), ("elsewhere", one))
-        self.assertEqual(norm({"verdict": "fix", "task": "x", "fixes": one})["elsewhere"], one)
+            self.assertEqual((v.verdict, v.elsewhere), ("elsewhere", one))
+        self.assertEqual(norm({"verdict": "fix", "task": "x", "fixes": one}).elsewhere, one)
 
     def test_norm_drops_nothing_deferred(self):
-        self.assertEqual(norm({"verdict": "fix", "task": "x", "deferred": "Ничего — закрывает"})["deferred"], "")
-        self.assertEqual(norm({"verdict": "fix", "task": "x", "deferred": "склейка у DA"})["deferred"], "склейка у DA")
+        self.assertEqual(norm({"verdict": "fix", "task": "x", "deferred": "Ничего — закрывает"}).deferred, "")
+        self.assertEqual(norm({"verdict": "fix", "task": "x", "deferred": "склейка у DA"}).deferred, "склейка у DA")
 
     def test_desc_resent_as_diff_when_bot_edits_it(self):
         """26.11 (52774): бот правит описание после фикса — в следующий ход уходит только изменение."""
@@ -198,20 +201,18 @@ class TestParse(unittest.TestCase):
             "(merge-коммит !341, проверен: правило GNSSInfo есть на master/config.atom_app.cfg:57). Больше ничего не меняется."
         )
         v = norm({"verdict": "fix", "task": t})
-        self.assertEqual(v["verdict"], "human")
-        self.assertIn("depend/atom_addon → 899b0252", v["why"])
+        self.assertEqual(v.verdict, "human")
+        self.assertIn("depend/atom_addon → 899b0252", v.why)
         # правка кода рядом со сдвигом сабмодуля — обычная правка
         mixed = "Поднять сабмодуль depend/atom_addon до 899b0252 и поправить src/node.cpp под новое правило"
-        self.assertEqual(norm({"verdict": "fix", "task": mixed})["verdict"], "fix")
-        self.assertEqual(
-            norm({"verdict": "fix", "task": "Обновить комментарий про сабмодуль в README"})["verdict"], "fix"
-        )
+        self.assertEqual(norm({"verdict": "fix", "task": mixed}).verdict, "fix")
+        self.assertEqual(norm({"verdict": "fix", "task": "Обновить комментарий про сабмодуль в README"}).verdict, "fix")
 
     def test_norm(self):
-        self.assertEqual(norm({"verdict": "fix", "task": "x"})["verdict"], "fix")
-        self.assertEqual(norm({"verdict": "fix", "task": ""})["verdict"], "human")
-        self.assertEqual(norm({"verdict": "answer", "reply": ""})["verdict"], "human")
-        self.assertEqual(norm({"verdict": "мусор"})["verdict"], "human")
+        self.assertEqual(norm({"verdict": "fix", "task": "x"}).verdict, "fix")
+        self.assertEqual(norm({"verdict": "fix", "task": ""}).verdict, "human")
+        self.assertEqual(norm({"verdict": "answer", "reply": ""}).verdict, "human")
+        self.assertEqual(norm({"verdict": "мусор"}).verdict, "human")
 
     def test_render_has_replies(self):
         r = render_threads(_mr()["threads"])
@@ -479,6 +480,7 @@ class TestFlow(unittest.TestCase):
         from orchestrator.agents.inbox.gitlab.queue import actionable
         from orchestrator.agents.inbox.gitlab.threads import handed_key, head_key, mark_seen
         from orchestrator.agents.inbox.gitlab.triage import cached_verdicts, store_verdicts
+        from orchestrator.agents.inbox.gitlab.models import Verdict
 
         mr = _mr()
         mr["sha"] = "aaa"
@@ -503,7 +505,7 @@ class TestFlow(unittest.TestCase):
         mr["sha"] = "bbb"
         threads = actionable(ctx, mr)
         self.assertEqual([x["id"] for x in threads], ["t8"])
-        store_verdicts(ctx, mr, threads, [{"verdict": "human"}])
+        store_verdicts(ctx, mr, [Verdict(thread=threads[0], n=1)])
         self.assertIsNone(cached_verdicts(ctx, mr, threads))
 
     def test_one_turn_fix_push_reply_and_description(self):
@@ -667,6 +669,7 @@ class TestVerdictCache(unittest.TestCase):
 
     def test_cache_hit_until_new_reply(self):
         from orchestrator.agents.inbox.gitlab.triage import cached_verdicts, store_verdicts
+        from orchestrator.agents.inbox.gitlab.models import Verdict
 
         tmp = tempfile.mkdtemp(prefix="vc_")
         ctx = Context(
@@ -674,9 +677,9 @@ class TestVerdictCache(unittest.TestCase):
         )
         mr = _mr()
         threads = mr["threads"][:1]
-        v = [{"verdict": "fix", "task": "t", "deferred": "", "reply": "", "desc": ""}]
+        v = [Verdict("fix", task="t", thread=threads[0], n=1)]
         self.assertIsNone(cached_verdicts(ctx, mr, threads))
-        store_verdicts(ctx, mr, threads, v)
+        store_verdicts(ctx, mr, v)
         self.assertEqual(cached_verdicts(ctx, mr, threads), v)
         newer = [{**threads[0], "last_note_id": "новая-реплика"}]
         self.assertIsNone(cached_verdicts(ctx, mr, newer))
@@ -700,8 +703,10 @@ if __name__ == "__main__":
 class CommitMsgTest(unittest.TestCase):
     def test_lists_threads(self):
         from orchestrator.agents.inbox.gitlab.fix import commit_msg
+        from orchestrator.agents.inbox.gitlab.models import Verdict
 
         threads = [{"path": "a.cpp", "line": 3, "author": "zein"}, {"author": "ivan"}]
+        threads = [Verdict(thread=t, n=n) for n, t in enumerate(threads, 1)]
         msg = commit_msg(threads, {1: "убрал persistent", 2: "переименовал"})
         self.assertTrue(msg.startswith("fix: review comments (2)\n\n"))
         self.assertIn("- zein (a.cpp:3): убрал persistent", msg)

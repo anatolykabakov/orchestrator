@@ -6,17 +6,21 @@ import re
 
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import DEV
-from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN
+from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN, Verdict
 from orchestrator.agents.inbox.gitlab.threads import short, turn, who_where
 
 
-def fix_turn(ctx, mr, threads, verdicts, repo, sid, eng=None):
-    eng = eng or ctx.services.engine
+def fix_turn(ctx, mr, verdicts: list[Verdict], repo, sid, eng=None):
     """Ход 2 (та же сессия): правки по fix → ({n: summary} addressed, {n: reason} skipped, sid)."""
+    eng = eng or ctx.services.engine
     tasks = "\n".join(
-        f"#{n} [{t['path']}:{t.get('line', 0)}] {v['task']}" if t.get("path") else f"#{n} {v['task']}"
-        for n, (t, v) in enumerate(zip(threads, verdicts), 1)
-        if v["verdict"] == FIX
+        (
+            f"#{v.n} [{v.thread['path']}:{v.thread.get('line', 0)}] {v.task}"
+            if v.thread.get("path")
+            else f"#{v.n} {v.task}"
+        )
+        for v in verdicts
+        if v.verdict == FIX
     )
     rules, sent = prompts.rules(ctx, sid, "gitlab_comments.fix_rules", "Правила правки по ревью")
     data, sid = turn(
@@ -51,7 +55,7 @@ def not_in_commit(task: str, files: list) -> list[str]:
 _RM_CACHED = re.compile(r"git rm (?:-\w+ )*--cached(?: -\w+)*\s+(?:--\s+)?`?([\w./-]+)`?")
 
 
-def untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
+def untrack_ignored(ctx, path: str, verdicts: list[Verdict]) -> dict[int, str]:
     """Задание «git rm --cached <файл>» (файл есть в .gitignore, но закоммичен) делает сам оркестратор: у кодера в
     песочнице git не запускается, а правкой файлов индекс не изменить (08.12 tlr!61: CMakeUserPresets.json — «запуск
     команды не одобрен» → к человеку). Только отслеживаемые и игнорируемые файлы — иначе задание остаётся кодеру.
@@ -62,11 +66,12 @@ def untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
     if ctx.dry_run:
         return {}
     done: dict[int, str] = {}
-    for n, v in enumerate(verdicts, 1):
-        if v["verdict"] not in (FIX, HUMAN):  # human: тред смешанный — остальное владельцу, git rm сделаю тут
+    for v in verdicts:
+        n = v.n
+        if v.verdict not in (FIX, HUMAN):  # human: тред смешанный — остальное владельцу, git rm сделаю тут
             continue
         gone = []
-        text = (v.get("task") if v["verdict"] == FIX else v.get("why")) or ""
+        text = (v.task if v.verdict == FIX else v.why) or ""
         for f in dict.fromkeys(_RM_CACHED.findall(text)):
             tracked = run_git(path, "ls-files", "--error-unmatch", "--", f).returncode == 0
             ignored = run_git(path, "check-ignore", "-q", "--no-index", "--", f).returncode == 0
@@ -76,10 +81,10 @@ def untrack_ignored(ctx, path: str, verdicts: list[dict]) -> dict[int, str]:
             names = ", ".join(gone)
             ctx.log.info(f"фикс #{n}: git rm --cached {names} — сделал оркестратор")
             done[n] = f"убрал из репы {names} (он в .gitignore, на диске остался)"
-            if v["verdict"] == FIX:
-                v[
-                    "task"
-                ] += f"\n(git rm --cached {names} уже сделал оркестратор — не повторяй; остальное — как в задании.)"
+            if v.verdict == FIX:
+                v.task += (
+                    f"\n(git rm --cached {names} уже сделал оркестратор — не повторяй; остальное — как в задании.)"
+                )
     return done
 
 
@@ -90,15 +95,16 @@ def commit_files(path: str) -> list[str]:
     return run_git(path, "diff", "--name-only", "HEAD~1", "HEAD").stdout.split()
 
 
-def commit_msg(threads, addressed) -> str:
+def commit_msg(verdicts: list[Verdict], addressed) -> str:
     """Сообщение коммита правок: заголовок + пункт на тред (где, кто — что сделано). Пункт целиком (до 600
     симв.), перенос по 72: обрезка на 100 давала «процесс, о которо…» — по истории не понять, что поменялось."""
     import textwrap
 
+    threads = {v.n: v.thread for v in verdicts}
     lines = [
         "\n".join(
             textwrap.wrap(
-                f"- {who_where(threads[n - 1])}: {short(addressed[n], 600)}",
+                f"- {who_where(threads[n])}: {short(addressed[n], 600)}",
                 72,
                 subsequent_indent="  ",
                 break_long_words=False,
@@ -106,7 +112,7 @@ def commit_msg(threads, addressed) -> str:
             )
         )
         for n in sorted(addressed)
-        if 0 < n <= len(threads)
+        if n in threads
     ]
     head = f"fix: review comments ({len(lines)})" if lines else "fix: address review comments"
     return head + ("\n\n" + "\n".join(lines) if lines else "")
@@ -115,13 +121,13 @@ def commit_msg(threads, addressed) -> str:
 land = work.land  # посадка правки — общая (agents/work.py)
 
 
-def implement(ctx, mr, wt, threads, verdicts, repo, sid, eng) -> tuple[dict, dict, bool, str]:
+def implement(ctx, mr, wt, verdicts, repo, sid, eng) -> tuple[dict, dict, bool, str]:
     """Правка → (addressed, skipped, кодер упал, сессия). git rm --cached для файлов из .gitignore оркестратор делает
     сам, остальные fix — ход dev. Кодер не ответил — addressed пуст, треды на правку повторит следующий прогон."""
     untracked = untrack_ignored(ctx, wt.path, verdicts)
     addressed, skipped, failed = {}, {}, False
-    if any(v["verdict"] == FIX for v in verdicts):
-        addressed, skipped, sid = fix_turn(ctx, mr, threads, verdicts, repo, sid, eng)
+    if any(v.verdict == FIX for v in verdicts):
+        addressed, skipped, sid = fix_turn(ctx, mr, verdicts, repo, sid, eng)
         if addressed is None:
             failed, addressed = True, {}
             ctx.log.warn(f"{mr['id']}: кодер не ответил — треды на правку повторю в следующий прогон")
@@ -134,7 +140,7 @@ def implement(ctx, mr, wt, threads, verdicts, repo, sid, eng) -> tuple[dict, dic
     return addressed, skipped, failed, sid
 
 
-def land_fix(ctx, mr, wt, threads, addressed, repo, sid, eng) -> tuple[bool, str, str, str]:
+def land_fix(ctx, mr, wt, verdicts, addressed, repo, sid, eng) -> tuple[bool, str, str, str]:
     """Посадка — work.land (пины, lock, стиль, сборка, ход починки в той же сессии, push с lease)
     → (pushed, sha, причина падения среды сборки, сессия). Среда упала — правка не виновата, повтор позже."""
     box = {"sid": sid}
@@ -142,6 +148,6 @@ def land_fix(ctx, mr, wt, threads, addressed, repo, sid, eng) -> tuple[bool, str
     infra_key = f"land.infra.{mr['id']}"
     if not ctx.dry_run:
         ctx.ledger.set_state(infra_key, "")  # причина красной — только этой посадки
-    pushed, sha = land(ctx, mr, wt, bool(addressed), commit_msg(threads, addressed), repair=repair)
+    pushed, sha = land(ctx, mr, wt, bool(addressed), commit_msg(verdicts, addressed), repair=repair)
     env_failed = "" if pushed else ctx.ledger.get_state(infra_key, "") or ""
     return bool(pushed), sha, env_failed, box["sid"]

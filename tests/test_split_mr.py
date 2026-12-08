@@ -158,8 +158,8 @@ class TestSplit(unittest.TestCase):
 
     def test_norm_and_pick(self):
         v = norm({"verdict": "split", "paths": "sim/, tools/loop.py", "title": "B"})
-        self.assertEqual((v["verdict"], v["paths"]), (SPLIT, ["sim/", "tools/loop.py"]))
-        self.assertEqual(norm({"verdict": "split"})["verdict"], HUMAN)
+        self.assertEqual((v.verdict, v.paths), (SPLIT, ["sim/", "tools/loop.py"]))
+        self.assertEqual(norm({"verdict": "split"}).verdict, HUMAN)
         self.assertEqual(
             S.pick(["a/b.cpp", "sim/x.cpp", "src/PerceptionShift.cpp"], ["sim/**", "*Shift*"]),
             ["sim/x.cpp", "src/PerceptionShift.cpp"],

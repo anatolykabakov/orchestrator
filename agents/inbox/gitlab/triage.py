@@ -22,7 +22,7 @@ from orchestrator.agents.taskctx import (
 from orchestrator.agents.inbox import core
 from orchestrator.agents.inbox import hold as holds
 from orchestrator.agents.inbox.gitlab.describe import DESC_PENDING, desc_for_triage, desc_sent
-from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, IGNORE, SPLIT, ALIASES
+from orchestrator.agents.inbox.gitlab.models import ANSWER, ELSEWHERE, FIX, HUMAN, IGNORE, SPLIT, ALIASES, Verdict
 from orchestrator.services.vcs.repo import discard
 from orchestrator.agents.inbox.gitlab.threads import origin, clean, seen_key, turn
 
@@ -93,8 +93,8 @@ def _git_op(task: str) -> str:
     return f"git: сабмодуль {path} → {sha[:9]} (fetch+checkout в нём, add, commit — правкой кода не сделать)"
 
 
-def norm(item: dict) -> dict:
-    """Пункт триажа → {verdict, task, deferred, reply, desc[, paths, title]}. Мусор/без текста → human."""
+def norm(item: dict) -> Verdict:
+    """Пункт триажа → Verdict (без треда: его прикрепляет triage_turn). Мусор / без текста → human."""
     v = str(item.get("verdict", "")).lower()
     v = ALIASES.get(v.strip(), v)
     verdict = next((x for x in (holds.HOLD, SPLIT, ELSEWHERE, FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
@@ -127,27 +127,27 @@ def norm(item: dict) -> dict:
     if verdict == HUMAN and not out.get("why"):
         # пояснение модели — в «❗ к тебе» и лог (07.12: tsr!82 — причина в поле human терялась, пришло «решать тебе»)
         out["why"] = str(item.get("human", "") or "").strip()
-    return {"verdict": verdict, **out}
+    return Verdict.of({"verdict": verdict, **out})
 
 
-def policy(ctx, mr, t, v: dict) -> dict:
+def policy(ctx, mr, v: Verdict) -> Verdict:
     """Вердикт триажа треда → общая политика (inbox/act: мой MR, рамки автономии core/autonomy). Чья просьба —
     по последней реплике треда (я / другие). Таблица по умолчанию вердикты не меняет (правка в моём MR и ответ —
     сами); «ask» в рамках — тред уходит ко мне с причиной, «off» — пропуск. Ревьюер-ассистент — тоже я."""
     from orchestrator.agents.inbox import act
 
-    if v["verdict"] not in (FIX, ANSWER, SPLIT):
+    if v.verdict not in (FIX, ANSWER, SPLIT):
         return v
-    as_fix = FIX if v["verdict"] == SPLIT else v["verdict"]  # разделение — правка моего MR, рамки те же
-    task = v["task"] or v.get("title") or "разделить MR"
-    d = act.normalize({"verdict": as_fix, "reply": v["reply"], "task": task})
+    as_fix = FIX if v.verdict == SPLIT else v.verdict  # разделение — правка моего MR, рамки те же
+    task = v.task or v.title or "разделить MR"
+    d = act.normalize({"verdict": as_fix, "reply": v.reply, "task": task})
     # замечание нашего ревьюера (ai:review) к моему MR — моя просьба: ревью запускаю я (19.11: треды mr-review в
     # adcu!2930 уходили ко мне «по рамкам автономии», как чужие)
-    d = act.policy(ctx, d, owner=t.get("last_voice") in ("me", "ai:review"), mr=mr, ticket="")
+    d = act.policy(ctx, d, owner=v.thread.get("last_voice") in ("me", "ai:review"), mr=mr, ticket="")
     verdict = {"fix": FIX, "answer": ANSWER, "ignore": IGNORE}.get(d["verdict"], HUMAN)
-    if verdict == FIX and v["verdict"] == SPLIT:
+    if verdict == FIX and v.verdict == SPLIT:
         verdict = SPLIT
-    return {**v, "verdict": verdict, "why": d.get("why", "") if verdict == HUMAN else ""}
+    return v.but(verdict=verdict, why=d.get("why", "") if verdict == HUMAN else "")
 
 
 VERDICT_TTL = 24 * 3600  # решение триажа по треду живёт сутки (тред не менялся)
@@ -169,19 +169,21 @@ def cached_verdicts(ctx, mr, threads):
             return None
         if not isinstance(d, dict) or time.time() - d.get("at", 0) > VERDICT_TTL:
             return None
-        out.append(d["v"])
+        out.append(Verdict.of(d["v"], t, len(out) + 1))
     return out
 
 
-def store_verdicts(ctx, mr, threads, verdicts) -> None:
+def store_verdicts(ctx, mr, verdicts) -> None:
     if ctx.dry_run:
         return
-    for t, v in zip(threads, verdicts):
-        ctx.ledger.set_state(_verdict_key(mr, t), json.dumps({"at": time.time(), "v": v}, ensure_ascii=False))
+    for v in verdicts:
+        ctx.ledger.set_state(
+            _verdict_key(mr, v.thread), json.dumps({"at": time.time(), "v": v.to_json()}, ensure_ascii=False)
+        )
 
 
 def triage_turn(ctx, mr, threads, repo, sid, eng=None):
-    """Ход 1: вердикт по каждому треду → ([norm по порядку тредов], sid)."""
+    """Ход 1: вердикт по каждому треду → ([Verdict по порядку тредов], sid); нет пункта по треду — human."""
     eng = eng or ctx.services.engine
     ticket = parent_ticket(mr)
     # карта кода проекта — быстрее ориентироваться
@@ -224,11 +226,10 @@ def triage_turn(ctx, mr, threads, repo, sid, eng=None):
             ctx.log.info(f"триаж {mr['id']}: разборного итога нет — треды человеку")
     prompts.mark_sent(ctx, sid, sent + sent2 + sent3)
     by_n = core.by_n(data, norm)
-    empty = {"verdict": HUMAN, "task": "", "deferred": "", "reply": "", "desc": ""}
-    return [by_n.get(n, empty) for n in range(1, len(threads) + 1)], sid
+    return [(by_n.get(n) or Verdict()).but(thread=t, n=n) for n, t in enumerate(threads, 1)], sid
 
 
-def triage(ctx, mr, threads, wt, repo, sid0, eng) -> tuple[list[dict], str]:
+def triage(ctx, mr, threads, wt, repo, sid0, eng) -> tuple[list[Verdict], str]:
     """Вердикт на каждый тред → (вердикты, сессия). Из прошлой попытки, если треды не менялись (сорвалось не на модели:
     push / прокси / сборка), иначе ход reader; затем рамки автономии — модель решает «что», код — «можно ли».
     Триаж только читает: защищённые пути тронул — стоп, чекаут после него грязный — откат."""
@@ -242,11 +243,11 @@ def triage(ctx, mr, threads, wt, repo, sid0, eng) -> tuple[list[dict], str]:
         guard = protected_snapshot(ctx)
         verdicts, sid = triage_turn(ctx, mr, threads, repo, sid0, eng)
         protected_check(ctx, guard, f"триаж {mr['id']}", allow=wt.path if wt else "")
-        store_verdicts(ctx, mr, threads, verdicts)
-    verdicts = [policy(ctx, mr, t, v) for t, v in zip(threads, verdicts)]  # рамки автономии (inbox/act)
+        store_verdicts(ctx, mr, verdicts)
+    verdicts = [policy(ctx, mr, v) for v in verdicts]  # рамки автономии (inbox/act)
     if wt and ctx.services.git.dirty(wt.path):
         ctx.log.info(f"{mr['id']}: после триажа чекаут грязный — откатываю")
         discard(wt.path, "HEAD")
-    for t, v in zip(threads, verdicts):
-        ctx.log.info(f"триаж {origin(mr, t['id'])}: {v['verdict']} {(v['task'] or v.get('why', ''))[:100]}")
+    for v in verdicts:
+        ctx.log.info(f"триаж {origin(mr, v.thread['id'])}: {v.verdict} {(v.task or v.why)[:100]}")
     return verdicts, sid

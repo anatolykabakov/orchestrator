@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.agents.care.tickets import open_items as OI
-from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN, SPLIT, Outcome
+from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN, SPLIT, Outcome, Verdict
 from orchestrator.agents.inbox.gitlab.reply import final_reply
 from orchestrator.tests._stubs import gitlab as stub_gitlab, services as stub_services
 
@@ -58,10 +58,10 @@ class TestFinalVerdict(unittest.TestCase):
     T = {"id": "abcdef12"}
 
     def v(self, verdict, **kw):
-        return {"verdict": verdict, "reply": "", "deferred": "", "desc": "", "task": "", **kw}
+        return Verdict(verdict, thread=self.T, n=1, **kw)
 
     def final(self, v, **landed):
-        return final_reply(_ctx(), self.MR, 1, self.T, v, Outcome(**landed))
+        return final_reply(_ctx(), self.MR, v, Outcome(**landed))
 
     def test_fix_landed_reply_names_commit(self):
         verdict, reply, _ = self.final(self.v(FIX), sha="abc1234", landed=True, addressed={1: "поправил имя."})
@@ -83,7 +83,7 @@ class TestFinalVerdict(unittest.TestCase):
         v = self.v(FIX, task="README.md: вернуть два пробела в конце строк")
         verdict, reply, out = self.final(v, sha="e68f485", landed=True, addressed={1: "вернул"}, files=[".gitignore"])
         self.assertEqual((verdict, reply), (HUMAN, ""))
-        self.assertIn("README.md в коммите e68f485 не изменён", out["why"])
+        self.assertIn("README.md в коммите e68f485 не изменён", out.why)
         ok = self.final(v, sha="e68f485", landed=True, addressed={1: "вернул"}, files=["README.md"])
         self.assertEqual(ok[0], FIX)
         nameless = self.v(FIX, task="переименовать переменную")
@@ -96,7 +96,7 @@ class TestFinalVerdict(unittest.TestCase):
         self.assertIn("Разделил: тесты — в g/p!6 (в целевую ветку, собирается отдельно)", reply)
         self.assertIn("(2) вернул", reply)
         verdict, _, v = self.final(self.v(SPLIT), splits={1: {"ok": False, "why": "конфликт"}})
-        self.assertEqual((verdict, v["why"]), (HUMAN, "разделение не вышло: конфликт"))
+        self.assertEqual((verdict, v.why), (HUMAN, "разделение не вышло: конфликт"))
         self.assertIsNone(self.final(self.v(SPLIT)))  # одно разделение за прогон — этот тред следующим
 
 
