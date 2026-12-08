@@ -82,8 +82,11 @@ def _actionable(ctx, mr):
         if cmd and core.seen(ctx, "fc_seen", f"{_origin(mr, t['id'])}#{cmd}"):
             cmd = ""
         answered = _answered(t, me) and not decision and not cmd
-        if answered or core.seen(ctx, "fc_seen", _seen_key(mr, t)) or _qwen_command(ctx, t, me):
+        moved = _head_moved(ctx, mr, t)
+        if answered or (core.seen(ctx, "fc_seen", _seen_key(mr, t)) and not moved) or _qwen_command(ctx, t, me):
             continue
+        if moved:
+            t["head_moved"] = True
         if decision:
             t["owner_decision"] = True
         if cmd:
@@ -115,6 +118,17 @@ def _open_command(t, me, trig: str) -> str:
 
 def _handed_key(mr, t) -> str:
     return f"fc.human.{_origin(mr, t['id'])}"
+
+
+def _head_key(mr, t) -> str:
+    return f"fc.human_head.{_origin(mr, t['id'])}"
+
+
+def _head_moved(ctx, mr, t) -> bool:
+    """Тред отдан мне (human), а в MR с тех пор новый коммит: правка могла закрыть вопрос — снова триаж.
+    08.12 tlr!61: Шубин «Зачем опция?» → human; опцию убрали заданием из tsr!82, тред остался без ответа."""
+    at = ctx.ledger.get_state(_head_key(mr, t), "") or ""
+    return bool(at and mr.get("sha") and at != mr["sha"] and ctx.ledger.get_state(_handed_key(mr, t), ""))
 
 
 def _owner_decision(ctx, mr, t, me) -> bool:
@@ -352,6 +366,8 @@ def _verdict_key(mr, t) -> str:
 
 def _cached_verdicts(ctx, mr, threads):
     """Решения прошлого триажа по всем тредам (если тредов не трогали и не протухло) или None."""
+    if any(t.get("head_moved") for t in threads):  # новый коммит после «human» — вердикт пересматриваем
+        return None
     out = []
     for t in threads:
         try:
@@ -897,6 +913,7 @@ def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.
     last = {
         t["id"]: _answered(t, me) and not _owner_decision(ctx, mr, t, me) for t in gl.unresolved_threads(mr["id"])
     }
+    head = (gl.get_mr(mr["id"]) or {}).get("sha", "")  # голова после правок этого хода
     count = collections.Counter()
     links = {FIX: [], ANSWER: [], SPLIT: [], ELSEWHERE: []}
     for n, (t, v) in enumerate(zip(threads, verdicts), 1):
@@ -947,11 +964,13 @@ def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.
             )
             if not ctx.dry_run:  # мой следующий ответ в треде — решение (_owner_decision)
                 ctx.ledger.set_state(_handed_key(mr, t), str(t.get("last_note_id", "")))
+                ctx.ledger.set_state(_head_key(mr, t), head)  # новый коммит — пересмотр (_head_moved)
             count[HUMAN] += 1
         else:
             count["skip"] += 1
         if verdict != HUMAN and not ctx.dry_run and ctx.ledger.get_state(_handed_key(mr, t), ""):
             ctx.ledger.set_state(_handed_key(mr, t), "")  # решение выполнено — тред снова обычный
+            ctx.ledger.set_state(_head_key(mr, t), "")
         _mark(ctx, mr, t)
     return count, links
 

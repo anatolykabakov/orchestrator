@@ -465,6 +465,30 @@ class TestFlow(unittest.TestCase):
         mr["threads"][0]["last_note_id"] = "n2"
         self.assertEqual(GC._actionable(ctx, mr), [])
 
+    def test_handed_thread_retriaged_after_new_commit(self):
+        """08.12 tlr!61: тред отдан мне (human), потом в MR новый коммит закрыл вопрос — тред снова в триаж,
+        закэшированный вердикт не берётся; без нового коммита — тихо."""
+        from orchestrator.agents.inbox import gitlab as GC
+
+        mr = _mr()
+        mr["sha"] = "aaa"
+        mr["threads"] = [
+            {"id": "t8", "text": "Зачем опция?", "author": "nik", "last_author": "nik", "last_note_id": "n1", "path": ""}
+        ]
+        gl = FakeGitlab([mr])
+        gl.me = lambda: "me"
+        ctx = Context(self.settings, stub_services(gitlab=gl), self.ledger, Logger(quiet=True), dry_run=False)
+        t = mr["threads"][0]
+        GC._mark(ctx, mr, t)
+        self.ledger.set_state(GC._handed_key(mr, t), "n1")
+        self.ledger.set_state(GC._head_key(mr, t), "aaa")
+        self.assertEqual(GC._actionable(ctx, mr), [])
+        mr["sha"] = "bbb"
+        threads = GC._actionable(ctx, mr)
+        self.assertEqual([x["id"] for x in threads], ["t8"])
+        GC._store_verdicts(ctx, mr, threads, [{"verdict": "human"}])
+        self.assertIsNone(GC._cached_verdicts(ctx, mr, threads))
+
     def test_one_turn_fix_push_reply_and_description(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
         oc = DevOpencode()
