@@ -3,6 +3,7 @@ lock-файл (lock_update, touched_locks), стиль (precommit_fix), land_che
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -329,36 +330,54 @@ def lock_by_ci(settings) -> tuple[str, ...]:
     return tuple(got) if got else LOCK_BY_CI
 
 
+def _restore_locks(wt: str) -> None:
+    for f in touched_locks(wt):
+        _run(["git", "-C", wt, "checkout", "HEAD", "--", f])
+
+
+@contextlib.contextmanager
+def local_lock(settings, project: str, wt: str, log=None, force: bool = False):
+    """Lock для локальной сборки — единственное место перегенерации (правка, слияние target, бамп пинов).
+    Перегенерирует, если правка меняет зависимости (needs_lock_update) или lock в MR пишет CI (lock_by_ci: lock
+    ветки отстаёт до прогона conan-lock-update — 08.12 adcu!3047 «not in lockfile» после подъёма пинов). На выходе
+    у lock_by_ci lock — как в HEAD: в коммит не кладём, источник один — CI (иначе conan-lock-check красный);
+    остальные репы — lock остаётся в правке (их CI без lock-джобы падает «not in lockfile»).
+    force — зависимости точно правлены (бамп пинов). → None — не нужно или скрипта нет; True — свежий;
+    False — зависимости правлены, а lock не перегенерировался."""
+    ci = project in lock_by_ci(settings)
+    deps = force or needs_lock_update(wt)
+    regen = lock_update(project, wt, log) if deps or ci else None
+    if regen is False and not deps:  # освежали только отставание от CI — сборка с lock ветки
+        _restore_locks(wt)
+        regen = None
+    try:
+        yield regen
+    finally:
+        if ci:
+            _restore_locks(wt)
+
+
 def land_check(settings, project: str, wt: str, log=None) -> str:
     """Общий шлюз перед коммитом правки модели (gitlab_comments, task): lock-файлы → стиль репы → сборка.
     → '' — можно коммитить; иначе причина (правка уже откатана). Чекаут с непустой правкой.
-    Правка зависимостей: lock перегенерируется скриптом только для локальной сборки и в коммит не идёт — lock в MR
-    пишет CI-джоба conan-lock-update."""
+    Lock для сборки — local_lock."""
     BASE_RED.pop(project, None)  # список «красные и на базе» — только этой проверки
     locks = touched_locks(wt)
     if locks:  # lock — только скрипт/CI
         discard(wt, "HEAD")
         return f"кодер правил lock-файл ({', '.join(locks)}) — откатил"
-    regen = None
-    if needs_lock_update(wt):  # правка зависимостей — lock скриптом, но ТОЛЬКО для локальной сборки (см. ниже)
-        regen = lock_update(project, wt, log)
+    with local_lock(settings, project, wt, log) as regen:
         if regen is False:
             discard(wt, "HEAD")
             return "lock не перегенерировался после правки conanfile (config/lock) — откатил"
-    precommit_fix(wt, log=log)  # стиль — до сборки, чтобы собиралось то, что уйдёт в пуш; не блокирует
-    from orchestrator.services.vcs.clang_format import format_changed
+        precommit_fix(wt, log=log)  # стиль — до сборки, чтобы собиралось то, что уйдёт в пуш; не блокирует
+        from orchestrator.services.vcs.clang_format import format_changed
 
-    format_changed(wt, log)  # clang-format версии CI — даже если pre-commit не поднялся (adas/replay!67)
-    if not build_configured(settings, project, wt):
-        log and log.info(f"build-gate не настроен для {project} — НЕ пушу (verify обязателен)")
-        return f"нет verify для {project} (config/verify) — не пушу"
-    ok = build_ok(settings, project, wt, log, require=True)
-    if regen and project in lock_by_ci(settings):
-        # lock в коммит не кладём: его пишет CI-джоба conan-lock-update (коммит CI Robot) — один источник lock;
-        # перегенерированный нужен был только чтобы строгий install собрал правку локально (18.11).
-        # Репы без такой джобы (replay, LMB) — lock коммитится как раньше, иначе их CI «not in lockfile»
-        for f in touched_locks(wt):
-            _run(["git", "-C", wt, "checkout", "HEAD", "--", f])
+        format_changed(wt, log)  # clang-format версии CI — даже если pre-commit не поднялся (adas/replay!67)
+        if not build_configured(settings, project, wt):
+            log and log.info(f"build-gate не настроен для {project} — НЕ пушу (verify обязателен)")
+            return f"нет verify для {project} (config/verify) — не пушу"
+        ok = build_ok(settings, project, wt, log, require=True)
     if not ok and _LAST_INFRA.get(project):
         path = _LAST_LOG.get(project, "")
         return f"{INFRA_PREFIX} — {_LAST_INFRA[project]}" + (f" (лог: {path})" if path else "")

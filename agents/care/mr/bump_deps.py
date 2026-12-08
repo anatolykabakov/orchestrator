@@ -25,8 +25,7 @@ import os
 import re
 
 from orchestrator.core.errors import SkipItem
-from orchestrator.services.vcs.repo import lock_update
-from orchestrator.services.vcs.build_gate import lock_by_ci
+from orchestrator.services.vcs.build_gate import local_lock
 from orchestrator.services.vcs.repo import discard
 from orchestrator.services.conan.bump import drop_from_lock, is_forward, pins, replace_pin, split_ref, version_key
 from orchestrator.core.context import mr_short as _short
@@ -703,27 +702,23 @@ def _apply(ctx, mr, bumps: list[dict], what: str) -> str:
             lock_text = drop_from_lock(lock_text, b["name"], b["old_ver"])
         with open(lock_path, "w", encoding="utf-8") as f:
             f.write(lock_text)
-    regen = lock_update(mr["project"], wt.path, ctx.log)
-    has_lock = any(
-        f.endswith(".lock") for f in os.listdir(os.path.join(wt.path, os.path.dirname(bumps_pins[0]["path"]) or "."))
-    )
-    if regen is None and has_lock:  # пин без lock — CI падает «not in lockfile» (LMB!150)
-        git._git(wt.path, "checkout", "--", ".")
-        ctx.report(
-            mr,
-            f"❗ к тебе: bump {what} — нет скрипта lock (config/lock/{mr['project'].replace('/', '__')}.sh)",
-            once=f"bump-nolock:{mr['id']}:{what}",
-        )
-        raise SkipItem(f"{mr['id']}: bump {what} — в репе conan lock, а скрипта перегенерации нет; к человеку")
-    if regen is False:
-        git._git(wt.path, "checkout", "--", ".")
-        ctx.report(mr, f"❗ к тебе: bump {what} — lockfile не перегенерировался", once=f"bump-lock:{mr['id']}:{what}")
-        raise SkipItem(f"{mr['id']}: bump {what} — lockfile не перегенерировался; к человеку")
-    if regen and mr["project"] in lock_by_ci(ctx.settings):
-        # lock в MR пишет CI-джоба conan-lock-update (как у правок, build_gate.land_check): свой — только для проверки
-        # графа; в коммите он расходился с CI — conan-lock-check красный (08.12 adcu!3047)
-        lock_dir = os.path.dirname(bumps_pins[0]["path"]) or "."
-        git._git(wt.path, "checkout", "HEAD", "--", os.path.join(lock_dir, "conan.lock"))
+    with local_lock(ctx.settings, mr["project"], wt.path, ctx.log, force=True) as regen:  # граф conan — до push
+        lock_dir = os.path.join(wt.path, os.path.dirname(bumps_pins[0]["path"]) or ".")
+        if regen is None and any(f.endswith(".lock") for f in os.listdir(lock_dir)):
+            # пин без lock — CI падает «not in lockfile» (LMB!150)
+            git._git(wt.path, "checkout", "--", ".")
+            ctx.report(
+                mr,
+                f"❗ к тебе: bump {what} — нет скрипта lock (config/lock/{mr['project'].replace('/', '__')}.sh)",
+                once=f"bump-nolock:{mr['id']}:{what}",
+            )
+            raise SkipItem(f"{mr['id']}: bump {what} — в репе conan lock, а скрипта перегенерации нет; к человеку")
+        if regen is False:
+            git._git(wt.path, "checkout", "--", ".")
+            ctx.report(
+                mr, f"❗ к тебе: bump {what} — lockfile не перегенерировался", once=f"bump-lock:{mr['id']}:{what}"
+            )
+            raise SkipItem(f"{mr['id']}: bump {what} — lockfile не перегенерировался; к человеку")
     return _land_bump(ctx, mr, wt, subs + bumps_pins, what)
 
 

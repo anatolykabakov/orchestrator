@@ -236,20 +236,11 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
 
 
 def _build_ok(ctx, project: str, path: str) -> bool:
-    """Сборка ветки после слияния. lock_by_ci (adcu): lock в ветке пишет CI-джоба conan-lock-update, после подъёма
-    пинов он отстаёт до её прогона — строгий install падал «not in lockfile» (08.12 adcu!3047). Перегенерация — только
-    для локальной сборки (как build_gate.land_check), в коммит не идёт."""
-    from orchestrator.services.vcs.build_gate import lock_by_ci
-    from orchestrator.services.vcs.repo import git as run_git
+    """Сборка ветки после слияния — с lock для локальной сборки (local_lock)."""
+    from orchestrator.services.vcs.build_gate import local_lock
 
-    local = project in lock_by_ci(ctx.settings)
-    if local and lock_update(project, path, ctx.log) is False:
-        return False
-    try:
-        return build_ok(ctx.settings, project, path, ctx.log, require=True)
-    finally:
-        for f in touched_locks(path) if local else []:
-            run_git(path, "checkout", "HEAD", "--", f)
+    with local_lock(ctx.settings, project, path, ctx.log) as regen:
+        return regen is not False and build_ok(ctx.settings, project, path, ctx.log, require=True)
 
 
 def _target_commits(git, wt, base: str, tsha: str, limit: int = 30) -> str:

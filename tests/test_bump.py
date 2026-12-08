@@ -8,6 +8,7 @@ from unittest import mock
 
 from orchestrator.agents.care.mr import bump_deps as BD
 from orchestrator.agents.care.mr import pipeline as FP
+from orchestrator.services.vcs import build_gate as BG
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -147,7 +148,7 @@ class TestFlow(unittest.TestCase):
         ctx = self._ctx()
         with (
             mock.patch.object(FP, "lockdir", return_value=self.tmp),
-            mock.patch.object(BD, "lock_update", return_value=True) as lock,
+            mock.patch.object(BG, "lock_update", return_value=True) as lock,
             mock.patch.object(FP, "_code_fix") as coder,
         ):
             out = FP.fix_pipeline_one(ctx, self.gl.get_mr("g/soc!2819"))
@@ -204,7 +205,7 @@ class TestFlow(unittest.TestCase):
     def test_lockfile_without_script_not_pushed(self):
         open(os.path.join(self.tmp, "conan", "conan.lock"), "w").write("{}")
         ctx = self._ctx()
-        with mock.patch.object(BD, "lock_update", return_value=None):
+        with mock.patch.object(BG, "lock_update", return_value=None):
             with self.assertRaises(FP.SkipItem):
                 BD.apply(ctx, self.gl.get_mr("g/soc!2819"), BD.plan(ctx, self.gl.get_mr("g/soc!2819")))
         self.assertFalse(self.git.pushed)
@@ -212,7 +213,7 @@ class TestFlow(unittest.TestCase):
 
     def test_lock_failure_goes_to_human(self):
         ctx = self._ctx()
-        with mock.patch.object(BD, "lock_update", return_value=False):
+        with mock.patch.object(BG, "lock_update", return_value=False):
             with self.assertRaises(FP.SkipItem):
                 BD.apply(ctx, self.gl.get_mr("g/soc!2819"), BD.plan(ctx, self.gl.get_mr("g/soc!2819")))
         self.assertFalse(self.git.pushed)
@@ -231,7 +232,7 @@ class TestBumpAgainstBranch(unittest.TestCase):
         path = os.path.join(self.tmp, "conan", "conanfile.py")
         with open(path, "w") as f:
             f.write(CONAN.replace("ldw/0.2.0@atom/stable", "ldw/0.2.0-4-g01f9150@atom/mr-29"))
-        with mock.patch.object(BD, "lock_update", return_value=True) as lock:
+        with mock.patch.object(BG, "lock_update", return_value=True) as lock:
             out = BD.apply(ctx, self.gl.get_mr("g/soc!2819"), bumps)
         self.assertIn("уже в ветке", out)
         lock.assert_not_called()
@@ -240,9 +241,12 @@ class TestBumpAgainstBranch(unittest.TestCase):
     def test_lock_by_ci_project_commits_conanfile_only(self):
         open(os.path.join(self.tmp, "conan", "conan.lock"), "w").write("{}")
         ctx = self._ctx(lock_ci_update=["g/soc"])
-        with mock.patch.object(BD, "lock_update", return_value=True):
+        with (
+            mock.patch.object(BG, "lock_update", return_value=True),
+            mock.patch.object(BG, "_restore_locks") as restore,
+        ):
             BD.apply(ctx, self.gl.get_mr("g/soc!2819"), BD.plan(ctx, self.gl.get_mr("g/soc!2819")))
-        self.assertIn(("checkout", "HEAD", "--", os.path.join("conan", "conan.lock")), self.git.calls)
+        restore.assert_called()  # lock — как в ветке: в MR его пишет CI (local_lock)
         self.assertTrue(self.git.pushed)
 
 

@@ -190,6 +190,7 @@ class TestMergeBuildLock(unittest.TestCase):
 
     def test_lock_regenerated_for_build_then_restored(self):
         from orchestrator.agents.care.mr import merge as M
+        from orchestrator.services.vcs import build_gate as BG
 
         d = tempfile.mkdtemp()
         sh(d, "init", "-q")
@@ -207,13 +208,68 @@ class TestMergeBuildLock(unittest.TestCase):
 
         ctx = mock.Mock(settings=Settings({}))
         with (
-            mock.patch.object(M, "lock_update", side_effect=regen),
+            mock.patch.object(BG, "lock_update", side_effect=regen),
             mock.patch.object(M, "build_ok", side_effect=lambda *a, **k: seen.append(open(lock).read()) or True),
         ):
             self.assertTrue(M._build_ok(ctx, "adas/mw/adcu/adcu_soc_sw", d))
             self.assertTrue(M._build_ok(ctx, "g/other", d))
         self.assertEqual(seen, ["new\n", "old\n"])  # adcu — со свежим lock, прочие — как есть
         self.assertEqual(open(lock).read(), "old\n")
+
+
+class TestLocalLock(unittest.TestCase):
+    """local_lock — одна точка lock для локальной сборки: lock_by_ci — свежий на сборку и как в HEAD после;
+    прочие репы — только при правке зависимостей, и lock остаётся в правке."""
+
+    def _repo(self):
+        d = tempfile.mkdtemp()
+        sh(d, "init", "-q")
+        sh(d, "config", "user.email", "t@t")
+        sh(d, "config", "user.name", "t")
+        os.makedirs(os.path.join(d, "conan"))
+        open(os.path.join(d, "conan", "conanfile.py"), "w").write("x = 1\n")
+        open(os.path.join(d, "conan", "conan.lock"), "w").write("old\n")
+        sh(d, "add", "-A")
+        sh(d, "commit", "-qm", "base")
+        return d
+
+    def _regen(self, d):
+        def regen(project, wt, log=None):
+            open(os.path.join(d, "conan", "conan.lock"), "w").write("new\n")
+            return True
+
+        return regen
+
+    def test_ci_owned_lock_fresh_for_build_then_restored(self):
+        from orchestrator.services.vcs import build_gate as BG
+
+        d = self._repo()
+        with mock.patch.object(BG, "lock_update", side_effect=self._regen(d)):
+            with BG.local_lock(Settings({}), "adas/mw/adcu/adcu_soc_sw", d) as regen:
+                self.assertTrue(regen)
+                self.assertEqual(open(os.path.join(d, "conan", "conan.lock")).read(), "new\n")
+        self.assertEqual(open(os.path.join(d, "conan", "conan.lock")).read(), "old\n")
+
+    def test_other_repo_only_on_dependency_change_and_keeps_lock(self):
+        from orchestrator.services.vcs import build_gate as BG
+
+        d = self._repo()
+        with mock.patch.object(BG, "lock_update", side_effect=self._regen(d)) as lu:
+            with BG.local_lock(Settings({}), "adas/replay", d) as regen:
+                self.assertIsNone(regen)  # зависимости не правлены — lock не трогаем
+            lu.assert_not_called()
+            open(os.path.join(d, "conan", "conanfile.py"), "w").write("x = 2\n")
+            with BG.local_lock(Settings({}), "adas/replay", d) as regen:
+                self.assertTrue(regen)
+        self.assertEqual(open(os.path.join(d, "conan", "conan.lock")).read(), "new\n")  # в правке
+
+    def test_ci_lag_refresh_failure_builds_with_branch_lock(self):
+        from orchestrator.services.vcs import build_gate as BG
+
+        d = self._repo()
+        with mock.patch.object(BG, "lock_update", return_value=False):
+            with BG.local_lock(Settings({}), "adas/mw/adcu/adcu_soc_sw", d) as regen:
+                self.assertIsNone(regen)  # освежали только отставание — не повод откатывать правку
 
 
 class TestCatchUpLocks(_Remote):
