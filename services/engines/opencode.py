@@ -606,6 +606,21 @@ def _close_brackets(s: str) -> str:
     return "".join(out) + "".join(reversed(stack)) if not in_str else s
 
 
+def _loads(s: str):
+    """json.loads(strict=False) + починка неэкранированных кавычек внутри строк: модель пишет
+    «Must come after "lmb"» прямо в значении (08.12 триаж tsr!82: итог elsewhere → tlr!61 не разобрался, тред ушёл
+    человеку). Ошибка «Expecting ',' / ':' delimiter» — значит, строку закрыла кавычка перед ней: экранируем и снова."""
+    for _ in range(64):
+        try:
+            return json.loads(s, strict=False)
+        except json.JSONDecodeError as e:
+            q = s.rfind('"', 0, e.pos)
+            if not e.msg.startswith(("Expecting ',' delimiter", "Expecting ':' delimiter")) or q <= 0:
+                raise
+            s = s[:q] + '\\"' + s[q + 1 :]
+    raise ValueError("слишком много неэкранированных кавычек")
+
+
 def _extract_json(text: str):
     """Достать JSON из ответа модели (возможен ```json, текст вокруг, оборванная скобка в конце).
     strict=False: модель пишет переносы строк прямо внутри строк (описание тикета) — принимаем."""
@@ -621,7 +636,7 @@ def _extract_json(text: str):
         blocks = re.findall(r"```([\w-]*)\s*(.+?)```", s, re.DOTALL)
         for lang, body in sorted(reversed(blocks), key=lambda b: b[0] not in ("json", "")):
             try:
-                v = json.loads(body.strip(), strict=False)
+                v = _loads(body.strip())
             except (json.JSONDecodeError, ValueError):
                 continue
             if isinstance(v, (dict, list)):

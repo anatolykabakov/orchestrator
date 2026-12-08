@@ -352,6 +352,9 @@ class TestReviewEngineFixes(unittest.TestCase):
         self.assertEqual(_extract_json(mixed), {"items": [{"n": 2}]})
         prefixed = 'Итог: {"items": [{"n": 3, "reply": "```py\nx\n```"}]}'
         self.assertEqual(_extract_json(prefixed)["items"][0]["n"], 3)
+        # 08.12 триаж tsr!82: кавычки внутри значения без экранирования — итог не терять
+        stray = 'Итог:\n```json\n{"items": [{"n": 1, "task": "комментарий «Must come after "lmb"» над блоком"}]}\n```'
+        self.assertEqual(_extract_json(stray)["items"][0]["task"], 'комментарий «Must come after "lmb"» над блоком')
 
     def test_timeout_does_not_reuse_previous_turn(self):
         from orchestrator.services.engines import opencode as O
