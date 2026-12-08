@@ -395,7 +395,9 @@ def _take_ride_merge(ctx, c) -> dict:
     found = re.search(r"[A-Z][A-Z0-9]+-\d+", f"{what} {mr.get('title', '')}")
     key = tgt.get("ticket") or (found.group(0) if found else mr["id"])
     name = mr["id"].rsplit("/", 1)[-1]
-    if WHEN_READY.search(f"{what} {c.text}"):  # «…в накат, когда будет готов»
+    # «…в накат, когда будет готов» — только если так написал я: 08.12 ADAS-52487 модель сама дописала «когда будет
+    # готов» в аргумент («MR не влиты, пины @atom/mr-N») — накат и есть катка несмерженного, проверки — ride_work
+    if WHEN_READY.search(c.text or ""):
         ride_bot.when_ready(ctx, key, mr, mr.get("title", ""))
         status.say(ctx, c.to, f"{key}: катаю, когда гейт формулы позеленеет — {name} в ближайший накат")
         return {"ride_when_ready": key}
