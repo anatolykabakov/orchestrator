@@ -60,6 +60,52 @@ def _files(p) -> list[dict]:
     ]
 
 
+# Транспортный ретрай MM-вызовов: edge time.e-kama.com периодически таймаутит TLS-хендшейк
+# (_ssl.c:990, бурстами ~5/час), а suite-клиент ходит через urllib без ретрая — единичный блип
+# роняет весь вызов (потерянный пост/патч/обзор каналов до следующего тика). Повторяем ТОЛЬКО
+# ошибки установки соединения (хендшейк/отказ коннекта): они происходят ДО отправки запроса,
+# поэтому безопасны даже для POST/PUT (сервер ничего не получил); таймаут чтения не повторяем.
+_RETRY_TRIES = 3  # всего попыток: 1 + 2 ретрая
+_RETRY_BACKOFF_S = 0.5  # пауза перед ретраем: 0.5с, затем 1.0с
+_RETRY_TIMEOUT_S = 8  # короткий timeout на ретраях — не жечь полные 30с на зависшем хендшейке
+
+
+def _retryable_conn_error(err) -> bool:
+    """Ошибка УСТАНОВКИ соединения (TLS-хендшейк / отказ коннекта) — повтор безопасен для записи."""
+    import ssl
+    import urllib.error
+
+    if "handshake" in str(err).lower():
+        return True
+    cause = getattr(err, "__cause__", None)
+    if isinstance(cause, urllib.error.URLError):
+        cause = getattr(cause, "reason", cause)
+    if isinstance(cause, ssl.SSLError) and "handshake" in str(cause).lower():
+        return True
+    return isinstance(cause, (ConnectionRefusedError, ConnectionResetError))
+
+
+def _with_retry(fn):
+    """Обёртка _http.request_json/request_bytes: ретрай транспортных коннект-ошибок с backoff."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrap(*args, **kwargs):
+        from atom_services_suite.clients.errors import TransportError
+
+        for i in range(_RETRY_TRIES):
+            try:
+                if i > 0:  # на ретраях — короткий timeout, чтобы зависший хендшейк не стоил 30с
+                    kwargs = {**kwargs, "timeout": min(int(kwargs.get("timeout", 30) or 30), _RETRY_TIMEOUT_S)}
+                return fn(*args, **kwargs)
+            except TransportError as e:
+                if i == _RETRY_TRIES - 1 or not _retryable_conn_error(e):
+                    raise
+                time.sleep(_RETRY_BACKOFF_S * (2 ** i))
+
+    return wrap
+
+
 class MattermostLive:
     def __init__(self):
         self._client = None
@@ -74,7 +120,20 @@ class MattermostLive:
             from atom_services_suite.clients.factory import build_mattermost
 
             self._client = build_mattermost(self._cfg())
+            self._install_retry(self._client)
         return self._client
+
+    @staticmethod
+    def _install_retry(client):
+        """Обернуть транспорт клиента ретраем коннект-ошибок (идемпотентно, один раз на клиент)."""
+        http = getattr(client, "_http", None)
+        if http is None or getattr(http, "_orc_retry_wrapped", False):
+            return
+        for name in ("request_json", "request_bytes"):
+            orig = getattr(http, name, None)
+            if callable(orig):
+                setattr(http, name, _with_retry(orig))
+        http._orc_retry_wrapped = True
 
     def _cfg(self):
         if self._cfg_cache is None:
