@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.agents.care.events import wake
-from orchestrator.agents.care.events.watch import wake_jobs
+from orchestrator.agents.care.events.handlers import wake_jobs
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

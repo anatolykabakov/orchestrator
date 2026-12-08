@@ -118,7 +118,7 @@ class ContinuationTest(unittest.TestCase):
         )
         plan = T.continuation(self.ctx, KEY, T._task_sig(TK))
         rc = {**plan["steps"][0], "status": "запушено", "mr": "g/rc!1"}
-        T._remember_plan(self.ctx, KEY, plan, [rc], T._task_sig(TK))
+        T.remember_plan(self.ctx, KEY, plan, [rc], T._task_sig(TK))
         saved = units.get(self.ledger, KEY, "plan")
         self.assertEqual(saved["results"][0], {"repo": "g/rc", "status": "запушено", "mr": "g/rc!1"})
         self.assertEqual(saved["results"][1]["status"], "lock не перегенерировался")  # чужой шаг не тронут
@@ -135,16 +135,16 @@ class ContinuationTest(unittest.TestCase):
         open(os.path.join(wt, "new.h"), "w").write("x\n")
         patch = os.path.join(tempfile.mkdtemp(), "p.patch")
         T.save_patch(wt, patch)
-        T._discard(wt)
+        T.discard_worktree(wt)
         steps = [{"repo": "g/rc", "patch": patch}, {"repo": "g/x", "patch": patch}]
-        applied = T._apply_saved(steps, {"g/rc": (wt, "b", ""), "g/x": ("", "", "")})
+        applied = T.apply_saved(steps, {"g/rc": (wt, "b", ""), "g/x": ("", "", "")})
         self.assertEqual(applied, {"g/rc": patch})  # без чекаута — не трогаем
         self.assertEqual(open(os.path.join(wt, "a.cpp")).read(), "v2\n")
         self.assertTrue(os.path.exists(os.path.join(wt, "new.h")))
-        T._discard(wt)
+        T.discard_worktree(wt)
         open(os.path.join(wt, "a.cpp"), "w").write("другое\n")
         _git(wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "drift")
-        self.assertEqual(T._apply_saved(steps[:1], {"g/rc": (wt, "b", "")}), {})  # не лёг — модели с подсказкой
+        self.assertEqual(T.apply_saved(steps[:1], {"g/rc": (wt, "b", "")}), {})  # не лёг — модели с подсказкой
         self.assertEqual(open(os.path.join(wt, "a.cpp")).read(), "другое\n")
 
     def test_task_one_continues_without_plan_turn(self):
@@ -176,7 +176,7 @@ class ContinuationTest(unittest.TestCase):
             mock.patch.object(self.ctx, "report"),
             mock.patch("orchestrator.services.vcs.repo.build_configured", return_value=True),
         ):
-            out = T._task_one(self.ctx, {"id": KEY, "request": "продолжи"})
+            out = T.run_one_task(self.ctx, {"id": KEY, "request": "продолжи"})
         self.assertEqual([s["repo"] for s in seen["steps"]], ["g/rc"])
         self.assertIn("Просьба владельца сейчас: продолжи", seen["context"])
         self.assertEqual(out["opened"], 1)
@@ -215,7 +215,7 @@ class LandOnlyTest(unittest.TestCase):
             patch_task("own_last_comment", return_value=""),
             mock.patch.object(self.ctx, "report"),
         ):
-            return T._task_one(self.ctx, {"id": KEY, "request": "дождались", "source": "auto", "land_only": True})
+            return T.run_one_task(self.ctx, {"id": KEY, "request": "дождались", "source": "auto", "land_only": True})
 
     def test_landable_only_for_build_wait_with_patch(self):
         self._wait()

@@ -11,11 +11,16 @@
 - ci — lock-check -> conan-lock-update · линт -> code-style-apply · код -> dev, посадка work.land.
 """
 
-from orchestrator.agents.care.mr import pipeline as FP
+from orchestrator.agents.care.mr.pipeline import one, queue, report
 from orchestrator.core import ForEach, Limit, registry
 
 fix_pipeline = registry.pipeline(
     "fix_pipeline",
-    [FP.select_mrs, Limit("review.max_mrs_per_run", 3), ForEach(FP.fix_pipeline_one, on_error="collect"), FP.report],
+    [
+        queue.select_mrs,  # wake.fix-pipeline или полный обход раз в час
+        Limit("review.max_mrs_per_run", 3),
+        ForEach(one.fix_pipeline_one, on_error="collect"),
+        report.report,
+    ],
     "Мои MR до мержабельного: ребейз, пины, кнопки CI, retry, починка кода",
 )

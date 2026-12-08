@@ -559,13 +559,13 @@ class TestRedBuildFixTurn(unittest.TestCase):
         with (
             patch_task("land_check", side_effect=checks),
             patch_task("_git", return_value=" M a.cpp"),
-            patch_task("_discard"),
+            patch_task("discard_worktree"),
             patch_task("dry_patch"),
             patch_task("tracedir", return_value="/tmp"),
             patch_task("mr_body", return_value=""),
             mock.patch.object(W, "push_branch_mr", return_value=("pushed", "x/nav!5")) as push,
         ):
-            T._land(
+            T.land_repo(
                 ctx,
                 "ADAS-1",
                 {},
@@ -631,7 +631,7 @@ class TestEmptyPlanAndThread(unittest.TestCase):
             services=stub_services(),
         )
         with (
-            patch_task("_turn", return_value=({}, "ses")),
+            patch_task("turn", return_value=({}, "ses")),
             patch_task("_runbook_index", return_value=""),
             patch_task("workspace", return_value="/tmp"),
             mock.patch.object(T.prompts, "render", return_value="p"),
@@ -686,7 +686,7 @@ class TestFinishNow(unittest.TestCase):
             mock.patch.object(T.work, "workspace", return_value="/tmp"),
             mock.patch.object(T.work.prompts, "text", return_value="ИТОГ"),
         ):
-            data, sid = T._turn(ctx, "план", sid="", agent="r", tag="plan", eng=SimpleNamespace(run_json=run_json))
+            data, sid = T.turn(ctx, "план", sid="", agent="r", tag="plan", eng=SimpleNamespace(run_json=run_json))
         self.assertEqual(data, {"steps": [], "needs": "x"})
         self.assertEqual(calls[1][:2], ("ИТОГ", "ses_1"))
         self.assertIn("plan-finish", calls[1][2])

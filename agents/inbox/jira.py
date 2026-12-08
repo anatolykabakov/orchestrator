@@ -1,22 +1,26 @@
-"""inbox/jira — адаптер Jira (пайплайн jira_comments): комментарии людей в моих тикетах Jira, как треды ревью в MR (gitlab_comments).
+"""inbox/jira — комментарии людей в моих тикетах Jira (пайплайн jira_comments), как треды ревью в MR (gitlab_comments).
 
-Тикеты — мои открытые (JQL `jira.poll`). Новые комментарии людей — коллег и мои без подписи ИИ — после
-последнего ответа ассистента, не старше `jira_comments.max_age_days`, не роботы (GitLab Robot) и не
-служебные (orc-backlog). По тикету — один ход триажа в СЕССИИ ЗАДАЧИ (opencode.session.<тикет>,
-orc-reader, только чтение): по каждому комментарию answer / work / human / ignore — как gitlab_comments.
-  answer — ответ комментарием в тикет: упоминание автора [~login], подпись ИИ (видимая — тега в Jira нет);
-  work   — понятно, ЧТО сделать: задание уходит в очередь work (inbox/queue, комментарий помечен), джоба work
-           делает второй ход той же сессии (agents/work.execute): правка в моём MR задачи (orc-dev в чекауте
-           ветки MR, посадка — work.land: lock-файлы → стиль → сборка → коммит → push) или работа на чтение
-           (анализ бегов/CI/кода, orc-reader со скиллом bag-analysis); итог — ответом в тикет «Сделал: …»,
-           не вышло — «❗ к тебе»; ход сорвался — очередь повторит (inbox.work_attempts), затем «❗ к тебе»;
-  human  — «❗ к тебе» в канал: решение, сроки, спор, неясно что делать — решает владелец;
-  ignore — информационное.
-Дедуп — по id комментария (jc_seen); сорвавшийся ход триажа не помечает — следующий прогон повторит.
+Поток: poll (мои открытые тикеты, wake / полный обход) → ticket_one: triage → работа в очередь → ответы → дедуп.
+Вердикты: answer — ответ комментарием (упоминание автора [~login], видимая подпись ИИ — тега в Jira нет);
+work — понятно, ЧТО сделать: задание в очередь work (inbox/queue → agents/work.execute: правка в моём MR задачи
+через work.land или работа на чтение), итог — «Сделал: …» в тикет, не вышло — «❗ к тебе»; human — «❗ к тебе»:
+решение, сроки, спор, неясно что делать; ignore — информационное.
+
+Правила — в порядке проверки:
+* берём комментарии людей после последнего ответа ИИ: не роботы (GitLab Robot), не служебные (orc-backlog), не старше
+  jira_comments.max_age_days, не jc_seen; мои — только без подписи ИИ;
+* лок сессии задачи на весь тикет: занята task.run — тикет снова в wake, не висим на локе;
+* триаж — orc-reader в сессии задачи, только чтение; ответ не разобран — без дедупа, повтор следующим прогоном;
+* рамки автономии — после триажа (act.policy): fix только в мой открытый MR задачи, иначе работа на чтение;
+* не больше jira_comments.max_works заданий за тикет, остальные — jc_later, следующим прогоном;
+* ответ в тикет — раз на комментарий (mark jira_reply): повтор после сбоя не дублирует;
+* дедуп — jc_seen по id комментария; вся пачка сначала jc_later — сбой на середине не теряет хвост;
+* dry — ответы и «❗ к тебе» в лог, сессия в ledger не пишется.
 """
 
 from __future__ import annotations
 
+import collections
 import re
 import time
 
@@ -33,7 +37,7 @@ _ROBOT = re.compile(r"GitLab Robot|gitlab-integration|mentioned this issue in", 
 _SERVICE = re.compile(r"orc-backlog", re.I)
 
 
-def _url(key: str) -> str:
+def url(key: str) -> str:
     return f"{identity.jira_url().rstrip('/')}/browse/{key}"
 
 
@@ -160,23 +164,46 @@ def handle_one(ctx, item):
         wake.poke(ctx, "jira-comments", item["key"])
         raise SkipItem(f"{item['key']}: сессия задачи занята — разберу после неё")
     with session_chain(skey, lockdir(ctx)):
-        return _handle_one(ctx, item)
+        return ticket_one(ctx, item)
 
 
-def _handle_one(ctx, item):
-    key = item["key"]
-    comments = item["comments"]
+def ticket_one(ctx, item) -> dict:
+    """Комментарии одного тикета: триаж → работа в очередь → ответы / «❗ к тебе» → дедуп. Правила — в шапке модуля."""
+    key, comments = item["key"], item["comments"]
     eng = ctx.services.engine
     skey, _ = core.session_for(key, None, "")
-    sid, prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
     mrs = _ticket_mrs(ctx, key)
+    verdicts, sid = triage(ctx, item, mrs, skey, eng)
+
+    later = _queue_works(ctx, key, comments, verdicts, {m["id"]: m for m in mrs})
+    # 27.11 (ревью): ответ на #1 прошёл, на #2 упал (Jira 502) — #2 оказывался до последнего ответа ИИ и выпадал
+    # навсегда. Вся пачка — «отложенные» до разбора; разобранные отсекает jc_seen.
+    core.mark(ctx, "jc_later", *[c["id"] for c in comments])
+    counts, links = _settle(ctx, key, comments, verdicts, later)
+    if links:
+        ctx.report({"id": key, "web_url": url(key)}, f"ответил на комментарии: {', '.join(links)}")
+    if sid and not ctx.dry_run:
+        save_session(ctx, skey, sid, "jiracomments", eng)
+    status_ = "triaged" if not later else "partial"
+    ctx.log.info(
+        f"jira {key}: {status_} answer={counts[ANSWER]} work={counts[WORK]} (в очередь) human={counts[HUMAN]} "
+        f"ignore={counts[IGNORE]} отложено={len(later)}"
+    )
+    return {"ticket": key, "status": status_, **counts}
+
+
+def triage(ctx, item, mrs, skey, eng) -> tuple[dict[int, dict], str]:
+    """Ход reader в сессии задачи → ({n: вердикт answer / work / human / ignore после рамок автономии}, сессия).
+    Ответ модели не разобран — SkipItem без дедупа, тикет снова в wake."""
+    key, comments = item["key"], item["comments"]
+    sid, prefix = open_task_session(ctx, skey, key, None, "jira-ctx", eng=eng)
     mrs_txt = "\n".join(f"- {m['id']} «{m.get('title', '')}» (ветка {m.get('branch', '')})" for m in mrs) or "(нет)"
     prompt = prompts.render(
         "jira_comments.triage",
         context=prefix,
         ticket=key,
         title=item.get("title", ""),
-        url=_url(key),
+        url=url(key),
         comments=_render(comments),
         mrs=mrs_txt,
         passports=_new_bag_passports(ctx, comments),
@@ -188,11 +215,15 @@ def _handle_one(ctx, item):
         wake.poke(ctx, "jira-comments", key)  # «повторю» — следующим прогоном, а не через полный обход (до 2 ч)
         raise SkipItem(f"{key}: ответ модели не разобран — повторю")  # не помечаем: следующий прогон
     by_mr = {m["id"]: m for m in mrs}
-    by_n = {n: _decide(ctx, v, comments[n - 1], by_mr) for n, v in core.by_n(data).items() if 1 <= n <= len(comments)}
-    counts = {ANSWER: 0, WORK: 0, HUMAN: 0, IGNORE: 0}
-    # work: по MR (правка) или на чтение (None) — в очередь work, по заданию на группу; не больше max_works
-    # за тикет — остальное следующим прогоном
-    works = [(n, by_n[n]) for n in sorted(by_n) if by_n[n].get("verdict") == WORK and n <= len(comments)]
+    return {
+        n: _decide(ctx, v, comments[n - 1], by_mr) for n, v in core.by_n(data).items() if 1 <= n <= len(comments)
+    }, sid
+
+
+def _queue_works(ctx, key, comments, verdicts, by_mr) -> set[int]:
+    """work — в очередь work по группам (один MR или на чтение), не больше jira_comments.max_works за тикет
+    → номера отложенных до следующего прогона. Работа по чужим комментариям с notify — строкой мне."""
+    works = [(n, verdicts[n]) for n in sorted(verdicts) if verdicts[n].get("verdict") == WORK and n <= len(comments)]
     later = {n for n, _ in works[core.limit(ctx, "jira_comments", "max_works", 3) :]}
     groups: dict = {}
     for n, v in works:
@@ -204,13 +235,17 @@ def _handle_one(ctx, item):
         _queue_work(ctx, key, ws, comments, by_mr.get(target))
     told = [comments[n - 1].get("author") or comments[n - 1].get("login", "") for n, v in works if v.get("notify")]
     if told:  # рамки автономии notify: работу по чужим комментариям беру сам — строкой мне
-        ctx.report({"id": key, "web_url": _url(key)}, f"взял в работу по комментариям: {', '.join(told)}")
-    # 27.11 (ревью): ответ на #1 прошёл, на #2 упал (Jira 502) — #2 оказывался до последнего ответа ИИ и выпадал
-    # навсегда. Вся пачка — «отложенные» до разбора; разобранные отсекает jc_seen.
-    core.mark(ctx, "jc_later", *[c["id"] for c in comments])
+        ctx.report({"id": key, "web_url": url(key)}, f"взял в работу по комментариям: {', '.join(told)}")
+    return later
+
+
+def _settle(ctx, key, comments, verdicts, later) -> tuple[dict, list[str]]:
+    """По каждому комментарию: answer — ответ в тикет, human — «❗ к тебе», work — уже в очереди; аудит и jc_seen.
+    Отложенные — только метка jc_later. → (счётчики по вердиктам, ссылки на отвеченные)."""
+    counts = {ANSWER: 0, WORK: 0, HUMAN: 0, IGNORE: 0}
     links = []
     for n, c in enumerate(comments, 1):
-        v = by_n.get(n) or {"verdict": HUMAN, "why": "триаж не ответил"}
+        v = verdicts.get(n) or {"verdict": HUMAN, "why": "триаж не ответил"}
         verdict = v.get("verdict") if v.get("verdict") in counts else HUMAN
         if n in later:  # сверх лимита — следующий прогон: метка «отложен», чтобы его не отсекло ответом ИИ
             core.mark(ctx, "jc_later", c["id"])
@@ -220,10 +255,10 @@ def _handle_one(ctx, item):
             verdict = HUMAN
         who = c["author"] or c.get("login", "")
         if verdict == ANSWER:
-            _answer(ctx, key, c, reply)
-            links.append(f"[{who}]({_url(key)}?focusedCommentId={c['id']})")
+            answer(ctx, key, c, reply)
+            links.append(f"[{who}]({url(key)}?focusedCommentId={c['id']})")
         elif verdict == HUMAN:
-            _human(ctx, key, c, v)
+            to_human(ctx, key, c, v)
         counts[verdict] += 1
         ctx.ledger.audit(
             f"jira_comments.{verdict}",
@@ -233,18 +268,10 @@ def _handle_one(ctx, item):
             run_id=ctx.run_id,
         )
         core.mark(ctx, "jc_seen", c["id"])  # work — в очереди: комментарий обработан, poll его больше не берёт
-    if links:
-        ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {', '.join(links)}")
-    if sid and not ctx.dry_run:
-        save_session(ctx, skey, sid, "jiracomments", eng)
-    ctx.log.info(
-        f"jira {key}: answer={counts[ANSWER]} work={counts[WORK]} (в очередь) human={counts[HUMAN]} "
-        f"ignore={counts[IGNORE]} отложено={len(later)}"
-    )
-    return {"ticket": key, **counts}
+    return counts, links
 
 
-def _answer(ctx, key, c, reply) -> None:
+def answer(ctx, key, c, reply) -> None:
     """Ответ комментарием в тикет: упоминание автора (кроме моих), подпись ИИ."""
     text = (f"[~{c['login']}] " if c.get("login") and not c["mine"] else "") + reply
     # раз на комментарий: повтор задачи очереди (сбой на втором ответе) не дублирует уже отправленный (аудит ponytail, M2)
@@ -259,12 +286,13 @@ def _answer(ctx, key, c, reply) -> None:
     )
 
 
-def _human(ctx, key, c, v) -> None:
+def to_human(ctx, key, c, v) -> None:
+    """«❗ к тебе» по комментарию: ссылка на него и причина (или начало текста)."""
     who = c["author"] or c.get("login", "")
     core.to_human(
         ctx,
-        {"id": key, "web_url": _url(key)},
-        f"[коммент {who}]({_url(key)}?focusedCommentId={c['id']})",
+        {"id": key, "web_url": url(key)},
+        f"[коммент {who}]({url(key)}?focusedCommentId={c['id']})",
         str(v.get("why") or c["body"])[:120],
         once=f"jc:{c['id']}",
     )
@@ -291,6 +319,7 @@ def report(ctx, results):
     results = [r for r in results if r]
     ctx.log.info(
         f"jira_comments готово: тикетов={len(results)} ответов={sum(r[ANSWER] for r in results)} "
-        f"тебе={sum(r[HUMAN] for r in results)}"
+        f"тебе={sum(r[HUMAN] for r in results)} | "
+        + " ".join(f"{k}={v}" for k, v in collections.Counter(r.get("status", "?") for r in results).items())
     )
     return {"tickets": len(results), "details": results}

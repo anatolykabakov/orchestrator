@@ -8,7 +8,7 @@
 
 | Что | Где сейчас | Сбой 08.12 |
 |---|---|---|
-| посадка правки (push + сборка) | gitlab-comments, act.work, task/land, fix-pipeline `_code_fix`, merge, split, bump_deps, ride_pin, lint | merge без локального lock (`ccb1273`); догон CI-lock только в `work.push` |
+| посадка правки (push + сборка) | gitlab-comments, act.work, task/land, fix-pipeline `code_fix`, merge, split, bump_deps, ride_pin, lint | merge без локального lock (`ccb1273`); догон CI-lock только в `work.push` |
 | пины пакетов задачи | `dep_pin` (gitlab-comments, task), `bump_deps` (fix-pipeline), `ride_pin` | `bump_deps` по устаревшему плану, lock в коммите adcu (`391baaf`); `+g` appware в 5 местах (`c14b283`) |
 | перегенерация lock | `land_check`, `merge` ×2, `bump_deps`, `pipeline` | разные правила «коммитить ли lock» |
 | ожидание | `Later` (сборка), open-items `needs`, `task_wait`, `ride.want/when_ready`, текст «после сборки» в elsewhere | `ride.want` без джобы `ride-bot`; «после выпуска сборки» — текст, задания упали |

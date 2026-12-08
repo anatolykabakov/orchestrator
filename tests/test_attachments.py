@@ -217,11 +217,11 @@ class TaskThreadTest(unittest.TestCase):
 
 class ThreadContextTest(unittest.TestCase):
     def test_attachment_line(self):
-        from orchestrator.agents.inbox.mm_context import _attached
+        from orchestrator.agents.inbox.mm_context import attached
 
-        line = _attached({"files": [{"id": "abc", "name": "x.png", "size": 2048}]})
+        line = attached({"files": [{"id": "abc", "name": "x.png", "size": 2048}]})
         self.assertEqual(line, " 📎 x.png (2.0 КБ, id abc)")
-        self.assertEqual(_attached({}), "")
+        self.assertEqual(attached({}), "")
 
 
 if __name__ == "__main__":

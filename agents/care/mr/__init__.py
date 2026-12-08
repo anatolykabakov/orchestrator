@@ -3,7 +3,6 @@
 from orchestrator.agents.care.mr import (  # noqa: F401 — регистрация в реестре
     review,
     pipeline,
-    merge,
     lint,
     bump_deps,
     dep_pin,

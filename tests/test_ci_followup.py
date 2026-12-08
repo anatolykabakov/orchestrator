@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 from types import SimpleNamespace
 
-from orchestrator.agents.care.mr import pipeline as P
+from orchestrator.agents.care.mr.pipeline import code_fix as P
 from orchestrator.agents.inbox import act
 from orchestrator.core.context import Logger
 from orchestrator.core.ledger import Ledger
@@ -40,13 +40,13 @@ class TestRevertOwn(unittest.TestCase):
 class TestFixMsg(unittest.TestCase):
     def test_no_cut_mid_word_and_full_cause_in_body(self):
         cause = "включение cap_span_to_observation: true в config/lmb.json при незакрытом пункте корпуса ломает dataset_check"
-        msg = P._fix_msg(f"cause: {cause}")
+        msg = P.fix_msg(f"cause: {cause}")
         head, _, body = msg.partition("\n\n")
         self.assertLessEqual(len(head), 72)
         self.assertTrue(head.endswith("…"))
         self.assertNotIn("незакр…", head)
         self.assertEqual(body, cause)
-        self.assertEqual(P._fix_msg("cause: короткая причина"), "fix: короткая причина")
+        self.assertEqual(P.fix_msg("cause: короткая причина"), "fix: короткая причина")
 
 
 class TestCiFollowup(unittest.TestCase):

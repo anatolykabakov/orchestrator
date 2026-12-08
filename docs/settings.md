@@ -32,13 +32,13 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/care/mr/review.py`, `agents/inbox/gitlab/queue.py`, `agents/care/mr/pipeline.py` |
-| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/care/mr/review.py _cap`, `pipelines/` |
-| `review.approve` | `true` | Выключатель апрува | `agents/care/mr/review.py blockers` |
-| `review.effort` | `high` | Уровень `/code-review <effort>`, если `engine: claude` | `agents/care/mr/review.py` |
-| `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/care/mr/review.py _filter` |
-| `review.max_nits_per_mr` | `3` | Некритичных замечаний в первом проходе (в повторных — 0) | `agents/care/mr/review.py _filter` |
-| `review.max_rounds` | `1` | Моих ответов в треде, дальше — к владельцу аккаунта (handoff) | `agents/care/mr/review.py _apply_threads` |
+| `review.projects` | — | Нет в `settings.yaml`. Охват — все открытые MR, где я автор, исполнитель или ревьюер, в любых проектах. Живой GitLab-адаптер параметр игнорирует, фильтр работает только в фейках тестов | `agents/care/mr/review/queue.py`, `agents/inbox/gitlab/queue.py`, `agents/care/mr/pipeline/` |
+| `review.max_mrs_per_run` | `3` (в yaml 10) | Сколько MR за прогон: `mr_review`, `gitlab_comments`; `fix_pipeline` | `agents/care/mr/review/queue.py take_turn`, `pipelines/` |
+| `review.approve` | `true` | Выключатель апрува | `agents/care/mr/review/approve.py blockers` |
+| `review.effort` | `high` | Уровень `/code-review <effort>`, если `engine: claude` | `agents/care/mr/review/turn.py review_pass` |
+| `review.max_comments_per_mr` | `6` | Замечаний на MR за всю его жизнь | `agents/care/mr/review/findings.py filter_findings` |
+| `review.max_nits_per_mr` | `3` | Некритичных замечаний в первом проходе (в повторных — 0) | `agents/care/mr/review/findings.py filter_findings` |
+| `review.max_rounds` | `1` | Моих ответов в треде, дальше — к владельцу аккаунта (handoff) | `agents/care/mr/review/threads.py settle_threads` |
 
 ### `gitlab_comments`
 
@@ -108,8 +108,8 @@
 | `chat.follow_per_run` | `10` | Тредов на проверку за тик (давно не проверенные первыми) | `agents/inbox/follow.py` |
 | `chat.follow_discover_min` | `10` | Как часто искать новые треды со ссылкой на мой MR/тикет | `agents/inbox/follow.py` |
 | `chat.follow_big_thread` | `40` | Тред длиннее — канал команды: берём только сообщения со ссылкой на работу / моим именем | `agents/inbox/follow.py` |
-| `prereqs.nudge_days` | `2` | Открытый пункт висит дольше — напоминание (ждём других — один раз, мой ход — и дальше раз в неделю) и шаг «напомнить» в «до закрытия» | `agents/care/tickets/open_items.py` |
-| `open_items.expire_days` | `14` | Пункт «к тебе» без правила проверки закрывается как истёкший | `agents/care/tickets/open_items.py` |
+| `prereqs.nudge_days` | `2` | Открытый пункт висит дольше — напоминание (ждём других — один раз, мой ход — и дальше раз в неделю) и шаг «напомнить» в «до закрытия» | `agents/care/tickets/open_items/` |
+| `open_items.expire_days` | `14` | Пункт «к тебе» без правила проверки закрывается как истёкший | `agents/care/tickets/open_items/` |
 | `scenarios.pin_rollback` | `report` | Откат пина сабмодуля: `report` — «❗ к тебе» с командой; `fix` — сам вернуть как в target (коммит + push в мой MR) | `agents/care/mr/scenarios.py` |
 | `scenarios.common_min` | `2` | «Падает у всех»: та же джоба красная минимум в стольких других MR проекта (других авторов) | `agents/care/mr/scenarios.py` |
 | `close_plan.model_per_day` | `12` | Ходов модели за сутки на шаги задач без MR и плана — утренний прогон и пересчёт по событиям вместе (кеш до правки тикета) | `agents/care/tickets/close_plan.py` |
@@ -152,7 +152,7 @@
 
 | Ключ | Деф. | Смысл | Читает |
 |---|---|---|---|
-| `fix_pipeline.play_manual.<проект или glob>` | `{}` | Имена ручных джоб, которые демон нажимает сам (раз на head, когда кнопка активна); glob — `fnmatch` | `agents/care/mr/pipeline.py` |
+| `fix_pipeline.play_manual.<проект или glob>` | `{}` | Имена ручных джоб, которые демон нажимает сам (раз на head, когда кнопка активна); glob — `fnmatch` | `agents/care/mr/pipeline/` |
 | `fix_pipeline.packages.<пакет>` | `{}` | Пакет conan → проект GitLab (для пина на сборку MR и стабильный тег) | `agents/care/mr/bump_deps.py` |
 
 ### `notify`
@@ -218,11 +218,11 @@
 | `task.max_nudges` | `1` | Реплик «доделай» той же сессией при незакрытых шагах | `agents/task/` |
 | `task.prefetch_bags` | `true` | Индексировать бэги из описания задачи заранее | `agents/task/ _prefetch_bags` |
 | `session.fresh` | `false` | Не резюмить сессии задач (как `cli run --fresh` / `ORC_SESSION_FRESH=1`) | `agents/taskctx.py` |
-| `fix_pipeline.rebase` | `needed` | `always` — ребейз при любом отставании; иначе только при конфликте, красном CI или требовании GitLab | `agents/care/mr/pipeline.py _rebase_needed` |
-| `fix_pipeline.resolve_conflicts` | `true` | Конфликт в коде — merge target, разрешает модель; `false` — сразу к человеку | `agents/care/mr/pipeline.py _rebase` |
-| `fix_pipeline.retry_after` | `14400` | Секунд до повтора проваленной попытки | `agents/care/mr/pipeline.py` |
-| `fix_pipeline.lock_check_job` | `*lock-check*` | Маска джобы проверки lock (упала → нажать lock-update) | `agents/care/mr/pipeline.py` |
-| `fix_pipeline.lock_update_job` | `*lock-update*` | Маска ручной джобы обновления lock | `agents/care/mr/pipeline.py _lock_update` |
+| `fix_pipeline.rebase` | `needed` | `always` — ребейз при любом отставании; иначе только при конфликте, красном CI или требовании GitLab | `agents/care/mr/pipeline/rebase.py rebase_needed` |
+| `fix_pipeline.resolve_conflicts` | `true` | Конфликт в коде — merge target, разрешает модель; `false` — сразу к человеку | `agents/care/mr/pipeline/rebase.py rebase_branch` |
+| `fix_pipeline.retry_after` | `14400` | Секунд до повтора проваленной попытки | `agents/care/mr/pipeline/` |
+| `fix_pipeline.lock_check_job` | `*lock-check*` | Маска джобы проверки lock (упала → нажать lock-update) | `agents/care/mr/pipeline/` |
+| `fix_pipeline.lock_update_job` | `*lock-update*` | Маска ручной джобы обновления lock | `agents/care/mr/pipeline/ci.py _lock_update` |
 | `fix_pipeline.publish_jobs` | `[publish, cpp_publish]` | Джобы публикации пакета (источник для bump_deps) | `agents/care/mr/bump_deps.py fresh_packages` |
 | `fix_pipeline.bump_by_ticket` | `true` | Связывать MR-источник и потребителя по тикету | `agents/care/mr/bump_deps.py` |
 
@@ -262,6 +262,6 @@ jobs:
 ручной `cli run` его не берёт, но checkout→commit→push одной репы сериализует `services/vcs/repo.py repo_lock`
 (в `gitlab_comments`, `fix_pipeline`, `task`, `mr_review`, `gitlab_chat`). `cli --dry daemon` форсит `dry_run` у всех джоб.
 
-| `fix_pipeline.retry_jobs` | `{}` | Проект/glob → шаблоны имён упавших джоб, которые демон просто перезапускает (HIL на стенде). Порядок шаблонов — порядок перезапуска: поздние (гейты) ждут ранние. Шаг `retry_job` идёт до разбора CI кодером | `agents/care/mr/pipeline.py _need_retry` |
-| `fix_pipeline.max_job_retries` | `2` | Сколько раз перезапускать одну джобу на один head MR | `agents/care/mr/pipeline.py _do_retry` |
+| `fix_pipeline.retry_jobs` | `{}` | Проект/glob → шаблоны имён упавших джоб, которые демон просто перезапускает (HIL на стенде). Порядок шаблонов — порядок перезапуска: поздние (гейты) ждут ранние. Шаг `retry_job` идёт до разбора CI кодером | `agents/care/mr/pipeline/jobs.py need_retry` |
+| `fix_pipeline.max_job_retries` | `2` | Сколько раз перезапускать одну джобу на один head MR | `agents/care/mr/pipeline/jobs.py do_retry` |
 | `fix_pipeline.submodules` | `[]` | Проекты сабмодулей, ссылки на которые bump_deps поднимает до головы ветки открытого MR сабмодуля (ссылка стоит на коммите этого MR, ветка ушла вперёд; коммит уже в target сабмодуля или кандидатов несколько — не трогаем). Конфликт ссылки при слиянии снимается для всех сабмодулей: потомок побеждает, разошлись — человеку (`services/vcs/git.py _resolve_gitlink`) | `agents/care/mr/bump_deps.py _submodules` |

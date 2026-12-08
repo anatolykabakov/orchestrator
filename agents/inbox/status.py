@@ -86,7 +86,7 @@ def link(ctx, to: dict, url: str = "") -> str:
         return thread_link(ctx, to["mm"])
     if "gl" in to:
         return f"[тред {to['gl']['mr']}]({url})"
-    from orchestrator.agents.inbox.jira import _url
+    from orchestrator.agents.inbox.jira import url as _url
 
     return f"[{to['jira']['key']}]({_url(to['jira']['key'])})"
 
@@ -207,7 +207,7 @@ def say(ctx, to: dict, text: str) -> None:
     if t is not None:
         t["notes"].append(text.strip())
     elif "jira" in to:
-        from orchestrator.agents.inbox.jira import _answer
+        from orchestrator.agents.inbox.jira import answer as _answer
 
         _answer(ctx, to["jira"]["key"], to["jira"], text)
     else:

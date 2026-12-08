@@ -8,7 +8,7 @@ from orchestrator.services import identity
 from orchestrator.agents.inbox import queue, status
 from orchestrator.agents.inbox.act import TASK_KIND
 from orchestrator.agents.inbox.actions import _mr_link
-from orchestrator.agents.inbox.mm_base import _query, _short, root_of
+from orchestrator.agents.inbox.mm_base import query_of, short, root_of
 
 DESCRIBE_KIND = "chat.describe"
 DIGEST_KIND = "chat.digest"
@@ -34,7 +34,7 @@ def run_digest(ctx, p) -> dict:
 def _request_with_thread(ctx, msg) -> str:
     """Просьба + мои уточнения в том же треде ПОСЛЕ неё (до старта/повтора хода): «тут предлагаю переводить
     tsr/tlr на контейнер…» без @qwen раньше не доходило до задачи (ADAS-52487)."""
-    query = _query(ctx, msg)
+    query = query_of(ctx, msg)
     mm = ctx.services.mattermost
     root = root_of(msg)
     try:
@@ -60,7 +60,7 @@ def _thread_before(ctx, msg) -> str:
     сообщения в пределах task.thread_chars. 03.12 ADAS-55753: «проанализируй результаты тимура» — таблица, архив
     perf и флеймграфы Тимура были в треде выше просьбы, а задача получила одну строку просьбы и пересчитала старые
     замеры 17.11/24.11 из тикета: «замеров после дедупликации нет»."""
-    from orchestrator.agents.inbox.mm_context import _attached
+    from orchestrator.agents.inbox.mm_context import attached
     from orchestrator.services.disclosure import is_ai
 
     root = root_of(msg)
@@ -80,7 +80,7 @@ def _thread_before(ctx, msg) -> str:
         text = (p.get("text") or "").strip()
         who = "ассистент" if is_ai(text) else p.get("author", "?")
         body = text if len(text) <= per else text[:per] + f" …[обрезано: {per} из {len(text)}]"
-        rows.append(f"{who}: {body}{_attached(p)}")
+        rows.append(f"{who}: {body}{attached(p)}")
     out = "\n\n".join(rows)
     cap = int(ctx.settings.get("task.thread_chars", 15000))
     return "…" + out[-cap:] if len(out) > cap else out
@@ -137,7 +137,7 @@ def run_task(ctx, p) -> dict:
     if any(r.get("repo") for r in details):
         text = _task_summary(key, details, bool(out.get("commented")))
         if out.get("needs"):  # шаг отложен до зависимости (MR/тег) — одна строка
-            text += f"\nждём: {_short(out['needs'], 200)}"
+            text += f"\nждём: {short(out['needs'], 200)}"
     else:
         # итог — сюда же, в тред, где просили: вывод и вопросы, чтобы доуточнить здесь и продолжить
         # (раньше — «итог в комментарии тикета», а вопросы сессии до треда не доходили; ADAS-52487)

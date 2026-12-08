@@ -491,10 +491,10 @@ class TestLinksAndChat(unittest.TestCase):
         from orchestrator.agents.inbox import mm as MM
         from orchestrator.services.disclosure import mark
 
-        self.assertTrue(MM._from_daemon("**jira-close**\n• ADAS-1 — закрыть? команда боту: `закрой ADAS-1` @qwen"))
-        self.assertTrue(MM._from_daemon("СТАТУС · 12 задач/MR"))
-        self.assertTrue(MM._from_daemon(mark("Дайджест … @qwen закрой ADAS-52486", "chat", where="mm")))
-        self.assertFalse(MM._from_daemon("@qwen digest"))
+        self.assertTrue(MM.from_daemon("**jira-close**\n• ADAS-1 — закрыть? команда боту: `закрой ADAS-1` @qwen"))
+        self.assertTrue(MM.from_daemon("СТАТУС · 12 задач/MR"))
+        self.assertTrue(MM.from_daemon(mark("Дайджест … @qwen закрой ADAS-52486", "chat", where="mm")))
+        self.assertFalse(MM.from_daemon("@qwen digest"))
 
 
 class TestChatThread(unittest.TestCase):
@@ -514,11 +514,11 @@ class TestChatThread(unittest.TestCase):
             services=SimpleNamespace(mattermost=SimpleNamespace(thread=lambda r: posts)),
             log=SimpleNamespace(info=lambda *a: None),
         )
-        out = MM._thread_block(ctx, {"post_id": "q", "root_id": "r"})
+        out = MM.thread_block(ctx, {"post_id": "q", "root_id": "r"})
         self.assertIn("ivan: катаем 2.7.0 завтра?", out)
         self.assertIn("ассистент:", out)
         self.assertNotIn("что тут решили", out)
-        self.assertEqual(MM._thread_block(ctx, {"post_id": "r", "root_id": "r"}), "")
+        self.assertEqual(MM.thread_block(ctx, {"post_id": "r", "root_id": "r"}), "")
 
 
 class TestJobProblems(unittest.TestCase):

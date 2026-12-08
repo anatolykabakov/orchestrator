@@ -16,8 +16,8 @@ from orchestrator.agents.taskctx import READER
 
 from orchestrator.agents.inbox import core, queue, status
 from orchestrator.agents.inbox.act import TASK_KIND
-from orchestrator.agents.inbox.mm_base import WORK_KIND, _short, root_of, thread_key
-from orchestrator.agents.inbox.mm_context import _ride_branch
+from orchestrator.agents.inbox.mm_base import WORK_KIND, short, root_of, thread_key
+from orchestrator.agents.inbox.mm_context import ride_branch
 
 _ACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 
@@ -119,7 +119,7 @@ def run_actions(
             if not out["actions"]:
                 raise
             ctx.log.warn(f"chat {status.request_key(to)}: действие {k} не прошло — {type(e).__name__}: {e}"[:300])
-            status.say(ctx, to, f"не получилось ({k}: {_short(v, 60)}): {type(e).__name__}: {_short(str(e), 160)}")
+            status.say(ctx, to, f"не получилось ({k}: {short(v, 60)}): {type(e).__name__}: {short(str(e), 160)}")
             r = {"error": str(e)[:200]}
         out["actions"].append({k: r})
         out.update(r)  # прежняя форма итога: ticket / queued / task
@@ -336,7 +336,7 @@ def _take_fix(ctx, c) -> dict:
         mr=mr,
     )
     if wid:
-        status.say(ctx, c.to, f"взял правку в {mr['id'].rsplit('/', 1)[-1]}: {_short(what)} — коммит пришлю сюда")
+        status.say(ctx, c.to, f"взял правку в {mr['id'].rsplit('/', 1)[-1]}: {short(what)} — коммит пришлю сюда")
     return {"fix": mr["id"], "queued": wid}
 
 
@@ -346,7 +346,7 @@ def _take_pin(ctx, c) -> dict:
     from orchestrator.agents.care.ride import ride_pin
 
     what = c.arg
-    branch = _ride_branch(ctx, c.to["mm"], what, c.text)
+    branch = ride_branch(ctx, c.to["mm"], what, c.text)
     refs = ride_pin.refs_of(what) or ride_pin.refs_of(c.text)
     if not (branch and refs):
         status.say(ctx, c.to, "не пиную: нужны накатная ветка (test/… или temp/…) и пакет `имя/версия@atom/канал`")
@@ -368,7 +368,7 @@ def _take_ride_update(ctx, c) -> dict:
     """«ride_update»: влить master в накатную ветку (ride_pin.update); ветка — из действия, сообщения или треда."""
     from orchestrator.agents.care.ride import ride_pin
 
-    branch = _ride_branch(ctx, c.to["mm"], c.arg, c.text)
+    branch = ride_branch(ctx, c.to["mm"], c.arg, c.text)
     if not branch:
         status.say(ctx, c.to, "не обновляю: не нашёл накатную ветку (test/… или temp/…)")
         return {"refused": c.arg}
@@ -468,7 +468,7 @@ def _take_work(ctx, c) -> dict:
         status.say(
             ctx,
             c.to,
-            f"в фон не беру: «{_short(task)}» — это запись, а фоновый ход только читает. Правка кода в репе задачи — "
+            f"в фон не беру: «{short(task)}» — это запись, а фоновый ход только читает. Правка кода в репе задачи — "
             "скажи «сделай ADAS-N» (задача) или попроси правку в MR; правку и перезапуск оркестратора, публикацию в "
             "Jira делаешь ты — могу подготовить diff или текст.",
         )
@@ -476,7 +476,7 @@ def _take_work(ctx, c) -> dict:
     k = status.request_key(c.to)
     wid = queue.enqueue(ctx, WORK_KIND, k, {"to": c.to, "bg_task": task})
     if wid:
-        status.say(ctx, c.to, f"взял: {_short(task)} — делаю в фоне, итог напишу сюда")
+        status.say(ctx, c.to, f"взял: {short(task)} — делаю в фоне, итог напишу сюда")
     ctx.ledger.audit("chat.queued", k, "ok" if not ctx.dry_run else "dry", task[:60], run_id=ctx.run_id)
     return {"queued": wid}
 
@@ -498,7 +498,7 @@ def _take_task(ctx, c, todo: str) -> dict:
         if key:
             status.say(ctx, c.to, f"не беру: {key} не найдена или назначена не на тебя")
         else:
-            status.say(ctx, c.to, f"не беру: не понял, какую задачу ({_short(todo, 80)})")
+            status.say(ctx, c.to, f"не беру: не понял, какую задачу ({short(todo, 80)})")
         return {"refused": key or todo}
     busy = act.task_busy(ctx, key)
     # из MM просьбу и тред задача дочитает сама (уточнения после просьбы); из GitLab — передаём здесь

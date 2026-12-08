@@ -100,7 +100,7 @@ def parse_report(data: dict) -> tuple[dict, dict]:
 
 def repair_once(ctx, why: str, repair, check, ref: str, dirty=None) -> str:
     """Красная сборка → один ход починки той же сессией (repair(why); False — не правил) → land_check заново.
-    Общая часть посадки правки (work.land и task/land._land: 20.11 SteadyNow, ADAS-52713 — упали тесты, которые кодер
+    Общая часть посадки правки (work.land и task/land.land_repo: 20.11 SteadyNow, ADAS-52713 — упали тесты, которые кодер
     сам же дописал; это чинится, а не к человеку). check() — land_check вызывающего; dirty() — правка в дереве
     осталась (иначе проверять нечего). → итоговая причина ('' — зелёная)."""
     if not (why.startswith("сборка красная") and repair is not None):

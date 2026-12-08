@@ -17,6 +17,8 @@ from orchestrator.agents.capabilities import Call
 from orchestrator.agents.inbox import actions as ACT
 from orchestrator.agents.care.tickets import close as CL
 from orchestrator.agents.care.tickets import open_items as OI
+from orchestrator.agents.care.tickets.open_items import one as OI1
+from orchestrator.agents.care.tickets.open_items import aw as OIA
 from orchestrator.agents.care.ride import ride_bot as RB
 from orchestrator.agents.care.ride import ride_checklist as RC
 from orchestrator.agents.care.ride import ride_pin as RP
@@ -680,7 +682,7 @@ class TestGateItem(unittest.TestCase):
             mock.patch.object(A, "contract", return_value=con),
             mock.patch.object(RC, "recorder_configs", return_value={}),
         ):
-            OI.check(self.ctx, {"unit": "ADAS-7"})
+            OI1.check(self.ctx, {"unit": "ADAS-7"})
 
     def _items(self, **ok):
         ids = ["contract", "criterion", "layout", "aw_param", "drift"]
@@ -723,7 +725,7 @@ class TestGateItem(unittest.TestCase):
             mock.patch.object(A, "formula_gate", return_value=items),
             mock.patch.object(RC, "recorder_configs", return_value={}),
         ):
-            OI.check(self.ctx, {"unit": "ADAS-7"})
+            OI1.check(self.ctx, {"unit": "ADAS-7"})
 
     def _queued(self):
         return [w for w in self.led.work_items("queued") if w["kind"] == "task.resume"]
@@ -762,7 +764,7 @@ class TestGateItem(unittest.TestCase):
         units.put(self.led, "ADAS-7", "infra", {"why": "lock не перегенерировался", "at": time.time() + 1})
         self._run(self._items(contract=True))  # сбой инфраструктуры свежий — ждём починки, не тратим попытку
         self.assertEqual(self._queued(), [])
-        at = time.time() - OI.INFRA_HOLD_S - 1
+        at = time.time() - OIA.INFRA_HOLD_S - 1
         units.put(self.led, "ADAS-7", "infra", {"why": "lock", "at": at})
         card = units.get(self.led, "ADAS-7", "aw")
         units.put(self.led, "ADAS-7", "aw", {**card, "queued_at": at - 10})
@@ -781,19 +783,19 @@ class TestGateItem(unittest.TestCase):
             mock.patch.object(A, "switch_gate", side_effect=lambda s, v: {"legacy": state["legacy"], "base": "rc"}),
         ):
             units.put(self.led, "ADAS-7", "ride_result", {"ok": True, "bag": "BAG_1"})
-            OI.check(self.ctx, {"unit": "ADAS-7"})  # 1/2 — следующий заезд
+            OI1.check(self.ctx, {"unit": "ADAS-7"})  # 1/2 — следующий заезд
             kinds = [p["kind"] for p in OI.open_list(self.led, "ADAS-7")]
             self.assertEqual(kinds, ["ride_check"])
             units.put(self.led, "ADAS-7", "ride_result", {"ok": True, "bag": "BAG_2"})
-            OI.check(self.ctx, {"unit": "ADAS-7"})  # 2/2 → удалить легаси
-            OI.check(self.ctx, {"unit": "ADAS-7"})
+            OI1.check(self.ctx, {"unit": "ADAS-7"})  # 2/2 → удалить легаси
+            OI1.check(self.ctx, {"unit": "ADAS-7"})
             q = self._queued()
             self.assertEqual(len(q), 1)
             self.assertIn("легаси больше не нужен", q[0]["payload"])
             self.assertIn("BAG_1", q[0]["payload"])
             self.led.work_finish(q[0]["id"], "done")
             state["legacy"] = None
-            OI.check(self.ctx, {"unit": "ADAS-7"})
+            OI1.check(self.ctx, {"unit": "ADAS-7"})
         self.assertEqual(OI.open_list(self.led, "ADAS-7"), [])
 
     def test_formula_gate_orders_contract_first(self):

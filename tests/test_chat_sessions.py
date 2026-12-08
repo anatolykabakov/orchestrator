@@ -744,7 +744,7 @@ class TestFixTargetAndBump(_Base):
 
     def test_bump_resumes_task_waiting_for_package(self):
         from orchestrator.agents.care.tickets import task_wait as TW
-        from orchestrator.agents.care.events import watch as W
+        from orchestrator.agents.care.events import handlers as W
         from orchestrator.core import events
 
         from orchestrator.agents.care.tickets import open_items as prereqs

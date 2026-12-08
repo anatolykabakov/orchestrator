@@ -12,12 +12,12 @@ import time
 from orchestrator.services import units
 from orchestrator.agents.inbox import queue
 
-from orchestrator.agents.care.tickets.open_items import _MR, RESUME_KIND  # noqa: E402 — одни константы с open_items
+from orchestrator.agents.care.tickets.open_items.store import MR_REF, RESUME_KIND  # noqa: E402 — одни константы с open_items
 
 
 def refs(text: str) -> list[str]:
     """«ждём мержа adas/adas-spec!159 и navigation!12» → полные ссылки group/proj!N (короткие без группы — мимо)."""
-    return list(dict.fromkeys(f"{p}!{n}" for p, n in _MR.findall(text or "")))
+    return list(dict.fromkeys(f"{p}!{n}" for p, n in MR_REF.findall(text or "")))
 
 
 def remember(ctx, key: str, needs: str) -> list[str]:
@@ -27,7 +27,7 @@ def remember(ctx, key: str, needs: str) -> list[str]:
 
     if ctx.dry_run:
         return []
-    if not (needs or "").strip() or open_items._NOTHING.match(" ".join(needs.split())):
+    if not (needs or "").strip() or open_items.store.NOTHING.match(" ".join(needs.split())):
         units.put(ctx.ledger, key, "wait", None)  # «ничего блокирующего нет» — ждать нечего
         return []
     prev = units.get(ctx.ledger, key, "wait") or {}

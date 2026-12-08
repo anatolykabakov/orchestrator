@@ -2,6 +2,8 @@
 
 явные тикеты -> (на тикет, под локом сессии задачи: reader: план по репам
     -> на репу: dev -> пины, land_check, repair -> push, MR -> ответ в тикет) -> отчёт
+
+Сценарий одной задачи и его правила — agents/task/one.py.
 """
 
 from orchestrator.agents import task as T

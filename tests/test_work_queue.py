@@ -500,7 +500,7 @@ class TestTaskFromChat(unittest.TestCase):
         """27.11 (ревью): тред привязан к тикету (метка «по ADAS-N»), модель ответила без ключа — кодовое «взял» уходит."""
         out = 'Сейчас посмотрю.\n```json\n{"actions": [{"do": "ADAS-54775"}]}\n```'
         tgt = {"key": "task:ADAS-54775", "label": "ADAS-54775", "ticket": "ADAS-54775"}
-        with patch_mm("resolve_ticket", return_value=""), patch_mm("_target", return_value=tgt):
+        with patch_mm("resolve_ticket", return_value=""), patch_mm("target_of", return_value=tgt):
             res = MM.handle_one(self.ctx(out=out), self.MSG)
         self.assertTrue(res["queued"])
         self.assertTrue(any(re.search(r"(?m)^взял: ADAS-54775", t) for _, t in self.replies), self.replies)

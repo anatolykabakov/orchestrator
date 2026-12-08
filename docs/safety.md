@@ -26,12 +26,12 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 иначе `settings.builds.<проект>`. С `require=True` нет команды = не проверено = не пушим:
 - `agents/work.py land` (из `agents/inbox/gitlab/one.py`) — `require=True`; красная/не настроена — откат, тред человеку;
 - `agents/task/` (приземление правки по репе) — `require=True`;
-- `agents/care/mr/pipeline.py _merge_resolve` (слияние target с разрешением конфликтов моделью) — `require=True`.
+- `agents/care/mr/pipeline/merge.py merge_resolve` (слияние target с разрешением конфликтов моделью) — `require=True`.
 
 Исключения (по коду, а не по замыслу):
-- `agents/care/mr/pipeline.py _code_fix` — `build_ok` **без** `require`: для репы без verify-скрипта правка
+- `agents/care/mr/pipeline/code_fix.py code_fix` — `build_ok` **без** `require`: для репы без verify-скрипта правка
   кодера по красному CI пушится без локальной сборки (проверяет CI);
-- `agents/care/mr/pipeline.py` lint-фикс — только `clang-format` версии из `.pre-commit-config.yaml`, без сборки;
+- `agents/care/mr/pipeline/ci.py` lint-фикс — только `clang-format` версии из `.pre-commit-config.yaml`, без сборки;
 - `agents/care/mr/bump_deps.py apply` — замена пина + lock скриптом, без сборки (сборку проверяет CI нового head);
 - серверный ребейз без конфликтов — `gl.rebase` (GitLab API), сборки нет.
 
@@ -42,14 +42,14 @@ Context.acting`): в dry пишет в лог `[dry] would …` и возвра�
 `gitlab_comments`/`jira_comments`/`fix_pipeline`/`bump_deps` идут через `agents/work.py push` →
 `services/vcs/git.py GitService.push_with_lease`:
 `--force-with-lease=refs/heads/<ветка>:<sha, зафетченный при подготовке чекаута>`. Без ребейза это
-обычный fast-forward; после локального ребейза (`agents/care/mr/pipeline.py _rebase`) — замена ветки, но
+обычный fast-forward; после локального ребейза (`agents/care/mr/pipeline/rebase.py rebase_branch`) — замена ветки, но
 только если в ней с момента fetch ничего не появилось (иначе отказ «ветку двигали?», к человеку).
 Конфликт в коде решается не ребейзом, а `merge` target в ветку — чужая история не переписывается.
 `task` пушит новую ветку обычным `git push` (`agents/work.py push_branch_mr` → `services/vcs/repo.py push_branch`). Голого `--force` в коде нет;
 MCP `git_read` запрещает `--force` и флаги записи (`agents/mcp/gitlab.py _git_read`).
 
 **Lock-файлы — только скрипт или CI.** `services/vcs/repo.py touched_locks` — изменённые `*.lock` в рабочем
-дереве после хода кодера. `agents/work.py land` (gitlab_comments, jira_comments) и `fix_pipeline._code_fix` при непустом списке откатывают
+дереве после хода кодера. `agents/work.py land` (gitlab_comments, jira_comments) и `fix_pipeline code_fix` при непустом списке откатывают
 правку целиком и отдают человеку. Lock перегенерирует `config/lock/<repo>.sh` (`services/vcs/repo.py
 lock_update`) или ручная CI-джоба lock-update (`fix_pipeline._lock_update`). `bump_deps.apply`: в репе есть
 `.lock`, а скрипта нет — не пушит (❗ в канал).
@@ -69,7 +69,7 @@ lock_update`) или ручная CI-джоба lock-update (`fix_pipeline._lock
 Отчёты в канал оркестратора (`MattermostLive.post`) и коммиты — без подписи; автор коммитов —
 `git.author_name/author_email` (по умолчанию `orchestrator <orc@atom.team>`).
 
-**Апрув — только по полям GitLab.** `agents/care/mr/review.py blockers` — апрув, только если список пуст:
+**Апрув — только по полям GitLab.** `agents/care/mr/review/approve.py blockers` — апрув, только если список пуст:
 `review.approve` включён; в этом проходе 0 замечаний; не «rebase с неизвестным содержанием»; не черновик;
 нет конфликтов; блокирующие обсуждения решены; мои треды закрыты; пайплайн `success` и на текущем head;
 GitLab вернул состояние апрувов, я ещё не апрувил и мне разрешено. Свой MR (`mine`) не апрувится никогда
@@ -86,7 +86,7 @@ GitLab вернул состояние апрувов, я ещё не апрув
 
 - `gitlab_comments` — только `mine` (`agents/inbox/gitlab/queue.py select_my_mrs`).
 - `fix_pipeline` и `bump_deps` — только `mine`; исключение — явный `cli run fix_pipeline --mr <URL>`
-  (`agents/care/mr/pipeline.py select_mrs`, `targeted`). Сессия чужого MR — по MR, не по тикету (`taskctx.session_key`).
+  (`agents/care/mr/pipeline/queue.py select_mrs`, `targeted`). Сессия чужого MR — по MR, не по тикету (`taskctx.session_key`).
 - `gitlab_chat` — команды `@qwen` в тредах моих MR, где первое сообщение моё, и мои же `@qwen` в чужих MR: там
   только ответ текстом, правка (fix) — лишь в моих MR (`services/gitlab_api/queries.py`, `check_fix`).
 - Чужие MR (где я ревьюер, `review_queue`) — только ревью: замечания, сопровождение своих тредов, апрув.

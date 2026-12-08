@@ -313,19 +313,21 @@ class TestReviewPrompts(Snap):
             run_id="r1",
         )
 
-    def _run(self, R, ctx, tmp, mr_id, delta=None):
+    def _run(self, ctx, tmp, mr_id, delta=None):
+        from orchestrator.agents.care.mr.review import diff as D
+        from orchestrator.agents.care.mr.review import one as O
+
         git = lambda wt, *a: SimpleNamespace(stdout="base123456789abc\n" if a[0] == "merge-base" else "", returncode=1)
         with (
-            mock.patch.object(R, "ensure_repo", return_value=tmp),
-            mock.patch.object(R, "_git", side_effect=git),
-            mock.patch.object(R, "_delta", return_value=delta or ("none", "")),
+            mock.patch.object(O, "ensure_repo", return_value=tmp),
+            mock.patch.object(D, "_git", side_effect=git),
+            mock.patch.object(D, "delta", return_value=delta or ("none", "")),
         ):
-            return R.review_one(ctx, ctx.services.gitlab.get_mr(mr_id))
+            return O.review_one(ctx, ctx.services.gitlab.get_mr(mr_id))
 
     def test_first_review(self):
         import json
 
-        from orchestrator.agents.care.mr import review as R
         from orchestrator.tests import test_review as TR
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -342,13 +344,12 @@ class TestReviewPrompts(Snap):
                 }
             ),
         )
-        self._run(R, self._ctx(tmp, gl, eng), tmp, "g/p!5")
+        self._run(self._ctx(tmp, gl, eng), tmp, "g/p!5")
         self.check("mr_review", eng.prompts, tmp)
 
     def test_followup(self):
         import json
 
-        from orchestrator.agents.care.mr import review as R
         from orchestrator.tests import test_review as TR
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -376,7 +377,7 @@ class TestReviewPrompts(Snap):
         )
         ctx = self._ctx(tmp, gl, eng)
         ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1", "comments": 1}))
-        self._run(R, ctx, tmp, "g/p!5", delta=("commits", "Коммиты после прошлого ревью (h1..h2):\n+int c = b;"))
+        self._run(ctx, tmp, "g/p!5", delta=("commits", "Коммиты после прошлого ревью (h1..h2):\n+int c = b;"))
         self.check("mr_review_followup", eng.prompts, tmp)
 
 
@@ -479,21 +480,21 @@ class TestFixPipelinePrompts(Snap):
         return tmp, gl, git, eng, ctx
 
     def test_code_fix(self):
-        from orchestrator.agents.care.mr import pipeline as FP
+        from orchestrator.agents.care.mr.pipeline import code_fix as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: не объявлена x\nfix: объявил")
         ctx.ledger.set_state("opencode.session.ADAS-1", "ses_t")
         ctx.ledger.set_state("task.ADAS-1.seen.g/lmb!150", "oldsha000000")
         with mock.patch.object(FP.work, "land_check", return_value="") as gate:  # гейт — общий (work.land)
-            out = FP._code_fix(ctx, gl.get_mr("g/lmb!150"), [])
+            out = FP.code_fix(ctx, gl.get_mr("g/lmb!150"))
         self.check("fix_pipeline_code", eng.prompts, tmp)
         self.assertEqual(git.ops, [("commit", "fix: не объявлена x"), ("push", "fix/ADAS-1")])
         gate.assert_called_once()
-        self.assertEqual((out["pushed"], out["actions"]), (True, ["code-fix"]))
+        self.assertEqual((out.pushed, out.status), (True, "code-fix"))
         self.assertEqual(ctx.ledger.get_state("task.ADAS-1.seen.g/lmb!150"), "head1234567890")
 
     def test_merge_resolve(self):
-        from orchestrator.agents.care.mr import merge as FP
+        from orchestrator.agents.care.mr.pipeline import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("=== context ===\nконтекст\nготово")
         mr = gl.get_mr("g/lmb!150")
@@ -503,7 +504,7 @@ class TestFixPipelinePrompts(Snap):
             mock.patch.object(FP, "discard"),
             mock.patch.object(FP, "build_configured", return_value=True),
         ):
-            ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "конфликт не в lockfile")
+            ok, note = FP.merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "конфликт не в lockfile")
         self.check("fix_pipeline_merge", eng.prompts, tmp)
         self.assertEqual((ok, note), (True, "merge master: готово"))
         self.assertEqual(
@@ -522,7 +523,7 @@ class TestFixPipelinePrompts(Snap):
 
     def test_merge_attempt_marked_after_not_before(self):
         """Метка попытки — после неё: оборванная перезапуском (сборка убита) не блокирует повтор на 4 ч."""
-        from orchestrator.agents.care.mr import merge as FP
+        from orchestrator.agents.care.mr.pipeline import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("готово")
         mr = gl.get_mr("g/lmb!150")
@@ -534,16 +535,16 @@ class TestFixPipelinePrompts(Snap):
             return True, "ok"
 
         with mock.patch.object(FP, "_merge_attempt", side_effect=attempt):
-            FP._merge_resolve(ctx, mr, None, "master", "tsha1234567890", "")
+            FP.merge_resolve(ctx, mr, None, "master", "tsha1234567890", "")
         self.assertEqual(seen, [None])  # во время попытки метки нет
         self.assertIsNotNone(ctx.ledger.age("fp_merge", tag))
-        ok, note = FP._merge_resolve(ctx, mr, None, "master", "tsha1234567890", "")
+        ok, note = FP.merge_resolve(ctx, mr, None, "master", "tsha1234567890", "")
         self.assertIn("уже пробовали", note)
 
     def test_merge_red_build_gets_one_repair_turn(self):
         """navigation!254: текст слился, verify красный (смысловой конфликт) — один ход кодера с ошибками
         сборки и коммитами target, коммит правки, verify снова зелёный → пуш слияния вместе с правкой."""
-        from orchestrator.agents.care.mr import merge as FP
+        from orchestrator.agents.care.mr.pipeline import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: AW-нода слала сырой DaDebug, dev перевёл топик на POD")
         mr = gl.get_mr("g/lmb!150")
@@ -557,7 +558,7 @@ class TestFixPipelinePrompts(Snap):
                 FP, "last_build_log", return_value="t.cpp:469: Failure\nnothing was published on /x/DaDebug"
             ),
         ):
-            ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")
+            ok, note = FP.merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")
         self.check("fix_pipeline_merge_fix", [p for p in eng.prompts if "Слияние master в" in p], tmp)
         self.assertTrue(ok, note)
         self.assertIn("после слияния починил: AW-нода слала сырой DaDebug", note)
@@ -567,7 +568,7 @@ class TestFixPipelinePrompts(Snap):
         self.assertEqual(git.ops[-2], ("push", "fix/ADAS-1"))
 
     def test_merge_repair_that_does_not_help_is_not_pushed(self):
-        from orchestrator.agents.care.mr import merge as FP
+        from orchestrator.agents.care.mr.pipeline import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: что-то")
         mr = gl.get_mr("g/lmb!150")
@@ -579,7 +580,7 @@ class TestFixPipelinePrompts(Snap):
             mock.patch.object(FP, "build_configured", return_value=True),
             mock.patch.object(FP, "last_build_log", return_value="err"),
         ):
-            ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")
+            ok, note = FP.merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")
         self.assertFalse(ok)
         self.assertIn("правка кодера не помогла", note)
         self.assertNotIn(("push", "fix/ADAS-1"), git.ops)

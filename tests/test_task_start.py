@@ -28,18 +28,18 @@ class TestStartTicket(unittest.TestCase):
 
     def test_backlog_goes_in_progress(self):
         ctx = self._ctx()
-        T._start_ticket(ctx, "ADAS-1", {"status": "Backlog", "status_category": "new"})
+        T.start_ticket(ctx, "ADAS-1", {"status": "Backlog", "status_category": "new"})
         self.assertEqual(self.jira.transitions, [("ADAS-1", "В работе")])
 
     def test_in_progress_or_review_untouched(self):
         ctx = self._ctx()
-        T._start_ticket(ctx, "ADAS-1", {"status": "В работе", "status_category": "indeterminate"})
-        T._start_ticket(ctx, "ADAS-2", {"status": "In Review", "status_category": "indeterminate"})
+        T.start_ticket(ctx, "ADAS-1", {"status": "В работе", "status_category": "indeterminate"})
+        T.start_ticket(ctx, "ADAS-2", {"status": "In Review", "status_category": "indeterminate"})
         self.assertEqual(self.jira.transitions, [])
 
     def test_autonomy_ask_keeps_status(self):
         ctx = self._ctx({"autonomy": {"ticket_status": {"owner": "ask"}}})
-        T._start_ticket(ctx, "ADAS-1", {"status": "Backlog", "status_category": "new"})
+        T.start_ticket(ctx, "ADAS-1", {"status": "Backlog", "status_category": "new"})
         self.assertEqual(self.jira.transitions, [])
 
     def test_jira_failure_does_not_stop_task(self):
@@ -49,7 +49,7 @@ class TestStartTicket(unittest.TestCase):
             raise RuntimeError("нет перехода")
 
         self.jira.transition = boom
-        T._start_ticket(ctx, "ADAS-1", {"status": "Backlog"})  # без исключения
+        T.start_ticket(ctx, "ADAS-1", {"status": "Backlog"})  # без исключения
 
 
 if __name__ == "__main__":

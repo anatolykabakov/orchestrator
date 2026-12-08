@@ -61,7 +61,7 @@ def landable(led, key: str) -> bool:
     return bool(pending) and all(ok(s) for s in pending)
 
 
-def _remember_plan(ctx, key: str, plan: dict, results: list[dict], sig: str) -> None:
+def remember_plan(ctx, key: str, plan: dict, results: list[dict], sig: str) -> None:
     """План задачи и итог каждого шага (статус с патчем правки, MR) — для продолжения (continuation). Продолжение
     обновляет итог только своих шагов (i — место шага в полном плане)."""
     slim = [{k: r.get(k) for k in ("repo", "status", "mr", "summary") if r.get(k)} for r in results]
@@ -160,7 +160,7 @@ def _comments(tk: dict, limit: int = 15) -> str:
     return "\n\n".join(out) or "(нет)"
 
 
-def _turn(ctx, prompt, *, sid, agent, tag, eng):
+def turn(ctx, prompt, *, sid, agent, tag, eng):
     """Ход в сессии задачи (agents/work.turn); неразобранный ответ — {}."""
     data, new = work.turn(ctx, eng, prompt, sid, agent, tag, finish_now=True)
     return data or {}, new or sid
@@ -259,7 +259,6 @@ def _mr_branch_note(ctx, key: str, project: str) -> str:
     )
 
 
-
 _REPO = re.compile(r"\s*`?([\w.-]+(?:/[\w.-]+)+)")
 
 
@@ -269,9 +268,23 @@ def repo_path(repo: str) -> str:
     m = _REPO.match(repo or "")
     return m.group(1) if m else (repo or "").strip()
 
+
 def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     """Ход 1 (orc-reader): подготовка — тип, опорные факты, шаги с done_when.
     → ({type, deliverable, context, analysis, steps, needs, jira_comment}, sid)."""
+    data, sid = turn(ctx, _plan_prompt(ctx, tk, sid, eng), sid=sid, agent=READER, tag="plan", eng=eng)
+    if not isinstance(data, dict) or not (
+        data.get("steps") or data.get("jira_comment") or data.get("needs") or data.get("deliverable")
+    ):
+        # пустой ответ хода (таймаут, сбой, неразобранный JSON) — не «шагов нет»: раньше в тред уходило «итог в
+        # комментарии тикета», а комментария не было (ADAS-52487). Ошибка → очередь work повторит / ❗ к тебе
+        raise RuntimeError(f"{tk['key']}: план не получился — ответ модели пуст или не разобран")
+    return _parse_plan(data), sid
+
+
+def _plan_prompt(ctx, tk: dict, sid: str, eng) -> str:
+    """Промпт хода плана: тикет, комментарии и тред, каталоги реп (с веткой MR задачи), рунбуки, открытые MR,
+    блок про проезды — только задачам с бэгами."""
     checkouts = ctx.settings.get("checkouts", {}) or {}
     repos = "\n".join(
         f"- {p} → {repo_dir(ctx, _plan_path(ctx, p))}/{_where(ctx, p)}{_mr_branch_note(ctx, tk['key'], p)}"
@@ -288,37 +301,28 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
         ]
     )
     bagged = bool(_BAG.search(txt) or re.search(r"(?i)\bbag|бэг|проезд", txt))
-    data, sid = _turn(
-        ctx,
-        prompts.render(
-            "task.plan",
-            tools=(handoff_note(ctx, session_key(ticket=tk["key"])) if not sid else "")
-            + prompts.tools_note(resumed(eng, sid)),
-            runbook=_runbook_index(ctx),
-            key=tk["key"],
-            status=tk.get("status", "?"),
-            summary=tk.get("summary", ""),
-            description=_wiki((tk.get("description") or "(пусто)").strip()),
-            comments=_comments(tk),
-            thread=prompts.block(prompts.render("task.thread", thread=tk["thread"])) if tk.get("thread") else "",
-            ws=workspace(ctx),
-            repos=repos or "- (см. каталоги cwd)",
-            bags=(prompts.text("task.plan_bags") if bagged else "")
-            + (prompts.render("task.plan_passports", passports=tk["bag_passports"]) if tk.get("bag_passports") else ""),
-            bags_facts=prompts.text("task.plan_bags_facts") + "\n" if bagged else "",
-            open_mrs=open_mrs_block(ctx, tk["key"], txt),
-        ),
-        sid=sid,
-        agent=READER,
-        tag="plan",
-        eng=eng,
+    return prompts.render(
+        "task.plan",
+        tools=(handoff_note(ctx, session_key(ticket=tk["key"])) if not sid else "")
+        + prompts.tools_note(resumed(eng, sid)),
+        runbook=_runbook_index(ctx),
+        key=tk["key"],
+        status=tk.get("status", "?"),
+        summary=tk.get("summary", ""),
+        description=_wiki((tk.get("description") or "(пусто)").strip()),
+        comments=_comments(tk),
+        thread=prompts.block(prompts.render("task.thread", thread=tk["thread"])) if tk.get("thread") else "",
+        ws=workspace(ctx),
+        repos=repos or "- (см. каталоги cwd)",
+        bags=(prompts.text("task.plan_bags") if bagged else "")
+        + (prompts.render("task.plan_passports", passports=tk["bag_passports"]) if tk.get("bag_passports") else ""),
+        bags_facts=prompts.text("task.plan_bags_facts") + "\n" if bagged else "",
+        open_mrs=open_mrs_block(ctx, tk["key"], txt),
     )
-    if not isinstance(data, dict) or not (
-        data.get("steps") or data.get("jira_comment") or data.get("needs") or data.get("deliverable")
-    ):
-        # пустой ответ хода (таймаут, сбой, неразобранный JSON) — не «шагов нет»: раньше в тред уходило «итог в
-        # комментарии тикета», а комментария не было (ADAS-52487). Ошибка → очередь work повторит / ❗ к тебе
-        raise RuntimeError(f"{tk['key']}: план не получился — ответ модели пуст или не разобран")
+
+
+def _parse_plan(data: dict) -> dict:
+    """Ответ хода плана → план: шаг правки с items — по шагу на подпункт; тип не сказан — по шагам."""
     steps = []
     for s in data.get("steps") or []:
         if not isinstance(s, dict):
@@ -339,17 +343,16 @@ def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     kind = str(data.get("type", "") or "").strip().lower()
     if kind not in ("analysis", "bugfix", "feature"):  # не сказал — по шагам: есть репа → правка
         kind = "bugfix" if any(s["repo"] for s in steps) else "analysis"
-    plan = {
+    return {
         "type": kind,
         "deliverable": str(data.get("deliverable", "") or "").strip(),
         "context": context,
-        "analysis": context,  # тело MR (_land)
+        "analysis": context,  # тело MR (land_repo)
         "steps": steps,
         "needs": str(data.get("needs", "") or "").strip(),
         "jira_comment": str(data.get("jira_comment", "") or "").strip(),
         "verdict": "",
     }
-    return plan, sid
 
 
 def _unclosed(steps: list[dict], got: dict) -> list[int]:
@@ -380,7 +383,7 @@ def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], st
     lines = "\n".join(
         f"#{s['n']} {s['action']}" + (f" — готово, когда: {s['done_when']}" if s["done_when"] else "") for s in steps
     )
-    data, sid = _turn(
+    data, sid = turn(
         ctx,
         prompts.render(
             "task.solve",
@@ -394,29 +397,10 @@ def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], st
         tag="solve",
         eng=eng,
     )
-    got = _solve_parse(data)
-    for i in range(int(ctx.settings.get("task.max_nudges", 1))):
-        missing = _unclosed(steps, got)
-        if not missing:
-            break
-        why = "; ".join(
-            f"#{n}: {'нет evidence' if (got.get(n) or {}).get('result') else 'нет результата'}" for n in missing
-        )
-        ctx.log.info(f"task {key}: шаги {missing} не закрыты — доводка ({i + 1})")
-        more, sid = _turn(
-            ctx,
-            prompts.render("task.nudge", missing=", ".join(f"#{n}" for n in missing), why=why),
-            sid=sid,
-            agent=READER,
-            tag=f"nudge{i + 1}",
-            eng=eng,
-        )
-        if more:
-            got.update({n: r for n, r in _solve_parse(more).items() if r.get("result")})
-            data = {**data, **{k: v for k, v in more.items() if k in ("verdict", "jira_comment") and v}}
+    got, data, sid = _nudge(ctx, key, steps, _solve_parse(data), data, sid, eng)
     plan["verdict"] = str(data.get("verdict", "") or "").strip()
-    comment = str(data.get("jira_comment", "") or "").strip()
     missing = _unclosed(steps, got)
+    comment = str(data.get("jira_comment", "") or "").strip()
     if missing and comment:
         comment += "\n\nНе сделано: " + "; ".join(
             f"шаг {n} — {next(s['action'] for s in steps if s['n'] == n)}" for n in missing
@@ -434,6 +418,31 @@ def solve_turn(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], st
         for s in steps
     ]
     return results, sid
+
+
+def _nudge(ctx, key: str, steps: list[dict], got: dict, data: dict, sid: str, eng) -> tuple[dict, dict, str]:
+    """Шаги без result / evidence — до task.max_nudges реплик «доделай» той же сессией → (результаты по шагам,
+    ответ с последним вердиктом и jira_comment, сессия)."""
+    for i in range(int(ctx.settings.get("task.max_nudges", 1))):
+        missing = _unclosed(steps, got)
+        if not missing:
+            break
+        why = "; ".join(
+            f"#{n}: {'нет evidence' if (got.get(n) or {}).get('result') else 'нет результата'}" for n in missing
+        )
+        ctx.log.info(f"task {key}: шаги {missing} не закрыты — доводка ({i + 1})")
+        more, sid = turn(
+            ctx,
+            prompts.render("task.nudge", missing=", ".join(f"#{n}" for n in missing), why=why),
+            sid=sid,
+            agent=READER,
+            tag=f"nudge{i + 1}",
+            eng=eng,
+        )
+        if more:
+            got.update({n: r for n, r in _solve_parse(more).items() if r.get("result")})
+            data = {**data, **{k: v for k, v in more.items() if k in ("verdict", "jira_comment") and v}}
+    return got, data, sid
 
 
 def open_mrs_block(ctx, key: str, text: str = "", files_max: int = 8) -> str:

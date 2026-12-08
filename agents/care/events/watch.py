@@ -1,21 +1,20 @@
-"""watch — опросчик моей работы (GitLab, Jira) → события (core/events); events — диспетчер; обработчики сценариев.
+"""watch — опросчик моей работы (GitLab, Jira) → события (core/events). Обработчики — care/events/handlers.
 
-Снимок моих открытых MR и тикетов сравнивается с прошлым (state watch.mr.<id> / watch.ticket.<KEY>); разница —
-события: новый head, статус CI, статус мержа, MR влит/закрыт, тикет появился / сменил статус / ушёл. Первый снимок
-событий не даёт (иначе после перезапуска — лавина «новых»), кроме mr.new / ticket.new для действительно новых.
-
-Обработчики:
-- mr.head → откат пина сабмодуля (care/scenarios.check) — вместо отдельного опроса;
-- mr.merged → задачи, которые ждали этот MR (care/task_wait), продолжаются сразу, а не через 30 мин;
-- изменения тикета / MR тикета → пересчёт шагов «до закрытия» (care/close_plan.one, без хода модели, если есть MR).
+Снимок моих открытых MR, MR на ревью и тикетов сравнивается с прошлым (state watch.mr.<id> / watch.rv.<id> /
+watch.ticket.<KEY>); разница — события. Правила:
+* первый снимок событий не даёт (иначе после перезапуска — лавина «новых»), кроме mr.new / ticket.new для новых;
+* транзитный статус мержа (checking, unchecked…) не событие и не запоминается — GitLab пересчитывает;
+* MR пропал из снимка — событие, только если GitLab подтвердил «влит» / «закрыт» (сбой опроса — не «всё ушло»);
+* пустой список тикетов — не «все ушли»;
+* повторный переход (ещё раз красный CI, ещё раз тот же статус) — новое событие: в ключе номер изменения seq;
+* dry — события только в лог, снимок не пишется.
 """
 
 from __future__ import annotations
 
-import re
-
 import json
 import time
+from dataclasses import dataclass, field
 
 from orchestrator.core import events
 from orchestrator.services import units
@@ -24,26 +23,24 @@ MY_OPEN = "assignee = currentUser() AND statusCategory != Done ORDER BY updated 
 _TRANSIENT_MERGE = {"checking", "unchecked", "preparing", "approvals_syncing"}  # GitLab пересчитывает — не событие
 
 
-def _get(ctx, key: str) -> dict | None:
-    raw = ctx.ledger.get_state(key, None)
-    if raw is None:
-        return None
-    try:
-        return json.loads(raw or "{}")
-    except ValueError:
-        return {}
+@dataclass
+class Event:
+    """Аргументы core/events.emit: источник, единица работы, вид, ключ дедупа, данные, строка в журнал, ссылка."""
 
-
-def _put(ctx, key: str, val: dict | None) -> None:
-    if not ctx.dry_run:
-        ctx.ledger.set_state(key, json.dumps(val, ensure_ascii=False) if val is not None else "")
+    source: str
+    unit: str
+    kind: str
+    key: str
+    payload: dict = field(default_factory=dict)
+    text: str = ""
+    link: str = ""
 
 
 def poll(ctx, _p) -> dict:
     gl, jira = ctx.services.gitlab, ctx.services.jira
     n = 0
     try:
-        mrs = [m for m in (gl.open_mrs()) if m.get("mine")]
+        mrs = [m for m in gl.open_mrs() if m.get("mine")]
     except Exception as e:  # noqa: BLE001
         ctx.log.info(f"watch: MR не прочитаны ({type(e).__name__})")
         mrs = None
@@ -64,129 +61,106 @@ def poll(ctx, _p) -> dict:
     return {"events": n}
 
 
+def dispatch(ctx, _p) -> dict:
+    out = events.dispatch(ctx)
+    if out:
+        ctx.log.info(f"events: обработано {len(out)}: " + ", ".join(f"{e['kind']} {e['unit']}" for e in out[:8]))
+    return {"handled": len(out)}
+
+
+# --- мои MR ------------------------------------------------------------------------------------------------------
 def _watch_mrs(ctx, gl, mrs: list[dict]) -> int:
-    n = 0
     first = ctx.ledger.get_state("watch.started.mr", None) is None
-    seen = set()
+    n = 0
     for m in mrs:
-        seen.add(m["id"])
-        unit = units.unit(m)
-        now = {
-            "sha": m.get("sha", ""),
-            "pipeline": (m.get("pipeline") or {}).get("status", ""),
-            "merge": m.get("merge_status", ""),
-            "notes": m.get("notes_count"),
-            "title": m.get("title", ""),
-            "unit": unit,
-        }
         key = f"watch.mr.{m['id']}"
-        old = _get(ctx, key)
+        old, now = _get(ctx, key), _mr_snapshot(m)
         changed = old is not None and any(now[f] != old.get(f) for f in ("sha", "pipeline", "merge"))
-        now["seq"] = (old or {}).get("seq", 0) + (
-            1 if changed else 0
-        )  # номер изменения: повторный переход — новое событие
-        short, url = m["id"].rsplit("/", 1)[-1], m.get("web_url", "")
-        if old is None:
-            if not first:
-                n += bool(
-                    events.emit(
-                        ctx,
-                        "MR",
-                        unit,
-                        "mr.new",
-                        f"mr.new:{m['id']}",
-                        {"mr": _mr(m)},
-                        f"{short}: новый MR «{now['title'][:60]}»",
-                        url,
-                    )
-                )
-        else:
-            if now["sha"] and now["sha"] != old.get("sha"):
-                n += bool(
-                    events.emit(
-                        ctx,
-                        "MR",
-                        unit,
-                        "mr.head",
-                        f"mr.head:{m['id']}:{now['sha']}",
-                        {"mr": _mr(m)},
-                        f"{short}: новый head {now['sha'][:9]}",
-                        url,
-                    )
-                )
-            if now["pipeline"] and now["pipeline"] != old.get("pipeline"):
-                n += bool(
-                    events.emit(
-                        ctx,
-                        "CI",
-                        unit,
-                        "mr.pipeline",
-                        f"mr.pipeline:{m['id']}:{now['sha']}:{now['pipeline']}:{now['seq']}",
-                        {"mr": _mr(m), "status": now["pipeline"], "was": old.get("pipeline", "")},
-                        f"{short}: CI {old.get('pipeline') or '—'} → {now['pipeline']}",
-                        url,
-                    )
-                )
-            if now["notes"] is not None and old.get("notes") is not None and now["notes"] > old["notes"]:
-                n += bool(
-                    events.emit(
-                        ctx,
-                        "MR",
-                        unit,
-                        "mr.note",
-                        f"mr.note:{m['id']}:{now['notes']}",
-                        {"mr": _mr(m)},
-                        f"{short}: новых реплик {now['notes'] - old['notes']}",
-                        url,
-                    )
-                )
-            if now["merge"] in _TRANSIENT_MERGE:
-                # 26.11 (ревью сессий): mergeable ↔ checking ↔ mergeable — ~40 событий за неделю, каждое будило
-                # fix-pipeline и refresh_close в Jira (429). Транзитный статус не запоминаем и не эмитим
-                now["merge"] = old.get("merge", "")
-            if now["merge"] and now["merge"] != old.get("merge"):
-                n += bool(
-                    events.emit(
-                        ctx,
-                        "MR",
-                        unit,
-                        "mr.merge_status",
-                        f"mr.merge:{m['id']}:{now['sha']}:{now['merge']}:{now['seq']}",
-                        {"mr": _mr(m), "status": now["merge"], "was": old.get("merge", "")},
-                        f"{short}: мерж {old.get('merge') or '—'} → {now['merge']}",
-                        url,
-                    )
-                )
+        now["seq"] = (old or {}).get("seq", 0) + int(changed)  # номер изменения: повторный переход — новое событие
+        if old is not None and now["merge"] in _TRANSIENT_MERGE:
+            # 26.11 (ревью сессий): mergeable ↔ checking ↔ mergeable — ~40 событий за неделю, каждое будило
+            # fix-pipeline и refresh_close в Jira (429). Транзитный статус не запоминаем и не эмитим
+            now["merge"] = old.get("merge", "")
+        n += _emit(ctx, _mr_events(m, old, now) if old is not None else [] if first else [_mr_new(m, now)])
         _put(ctx, key, now)
+    n += _emit(ctx, _gone_mrs(ctx, gl, {m["id"] for m in mrs}))
+    if first and not ctx.dry_run:
+        ctx.ledger.set_state("watch.started.mr", "1")
+    return n
+
+
+def _mr_snapshot(m: dict) -> dict:
+    return {
+        "sha": m.get("sha", ""),
+        "pipeline": (m.get("pipeline") or {}).get("status", ""),
+        "merge": m.get("merge_status", ""),
+        "notes": m.get("notes_count"),
+        "title": m.get("title", ""),
+        "unit": units.unit(m),
+    }
+
+
+def _mr_new(m: dict, now: dict) -> Event:
+    short = m["id"].rsplit("/", 1)[-1]
+    text = f"{short}: новый MR «{now['title'][:60]}»"
+    return Event("MR", now["unit"], "mr.new", f"mr.new:{m['id']}", {"mr": _mr(m)}, text, m.get("web_url", ""))
+
+
+def _mr_events(m: dict, old: dict, now: dict) -> list[Event]:
+    """Изменения MR против прошлого снимка → события: head, CI, реплики, статус мержа."""
+    mid, sha, seq = m["id"], now["sha"], now["seq"]
+    short = mid.rsplit("/", 1)[-1]
+
+    def ev(kind, key, text, source="MR", **extra):
+        return Event(source, now["unit"], kind, key, {"mr": _mr(m), **extra}, text, m.get("web_url", ""))
+
+    out = []
+    if sha and sha != old.get("sha"):
+        out.append(ev("mr.head", f"mr.head:{mid}:{sha}", f"{short}: новый head {sha[:9]}"))
+    ci, was_ci = now["pipeline"], old.get("pipeline", "")
+    if ci and ci != was_ci:
+        text = f"{short}: CI {was_ci or '—'} → {ci}"
+        out.append(ev("mr.pipeline", f"mr.pipeline:{mid}:{sha}:{ci}:{seq}", text, "CI", status=ci, was=was_ci))
+    if now["notes"] is not None and old.get("notes") is not None and now["notes"] > old["notes"]:
+        out.append(
+            ev("mr.note", f"mr.note:{mid}:{now['notes']}", f"{short}: новых реплик {now['notes'] - old['notes']}")
+        )
+    merge, was_merge = now["merge"], old.get("merge", "")
+    if merge and merge != was_merge:
+        text = f"{short}: мерж {was_merge or '—'} → {merge}"
+        out.append(ev("mr.merge_status", f"mr.merge:{mid}:{sha}:{merge}:{seq}", text, status=merge, was=was_merge))
+    return out
+
+
+def _gone_mrs(ctx, gl, seen: set[str]) -> list[Event]:
+    """MR из прошлых снимков, которых нет в текущем: влит / закрыт — событие и снимок снят; открыт (сбой опроса,
+    снят assignee) — база остаётся."""
+    out = []
     for skey, val in ctx.ledger.states("watch.mr.").items():
         mid = skey[len("watch.mr.") :]
         if not val or mid in seen:
             continue
-        old = _get(ctx, skey) or {}
         proj, _, iid = mid.rpartition("!")
         try:
             state = (gl.mr_state(proj, int(iid)) or {}).get("state", "")
         except Exception:  # noqa: BLE001
             continue
         if state not in ("merged", "closed"):
-            continue  # открыт, просто не попал в снимок (сбой опроса, снят assignee) — база остаётся
-        n += bool(
-            events.emit(
-                ctx,
-                "MR",
-                old.get("unit") or f"mr:{mid}",
-                f"mr.{state}",
-                f"mr.{state}:{mid}",
-                {"mr": {"id": mid, "project": proj}},
-                f"{mid.rsplit('/', 1)[-1]}: {'влит' if state == 'merged' else 'закрыт без мержа'}",
-            )
-        )
+            continue
+        unit = (_get(ctx, skey) or {}).get("unit") or f"mr:{mid}"
+        text = f"{mid.rsplit('/', 1)[-1]}: {'влит' if state == 'merged' else 'закрыт без мержа'}"
+        out.append(Event("MR", unit, f"mr.{state}", f"mr.{state}:{mid}", {"mr": {"id": mid, "project": proj}}, text))
         _put(ctx, skey, None)
-    if first and not ctx.dry_run:
-        ctx.ledger.set_state("watch.started.mr", "1")
-    return n
+    return out
 
 
+def _mr(m: dict) -> dict:
+    return {
+        k: m[k] for k in ("id", "project", "branch", "target", "title", "web_url", "mine", "sha", "author") if k in m
+    }
+
+
+# --- MR, где я ревьюер ---------------------------------------------------------------------------------------------
 def _watch_review(ctx, gl) -> int:
     """MR, где я ревьюер, — одним списочным запросом (sha, число реплик): новый head / реплика → mr.review
     (mr-review берёт только эти MR, а не всю очередь)."""
@@ -206,26 +180,19 @@ def _watch_review(ctx, gl) -> int:
         now = {"sha": r.get("sha", ""), "notes": int(r.get("user_notes_count") or 0)}
         if old is not None and (now["sha"] != old.get("sha") or now["notes"] > int(old.get("notes") or 0)):
             what = "новый head" if now["sha"] != old.get("sha") else "новая реплика"
-            n += bool(
-                events.emit(
-                    ctx,
-                    "MR",
-                    f"mr:{mid}",
-                    "mr.review",
-                    f"mr.review:{mid}:{now['sha']}:{now['notes']}",
-                    {"mr": {"id": mid, "mine": False, "web_url": r.get("web_url", "")}},
-                    f"{mid.rsplit('/', 1)[-1]} (ревью): {what}",
-                    r.get("web_url", ""),
-                )
-            )
+            mr = {"id": mid, "mine": False, "web_url": r.get("web_url", "")}
+            text = f"{mid.rsplit('/', 1)[-1]} (ревью): {what}"
+            dedup = f"mr.review:{mid}:{now['sha']}:{now['notes']}"
+            ev = Event("MR", f"mr:{mid}", "mr.review", dedup, {"mr": mr}, text, mr["web_url"])
+            n += _emit(ctx, [ev])
         _put(ctx, key, now)
     return n
 
 
+# --- мои тикеты --------------------------------------------------------------------------------------------------
 def _watch_tickets(ctx, tickets: list[dict]) -> int:
-    n = 0
     first = ctx.ledger.get_state("watch.started.ticket", None) is None
-    seen = set()
+    n, seen = 0, set()
     for t in tickets:
         key = t.get("key") or t.get("id")
         if not key:
@@ -234,68 +201,57 @@ def _watch_tickets(ctx, tickets: list[dict]) -> int:
         skey = f"watch.ticket.{key}"
         old = _get(ctx, skey)
         now = {"status": t.get("status", ""), "title": t.get("summary", ""), "updated": t.get("updated", "")}
-        now["seq"] = (old or {}).get("seq", 0) + (1 if old is not None and now["status"] != old.get("status") else 0)
+        now["seq"] = (old or {}).get("seq", 0) + int(old is not None and now["status"] != old.get("status"))
         if old is None:
-            if not first:
-                n += bool(
-                    events.emit(
-                        ctx,
-                        "Jira",
-                        key,
-                        "ticket.new",
-                        f"ticket.new:{key}:{_stamp()}",
-                        {"ticket": key},
-                        f"новая задача на мне: «{now['title'][:60]}» [{now['status']}]",
-                    )
-                )
-        elif (
-            now["updated"]
-            and old.get("updated")
-            and now["updated"] != old.get("updated")
-            and not (now["status"] and now["status"] != old.get("status"))
-        ):
-            n += bool(  # правка тикета (комментарий, поля) — jira-comments посмотрит только его
-                events.emit(
-                    ctx,
-                    "Jira",
-                    key,
-                    "ticket.updated",
-                    f"ticket.updated:{key}:{now['updated']}",
-                    {"ticket": key},
-                    "тикет обновлён",
-                )
-            )
-        if old is not None and now["status"] and now["status"] != old.get("status"):
-            n += bool(
-                events.emit(
-                    ctx,
-                    "Jira",
-                    key,
-                    "ticket.status",
-                    f"ticket.status:{key}:{now['status']}:{now['seq']}",
-                    {"ticket": key, "status": now["status"], "was": old.get("status", "")},
-                    f"статус {old.get('status') or '—'} → {now['status']}",
-                )
-            )
+            text = f"новая задача на мне: «{now['title'][:60]}» [{now['status']}]"
+            evs = [] if first else [_ticket_event(key, "ticket.new", f"ticket.new:{key}:{_stamp()}", text)]
+        else:
+            evs = _ticket_events(key, old, now)
+        n += _emit(ctx, evs)
         _put(ctx, skey, now)
-    for skey, val in ctx.ledger.states("watch.ticket.").items() if tickets else []:  # пустой ответ — не «всё ушло»
-        key = skey[len("watch.ticket.") :]
-        if val and key not in seen:
-            n += bool(
-                events.emit(
-                    ctx,
-                    "Jira",
-                    key,
-                    "ticket.gone",
-                    f"ticket.gone:{key}:{_stamp()}",
-                    {"ticket": key},
-                    "задача закрыта или снята с меня",
-                )
-            )
-            _put(ctx, skey, None)
+    if tickets:  # пустой ответ — не «всё ушло»
+        n += _emit(ctx, _gone_tickets(ctx, seen))
     if first and not ctx.dry_run:
         ctx.ledger.set_state("watch.started.ticket", "1")
     return n
+
+
+def _ticket_events(key: str, old: dict, now: dict) -> list[Event]:
+    """Правка тикета (комментарий, поля — jira-comments посмотрит только его) или смена статуса."""
+    status, was = now["status"], old.get("status", "")
+    out = []
+    if (
+        now["updated"]
+        and old.get("updated")
+        and now["updated"] != old.get("updated")
+        and not (status and status != was)
+    ):
+        out.append(_ticket_event(key, "ticket.updated", f"ticket.updated:{key}:{now['updated']}", "тикет обновлён"))
+    if status and status != was:
+        key2, text = f"ticket.status:{key}:{status}:{now['seq']}", f"статус {was or '—'} → {status}"
+        out.append(_ticket_event(key, "ticket.status", key2, text, status=status, was=was))
+    return out
+
+
+def _ticket_event(key: str, kind: str, dedup: str, text: str, **extra) -> Event:
+    return Event("Jira", key, kind, dedup, {"ticket": key, **extra}, text)
+
+
+def _gone_tickets(ctx, seen: set[str]) -> list[Event]:
+    out = []
+    for skey, val in ctx.ledger.states("watch.ticket.").items():
+        key = skey[len("watch.ticket.") :]
+        if val and key not in seen:
+            text = "задача закрыта или снята с меня"
+            out.append(_ticket_event(key, "ticket.gone", f"ticket.gone:{key}:{_stamp()}", text))
+            _put(ctx, skey, None)
+    return out
+
+
+# --- общее -------------------------------------------------------------------------------------------------------
+def _emit(ctx, evs: list[Event]) -> int:
+    """События → ledger (дедуп по ключу) → сколько встало новых."""
+    return sum(bool(events.emit(ctx, e.source, e.unit, e.kind, e.key, e.payload, e.text, e.link)) for e in evs)
 
 
 def _stamp() -> str:
@@ -303,147 +259,16 @@ def _stamp() -> str:
     return str(int(time.time()))
 
 
-def _mr(m: dict) -> dict:
-    return {
-        k: m[k] for k in ("id", "project", "branch", "target", "title", "web_url", "mine", "sha", "author") if k in m
-    }
+def _get(ctx, key: str) -> dict | None:
+    raw = ctx.ledger.get_state(key, None)
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw or "{}")
+    except ValueError:
+        return {}
 
 
-def dispatch(ctx, _p) -> dict:
-    out = events.dispatch(ctx)
-    if out:
-        ctx.log.info(f"events: обработано {len(out)}: " + ", ".join(f"{e['kind']} {e['unit']}" for e in out[:8]))
-    return {"handled": len(out)}
-
-
-# --- обработчики ---------------------------------------------------------------------------------------------
-@events.on("mr.head")
-def pins_on_head(ctx, ev) -> str:
-    from orchestrator.agents.care.mr.scenarios import check
-
-    mr = ev["payload"].get("mr") or {}
-    if not mr.get("sha") or ctx.ledger.done("scenario.pins", f"{mr['id']}@{mr['sha']}"):
-        return ""
-    r = check(ctx, mr)
-    return f"откатов пина {r.get('rollbacks', 0)}" if r.get("rollbacks") else ""
-
-
-WAKE = {  # событие → какие джобы будить (мой MR / MR на ревью / тикет)
-    "mr.head": ("precheck", "fix-pipeline", "task-review"),
-    "mr.new": ("precheck", "fix-pipeline", "gitlab-comments", "task-review"),
-    "mr.note": ("gitlab-comments",),
-    "mr.pipeline": ("fix-pipeline",),
-    "mr.merge_status": ("fix-pipeline",),
-    "mr.review": ("mr-review",),
-    "ticket.updated": ("jira-comments",),
-    "ticket.new": ("jira-comments", "task-review"),
-}
-
-
-@events.on("mr.head")
-@events.on("mr.new")
-@events.on("mr.note")
-@events.on("mr.pipeline")
-@events.on("mr.merge_status")
-@events.on("mr.review")
-@events.on("ticket.updated")
-@events.on("ticket.new")
-def wake_jobs(ctx, ev) -> str:
-    """Событие → джобы, которым есть что делать: MR — по его id, задача — по тикету (agents/care/wake)."""
-    from orchestrator.agents.care.events import wake
-
-    mr = (ev.get("payload") or {}).get("mr") or {}
-    unit = ev.get("unit") or ""
-    woke = []
-    for job in WAKE.get(ev["kind"], ()):
-        key = unit if job in ("task-review", "jira-comments") else mr.get("id", "")
-        if job == "task-review" and not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", key or ""):
-            continue
-        if key:
-            wake.poke(ctx, job, key)
-            woke.append(job)
-    return ""
-
-
-@events.on("mr.merged")
-def resume_waiting(ctx, ev) -> str:
-    """MR влит → пререквизиты «мерж» с этим MR закрыты (у всех задач); всё выполнено — продолжение задачи."""
-    from orchestrator.agents.care.tickets import open_items as OI
-
-    mid = (ev["payload"].get("mr") or {}).get("id") or ev["key"].split(":", 1)[-1]
-    resumed = 0
-    for unit in list(units.scan(ctx.ledger, "open")):
-        hit = [p for p in OI.open_list(ctx.ledger, unit) if p["kind"] == "merge" and p["ref"] == mid]
-        for p in hit:
-            OI.close(ctx, unit, p["id"], "влит")
-        if hit:
-            resumed += OI.maybe_resume(ctx, unit, [f"мерж {mid}"])
-    return f"продолжено задач {resumed}" if resumed else ""
-
-
-@events.on("mr.bump")
-def resume_on_bump(ctx, ev) -> str:
-    """Поднят пин пакета в MR задачи → пререквизит «пакет» закрыт; всё выполнено — продолжение задачи.
-    ADAS-52713: пин adas-spec подняли до mr-159, детектор input_status в !182 ждал именно его."""
-    from orchestrator.agents.care.tickets import open_items as OI
-
-    key = ev.get("unit") or ""
-    if not key or key.startswith("mr:"):
-        return ""
-    names = {(d.get("name") or "").lower(): d for d in ev["payload"].get("deps") or []}
-    done = []
-    for p in OI.open_list(ctx.ledger, key):
-        d = names.get(p["ref"].lower()) if p["kind"] == "package" else None
-        if d:
-            note = f"{d['name']} → {d['ver']}" + (f"@{d['chan']}" if d.get("chan") else "")
-            OI.close(ctx, key, p["id"], note)
-            done.append(f"поднят пин {note}")
-    return "продолжение задачи в очереди" if done and OI.maybe_resume(ctx, key, done) else ""
-
-
-@events.on("mr.pipeline")
-def resume_on_build(ctx, ev) -> str:
-    """Пайплайн MR задачи прошёл → её пререквизиты «сборка пакета» (build, и manual «ждём мержа и тега» про этот пакет)
-    проверяются сразу, не через полчаса open-items; всё выполнено — продолжение задачи (пин на сборку — care/dep_pin).
-    26.11 ADAS-55566: rc!1 опубликовал сборку, задача ждала команды."""
-    from orchestrator.agents.care.tickets import open_items as OI
-
-    unit = ev.get("unit") or ""
-    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", unit):
-        return ""
-    done = []
-    for p in OI.open_list(ctx.ledger, unit):
-        if p["kind"] in ("build", "manual") and p.get("blocks"):
-            note = OI.check_one(ctx, unit, p)
-            if note and OI.close(ctx, unit, p["id"], note):  # закрыл другой — не наше «дождались»
-                done.append(note)
-    return "продолжение задачи в очереди" if done and OI.maybe_resume(ctx, unit, done) else ""
-
-
-@events.on("ticket.status")
-@events.on("mr.pipeline")
-@events.on("mr.merge_status")
-@events.on("mr.merged")
-def refresh_close(ctx, ev) -> str:
-    from orchestrator.agents.care.tickets import close_plan
-
-    unit = ev.get("unit") or ""
-    if not unit or unit.startswith("mr:"):
-        return ""
-    row = next((r for r in ctx.services.jira.search(f"key = {unit}", limit=1)), None)
-    if not row or row.get("status_category") == "done":
-        return ""
-    epic = row.get("type") == "Epic"
-    r = close_plan.one(ctx, {**row, "kind": "epic" if epic else "task", **({"mine": True} if epic else {})})
-    return f"шагов до закрытия {len(r.get('steps') or [])}"
-
-
-@events.on("ticket.gone")
-def forget_close(ctx, ev) -> str:
-    """Задача закрыта или снята с меня — её шаги до закрытия больше не мои (дайджест их не показывает)."""
-    unit = ev.get("unit") or ""
-    if units.get(ctx.ledger, unit, "close"):
-        units.put(ctx.ledger, unit, "close", None, dry=ctx.dry_run)
-        units.put(ctx.ledger, unit, "close_model", None, dry=ctx.dry_run)
-        return "шаги до закрытия сняты"
-    return ""
+def _put(ctx, key: str, val: dict | None) -> None:
+    if not ctx.dry_run:
+        ctx.ledger.set_state(key, json.dumps(val, ensure_ascii=False) if val is not None else "")

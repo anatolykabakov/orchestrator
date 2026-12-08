@@ -46,13 +46,13 @@ class TestChannelContext(unittest.TestCase):
             run_id="r",
         )
         msg = {"post_id": "q", "root_id": "", "channel_id": "c", "ts": 300.0, "text": "@qwen проанализируй"}
-        block = MM._thread_block(ctx, msg)
+        block = MM.thread_block(ctx, msg)
         self.assertIn("ЛЕНТА КАНАЛА", block)
         self.assertIn("daniil: локу (motion planning)", block)
         self.assertNotIn("чужом треде", block)
         self.assertNotIn("после вызова", block)
         self.assertNotIn("проанализируй", block)
-        self.assertEqual(MM._thread_block(ctx, {**msg, "dm": True}), "")
+        self.assertEqual(MM.thread_block(ctx, {**msg, "dm": True}), "")
 
 
 class TestTicketOnlyWhenAsked(unittest.TestCase):

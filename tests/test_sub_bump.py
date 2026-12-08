@@ -1,4 +1,4 @@
-"""Задача правит сабмодуль adcu (atom_addon) — MR в adcu со сдвигом ссылки (task/land.sub_bump_mr), на живом git."""
+"""Задача правит сабмодуль adcu (atom_addon) — MR в adcu со сдвигом ссылки (task/sub_bump.sub_bump_mr), на живом git."""
 
 import os
 import subprocess
@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.task import land
+from orchestrator.agents.task import sub_bump as land
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

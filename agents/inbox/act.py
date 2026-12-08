@@ -338,7 +338,7 @@ def _ci_followup(ctx, ev) -> str:
 
 def _to_human(ctx, to: dict, task: str, why: str, mr: dict | None) -> None:
     if "jira" in to:
-        from orchestrator.agents.inbox.jira import _human
+        from orchestrator.agents.inbox.jira import to_human as _human
 
         j = to["jira"]
         _human(ctx, j["key"], j, {"why": why or task})
@@ -533,7 +533,7 @@ def _jira_answered(ctx, answered: list[dict]) -> None:
     """Одна строка мне на тикет — со ссылками на комментарии, на которые ответил (как у триажа jira_comments)."""
     if not answered:
         return
-    from orchestrator.agents.inbox.jira import _url
+    from orchestrator.agents.inbox.jira import url as _url
 
     key = answered[0]["key"]
     links = ", ".join(

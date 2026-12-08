@@ -128,7 +128,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     route = sessions.route(ctx, eng, who=msg.get("author", "?"), thread=thread, query=query, cat=cat, owner=False)
     if not route.get("help"):
         return _stay_silent(ctx, msg, query, route)
-    status.begin(ctx, status.mm(msg))  # помогу — 👀; строки ниже (_send) — одним сообщением в конце (inbox/status)
+    status.begin(ctx, status.mm(msg))  # помогу — 👀; строки ниже (say) — одним сообщением в конце (inbox/status)
     key = sessions.resolve(ctx, msg, posts, index) or str(route.get("session") or "").strip()
     tgt = sessions.target(index, key, msg)
     mr, ticket = tgt["mr"], tgt["ticket"]
@@ -210,11 +210,11 @@ def _stay_silent(ctx, msg, query: str, route: dict) -> dict:
 def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: bool) -> str:
     """Исполнитель разрешённого решения (answer / fix / read / task / fixes / human). → итоговый вердикт для журнала."""
     from orchestrator.agents.inbox.actions import queue_task
-    from orchestrator.agents.inbox.mm_base import _send, root_of
+    from orchestrator.agents.inbox.mm_base import say, root_of
 
     v, root, mr, ticket = d["verdict"], root_of(msg), tgt["mr"], tgt["ticket"]
     if v == "answer":
-        _send(ctx, msg, act.with_label(d["reply"], tgt["label"]))
+        say(ctx, msg, act.with_label(d["reply"], tgt["label"]))
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v in ("fix", "read"):
         act.queue_work(
@@ -229,7 +229,7 @@ def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: 
     elif v == "task":
         request = f"{act.thread_link(ctx, msg)} просит: {d['task']}"
         if queue_task(ctx, status.mm(msg), ticket, request):
-            _send(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
+            say(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
         sessions.remember_thread(ctx, root, session=tgt["key"])
     elif v == "fixes":
         v = _fixes(ctx, msg, d, index, can_work)
@@ -243,7 +243,7 @@ def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: 
 def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
     """Ревью с явными правками по нескольким моим MR (act.queue_fixes); что не правка или MR не нашёлся — одной
     строкой ко мне. Автору — какие правки взял. → итоговый вердикт для журнала."""
-    from orchestrator.agents.inbox.mm_base import _send
+    from orchestrator.agents.inbox.mm_base import say
 
     taken, left = act.queue_fixes(
         ctx, d["fixes"], status.mm(msg), msg["post_id"], owner=False, can_work=can_work, index=index
@@ -251,7 +251,7 @@ def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
     left = ([d["human"]] if d.get("human") else []) + left
     if taken:
         took = "; ".join(f"{lbl} — {t[:90]}" for lbl, t, _ in taken)
-        _send(ctx, msg, f"взял правки: {took} — пришлю, как запушу")
+        say(ctx, msg, f"взял правки: {took} — пришлю, как запушу")
         notify = [f"{lbl}: {t[:90]}" for lbl, t, nt in taken if nt]
         if notify:
             who = f"{msg.get('author', '?')} ({act.thread_link(ctx, msg)})"

@@ -74,7 +74,7 @@ class TestTaskReview(unittest.TestCase):
         )
 
     def test_queued_work_runs_through_work_execute(self):
-        # 18.11: _run_queued звал удалённый inbox.jira._do_work — ImportError на каждом задании
+        # 18.11: run_queued звал удалённый inbox.jira._do_work — ImportError на каждом задании
         from unittest import mock
 
         ctx = self._ctx(Eng({}))
@@ -88,8 +88,8 @@ class TestTaskReview(unittest.TestCase):
             mock.patch.object(R, "save_session"),
             mock.patch.object(R.work, "execute", return_value=(done, {}, "abc1234", True, "ses", False)) as ex,
         ):
-            got = R._run_queued(ctx, p)
-        self.assertEqual(got, {"ticket": "ADAS-7", "done": 1, "left": 0})
+            got = R.fill_gaps(ctx, p)
+        self.assertEqual(got, {"ticket": "ADAS-7", "status": "done", "done": 1, "left": 0})
         self.assertIn("доки параметров", ex.call_args[0][4]("repo"))
         self.assertTrue(any("дописал" in t for t in reports))
 
@@ -108,8 +108,8 @@ class TestTaskReview(unittest.TestCase):
             mock.patch.object(R, "save_session"),
             mock.patch.object(R.work, "execute", return_value=(done, {}, "", None, "ses", False)),
         ):
-            got = R._run_queued(ctx, p)
-        self.assertEqual(got, {"ticket": "ADAS-7", "done": 1, "left": 0})
+            got = R.fill_gaps(ctx, p)
+        self.assertEqual(got, {"ticket": "ADAS-7", "status": "done", "done": 1, "left": 0})
         self.assertFalse(any("❗" in t for t in reports))
         self.assertTrue(any("ничего не менял" in t for t in reports))
 
@@ -381,7 +381,8 @@ class TestTaskReplySummary(unittest.TestCase):
             " релиза (итог — в [тикете](https://jira/browse/ADAS-52978))",
         )
         self.assertEqual(
-            [mm_work._plural(n) for n in (1, 2, 5, 11, 21, 22)], ["правка", "правки", "правок", "правок", "правка", "правки"]
+            [mm_work._plural(n) for n in (1, 2, 5, 11, 21, 22)],
+            ["правка", "правки", "правок", "правок", "правка", "правки"],
         )
 
 

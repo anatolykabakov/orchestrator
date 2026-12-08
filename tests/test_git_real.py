@@ -192,7 +192,7 @@ class TestMergeBuildLock(unittest.TestCase):
     перегенерирует его только для себя и возвращает как в ветке."""
 
     def test_lock_regenerated_for_build_then_restored(self):
-        from orchestrator.agents.care.mr import merge as M
+        from orchestrator.agents.care.mr.pipeline import merge as M
         from orchestrator.services.vcs import build_gate as BG
 
         d = tempfile.mkdtemp()

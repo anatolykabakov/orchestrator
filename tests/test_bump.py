@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.agents.care.mr import bump_deps as BD
-from orchestrator.agents.care.mr import pipeline as FP
+from orchestrator.agents.care.mr.pipeline import bump as FP_bump, ci as FP_ci, one as FP
 from orchestrator.services.vcs import build_gate as BG
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -147,9 +147,9 @@ class TestFlow(unittest.TestCase):
     def test_red_mr_gets_bump_by_ticket_instead_of_coder(self):
         ctx = self._ctx()
         with (
-            mock.patch.object(FP, "lockdir", return_value=self.tmp),
+            mock.patch.object(FP_bump, "lockdir", return_value=self.tmp),
             mock.patch.object(BG, "lock_update", return_value=True) as lock,
-            mock.patch.object(FP, "_code_fix") as coder,
+            mock.patch.object(FP_ci, "code_fix") as coder,
         ):
             out = FP.fix_pipeline_one(ctx, self.gl.get_mr("g/soc!2819"))
         self.assertEqual(out["actions"], ["bump"])

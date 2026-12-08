@@ -9,6 +9,7 @@ import unittest.mock
 from types import SimpleNamespace
 
 from orchestrator.agents.care.tickets import open_items as OI
+from orchestrator.agents.care.tickets.open_items import checks as OIC, one as OI1
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -52,7 +53,7 @@ class TestOpenItems(unittest.TestCase):
         )
 
     def check(self):
-        return [OI.check(self.ctx, it) for it in OI.select(self.ctx, None)]
+        return [OI1.check(self.ctx, it) for it in OI1.select(self.ctx, None)]
 
     def test_to_you_becomes_item_and_closes_by_rule(self):
         self.ctx.report(
@@ -150,7 +151,7 @@ class TestOpenItems(unittest.TestCase):
                 {"key": "ADAS-5", "summary": "паблишеры", "status": "В работе", "updated": "x"}
             ]
         )
-        OI.check(self.ctx, {"unit": "ADAS-5"})
+        OI1.check(self.ctx, {"unit": "ADAS-5"})
         self.assertEqual(self.led.work_items("queued"), [])  # шаг не взят
         old = [p for p in OI.items(self.led, "ADAS-5") if p["what"] == "сделай MR с паблишерами"][0]
         self.assertTrue(old.get("closed_at"))  # пересчёт «до закрытия»: у задачи MR — модельного шага больше нет
@@ -162,14 +163,14 @@ class TestOpenItems(unittest.TestCase):
             raise ConnectionError("jira")
 
         self.ctx.services.jira = SimpleNamespace(search=boom)
-        OI.check(self.ctx, {"unit": "ADAS-6"})
+        OI1.check(self.ctx, {"unit": "ADAS-6"})
         self.assertEqual(len(self.led.work_items("queued")), 1)  # не пересчитать — как раньше
 
     def test_no_daemon_step_right_after_task(self):
         wid = self.led.work_enqueue("task.resume", "ADAS-9@x", "{}")
         self.led.work_finish(wid, "done")
         OI.sync_steps(self.ctx, "ADAS-9", [{"who": "демон", "what": "x", "auto": True, "task": "x"}])
-        OI.check(self.ctx, {"unit": "ADAS-9"})
+        OI1.check(self.ctx, {"unit": "ADAS-9"})
         self.assertEqual(self.led.work_items("queued"), [])
 
     def test_daemon_steps_off_by_autonomy(self):
@@ -182,7 +183,7 @@ class TestOpenItems(unittest.TestCase):
             run_id="r2",
         )
         OI.sync_steps(ctx, "ADAS-7", [{"who": "демон", "what": "x", "auto": True, "task": "x"}])
-        OI.check(ctx, {"unit": "ADAS-7"})
+        OI1.check(ctx, {"unit": "ADAS-7"})
         self.assertEqual(self.led.work_items("queued"), [])
 
     def _step_wait(self, key):
@@ -244,20 +245,20 @@ class TestOpenItems(unittest.TestCase):
         self._step_wait("ADAS-52487")
         self._landable_plan("ADAS-52487")
         other = self.led.work_enqueue("task.run", "ADAS-1#p", "{}")
-        with mock.patch.dict(OI.CHECKS, {"build": lambda *a: "сборка tlr/2.2.6-1-g0ebdd16@atom/mr-61"}):
+        with mock.patch.dict(OIC.CHECKS, {"build": lambda *a: "сборка tlr/2.2.6-1-g0ebdd16@atom/mr-61"}):
             rows = task_land.take(self.ctx, None)
         self.assertEqual([(r["kind"], r["key"].split("@")[0]) for r in rows], [("task.land", "ADAS-52487")])
         self.assertEqual([w["id"] for w in self.led.work_items("queued")], [other])  # task.run — для work
         self.assertEqual(task_land.take(self.ctx, None), [])  # пункт закрыт, опрос не раньше POLL_S
 
     def test_fix_pipeline_keeps_target_out_while_build_awaited(self):
-        from orchestrator.agents.care.mr import pipeline as P
+        from orchestrator.agents.care.mr.pipeline import rebase as P
 
         self._step_wait("ADAS-52487")
         mr = {"id": "g/tlr!61", "project": "g/tlr", "branch": "orc/ADAS-52487-x", "has_conflicts": True}
         gl = SimpleNamespace(is_behind=lambda mid: True)
-        self.assertEqual(P._rebase_needed(self.ctx, gl, mr), "")
-        self.assertEqual(P._rebase_needed(self.ctx, gl, {**mr, "id": "g/x!1", "project": "g/x"}), "конфликт с target")
+        self.assertEqual(P.rebase_needed(self.ctx, gl, mr), "")
+        self.assertEqual(P.rebase_needed(self.ctx, gl, {**mr, "id": "g/x!1", "project": "g/x"}), "конфликт с target")
 
     def test_package_from_needs_only_next_to_pin_word(self):
         from unittest import mock
@@ -300,7 +301,7 @@ class TestStaleItems(unittest.TestCase):
         )
 
     def check(self):
-        return {it["unit"]: OI.check(self.ctx, it) for it in OI.select(self.ctx, None)}
+        return {it["unit"]: OI1.check(self.ctx, it) for it in OI1.select(self.ctx, None)}
 
     def _open(self, unit):
         return sorted(p["what"] for p in OI.open_list(self.led, unit))
@@ -313,7 +314,7 @@ class TestStaleItems(unittest.TestCase):
         OI.add(a, "ADAS-1", "step", "s1", "все MR влиты — перевести в Done", owner="я", src="close_plan")
         self.mrs["ADAS-1"] = [{"id": "g/adcu!2991", "state": "merged"}, {"id": "g/adcu!2989", "state": "closed"}]
         self.led.set_state("task_review.ADAS-1", '{"done": false, "gaps": []}')
-        with unittest.mock.patch.object(OI, "maybe_resume") as resume:
+        with unittest.mock.patch.object(OI1, "maybe_resume") as resume:
             self.check()
         resume.assert_not_called()  # работа сделана — не «дождались», задачу не продолжаем
         self.assertEqual(self._open("ADAS-1"), ["все MR влиты — перевести в Done", "заезд rc_node по чек-листу"])
@@ -351,7 +352,7 @@ class TestStaleItems(unittest.TestCase):
         self.mrs["ADAS-1"] = [{"id": "adas/replay!75", "state": "merged"}, {"id": "adas/bpc!132", "state": "merged"}]
         units.put(self.led, "ADAS-1", "analysis", {"complete": True, "missing": [], "contradictions": []})
         self.assertEqual(
-            set(OI.stale(self.ctx, "ADAS-1").values()), {"работа сделана: MR задачи влиты, выводы анализа полные"}
+            set(OIC.stale(self.ctx, "ADAS-1").values()), {"работа сделана: MR задачи влиты, выводы анализа полные"}
         )
 
     def test_closed_ticket_drops_everything(self):

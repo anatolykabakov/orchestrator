@@ -7,11 +7,11 @@
 Мерж и бамп пина закрываются сразу событиями (events), сборки задачи — джобой land; здесь — раз в 30 мин всё.
 """
 
-from orchestrator.agents.care.tickets import open_items as OI
+from orchestrator.agents.care.tickets.open_items import one
 from orchestrator.core import ForEach, registry
 
 open_items = registry.pipeline(
     "open_items",
-    [OI.select, ForEach(OI.check, on_error="collect"), OI.report],
+    [one.select, ForEach(one.check, on_error="collect"), one.report],
     "Открытые пункты работы: проверка, закрытие, продолжение задач, напоминания",
 )

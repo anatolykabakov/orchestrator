@@ -107,7 +107,7 @@ class TestChatStatus(unittest.TestCase):
         self.addCleanup(os.environ.pop, "ORC_PLOTS_DIR", None)
         self.ctx.run_id = "r"
         answer = f'Готово.\n```json\n{{"actions": [{{"attach": "{png}"}}, {{"attach": "/etc/hosts"}}, {{"do": "X-1"}}]}}\n```'
-        with mock.patch.object(mm, "_turn", return_value=answer):
+        with mock.patch.object(mm, "chat_turn", return_value=answer):
             mm.run_queued(self.ctx, {"to": self.TO, "bg_task": "графики"})
         ((pid, text),) = self.mm.posts.items()
         self.assertTrue(text.startswith("Готово.") and "не прикладываю" in text and "actions" not in text)

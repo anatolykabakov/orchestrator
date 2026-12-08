@@ -7,10 +7,7 @@ import re
 from orchestrator.services import units
 from orchestrator.agents import prompts
 
-from orchestrator.agents.inbox.mm_base import (  # noqa: F401
-    _query,
-    root_of,
-)
+from orchestrator.agents.inbox.mm_base import query_of, root_of
 
 
 def _posts_text(ctx, posts: list[dict]) -> str:
@@ -19,14 +16,14 @@ def _posts_text(ctx, posts: list[dict]) -> str:
 
     text = "\n".join(
         f"{'ассистент' if is_ai(p['text']) else p.get('author', '?')}: {' '.join(p['text'].split())[:800]}"
-        + _attached(p)
+        + attached(p)
         for p in posts
     )
     cap = int(ctx.settings.get("chat.thread_chars", 8000))
     return "…" + text[-cap:] if len(text) > cap else text
 
 
-def _attached(p: dict) -> str:
+def attached(p: dict) -> str:
     """Вложения поста → « 📎 имя (размер, id …)»: модель видит, что приложили, и качает mm_download (03.12 —
     архив перф-трейсов Тимура в треде модель не видела вовсе)."""
     from orchestrator.services.files import _size
@@ -55,10 +52,10 @@ def _channel_block(ctx, msg, mm) -> str:
     return prompts.block(prompts.render("chat.channel", posts=text)) if text else ""
 
 
-def _thread_block(ctx, msg) -> str:
+def thread_block(ctx, msg) -> str:
     """Тред, где позвали (сообщения до вызова): «что тут решили / по мотивам треда» — раньше модель видела
     только текст запроса (план, этап 1, A3). Последние сообщения, длина ограничена. + вложения самого запроса."""
-    own = _attached(msg)
+    own = attached(msg)
     return _thread_posts(ctx, msg) + (prompts.block(f"Вложения запроса (скачать: mm_download):{own}") if own else "")
 
 
@@ -83,14 +80,14 @@ HISTORY_Q = re.compile(
 )
 
 
-def _card(ctx, tgt: dict, ticket: str) -> str:
+def work_card(ctx, tgt: dict, ticket: str) -> str:
     """Карточка работы от кода (units.render: контекст, открытые пункты, события, треды) — вместо истории сессии."""
     u = ticket or units.unit(tgt.get("mr"))
     lines = units.render(ctx.ledger, u) if u else []
     return prompts.block(f"# КАРТОЧКА РАБОТЫ {u}\n" + "\n".join(lines)) if lines else ""
 
 
-def _ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
+def ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
     """Накатная ветка (test/… | temp/…) из текстов (действие, сообщение), иначе из треда — весь тред или его корень
     (пост «Сборка на накат»)."""
     from orchestrator.agents.care.ride import ride_pin
@@ -107,14 +104,14 @@ def _ride_branch(ctx, msg, *texts: str, root_only: bool = False) -> str:
     return ride_pin.branch_of(*texts, *[p["text"] for p in (posts[:1] if root_only else posts)])
 
 
-def _ride_facts(ctx, msg, query: str) -> str:
+def ride_facts(ctx, msg, query: str) -> str:
     """Тред про накатную ветку (ветка в сообщении или в корне треда — пост «Сборка на накат») → факты о ней кодом:
     коммиты против master в обе стороны, пины против master и прошлого наката, открытые MR в ветку. 17.11:
     «саммари ветки против мастера» модель сравнила с точкой ответвления (19 коммитов master не заметила) и
     сказала «парковки нет», не увидев открытый MR парковки в ветку."""
     from orchestrator.agents.care.ride import ride_pin
 
-    branch = _ride_branch(ctx, msg, query, root_only=True)
+    branch = ride_branch(ctx, msg, query, root_only=True)
     if not branch:
         return ""
     try:
@@ -124,7 +121,7 @@ def _ride_facts(ctx, msg, query: str) -> str:
         return ""
 
 
-def _target(ctx, msg, query: str) -> dict:
+def target_of(ctx, msg, query: str) -> dict:
     """Сессия для @qwen: ссылка в сообщении/треде → привязка треда → ход по каталогу (chat.route, по умолч. вкл).
     → {key, skey, mr, ticket, label, where, warm}. Холодная сессия задачи (ещё не открыта) — ход в треде с
     подсказкой «связано с …»: восстановление контекста — минуты, чат так долго не ждёт."""
@@ -143,7 +140,7 @@ def _target(ctx, msg, query: str) -> dict:
                 ctx,
                 ctx.services.engine,
                 who="владелец",
-                thread=_thread_block(ctx, msg),
+                thread=thread_block(ctx, msg),
                 query=query,
                 cat=cat,
                 owner=True,
@@ -165,7 +162,7 @@ def _target(ctx, msg, query: str) -> dict:
             what += f", тикет {ticket}"
         warm = "" if tgt["warm"] else " " + prompts.text("chat.where_cold").strip()
         tgt["where"] = prompts.render("chat.where", what=what, warm=warm)
-    sessions.remember_thread(ctx, root, text=_query(ctx, msg), session=tgt["key"] or f"thread:{root}")
+    sessions.remember_thread(ctx, root, text=query_of(ctx, msg), session=tgt["key"] or f"thread:{root}")
     if mr or ticket:  # тред по моей работе — слежу за ним (inbox/follow): что пишут без @ — в карточку
         from orchestrator.agents.inbox import follow
 

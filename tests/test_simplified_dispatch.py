@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.agents.care.tickets import open_items as OI
+from orchestrator.agents.care.tickets.open_items import checks as OIC
 from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN, SPLIT, Outcome, Verdict
 from orchestrator.agents.inbox.gitlab.reply import final_reply
 from orchestrator.tests._stubs import gitlab as stub_gitlab, services as stub_services
@@ -19,7 +20,7 @@ def _ctx(**services):
 class TestChecks(unittest.TestCase):
     def test_every_handled_kind_has_a_check(self):
         for kind in ("merge", "release", "build", "thread", "mr_ci", "mr_head", "mention", "aw_gate", "ride_check"):
-            self.assertIn(kind, OI.CHECKS)
+            self.assertIn(kind, OIC.CHECKS)
 
     def test_mr_gone_short_circuits_thread_ci_and_head(self):
         gl = stub_gitlab(mr_state=lambda proj, iid: {"state": "merged"})

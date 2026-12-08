@@ -163,10 +163,10 @@ class TestFacts(unittest.TestCase):
         ]
         msg = {"post_id": "p2", "root_id": "r1", "text": "@qwen сделай саммари"}
         with mock.patch.object(RP, "facts", return_value="# НАКАТНАЯ ВЕТКА test/2026.47.2") as facts:
-            self.assertEqual(mm_context._ride_facts(ctx, msg, "сделай саммари"), "# НАКАТНАЯ ВЕТКА test/2026.47.2\n\n")
+            self.assertEqual(mm_context.ride_facts(ctx, msg, "сделай саммари"), "# НАКАТНАЯ ВЕТКА test/2026.47.2\n\n")
         facts.assert_called_once_with(ctx, "test/2026.47.2")
         with mock.patch.object(RP, "facts") as facts:
-            self.assertEqual(mm_context._ride_facts(ctx, {**msg, "root_id": "", "post_id": "r1"}, "что нового"), "")
+            self.assertEqual(mm_context.ride_facts(ctx, {**msg, "root_id": "", "post_id": "r1"}, "что нового"), "")
         facts.assert_not_called()
 
 

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.agents.care.tickets import open_items as P
+from orchestrator.agents.care.tickets.open_items import one as P1
 from orchestrator.agents.care.tickets import task_wait as TW
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -52,7 +53,7 @@ class TestPrereqs(unittest.TestCase):
         self.ctx.report = lambda target, text, once="": self.reports.append(text)
 
     def run_check(self):
-        return [P.check(self.ctx, it) for it in P.select(self.ctx, None)]
+        return [P1.check(self.ctx, it) for it in P1.select(self.ctx, None)]
 
     def test_needs_to_prereqs(self):
         with mock.patch("orchestrator.services.facts.packages", return_value={"adas-spec": "adas/adas-spec"}):
@@ -148,7 +149,7 @@ class TestPrereqs(unittest.TestCase):
     def test_old_wait_migrated(self):
         units.put(self.led, "ADAS-9", "wait", {"mrs": ["a/b!1"], "needs": "ждём мержа a/b!1"})
         with mock.patch("orchestrator.services.facts.packages", return_value={}):
-            P.select(self.ctx, None)
+            P1.select(self.ctx, None)
         self.assertEqual([p["ref"] for p in P.items(self.led, "ADAS-9")], ["a/b!1"])
 
     def test_needs_cleared(self):

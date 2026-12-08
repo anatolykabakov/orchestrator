@@ -103,7 +103,7 @@ def jira_comment(plan: dict, results: list[dict]) -> str:
     if not plan.get("steps") and plan.get("needs") and not plan.get("continued"):
         # начать нельзя: явно «нужно уточнить» + вывод + что нужно — владелец доуточнит комментарием в тикете,
         # jira-comments подхватит и продолжит (ADAS-52487)
-        from orchestrator.agents.care.tickets.open_items import _MR, _RELEASE, _RIDE
+        from orchestrator.agents.care.tickets.open_items.store import MR_REF as _MR, _RELEASE, _RIDE
 
         # ждём события (заезд, мерж, выпуск) — не вопрос владельцу (26.11 ревью сессий ADAS-55323: «нужно уточнить»,
         # хотя ждали заезда)

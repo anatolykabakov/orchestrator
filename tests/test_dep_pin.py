@@ -133,11 +133,11 @@ class DepPinTest(unittest.TestCase):
         self.assertNotIn("manual", [k for k, _ in kinds])
 
     def test_pipeline_event_resumes_waiting_task(self):
-        from orchestrator.agents.care.events import watch
+        from orchestrator.agents.care.events import handlers
 
         open_items.add(self.ctx, "ADAS-55566", "manual", "9e143ef9", self.NEEDS[:200], blocks=True)
         self.ctx.report = lambda *a, **k: None
-        out = watch.resume_on_build(self.ctx, {"unit": "ADAS-55566", "payload": {}})
+        out = handlers.resume_on_build(self.ctx, {"unit": "ADAS-55566", "payload": {}})
         self.assertIn("продолжение задачи в очереди", out)
         self.assertEqual(open_items.open_list(self.ctx.ledger, "ADAS-55566"), [])
         work = self.ctx.ledger.work_items("queued")
@@ -206,7 +206,7 @@ class DepPinTest(unittest.TestCase):
             self.ctx, "ADAS-55566", "step", "new-text", "сделай фикс", owner=open_items.DAEMON, task="сделай фикс"
         )
         with mock.patch.object(autonomy, "does", return_value=True):
-            self.assertEqual(open_items._run_daemon(self.ctx, "ADAS-55566"), 0)
+            self.assertEqual(open_items.react.run_daemon(self.ctx, "ADAS-55566"), 0)
         self.assertEqual([w["key"] for w in led.work_items("queued")], [])
         p = next(p for p in open_items.items(led, "ADAS-55566") if p["kind"] == "step")
         self.assertEqual(p["owner"], open_items.ME)

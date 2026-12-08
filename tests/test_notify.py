@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.mr import pipeline as FP
+from orchestrator.agents.care.mr.pipeline import one as FP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -312,7 +312,7 @@ class TestReviewNotifyFixes(unittest.TestCase):
         self.assertTrue(any("CI красный" in m for m in up.sent))  # после сбоя — не «повтор»
 
     def test_daemon_roots_are_not_commands(self):
-        from orchestrator.agents.inbox.mm import _from_daemon
+        from orchestrator.agents.inbox.mm import from_daemon as _from_daemon
         from orchestrator.runtime.notify import _no_mention
 
         self.assertTrue(_from_daemon("📣 **Оркестратор · 26.11** — сеть\n❗ 13:30 ride-bot: закинь — «@qwen …»"))

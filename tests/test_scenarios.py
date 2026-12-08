@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.mr import pipeline as FP
+from orchestrator.agents.care.mr.pipeline import ci as FP_ci
 from orchestrator.agents.care.mr import scenarios as SC
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
@@ -114,10 +114,10 @@ class TestScenarios(unittest.TestCase):
     def test_common_failure_stops_code_fix(self):
         ctx = self.ctx()
         self.gl.ci = lambda mr_id: {"status": "failed", "failed": ["auto_tests::neo-6"], "kind": "code"}
-        with mock.patch.object(FP, "_code_fix") as cf:
-            out = FP._do_ci(ctx, self.gl, MR, self.gl.ci(MR["id"]))
+        with mock.patch.object(FP_ci, "code_fix") as cf:
+            out = FP_ci.do_ci(ctx, self.gl, MR, self.gl.ci(MR["id"]))
         cf.assert_not_called()
-        self.assertEqual(out["actions"], ["common_failure"])
+        self.assertEqual(out.status, "common_failure")
         self.assertIn("«auto_tests::neo-6» красная ещё в 2 MR: adcu_soc_sw!2889, adcu_soc_sw!2835", self.reports[0])
         self.assertTrue(json.loads(self.ledger.get_state("ci.failing.adas/mw/adcu/adcu_soc_sw"))["failed"])
 

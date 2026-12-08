@@ -8,7 +8,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import services
-from orchestrator.agents.care.mr import review as R
+from orchestrator.agents import prompts
+from orchestrator.agents.care.mr.review import diff as D
+from orchestrator.agents.care.mr.review import one as O
+from orchestrator.agents.care.mr.review.verify import strip_asides, suggestion
+from orchestrator.services.engines.opencode import _extract_json
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger
@@ -66,7 +70,7 @@ def mr(**kw):
 
 class TestAnchors(unittest.TestCase):
     def test_added_lines_new_numbers(self):
-        self.assertEqual(R.anchors(DIFF), {"src/x.cpp": [11, 12]})
+        self.assertEqual(D.anchors(DIFF), {"src/x.cpp": [11, 12]})
 
 
 class TestReview(unittest.TestCase):
@@ -86,11 +90,11 @@ class TestReview(unittest.TestCase):
 
     def _run(self, ctx, m):
         with (
-            mock.patch.object(R, "ensure_repo", return_value=self.tmp),
-            mock.patch.object(R, "_git", return_value=SimpleNamespace(stdout="", returncode=1)),
-            mock.patch.object(R.prompts, "runbooks_once", return_value=("", [])),
+            mock.patch.object(O, "ensure_repo", return_value=self.tmp),
+            mock.patch.object(D, "_git", return_value=SimpleNamespace(stdout="", returncode=1)),
+            mock.patch.object(prompts, "runbooks_once", return_value=("", [])),
         ):
-            return R.review_one(ctx, ctx.services.gitlab.get_mr(m["id"]))
+            return O.review_one(ctx, ctx.services.gitlab.get_mr(m["id"]))
 
     def test_first_review_posts_filtered_and_no_approve_with_findings(self):
         gl = FakeGitlab([mr()])
@@ -212,9 +216,9 @@ class TestReview(unittest.TestCase):
         self.assertEqual(out["posted"], 0)
 
     def test_suggestion_outside_anchor_is_dropped(self):
-        self.assertEqual(R._suggestion({"line": 12}, {"from": 20, "to": 22, "code": "x"}), "")
-        self.assertEqual(R._suggestion({"line": 0}, {"from": 1, "to": 2, "code": "x"}), "")
-        self.assertIn("suggestion:-2+1", R._suggestion({"line": 12}, {"from": 10, "to": 13, "code": "x"}))
+        self.assertEqual(suggestion(12, {"from": 20, "to": 22, "code": "x"}), "")
+        self.assertEqual(suggestion(0, {"from": 1, "to": 2, "code": "x"}), "")
+        self.assertIn("suggestion:-2+1", suggestion(12, {"from": 10, "to": 13, "code": "x"}))
 
     def test_found_critical_blocks_approve_even_if_not_posted(self):
         gl = FakeGitlab([mr()])
@@ -247,11 +251,11 @@ class TestReview(unittest.TestCase):
         reviewed = real("g/p!5")
         gl.get_mr = lambda i: {**real(i), "sha": "h2", "pipeline": {"status": "success", "sha": "h2"}}
         with (
-            mock.patch.object(R, "ensure_repo", return_value=self.tmp),
-            mock.patch.object(R, "_git", return_value=SimpleNamespace(stdout="", returncode=1)),
-            mock.patch.object(R.prompts, "runbooks_once", return_value=("", [])),
+            mock.patch.object(O, "ensure_repo", return_value=self.tmp),
+            mock.patch.object(D, "_git", return_value=SimpleNamespace(stdout="", returncode=1)),
+            mock.patch.object(prompts, "runbooks_once", return_value=("", [])),
         ):
-            out = R.review_one(ctx, reviewed)
+            out = O.review_one(ctx, reviewed)
         self.assertNotEqual(out["approval"], "approved")
         self.assertFalse(getattr(gl, "approved", []))
 
@@ -297,7 +301,7 @@ class TestReview(unittest.TestCase):
         eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved", "reply": None}], "findings": []}))
         ctx = self._ctx(gl, eng)
         ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1", "comments": 1}))
-        with mock.patch.object(R, "_delta", return_value=("commits", "diff h1..h2")):
+        with mock.patch.object(D, "delta", return_value=("commits", "diff h1..h2")):
             out = self._run(ctx, mr())
         self.assertEqual(out["closed"], 1)
         self.assertTrue(gl.replies[0]["text"].startswith("Ок, вижу — поправлено."))
@@ -386,7 +390,7 @@ class TestReview(unittest.TestCase):
         eng = Eng(run_out=json.dumps({"threads": [{"id": "t1", "verdict": "resolved"}]}))
         ctx = self._ctx(gl, eng)
         ctx.ledger.set_state("review.state.g/p!5", json.dumps({"head": "h1"}))  # head тот же, но ответ есть
-        with mock.patch.object(R, "_delta", return_value=("none", "")):
+        with mock.patch.object(D, "delta", return_value=("none", "")):
             out = self._run(ctx, mr())
         self.assertEqual(out["closed"], 1)
         self.assertIn("автор MR (ассистент правок)", eng.prompts[0])
@@ -439,5 +443,5 @@ class ReportLinksTest(unittest.TestCase):
 class StripAsides(unittest.TestCase):
     def test_null_with_aside_parses(self):
         t = '{"findings": [{"n": 1, "premises": [{"claim": "x", "code": null (факт ОС: prctl(2) — comm)"}], "verdict": "confirmed"}]}'
-        d = R._extract_json(R._strip_asides(t))
+        d = _extract_json(strip_asides(t))
         self.assertEqual(d["findings"][0]["premises"][0]["code"], None)

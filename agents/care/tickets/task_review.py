@@ -372,6 +372,15 @@ def _mine_open(ctx, mrs: list[dict]) -> list[dict]:
 
 
 def review_one(ctx, item: dict):
+    """Тикет ↔ все MR задачи разом → пробелы. Правила — в порядке проверки:
+
+    * свежая сессия reader (не сессия задачи — не глазами автора); ответ не разобран — SkipItem, повтор;
+    * задача на анализ (code_task false) — по MR не закрывается, пробелы не ищем;
+    * пробел без дословной цитаты из тикета или нашего ответа — выброшен (защита от придумок модели);
+    * по коду всё, но красный CI открытого MR или открытые пункты задачи — не «сделано»;
+    * пробел с открытым моим MR — задание в work (не больше task_review.max_autofix автоправок на тикет, дальше —
+      мне); без MR — «❗ к тебе». В тикет промежуточное не пишем.
+    """
     if item.get("mode") == "followup":
         return followup(ctx, item)
     if item.get("mode") == "analysis":
@@ -379,12 +388,42 @@ def review_one(ctx, item: dict):
 
         return analysis_one(ctx, item)
     key, mrs = item["key"], item["mrs"]
-    jira = ctx.services.jira
-    tk = jira.issue(key)
+    tk = ctx.services.jira.issue(key)
     ticket_text = f"{tk.get('summary') or item.get('title', '')}\n\n{tk.get('description') or ''}".strip()
     mine = _mine_open(ctx, mrs)
-    open_ids = {m["id"] for m in mine}
     said = claims(ctx, key)
+    data = _review_turn(ctx, key, mrs, mine, ticket_text, said)
+    # задача на анализ (результат — вывод, а не правка): MR в ней вспомогательные и задачу не закрывают
+    code_task = data.get("code_task") is not False
+    raw = (data.get("gaps") or []) if code_task else []
+    gaps = verify(raw, f"{ticket_text}\n\n{said}", {m["id"] for m in mine})  # цитата — из тикета или из нашего ответа
+    dropped = len(raw) - len(gaps)
+    if code_task:
+        gaps += unlanded(ctx, key, mrs)
+    blockers = _blockers(ctx, key, mine) if code_task and not gaps else []
+    done = code_task and not gaps and not blockers
+    _remember(ctx, key, item, data, code_task, done, gaps, blockers)
+    ctx.ledger.audit(
+        "task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}", run_id=ctx.run_id
+    )
+    if not code_task:
+        ctx.log.info(f"task_review {key}: задача на анализ — MR вспомогательные, закрытие по MR не предлагаю")
+        return {"ticket": key, "status": "analysis", "done": False, "analysis": True, "queued": 0, "human": 0}
+    ctx.log.info(
+        f"task_review {key}: {'всё по тикету' if done else f'пробелов {len(gaps)}'}"
+        + (f" (без цитаты из тикета отброшено {dropped})" if dropped else "")
+    )
+    if done:
+        return {"ticket": key, "status": "done", "done": True, "queued": 0, "human": 0}
+    if blockers:
+        ctx.log.info(f"task_review {key}: по коду всё, но не закрываю — {'; '.join(blockers)}")
+        return {"ticket": key, "status": "blocked", "done": False, "blocked": blockers, "queued": 0, "human": 0}
+    queued, human = _hand_out(ctx, key, item["sig"], gaps, mine)
+    return {"ticket": key, "status": "gaps", "done": False, "queued": queued, "human": human}
+
+
+def _review_turn(ctx, key: str, mrs: list[dict], mine: list[dict], ticket_text: str, said: str) -> dict:
+    """Ход ревьюера (свежая сессия reader): тикет, план, дифф всех MR, договорённости, наш ответ → {done, gaps, …}."""
     prompt = prompts.render(
         "task_review.review",
         ticket=key,
@@ -396,19 +435,15 @@ def review_one(ctx, item: dict):
         claims=prompts.render("task_review.claims", claims=said) if said else "",
         open_mrs="\n".join(f"- {m['id']}" for m in mine) or "(нет — всё смержено)",
     )
-    eng = ctx.services.engine
-    data, _ = work.turn(ctx, eng, prompt, "", READER, "taskreview")
+    data, _ = work.turn(ctx, ctx.services.engine, prompt, "", READER, "taskreview")
     if not isinstance(data, dict) or "done" not in data:
         raise SkipItem(f"{key}: ответ ревьюера не разобран — повторю")
-    # задача на анализ (результат — вывод, а не правка): MR в ней вспомогательные и задачу не закрывают
-    code_task = data.get("code_task") is not False
-    raw = (data.get("gaps") or []) if code_task else []
-    gaps = verify(raw, f"{ticket_text}\n\n{said}", open_ids)  # цитата — из тикета или из нашего ответа
-    dropped = len(raw) - len(gaps)
-    if code_task:
-        gaps += unlanded(ctx, key, mrs)
-    blockers = _blockers(ctx, key, mine) if code_task and not gaps else []
-    done = code_task and not gaps and not blockers
+    return data
+
+
+def _remember(ctx, key: str, item: dict, data: dict, code_task: bool, done: bool, gaps: list, blockers: list) -> None:
+    """Итог ревью — в ledger (по нему закрытие задачи ждёт чистого ревью) и время ревью."""
+    mrs = item["mrs"]
     rec = {
         "sig": item["sig"],
         "done": done,
@@ -422,21 +457,11 @@ def review_one(ctx, item: dict):
     if not ctx.dry_run:
         units.put(ctx.ledger, key, "review", rec)
         ctx.ledger.set_state(f"task_review.at.{key}", str(time.time()))
-    ctx.ledger.audit(
-        "task_review", key, "done" if done else "gaps", f"{len(gaps)} пробелов, отброшено {dropped}", run_id=ctx.run_id
-    )
-    if not code_task:
-        ctx.log.info(f"task_review {key}: задача на анализ — MR вспомогательные, закрытие по MR не предлагаю")
-        return {"ticket": key, "done": False, "analysis": True, "queued": 0, "human": 0}
-    ctx.log.info(
-        f"task_review {key}: {'всё по тикету' if done else f'пробелов {len(gaps)}'}"
-        + (f" (без цитаты из тикета отброшено {dropped})" if dropped else "")
-    )
-    if done:
-        return {"ticket": key, "done": True, "queued": 0, "human": 0}
-    if blockers:
-        ctx.log.info(f"task_review {key}: по коду всё, но не закрываю — {'; '.join(blockers)}")
-        return {"ticket": key, "done": False, "blocked": blockers, "queued": 0, "human": 0}
+
+
+def _hand_out(ctx, key: str, sig: str, gaps: list[dict], mine: list[dict]) -> tuple[int, int]:
+    """Пробелы по MR: открытый мой MR — задание в work (до task_review.max_autofix на тикет), без MR или сверх
+    потолка — мне. → (в работу, мне)."""
     by_mr: dict = {}
     for g in gaps:
         by_mr.setdefault(g["mr"], []).append(g)
@@ -456,8 +481,7 @@ def review_one(ctx, item: dict):
                 once=f"task_review:{key}:{mr_id}:cap",
             )
             human += len(gs)
-            continue
-        if mr_id:
+        elif mr_id:
             mr = next(m for m in mine if m["id"] == mr_id)
             payload = {
                 "ticket": key,
@@ -467,22 +491,22 @@ def review_one(ctx, item: dict):
                     for n, g in enumerate(gs, 1)
                 ],
             }
-            if queue.enqueue(ctx, WORK_KIND, f"{key}@{item['sig']}#{mr_id}", payload) and not ctx.dry_run:
+            if queue.enqueue(ctx, WORK_KIND, f"{key}@{sig}#{mr_id}", payload) and not ctx.dry_run:
                 ctx.ledger.set_state(f"task_review.autofix.{key}", str(rounds + 1))
             ctx.report(
                 key,
                 f"ревью задачи: не хватает — {text}; доделываю в {mr_id.rsplit('/', 1)[-1]}",
-                once=f"task_review:{key}:{item['sig']}:{mr_id}",
+                once=f"task_review:{key}:{sig}:{mr_id}",
             )
             queued += len(gs)
         else:
             ctx.report(
                 key,
                 f"❗ к тебе: ревью задачи — не хватает (открытого MR под правку нет): {text}",
-                once=f"task_review:{key}:{item['sig']}:human",
+                once=f"task_review:{key}:{sig}:human",
             )
             human += len(gs)
-    return {"ticket": key, "done": False, "queued": queued, "human": human}
+    return queued, human
 
 
 @queue.handler(WORK_KIND)
@@ -493,31 +517,43 @@ def run_queued(ctx, p) -> dict:
     from orchestrator.agents.taskctx import lockdir, session_key
 
     with session_chain(session_key(ticket=p["ticket"]), lockdir(ctx)):
-        return _run_queued(ctx, p)
+        return fill_gaps(ctx, p)
 
 
-def _run_queued(ctx, p) -> dict:
-    from orchestrator.agents.inbox import act, core
+def fill_gaps(ctx, p) -> dict:
+    """Задание пробелов ревью задачи. Правила — в порядке проверки:
 
+    * MR ушёл вперёд с момента постановки — задание устарело (пересчитает следующее ревью задачи);
+    * в ветке недавние чужие коммиты — не вмешиваемся, мне;
+    * правка — work.execute в сессии задачи (общая посадка); ход не разобран — RuntimeError, очередь повторит;
+    * не доделано (пропущено, правка не легла) — мне.
+    """
     key, mr = p["ticket"], p["mr"]
     works = [(int(n), v) for n, v in p["tasks"]]
-    gl = ctx.services.gitlab
-    now = gl.get_mr(mr["id"])
+    now = ctx.services.gitlab.get_mr(mr["id"])
     if now and mr.get("sha") and now.get("sha") and now["sha"] != mr["sha"]:
         # 22.11 (ревью сессий ADAS-55324): пробелы считались на head в момент постановки в очередь, к запуску
         # MR ушёл вперёд — модель весь ход сверяла устаревшее задание с кодом. Пересчитает следующее ревью задачи.
         ctx.log.info(f"{key}: {mr['id']} ушёл с {mr['sha'][:8]} на {now['sha'][:8]} — задание ревью задачи устарело")
-        return {"ticket": key, "done": 0, "left": 0, "stale": True}
+        return {"ticket": key, "status": "stale", "done": 0, "left": 0, "stale": True}
     busy = work.foreign_recent(ctx, mr)
     if busy:  # в ветке сейчас работает не демон — не вмешиваемся
-        short = mr["id"].rsplit("/", 1)[-1]
         ctx.report(
             key,
-            f"❗ к тебе: ревью задачи, {short} — в ветке недавние чужие коммиты ({', '.join(busy[:3])}); "
-            "автоправку не делаю: " + "; ".join(v["task"][:100] for _, v in works),
+            f"❗ к тебе: ревью задачи, {mr['id'].rsplit('/', 1)[-1]} — в ветке недавние чужие коммиты "
+            f"({', '.join(busy[:3])}); автоправку не делаю: " + "; ".join(v["task"][:100] for _, v in works),
             once=f"task_review.work:{key}:{mr['id']}:busy:{busy[0]}",
         )
-        return {"ticket": key, "done": 0, "left": len(works), "busy": True}
+        return {"ticket": key, "status": "busy", "done": 0, "left": len(works), "busy": True}
+    done, skipped, sha, pushed = _fix_turn(ctx, key, mr, works)
+    left = _report_fix(ctx, key, mr, works, done, skipped, sha, pushed)
+    return {"ticket": key, "status": "left" if left else "done", "done": len(done), "left": len(left)}
+
+
+def _fix_turn(ctx, key: str, mr: dict, works: list) -> tuple[dict, dict, str, bool | None]:
+    """Ход сессии задачи по пробелам + посадка (work.execute) → (сделанное, пропущенное, sha, pushed)."""
+    from orchestrator.agents.inbox import act, core
+
     eng = ctx.services.engine  # движок сессии задачи — тот же, что у её work из Jira
     skey, _ = core.session_for(key, None, "")
     sid, prefix = open_task_session(ctx, skey, key, None, "taskreview-ctx", eng=eng)
@@ -538,6 +574,11 @@ def _run_queued(ctx, p) -> dict:
         prompts.mark_sent(ctx, sid, sent)
     if bad:
         raise RuntimeError(f"{key}: ход доработки по ревью задачи не разобран — повторю")
+    return done, skipped, sha, pushed
+
+
+def _report_fix(ctx, key: str, mr: dict, works: list, done: dict, skipped: dict, sha: str, pushed) -> dict:
+    """Итог доработки — в канал: дописал / уже есть; не доделанное — мне. → {n: почему не доделано}."""
     short = mr["id"].rsplit("/", 1)[-1]
     link = f"[{short}]({mr.get('web_url', '')})" if mr.get("web_url") else short
     if done and pushed:
@@ -559,7 +600,7 @@ def _run_queued(ctx, p) -> dict:
             + "; ".join(f"{dict(works)[n]['task'][:100]} ({why})" for n, why in left.items()),
             once=f"task_review.work:{key}:{mr['id']}:{mr.get('sha', '')}",
         )
-    return {"ticket": key, "done": len(done), "left": len(left)}
+    return left
 
 
 def report(ctx, results):

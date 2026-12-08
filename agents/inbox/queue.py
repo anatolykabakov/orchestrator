@@ -141,6 +141,17 @@ def _defer(ctx, row, e: Later) -> bool:
 
 
 def run_one(ctx, row):
+    """Задание очереди → обработчик по виду. Правила — в порядке проверки:
+
+    * нет обработчика — failed сразу;
+    * Later (ждёт сборку, пост наката) — отложено без счёта попытки до горизонта (inbox.work_wait_h / wait_h),
+      дальше — как обычный сбой;
+    * dry — сбой наружу, очередь не мутирует;
+    * сеть (до 12 сбоев подряд) — назад в queued без счёта попытки: окно падения NetBird — не попытка задачи;
+    * отказ среды (EnvFailure: права, профиль, диск; до inbox.work_env_retries) — назад в queued без счёта, в payload —
+      только невышедшие пункты; после капа — как обычный сбой;
+    * обычный сбой — повтор до inbox.work_attempts, затем failed, «Не получилось» в тред просьбы и «❗ к тебе».
+    """
     fn = HANDLERS.get(row["kind"])
     if fn is None:
         if not ctx.dry_run:
@@ -151,73 +162,81 @@ def run_one(ctx, row):
     except Exception as e:  # noqa: BLE001 — задача не теряется: повтор или failed + человеку
         if isinstance(e, Later) and not ctx.dry_run and _defer(ctx, row, e):
             return {"id": row["id"], "kind": row["kind"], "later": str(e)[:200]}
-        why = f"{type(e).__name__}: {e}"[:200]
-        if _env(e):  # служебный хвост с остатком пунктов — не в лог и не в detail
-            why = why.split("|остаток|", 1)[0][:200]
         if ctx.dry_run:
             raise
-        nk = f"work.net.{row['id']}"
-        nets = int(ctx.ledger.get_state(nk, "0") or 0) if not ctx.dry_run else 0
-        if _network(e) and nets < 12:  # 12 сетевых сбоев подряд — уже не окно сети, считаем как обычный
-            ctx.ledger.set_state(nk, str(nets + 1))
-            # 26.11 (ревью сессий work#77): обе попытки task.resume ушли в одно окно падения NetBird — failed.
-            # Сеть — не попытка задачи: назад в очередь без счёта (work.take не берёт, пока netcheck видит сбой)
-            ctx.ledger._w("UPDATE work SET attempts=MAX(attempts-1, 0) WHERE id=?", (row["id"],))
-            ctx.ledger.work_finish(row["id"], "queued", why)
-            ctx.log.warn(f"work#{row['id']} {row['kind']}: сеть — {why}; в очередь без счёта попытки")
-        elif _env(e):
-            # 05.12 tsr!82: отказ среды (права/профиль/диск) — не провал задачи: назад в queued, attempt не горит,
-            # в payload — только невышедшие пункты; «Не получилось» в тред не уходит. Капре — иначе бесконечный
-            # лоппинг раз в минуту при нечинимой среде; после капа — обычный путь (повтор/failed + человеку).
-            cap = core.limit(ctx, "inbox", "work_env_retries", 20)
-            ek = f"work.env.{row['id']}"
-            envs = int(ctx.ledger.get_state(ek, "0") or 0)
-            if envs < cap:
-                ctx.ledger.set_state(ek, str(envs + 1))
-                rest = _env_rest(str(e))
-                if rest is not None:
-                    row_payload = json.loads(row.get("payload") or "{}")
-                    row_payload["items"] = rest
-                    ctx.ledger._w(
-                        "UPDATE work SET payload=? WHERE id=?", (json.dumps(row_payload, ensure_ascii=False), row["id"])
-                    )
-                ctx.ledger._w("UPDATE work SET attempts=MAX(attempts-1, 0) WHERE id=?", (row["id"],))
-                ctx.ledger.work_finish(row["id"], "queued", why)
-                ctx.log.warn(
-                    f"work#{row['id']} {row['kind']}: среда — {why}; в очередь без счёта попытки ({envs + 1}/{cap})"
-                )
-                ctx.ledger.audit("work.error", f"{row['kind']} {row['key']}", "error", why, run_id=ctx.run_id)
-                raise
-            ctx.log.warn(f"work#{row['id']} {row['kind']}: среда не поднялась за {cap} раз — как обычный сбой")
-            if int(row.get("attempts") or 0) < core.limit(ctx, "inbox", "work_attempts", 2):
-                ctx.ledger.work_finish(row["id"], "queued", why)
-            else:
-                ctx.ledger.work_finish(row["id"], "failed", why)
-                _settle_failed(ctx, row, why)
-                ctx.report(
-                    f"work#{row['id']}",
-                    f"❗ к тебе: фоновая работа {row['kind']} {row['key']} не вышла (среда) — {why}",
-                    once=f"work:{row['id']}",
-                )
-            ctx.ledger.audit("work.error", f"{row['kind']} {row['key']}", "error", why, run_id=ctx.run_id)
-            raise
-        elif int(row.get("attempts") or 0) < core.limit(ctx, "inbox", "work_attempts", 2):
-            ctx.ledger.work_finish(row["id"], "queued", why)
-            ctx.log.warn(f"work#{row['id']} {row['kind']}: {why} — повторю")
-        else:
-            ctx.ledger.work_finish(row["id"], "failed", why)
-            _settle_failed(ctx, row, why)
-            ctx.report(
-                f"work#{row['id']}",
-                f"❗ к тебе: фоновая работа {row['kind']} {row['key']} не вышла — {why}",
-                once=f"work:{row['id']}",
-            )
+        why = _why(e)
+        if not (_network(e) and _requeue_network(ctx, row, why)) and not (_env(e) and _requeue_env(ctx, row, e, why)):
+            _retry_or_fail(ctx, row, why, env=_env(e))
         ctx.ledger.audit("work.error", f"{row['kind']} {row['key']}", "error", why, run_id=ctx.run_id)
         raise
     if not ctx.dry_run:
         ctx.ledger.work_finish(row["id"], "done", _detail(out))
     ctx.ledger.audit("work.done", f"{row['kind']} {row['key']}", "dry" if ctx.dry_run else "ok", run_id=ctx.run_id)
     return {"id": row["id"], "kind": row["kind"], **out}
+
+
+def _why(e: BaseException) -> str:
+    why = f"{type(e).__name__}: {e}"[:200]
+    if _env(e):  # служебный хвост с остатком пунктов — не в лог и не в detail
+        why = why.split("|остаток|", 1)[0][:200]
+    return why
+
+
+def _requeue(ctx, row, why: str) -> None:
+    """Назад в queued без счёта попытки."""
+    ctx.ledger._w("UPDATE work SET attempts=MAX(attempts-1, 0) WHERE id=?", (row["id"],))
+    ctx.ledger.work_finish(row["id"], "queued", why)
+
+
+def _requeue_network(ctx, row, why: str) -> bool:
+    """Сетевой сбой — назад в очередь без счёта попытки (work.take не берёт, пока netcheck видит сбой).
+    12 сетевых сбоев подряд — уже не окно сети: False, дальше как обычный сбой."""
+    nk = f"work.net.{row['id']}"
+    nets = int(ctx.ledger.get_state(nk, "0") or 0)
+    if nets >= 12:
+        return False
+    ctx.ledger.set_state(nk, str(nets + 1))
+    # 26.11 (ревью сессий work#77): обе попытки task.resume ушли в одно окно падения NetBird — failed.
+    _requeue(ctx, row, why)
+    ctx.log.warn(f"work#{row['id']} {row['kind']}: сеть — {why}; в очередь без счёта попытки")
+    return True
+
+
+def _requeue_env(ctx, row, e: BaseException, why: str) -> bool:
+    """Отказ среды — назад в queued без счёта, в payload — только невышедшие пункты. Кап inbox.work_env_retries —
+    иначе бесконечный лоппинг раз в минуту при нечинимой среде; после капа False — дальше как обычный сбой."""
+    # 05.12 tsr!82: отказ среды (права/профиль/диск) — не провал задачи: назад в queued, attempt не горит,
+    # в payload — только невышедшие пункты; «Не получилось» в тред не уходит.
+    cap = core.limit(ctx, "inbox", "work_env_retries", 20)
+    ek = f"work.env.{row['id']}"
+    envs = int(ctx.ledger.get_state(ek, "0") or 0)
+    if envs >= cap:
+        ctx.log.warn(f"work#{row['id']} {row['kind']}: среда не поднялась за {cap} раз — как обычный сбой")
+        return False
+    ctx.ledger.set_state(ek, str(envs + 1))
+    rest = _env_rest(str(e))
+    if rest is not None:
+        row_payload = json.loads(row.get("payload") or "{}")
+        row_payload["items"] = rest
+        ctx.ledger._w("UPDATE work SET payload=? WHERE id=?", (json.dumps(row_payload, ensure_ascii=False), row["id"]))
+    _requeue(ctx, row, why)
+    ctx.log.warn(f"work#{row['id']} {row['kind']}: среда — {why}; в очередь без счёта попытки ({envs + 1}/{cap})")
+    return True
+
+
+def _retry_or_fail(ctx, row, why: str, env: bool = False) -> None:
+    """Обычный сбой: повтор до inbox.work_attempts, затем failed — «Не получилось» в тред просьбы и «❗ к тебе»."""
+    if int(row.get("attempts") or 0) < core.limit(ctx, "inbox", "work_attempts", 2):
+        ctx.ledger.work_finish(row["id"], "queued", why)
+        ctx.log.warn(f"work#{row['id']} {row['kind']}: {why} — повторю")
+        return
+    ctx.ledger.work_finish(row["id"], "failed", why)
+    _settle_failed(ctx, row, why)
+    ctx.report(
+        f"work#{row['id']}",
+        f"❗ к тебе: фоновая работа {row['kind']} {row['key']} не вышла{' (среда)' if env else ''} — {why}",
+        once=f"work:{row['id']}",
+    )
 
 
 def report(ctx, results):

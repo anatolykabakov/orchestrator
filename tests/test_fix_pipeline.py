@@ -6,7 +6,13 @@ import unittest
 import unittest.mock
 from types import SimpleNamespace
 
-from orchestrator.agents.care.mr import pipeline as FP
+from orchestrator.agents.care.mr.pipeline import (
+    ci as FP_ci,
+    jobs as FP_jobs,
+    one as FP,
+    queue as FP_queue,
+    rebase as FP_rebase,
+)
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger
@@ -55,10 +61,10 @@ class TestFixPipeline(unittest.TestCase):
         gl = SimpleNamespace(retry_pipeline=lambda mid: calls.append(mid))
         ci = {"status": "failed", "kind": "infra", "failed": ["cpp_publish"]}
         mr = {**MR, "sha": "abc"}
-        FP._do_ci(ctx, gl, mr, ci)
-        FP._do_ci(ctx, gl, mr, ci)
+        FP_ci.do_ci(ctx, gl, mr, ci)
+        FP_ci.do_ci(ctx, gl, mr, ci)
         with self.assertRaises(SkipItem) as e:
-            FP._do_ci(ctx, gl, mr, ci)
+            FP_ci.do_ci(ctx, gl, mr, ci)
         self.assertIn("перезапусков", str(e.exception))
         self.assertEqual(len(calls), 2)
 
@@ -78,7 +84,7 @@ class TestFixPipeline(unittest.TestCase):
 
     def test_behind_mr_is_rebased(self):
         ctx, gl = self._ctx({**MR, "merge_status": "need_rebase"})
-        with unittest.mock.patch.object(FP, "lockdir", return_value=tempfile.mkdtemp()):
+        with unittest.mock.patch.object(FP_rebase, "lockdir", return_value=tempfile.mkdtemp()):
             out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual(out["actions"], ["rebase"])
 
@@ -105,20 +111,20 @@ class TestFixPipeline(unittest.TestCase):
         out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual((out["actions"], gl.retried), (["retry_job"], [("g/p!1", 1)]))
         # auto_tests идёт — гейт не трогаем, к кодеру тоже не идём
-        self.assertIsNone(FP._need_retry(ctx, gl, gl.get_mr("g/p!1")))
+        self.assertIsNone(FP_jobs.need_retry(ctx, gl, gl.get_mr("g/p!1")))
         jobs = gl.jobs("g/p!1")  # джобы фейка (копия MR внутри FakeGitlab)
         jobs[0]["status"] = "success"
-        self.assertEqual(FP._need_retry(ctx, gl, gl.get_mr("g/p!1"))["id"], 2)
+        self.assertEqual(FP_jobs.need_retry(ctx, gl, gl.get_mr("g/p!1"))["id"], 2)
         jobs[0]["status"] = "failed"  # снова упал — лимит 1 исчерпан, дальше человеку/кодеру
         jobs[1]["status"] = "success"
-        self.assertIsNone(FP._need_retry(ctx, gl, gl.get_mr("g/p!1")))
+        self.assertIsNone(FP_jobs.need_retry(ctx, gl, gl.get_mr("g/p!1")))
 
     def test_failed_server_rebase_is_not_reported_done(self):
         """navigation!254: merge без конфликта, а серверный ребейз по коммитам упал — не «rebase сделан»,
         дальше локальный путь (здесь чекаута нет — честный отказ)."""
         ctx, gl = self._ctx({**MR, "merge_status": "need_rebase", "rebase_error": "Rebase failed: Rebase locally"})
         ctx.dry_run = False
-        done, note = FP._rebase(ctx, gl.get_mr("g/p!1"))
+        done, note = FP_rebase.rebase_branch(ctx, gl.get_mr("g/p!1"))
         self.assertFalse(done)
         self.assertIn("чекаута", note)
         self.assertEqual(gl.rebased, [])
@@ -126,7 +132,7 @@ class TestFixPipeline(unittest.TestCase):
     def test_unmergeable_lockfile_goes_to_merge_path(self):
         """Lockfile, не слившийся построчно при rebase, — в merge (lock берётся стороной MR и
         перегенерируется), как и конфликт в коде; раньше оба шли под «конфликт не в lockfile»."""
-        from orchestrator.agents.care.mr import merge as MG
+        from orchestrator.agents.care.mr.pipeline import rebase as MG
 
         ctx, gl = self._ctx({**MR, "merge_status": "need_rebase", "has_conflicts": True})
         ctx.dry_run = False
@@ -136,8 +142,8 @@ class TestFixPipeline(unittest.TestCase):
             fetch_ref=lambda *a: "tsha",
             rebase_onto=lambda *a: (False, "lockfile не сливается построчно (перегенерировать): conan.lock"),
         )
-        with unittest.mock.patch.object(MG, "_merge_resolve", return_value=(True, "merge ok")) as mr_:
-            self.assertEqual(FP._rebase(ctx, gl.get_mr("g/p!1")), (True, "merge ok"))
+        with unittest.mock.patch.object(MG, "merge_resolve", return_value=(True, "merge ok")) as mr_:
+            self.assertEqual(FP_rebase.rebase_branch(ctx, gl.get_mr("g/p!1")), (True, "merge ok"))
         self.assertEqual(mr_.call_count, 1)
 
     def test_live_rebase_waits_and_reads_merge_error(self):
@@ -165,18 +171,18 @@ class TestFixPipeline(unittest.TestCase):
         }
         ctx, gl = self._ctx(mr)
         ctx.dry_run = False
-        self.assertEqual(len(FP.select_mrs(ctx, {})), 1)
+        self.assertEqual(len(FP_queue.select_mrs(ctx, {})), 1)
         out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual(out["actions"], ["play"])
         self.assertEqual(gl.played, [("g/p!1", 1), ("g/p!1", 2)])
-        self.assertEqual(FP.select_mrs(ctx, {}), [])  # нажато — не берём, пока head тот же
+        self.assertEqual(FP_queue.select_mrs(ctx, {}), [])  # нажато — не берём, пока head тот же
         with self.assertRaises(SkipItem):
             FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
 
     def test_other_project_plays_only_wildcard(self):
         mr = {**MR, "id": "g/q!1", "project": "g/q", "behind": False, "manual": [{"id": 1, "name": "build"}]}
         ctx, gl = self._ctx(mr)
-        self.assertEqual(FP.select_mrs(ctx, {}), [])
+        self.assertEqual(FP_queue.select_mrs(ctx, {}), [])
 
     def test_settings_yaml_play_manual_parses(self):
         """settings.yaml читает свой парсер (без [..] и кавычек) — правила должны дойти списками."""
@@ -195,7 +201,7 @@ class TestFixPipeline(unittest.TestCase):
         }
         ctx, gl = self._ctx(mr)
         ctx.dry_run = False
-        self.assertEqual(len(FP.select_mrs(ctx, {})), 1)
+        self.assertEqual(len(FP_queue.select_mrs(ctx, {})), 1)
         out = FP.fix_pipeline_one(ctx, gl.get_mr("g/p!1"))
         self.assertEqual(out["actions"], ["lock-update"])
         self.assertEqual(gl.played, [("g/p!1", 9)])

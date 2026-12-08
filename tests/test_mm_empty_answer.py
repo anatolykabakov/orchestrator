@@ -25,7 +25,7 @@ class TestEmptyAnswer(unittest.TestCase):
         )
         msg = {"post_id": "p1", "root_id": "r1", "channel_id": "c", "text": "@qwen привет"}
         with self.assertRaises(RuntimeError):
-            MM._turn(ctx, msg, "вопрос")
+            MM.chat_turn(ctx, msg, "вопрос")
 
 
 if __name__ == "__main__":

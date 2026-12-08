@@ -1,5 +1,5 @@
-"""Ребейз и слияние target в ветку MR: серверный rebase, механика lock-файлов, merge с разрешением
-конфликтов моделью и build-gate, ремонт после слияния (вынесено из fix_pipeline, план: архитектура d)."""
+"""Конфликт в коде: влить target в ветку (merge), конфликты разрешает модель одним ходом в сессии задачи, затем
+lock, сборка, ремонт после слияния и обычный push. Итог неудачи — в локальной ветке orc/merge-<iid>."""
 
 from __future__ import annotations
 
@@ -21,59 +21,10 @@ from orchestrator.agents.taskctx import (
     resumed,
 )
 
-
-def _rebase(ctx, mr) -> tuple[bool, str]:
-    """→ (сделан, что). Без конфликтов — GitLab API; конфликт — локально с lockfile-слиянием и
-    push --force-with-lease на fetched-sha (чужой пуш не затираем). dry — локально и откат."""
-    gl, git = ctx.services.gitlab, ctx.services.git
-    target = mr.get("target") or gl.default_branch(mr["project"])
-    if not mr.get("has_conflicts"):
-        if ctx.dry_run:
-            ctx.acting("rebase (GitLab API)", mr["id"])
-            return True, f"серверный rebase на {target}"
-        err = ctx.effect(
-            "rebase (GitLab API)",
-            mr["id"],
-            lambda: gl.rebase(mr["id"]) or "",
-            audit="fix_pipeline.server_rebase",
-            detail=lambda e: e[:200] if e else "ok",
-        )
-        if not err:
-            return True, f"серверный rebase на {target}"
-        # merge без конфликта, а ребейз по коммитам — с конфликтом: дальше локально (как при has_conflicts)
-        ctx.log.info(f"{mr['id']}: серверный rebase не прошёл ({err[:120]}) — локально")
-    wt = git.prepared_checkout(mr["project"], mr.get("branch", "")) if git else None
-    if not wt:
-        return False, "нет чекаута для локального rebase"
-    tsha = git.fetch_ref(wt, target)
-    if not tsha:
-        return False, f"не зафетчился {target}"
-    ok, note = git.rebase_onto(wt, tsha)
-    if ok and note.startswith("0 коммит"):  # после ребейза ветка = target: изменений MR не осталось
-        discard(wt.path, wt.remote_sha)
-        return False, "после rebase в ветке не осталось коммитов — не пушу"
-    if not ok:
-        # и код, и несливающийся построчно lockfile — в merge: там lockfile берётся стороной MR и
-        # перегенерируется lock-update, код разрешает модель
-        if note.startswith(("конфликт не в lockfile", "lockfile не сливается")) and ctx.settings.get(
-            "fix_pipeline.resolve_conflicts", True
-        ):
-            return _merge_resolve(ctx, mr, wt, target, tsha, note)
-        return False, note
-    ctx.log.info(f"{mr['id']}: локальный rebase — {note}")
-    res = work.push(ctx, mr, wt, "push rebased branch")
-    if res is None:
-        discard(wt.path, wt.remote_sha)
-        return True, f"локальный rebase (dry): {note}"
-    if not res:
-        return False, "push с lease отклонён (ветку двигали?)"
-    return True, f"локальный rebase: {note}"
+TRIED = "слияние этой пары head уже пробовали"
 
 
-_TRIED = "слияние этой пары head уже пробовали"
-
-
-def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
+def merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
     """Конфликт в коде: rebase не годится (по ходу на каждый коммит, переписывает чужую историю) —
     вливаем target в ветку (`merge`, обычный push), конфликты разрешает модель одним ходом в
     сессии задачи (автор MR), затем обязательный build-gate. Не пушим — итог слияния остаётся
@@ -84,7 +35,7 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
     if not ctx.dry_run:
         age = ctx.ledger.age("fp_merge", tag)
         if age is not None and age < ctx.settings.get("fix_pipeline.retry_after", 4 * 3600):
-            return False, f"{_TRIED} {int(age // 60)} мин назад"
+            return False, f"{TRIED} {int(age // 60)} мин назад"
     # метка — ПОСЛЕ попытки (итог или ошибка): оборванная перезапуском демона попытка (сборка убита
     # посреди) не считается — следующий проход повторит, а не «уже пробовали» на 4 ч (adcu !2819)
     try:
@@ -95,7 +46,7 @@ def _merge_resolve(ctx, mr, wt, target, tsha, rebase_note) -> tuple[bool, str]:
 
 
 def _merge_attempt(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
-    """Сама попытка слияния (см. _merge_resolve): восстановление контекста → разрешение → ремонт — под локом
+    """Сама попытка слияния (см. merge_resolve): восстановление контекста → разрешение → ремонт — под локом
     сессии задачи (архитектура c)."""
     from orchestrator.core.slots import session_chain
 
@@ -134,9 +85,7 @@ def _hunks(root, files) -> str:
 
 
 def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
-    git = ctx.services.git
-    eng = ctx.services.engine
-    key = session_key(mr)
+    git, eng, key = ctx.services.git, ctx.services.engine, session_key(mr)
     # сессию — ДО merge: ход восстановления контекста должен видеть чистый чекаут
     sid, prefix = open_task_session(ctx, key, parent_ticket(mr), mr, "merge-ctx", eng=eng)
     base = git._git(wt.path, "merge-base", "HEAD", tsha).stdout.strip()
@@ -144,12 +93,7 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
     if not ok:
         return False, note
     regen = bool(locks) and os.path.isfile(
-        os.path.join(
-            paths.ROOT,
-            "config",
-            "lock",
-            mr["project"].replace("/", "__") + ".sh",
-        )
+        os.path.join(paths.ROOT, "config", "lock", mr["project"].replace("/", "__") + ".sh")
     )
     if locks and not regen:
         files = files + locks  # перегенерировать нечем — разрешает модель
@@ -158,55 +102,17 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
     try:
         verdict = "конфликтов в коде нет"
         if files or deleted:
-            rd = repo_dir(ctx, wt.path)
-            lines = [f"- {rd}/{f}" for f in files]
-            lines += [f"- {rd}/{f} — MR его удалил, а в {target} правили" for f in deleted]
-            if regen:
-                lines += [
-                    f"- {rd}/{f} — НЕ трогай: оркестратор перегенерирует его после твоих правок " "(как lock-джоба CI)"
-                    for f in locks
-                ]
-            runbook, sent = prompts.runbooks_once(
-                ctx,
-                sid,
-                [ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])],
+            verdict, sid, failed = _resolve(
+                ctx, mr, wt, target, base, tsha, files, deleted, locks if regen else [], preview, key, sid, prefix, eng
             )
-            msg = prompts.render(
-                "fix_pipeline.merge",
-                tools=prompts.tools_note(resumed(eng, sid)),
-                context=prefix,
-                runbook=runbook,
-                mr=mr["id"],
-                target=target,
-                base=base[:12],
-                tsha=tsha[:12],
-                files="\n".join(lines) + _hunks(wt.path, files),
-                commits=_target_commits(git, wt, base, tsha),
-                mr_files=_mr_files(git, wt, base, rd),
-                repo_dir=rd,
-            )
-            final, sid = coder_turn(ctx, msg, key=key, sid=sid, repo_path=wt.path, tag="merge", eng=eng)
             prefix = ""  # контекст сессии уже восстановлен этим ходом
-            prompts.mark_sent(ctx, sid, sent)
-            if sid:
-                ctx.ledger.audit("fix_pipeline.merge", mr["id"], "session", sid, run_id=ctx.run_id)
-            tail = [ln.strip() for ln in (final or "").strip().splitlines() if ln.strip()]
-            verdict = tail[-1] if tail else "(пустой ответ)"
-            left = git.conflict_markers(wt, files)
-            work.merge_commit(ctx, wt, f"Merge branch '{target}' into {mr.get('branch', '')}", remove=deleted)
-            git._git(wt.path, "branch", "-f", preview, "HEAD")
-            if left:
-                return False, f"маркеры конфликта остались: {', '.join(left)}; итог — {preview}"
-            if verdict.lower().startswith("human"):
-                return False, f"модель: {verdict[:300]}; итог — {preview}"
+            if failed:
+                return False, failed
         else:
             work.merge_commit(ctx, wt, f"Merge branch '{target}' into {mr.get('branch', '')}")
             git._git(wt.path, "branch", "-f", preview, "HEAD")
-        if regen:
-            if not lock_update(mr["project"], wt.path, ctx.log):
-                return False, f"lockfile не перегенерировался; итог — {preview}"
-            work.commit(ctx, wt, "Update conan lockfile")
-            git._git(wt.path, "branch", "-f", preview, "HEAD")
+        if regen and not _regen_lock(ctx, mr, wt, preview):
+            return False, f"lockfile не перегенерировался; итог — {preview}"
         ctx.log.info(f"{mr['id']}: слияние {target} — {verdict[:200]}")
         # gitlink подмодуля, сдвинутый target без конфликта, git merge меняет только в индексе — дерево подмодуля
         # оставалось на старом коммите, сборка шла не с тем (бэклог 29.11, ADAS-55324)
@@ -233,6 +139,61 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
         git.merge_abort(wt)
         if not pushed:  # чекаут — как в origin; итог (если был) — в preview-ветке
             discard(wt.path, wt.remote_sha)
+
+
+def _resolve(ctx, mr, wt, target, base, tsha, files, deleted, regen_locks, preview, key, sid, prefix, eng):
+    """Ход модели по конфликтам (файлы, удалённые в MR, lockfile'ы не трогать — их перегенерирует оркестратор),
+    merge-коммит, preview-ветка → (вердикт модели, сессия, '' | почему не вышло)."""
+    git = ctx.services.git
+    rd = repo_dir(ctx, wt.path)
+    lines = [f"- {rd}/{f}" for f in files]
+    lines += [f"- {rd}/{f} — MR его удалил, а в {target} правили" for f in deleted]
+    lines += [
+        f"- {rd}/{f} — НЕ трогай: оркестратор перегенерирует его после твоих правок " "(как lock-джоба CI)"
+        for f in regen_locks
+    ]
+    runbook, sent = prompts.runbooks_once(
+        ctx,
+        sid,
+        [ctx.services.usecase_runbooks.item("fix_pipeline"), ctx.services.runbooks.item(mr["project"])],
+    )
+    msg = prompts.render(
+        "fix_pipeline.merge",
+        tools=prompts.tools_note(resumed(eng, sid)),
+        context=prefix,
+        runbook=runbook,
+        mr=mr["id"],
+        target=target,
+        base=base[:12],
+        tsha=tsha[:12],
+        files="\n".join(lines) + _hunks(wt.path, files),
+        commits=_target_commits(git, wt, base, tsha),
+        mr_files=_mr_files(git, wt, base, rd),
+        repo_dir=rd,
+    )
+    final, sid = coder_turn(ctx, msg, key=key, sid=sid, repo_path=wt.path, tag="merge", eng=eng)
+    prompts.mark_sent(ctx, sid, sent)
+    if sid:
+        ctx.ledger.audit("fix_pipeline.merge", mr["id"], "session", sid, run_id=ctx.run_id)
+    tail = [ln.strip() for ln in (final or "").strip().splitlines() if ln.strip()]
+    verdict = tail[-1] if tail else "(пустой ответ)"
+    left = git.conflict_markers(wt, files)
+    work.merge_commit(ctx, wt, f"Merge branch '{target}' into {mr.get('branch', '')}", remove=deleted)
+    git._git(wt.path, "branch", "-f", preview, "HEAD")
+    if left:
+        return verdict, sid, f"маркеры конфликта остались: {', '.join(left)}; итог — {preview}"
+    if verdict.lower().startswith("human"):
+        return verdict, sid, f"модель: {verdict[:300]}; итог — {preview}"
+    return verdict, sid, ""
+
+
+def _regen_lock(ctx, mr, wt, preview) -> bool:
+    """lockfile'ы, которые не слились построчно, — перегенерировать скриптом (как lock-джоба CI) и закоммитить."""
+    if not lock_update(mr["project"], wt.path, ctx.log):
+        return False
+    work.commit(ctx, wt, "Update conan lockfile")
+    ctx.services.git._git(wt.path, "branch", "-f", preview, "HEAD")
+    return True
 
 
 def _build_ok(ctx, project: str, path: str) -> bool:

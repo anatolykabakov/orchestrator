@@ -1,4 +1,4 @@
-"""Общая часть посадки правки (work.repair_once / drop_red) — её зовут work.land и task/land._land (27.11, ревью)."""
+"""Общая часть посадки правки (work.repair_once / drop_red) — её зовут work.land и task/land.land_repo (27.11, ревью)."""
 
 import unittest
 from types import SimpleNamespace

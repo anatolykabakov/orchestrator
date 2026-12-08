@@ -11,10 +11,20 @@
   noise — ничего. В тред по info ничего не пишем: слежение даёт прежде всего память;
 - снимаю слежение: 7 дней без новых сообщений, работа закрыта (единицы нет в каталоге).
 chat.follow: on|off.
+
+Поток: select (обнаружение, снятие закрытых, давно не проверенные первыми) → check: _todo → _classify → _apply.
+
+Правила — в порядке проверки:
+* разбираем только чужие сообщения без @меня / @qwen и не разобранные чатом — у тех свой путь, второго хода нет;
+* в большом треде-канале — только сообщения со ссылкой на мою работу или моим именем;
+* ход — reader без инструментов; не разобран — повтор до FOLLOW_TRIES, потом сообщения просмотрены;
+* в тред по info не пишем; ask — тем же путём, что упоминание; сбой ask — «❗ к тебе», вопрос не теряется;
+* dry — состояние слежения и карточки не меняются.
 """
 
 from __future__ import annotations
 
+import collections
 import datetime as dt
 import json
 import os
@@ -81,7 +91,7 @@ def discover(ctx, index: dict) -> int:
         return 0
     if not ctx.dry_run:
         ctx.ledger.set_state("mm.follow_discover.at", str(time.time()))
-    from orchestrator.agents.inbox.mm_base import _from_daemon
+    from orchestrator.agents.inbox.mm_base import from_daemon
 
     after = (dt.date.today() - dt.timedelta(days=1)).isoformat()
     n = 0
@@ -102,7 +112,7 @@ def discover(ctx, index: dict) -> int:
             text = p.get("text") or ""
             if need not in text and not (key.startswith("mr:") and t["mr"]["id"].rsplit("/", 1)[-1] in text):
                 continue
-            if _from_daemon(text) or not p.get("root_id"):
+            if from_daemon(text) or not p.get("root_id"):
                 continue
             if not _get(ctx, p["root_id"]):
                 follow(ctx, p["root_id"], unit, p.get("channel_id", ""))
@@ -173,38 +183,59 @@ def _marks(ctx, unit: str, me: str) -> list[str]:
 
 
 def check(ctx, item: dict) -> dict:
-    """Новые сообщения треда → info (в карточку) / ask (как упоминание) / noise."""
-    from orchestrator.services.disclosure import is_ai
-
+    """Новые сообщения треда → info (в карточку) / ask (как упоминание) / noise. → итог со status."""
     mm, root, unit = ctx.services.mattermost, item["root"], item["unit"]
     try:
         posts = mm.thread(root)
     except Exception as e:  # noqa: BLE001
-        return {"root": root, "error": type(e).__name__}
-    me, trig = _me(ctx), str(ctx.settings.get("chat.trigger", "@qwen")).lower()
-    new = [p for p in posts if p.get("at", 0) > item.get("last_at", 0)]
+        return {"root": root, "status": "error", "error": type(e).__name__}
+    me = _me(ctx)
+    state = {k: item[k] for k in ("unit", "channel", "since") if k in item}
     last_at = max([item.get("last_at", 0)] + [p.get("at", 0) for p in posts])
+    state.update(last_at=last_at, checked=time.time())  # fails не переносим: новый разбор — с нуля
+
+    todo = _todo(ctx, item, posts, me)
+    if not todo:
+        _set(ctx, root, state)
+        return {"root": root, "status": "quiet", "new": 0}
+    data = _classify(ctx, item, posts, todo, me)
+    if data is None:
+        _set(ctx, root, state)
+        return {"root": root, "status": "skipped", "new": len(todo), "skipped": "не разобран"}
+    counts = _apply(ctx, item, todo, data)
+    _set(ctx, root, state)
+    return {"root": root, "status": "checked", "unit": unit, **counts}
+
+
+def _todo(ctx, item, posts, me: str) -> list[dict]:
+    """Новые сообщения к разбору: не мои, не бот, не ответ ассистента, без @меня / @qwen (те идут своим путём),
+    не разобранные чатом; в большом треде-канале — только со ссылкой на работу или моим именем; последние N."""
+    from orchestrator.services.disclosure import is_ai
+
+    trig = str(ctx.settings.get("chat.trigger", "@qwen")).lower()
     todo = [
         p
-        for p in new
-        if p.get("author") != me
+        for p in posts
+        if p.get("at", 0) > item.get("last_at", 0)
+        and p.get("author") != me
         and not _BOT.search(str(p.get("author", "")))
         and not is_ai(p.get("text", ""))
         and trig not in p.get("text", "").lower()
         and (not me or f"@{me}".lower() not in p.get("text", "").lower())
         and not core.seen(ctx, "chat", p.get("post_id", ""))  # уже разобрал чат (упоминание) — не второй ход
     ]
-    state = {k: item[k] for k in ("unit", "channel", "since") if k in item}
-    state.update(last_at=last_at, checked=time.time())  # fails не переносим: новый разбор — с нуля
     if len(posts) > int(ctx.settings.get("chat.follow_big_thread", 40)):
         # тред-канал команды (сотни сообщений): одна ссылка на тикет не делает его тредом работы — берём только
         # сообщения со ссылкой на работу или с моим именем
-        marks = _marks(ctx, unit, me)
+        marks = _marks(ctx, item["unit"], me)
         todo = [p for p in todo if any(m in p.get("text", "").lower() for m in marks)]
-    if not todo:
-        _set(ctx, root, state)
-        return {"root": root, "new": 0}
-    todo = todo[-int(ctx.settings.get("chat.follow_posts_per_thread", 5)) :]
+    return todo[-int(ctx.settings.get("chat.follow_posts_per_thread", 5)) :] if todo else []
+
+
+def _classify(ctx, item, posts, todo, me: str) -> dict | None:
+    """Короткий ход reader без инструментов → {items: [{n, kind, fact, change, why}]}. Не разобран — повтор до
+    FOLLOW_TRIES (RuntimeError, счётчик fails в state), потом None: сообщения считаем просмотренными."""
+    root, unit = item["root"], item["unit"]
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     thread_txt = "\n".join(
         f"{p.get('author', '?')}: {' '.join(p['text'].split())[:400]}" for p in posts if p not in todo
@@ -225,16 +256,22 @@ def check(ctx, item: dict) -> dict:
         agent=READER,
         stream_path=os.path.join(tracedir, f"oc-follow-{ctx.run_id}.jsonl"),
     )
-    if not isinstance(data, dict) or "items" not in data:
-        # 23.11 тред 18izm6ir: 19 прогонов подряд «не разобран» — модель на одних и тех же сообщениях каждый тик.
-        # Повторяем до FOLLOW_TRIES раз, потом сообщения считаем просмотренными (last_at сдвигается)
-        fails = int(item.get("fails", 0)) + 1
-        if fails < FOLLOW_TRIES:
-            _set(ctx, root, {**{k: item[k] for k in item if k != "fails"}, "fails": fails})
-            raise RuntimeError(f"mm_follow {root}: ответ не разобран — повторю ({fails}/{FOLLOW_TRIES})")
-        ctx.log.warn(f"mm_follow {root}: ответ не разобран {fails} раз — сообщения ({len(todo)}) пропускаю")
-        _set(ctx, root, state)
-        return {"root": root, "new": len(todo), "skipped": "не разобран"}
+    if isinstance(data, dict) and "items" in data:
+        return data
+    # 23.11 тред 18izm6ir: 19 прогонов подряд «не разобран» — модель на одних и тех же сообщениях каждый тик.
+    # Повторяем до FOLLOW_TRIES раз, потом сообщения считаем просмотренными (last_at сдвигается)
+    fails = int(item.get("fails", 0)) + 1
+    if fails < FOLLOW_TRIES:
+        _set(ctx, root, {**{k: item[k] for k in item if k != "fails"}, "fails": fails})
+        raise RuntimeError(f"mm_follow {root}: ответ не разобран — повторю ({fails}/{FOLLOW_TRIES})")
+    ctx.log.warn(f"mm_follow {root}: ответ не разобран {fails} раз — сообщения ({len(todo)}) пропускаю")
+    return None
+
+
+def _apply(ctx, item, todo, data) -> dict:
+    """По сообщению: info — факт в карточку работы (меняет план — «❗ к тебе»), ask — как упоминание, noise — ничего;
+    в тред по info не пишем. → счётчики по видам."""
+    mm, root, unit = ctx.services.mattermost, item["root"], item["unit"]
     counts = {"info": 0, "ask": 0, "noise": 0}
     for n, v in core.by_n(data).items():
         if not 1 <= n <= len(todo):
@@ -264,14 +301,13 @@ def check(ctx, item: dict) -> dict:
             f"{unit} {str(v.get('fact') or v.get('why') or '')[:80]}",
             run_id=ctx.run_id,
         )
-    _set(ctx, root, state)
-    return {"root": root, "unit": unit, **counts}
+    return counts
 
 
 def _ask(ctx, p: dict, root: str, item: dict) -> None:
     """Вопрос/просьба ко мне без @ — тем же путём, что упоминание (помогу ли → сессия → решение)."""
     from orchestrator.agents.inbox import mention
-    from orchestrator.agents.inbox.mm_context import _thread_block
+    from orchestrator.agents.inbox.mm_context import thread_block
 
     if core.seen(ctx, "chat", p["post_id"]):
         return
@@ -284,7 +320,7 @@ def _ask(ctx, p: dict, root: str, item: dict) -> None:
         "from_other": True,
     }
     try:
-        mention.handle(ctx, msg, msg["text"].strip(), _thread_block(ctx, msg))
+        mention.handle(ctx, msg, msg["text"].strip(), thread_block(ctx, msg))
     except Exception as e:  # noqa: BLE001 — вопрос не потерян: к тебе
         core.to_human(
             ctx,
@@ -298,5 +334,8 @@ def _ask(ctx, p: dict, root: str, item: dict) -> None:
 def report(ctx, results):
     results = [r for r in results if isinstance(r, dict)]
     s = {k: sum(r.get(k, 0) for r in results) for k in ("info", "ask", "noise")}
-    ctx.log.info(f"mm_follow готово: тредов {len(results)}, info={s['info']} ask={s['ask']} noise={s['noise']}")
+    ctx.log.info(
+        f"mm_follow готово: тредов {len(results)}, info={s['info']} ask={s['ask']} noise={s['noise']} | "
+        + " ".join(f"{k}={v}" for k, v in collections.Counter(r.get("status", "?") for r in results).items())
+    )
     return {"threads": len(results), **s}

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.agents.care.mr import review as R
+from orchestrator.agents.care.mr.review import diff as D
 
 
 def _git(cwd, *a):
@@ -44,7 +44,7 @@ class TestFingerprint(unittest.TestCase):
 
     def fp(self):
         _git(self.wt, "fetch", "-q", "origin")
-        return R.fingerprint(self.wt, "master")
+        return D.fingerprint(self.wt, "master")
 
     def test_rebase_and_pin_bump_keep_it_code_change_moves_it(self):
         before = self.fp()

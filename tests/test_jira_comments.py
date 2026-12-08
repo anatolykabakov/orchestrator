@@ -114,7 +114,7 @@ class TestJiraComments(unittest.TestCase):
         with (
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
-            mock.patch.object(JC, "_answer", side_effect=answer),
+            mock.patch.object(JC, "answer", side_effect=answer),
         ):
             item = JC.poll(ctx, None)[0]
             with self.assertRaises(OSError):

@@ -106,8 +106,8 @@ class TestEvents(unittest.TestCase):
         self.assertEqual(chk.call_args[0][1]["sha"], "b2")
         one.assert_called_once()
         notes = {e["kind"]: e["notes"] for e in out}
-        self.assertEqual(notes["mr.head"], ["watch.pins_on_head: откатов пина 1"])
-        self.assertEqual(notes["ticket.status"], ["watch.refresh_close: шагов до закрытия 2"])
+        self.assertEqual(notes["mr.head"], ["handlers.pins_on_head: откатов пина 1"])
+        self.assertEqual(notes["ticket.status"], ["handlers.refresh_close: шагов до закрытия 2"])
         self.assertEqual(self.led.events_pending(), [])  # обработаны
 
     def test_network_failure_retried_not_marked(self):

@@ -1,23 +1,29 @@
-"""inbox/mm — адаптер Mattermost (пайплайн chat): ИИ-ассистент по моим @qwen в любом канале; упоминания меня
-другими людьми — inbox/mention (отвечает, только если явно поможет, в нужной сессии).
+"""inbox/mm — чат Mattermost (пайплайн chat): ИИ-ассистент по моим @qwen в любом канале; упоминания меня другими —
+inbox/mention (отвечает, только если явно поможет, в нужной сессии).
 
-Тонкая обёртка над сессией opencode: беседа треда = одна сессия opencode (ключ в ledger),
-резюмится между сообщениями → человек тоже может подключиться `opencode -s <id> --continue`.
-opencode сам ходит read/grep/bash и зовёт MCP-тулзы (ci_health/mr_diff/gitlab_file/gitlab_grep/
-mrs_for_ticket/jira_search). Dedup по post_id; ответ наружу под acting-гейтом.
-Вопрос — ответ сразу (джоба chat с приоритетом на слот модели). Остальное решает модель по смыслу, слов-триггеров
-нет: в ходе chat.mm она в конце ответа даёт блок ```json {"actions": [...]}``` (actions()), оркестратор выполняет по
-порядку (несколько — составные просьбы, «заведи и сделай» → ticket, do new): background — «взял», задача в очередь
-work (inbox/queue), там ход chat.mm_background в той же сессии треда, итог — в тред; ticket — ход
-inbox.ticket_from_thread (пересказ треда и ссылок) → тикет на меня; do <ключ> — тикет мой → в очередь work пайплайн
-task по тикету (анализ, правки, MR по репам) → «взял», по итогу ссылки на MR в тред.
-ticket от модели — один короткий ход пересказа в сессии треда
-(inbox.ticket_from_thread → {summary, description}) → тикет в Jira (inbox.ticket_project / ticket_type) на
-меня → сессия треда становится сессией задачи (opencode.session.<тикет>: дальше комментарии тикета ведёт
-inbox/jira в ней же) → в тред ссылка. dry: тикет не заводится, черновик — в лог и traces.
+Беседа треда — одна сессия opencode (ключ в ledger), резюмится между сообщениями: можно подключиться
+`opencode -s <id> --continue`. Вопрос — ответ сразу (приоритет на слот модели). Остальное решает модель по смыслу,
+слов-триггеров нет: в конце ответа блок ```json {"actions": [...]}``` (inbox/actions), оркестратор выполняет по
+порядку: background — «взял», ход chat.mm_background в очереди work, итог в тред; ticket — пересказ треда → тикет
+на меня, сессия треда становится сессией задачи; do <ключ> — пайплайн task по моему тикету, по итогу ссылки на MR.
+
+Поток: poll (мои @qwen + упоминания) → handle_one: запрос → 👀 → answer (цель, ход chat.mm, действия) → пометка.
+
+Правила — в порядке проверки:
+* команда — только моя @qwen; посты самого демона (уведомления, дайджест, подпись ИИ) — не команды;
+* дедуп chat по post_id; пустой запрос — пропуск;
+* ход — orc-chat (чтение + MCP, bash по белому списку): с целью — форк её сессии, основную не засоряем;
+* блок действий не разобран — сбой хода, обещание без действия в тред не уходит; заявил действие без блока —
+  помечаем ответ;
+* действия — проверка и рамки автономии кодом (inbox/actions, act.policy), не шаблоном фразы;
+* сбой — сразу в тред «попробую ещё»; после inbox.chat_attempts — пометка и итоговая ошибка; сеть GitLab лежит —
+  не попытка;
+* пометка chat — только когда реально ответили; dry — ответ в лог, тикет не заводится.
 """
 
 from __future__ import annotations
+
+import collections
 
 from orchestrator.core.errors import SkipItem
 from orchestrator.agents import prompts
@@ -25,8 +31,8 @@ from orchestrator.agents.taskctx import resolve_ticket
 
 from orchestrator.agents.inbox import core, queue, status
 from orchestrator.agents.inbox.actions import UNBACKED_NOTE, actions, run_actions, unbacked_claim
-from orchestrator.agents.inbox.mm_base import WORK_KIND, _from_daemon, _query, _short, _turn
-from orchestrator.agents.inbox.mm_context import HISTORY_Q, _card, _ride_facts, _target, _thread_block
+from orchestrator.agents.inbox.mm_base import WORK_KIND, from_daemon, query_of, short, chat_turn
+from orchestrator.agents.inbox.mm_context import HISTORY_Q, work_card, ride_facts, target_of, thread_block
 
 
 def poll(ctx, _params):
@@ -41,7 +47,7 @@ def poll(ctx, _params):
         ctx.log.warn(f"chat: поиск @qwen по каналам не прошёл ({mm.search_error}) — видны только ЛС")
     # посты самого демона (уведомления «**джоба**», дайджест, ответы с подписью ИИ) идут под моим аккаунтом и
     # бывают с «@qwen» в подсказке команды — это не мои запросы: без фильтра чат отвечал бы сам себе
-    msgs = [m for m in msgs if not _from_daemon(m.get("text") or "")]
+    msgs = [m for m in msgs if not from_daemon(m.get("text") or "")]
     fresh = [m for m in msgs if not core.seen(ctx, "chat", m["post_id"])]
     from orchestrator.agents.inbox import mention
 
@@ -60,21 +66,21 @@ def answer(ctx, msg, query: str) -> dict:
     from orchestrator.agents import capabilities as caps
     from orchestrator.agents.inbox import aw
 
-    tgt = _target(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу
+    tgt = target_of(ctx, msg, query)  # сессия нужной работы (MR / задача) — из ссылок, привязки треда или по смыслу
     ticket = resolve_ticket(ctx, query) or tgt.get("ticket", "")  # тикет → подсказать контекст задачи
     # форк сессии задачи (история работы, ~150 тыс. токенов) — только на вопросы «что/почему ты сделал»; остальное —
     # в сессии треда с карточкой работы от кода (аудит сессий 21.11: ответ в чате — 56% повтор, история не нужна)
     history = bool(tgt.get("warm")) and bool(HISTORY_Q.search(query))
-    card = "" if history or not (tgt.get("mr") or ticket) else _card(ctx, tgt, ticket)
+    card = "" if history or not (tgt.get("mr") or ticket) else work_card(ctx, tgt, ticket)
     prompt = prompts.render(
         "chat.mm",
         ticket=prompts.block(prompts.render("chat.ticket", ticket=ticket)) if ticket else "",
-        thread=_thread_block(ctx, msg),
-        where=prompts.block(tgt.get("where", "")) + card + _ride_facts(ctx, msg, query) + aw.facts_block(ctx, query),
+        thread=thread_block(ctx, msg),
+        where=prompts.block(tgt.get("where", "")) + card + ride_facts(ctx, msg, query) + aw.facts_block(ctx, query),
         actions=caps.hints("mm"),
         query=query,
     )
-    text, acts, broken = actions(_turn(ctx, msg, prompt, tgt if history else None))
+    text, acts, broken = actions(chat_turn(ctx, msg, prompt, tgt if history else None))
     if broken:
         # 02.12 adas-aw: в тред ушло «заведу задачу» без задачи. Битый блок — сбой хода, как любой другой: текст с
         # обещанием не шлём, повтор хода (inbox.chat_attempts), исчерпали — «не получилось (N попытки): …» в тред
@@ -97,7 +103,7 @@ def _mention_reply(ctx, msg) -> dict:
     if msg.get("dm") and msg.get("context"):  # личка: её последние сообщения
         thread = prompts.block(prompts.render("chat.thread", posts="\n".join(msg["context"])))
     else:
-        thread = _thread_block(ctx, msg)
+        thread = thread_block(ctx, msg)
     try:
         return mention.handle(ctx, msg, msg["text"].strip(), thread)
     except BaseException:
@@ -126,7 +132,7 @@ def _handle_mention(ctx, msg) -> dict:
                     ctx,
                     "упоминание",
                     act.thread_link(ctx, msg),
-                    f"{_short(msg.get('text', ''), 120)} (не разобрал: {type(e).__name__})",
+                    f"{short(msg.get('text', ''), 120)} (не разобрал: {type(e).__name__})",
                     once=f"mention:{msg['post_id']}",
                 )
         raise SkipItem(f"{msg['post_id']}: упоминание не разобрано ({type(e).__name__}: {e})"[:200]) from e
@@ -134,8 +140,8 @@ def _handle_mention(ctx, msg) -> dict:
 
 def handle_one(ctx, msg):
     if msg.get("from_other"):  # меня упомянул другой (inbox/mention)
-        return _handle_mention(ctx, msg)
-    query = _query(ctx, msg)
+        return {"status": "mention", **(_handle_mention(ctx, msg) or {})}
+    query = query_of(ctx, msg)
     if not query:
         raise SkipItem(f"{msg['post_id']}: пустой запрос")
     status.begin(ctx, status.mm(msg))  # 👀 и «Смотрю…»; строки действий хода — в один ответ (inbox/status)
@@ -148,12 +154,11 @@ def handle_one(ctx, msg):
         status.drop(status.mm(msg))
         _give_up_after(ctx, msg, query, e)
         raise
-    if "chars" in out:
-        core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
-        ctx.ledger.audit(
-            "chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", query[:60], run_id=ctx.run_id
-        )
-    return out
+    if "chars" not in out:
+        return {"status": "silent", **out}
+    core.mark(ctx, "chat", msg["post_id"])  # помечаем только когда реально ответили (dry — нет)
+    ctx.ledger.audit("chat.reply", msg["post_id"], "ok" if not ctx.dry_run else "dry", query[:60], run_id=ctx.run_id)
+    return {"status": "replied", **out}
 
 
 def _give_up_after(ctx, msg, query: str, err: Exception) -> None:
@@ -177,8 +182,8 @@ def run_queued(ctx, p) -> dict:
     """Ход из очереди work: фоновая задача (chat.mm_background) в той же сессии треда, итог — в тред."""
     to = p["to"]
     msg = to["mm"]
-    task = p.get("bg_task") or _query(ctx, msg)
-    text, acts, _broken = actions(_turn(ctx, msg, prompts.render("chat.mm_background", task=task)))
+    task = p.get("bg_task") or query_of(ctx, msg)
+    text, acts, _broken = actions(chat_turn(ctx, msg, prompts.render("chat.mm_background", task=task)))
     for a in acts:  # фон действий не ставит — только вложения своих файлов (графики, выгрузки бэгов)
         if a.get("attach"):
             try:
@@ -192,5 +197,8 @@ def run_queued(ctx, p) -> dict:
 
 def report(ctx, results):
     results = [r for r in results if r]
-    ctx.log.info(f"chat готово: ответов={len(results)}")
+    ctx.log.info(
+        f"chat готово: ответов={len(results)} | "
+        + " ".join(f"{k}={v}" for k, v in collections.Counter(r.get("status", "?") for r in results).items())
+    )
     return {"handled": len(results), "details": results}
