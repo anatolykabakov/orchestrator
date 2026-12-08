@@ -163,7 +163,8 @@ def recap(ctx, key: str, plan: dict, results: list[dict], sid, eng) -> str:
         lab = labels.get(_step_no(r, n), n)
         if r.get("mr"):
             landed.append(f"- {r['repo']} — {r['mr']} — {lab}: {str(r.get('summary') or r.get('action') or '')[:200]}")
-        elif not str(r.get("status", "")).startswith("dry:"):
+        elif not str(r.get("status", "")).startswith("dry:") and not _is_publish_skip(r.get("status", "")):
+            # публикацию оркестратор выполняет сам (этот recap и есть jira_comment) — не «не попало»
             missed.append(f"- {r['repo']} — {lab}: {r.get('status') or 'не сделан'}")
     if not draft or not missed or not sid or ctx.dry_run:
         return draft
@@ -401,6 +402,21 @@ _NOT_DONE = (
     "ждём сборку",
 )
 
+# шаг-«публикация/действие вовне»: модель не может сама запостить в тикет/тред или пингануть — это делает
+# оркестратор (jira_comment) или человек (согласование). Такой «пропущен» — не провал работы: публикацию
+# оркестратор выполняет сам (commented), а ожидание согласования идёт через needs/open-items, не как «не сделано».
+_PUBLISH_SKIP = (
+    "нет инструмента публикации",
+    "действие вовне",
+    "публикует его оркестратор",
+    "вынесено в jira_comment",
+)
+
+
+def _is_publish_skip(status) -> bool:
+    s = str(status or "").lower()
+    return any(m in s for m in _PUBLISH_SKIP)
+
 
 def _report_task(ctx, key: str, plan: dict, results: list[dict], commented: bool) -> None:
     """Одна строка в канал на задачу: MR — по разу (подпункты одной репы — один MR), несделанное — по репе один раз,
@@ -409,6 +425,8 @@ def _report_task(ctx, key: str, plan: dict, results: list[dict], commented: bool
     failed: dict[str, str] = {}
     for r in results:
         st = str(r.get("status", ""))
+        if commented and _is_publish_skip(st):
+            continue  # публикацию в тикет оркестратор сделал сам — это не «не сделано»
         if r.get("repo") and any(w in st for w in _NOT_DONE):
             failed.setdefault(r["repo"].rsplit("/", 1)[-1], st)
     if ctx.dry_run or not (commented or failed):
