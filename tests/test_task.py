@@ -284,6 +284,20 @@ PLAN = {
 }
 
 
+class TestPlanRepoPath(unittest.TestCase):
+    def test_repo_note_stripped(self):
+        """08.12 ADAS-56112: «adas/software/appware — черновик API и дизайн» в repo шага → GitLab 404."""
+        from orchestrator.agents.task.plan import repo_path as _repo_path
+
+        self.assertEqual(_repo_path("adas/software/appware — черновик API и дизайн"), "adas/software/appware")
+        self.assertEqual(_repo_path("`adas/replay` (Replay)"), "adas/replay")
+        self.assertEqual(_repo_path("adas/mw/adcu/adcu_soc_sw"), "adas/mw/adcu/adcu_soc_sw")
+        self.assertEqual(_repo_path(""), "")
+        plan = {"type": "feature", "steps": [{"repo": "adas/software/appware — черновик API"}, {"repo": ""}]}
+        self.assertTrue(T._fill_repos(plan))
+        self.assertEqual([s["repo"] for s in plan["steps"]], ["adas/software/appware"] * 2)
+
+
 class TestTaskPlanSolve(unittest.TestCase):
     setUp, _ctx = TestTask.setUp, TestTask._ctx
 

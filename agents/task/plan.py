@@ -259,6 +259,16 @@ def _mr_branch_note(ctx, key: str, project: str) -> str:
     )
 
 
+
+_REPO = re.compile(r"\s*`?([\w.-]+(?:/[\w.-]+)+)")
+
+
+def repo_path(repo: str) -> str:
+    """Путь проекта из поля repo шага: модель дописывает к нему пояснение (08.12 ADAS-56112: «adas/software/appware —
+    черновик API и дизайн» → GitLab 404, задание дважды упало). Без пути — как есть."""
+    m = _REPO.match(repo or "")
+    return m.group(1) if m else (repo or "").strip()
+
 def plan_turn(ctx, tk: dict, sid: str, eng) -> tuple[dict, str]:
     """Ход 1 (orc-reader): подготовка — тип, опорные факты, шаги с done_when.
     → ({type, deliverable, context, analysis, steps, needs, jira_comment}, sid)."""

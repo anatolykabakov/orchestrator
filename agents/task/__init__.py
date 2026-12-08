@@ -328,6 +328,10 @@ def _fill_repos(plan: dict) -> bool:
     """Правка: шаг без репы — в репе соседнего шага (предыдущего, для первых — первого с репой), а не выброшен:
     планировщик часто ставит repo только первому шагу (ADAS-54796: доки туториала и user guide в той же appware не
     дошли до кодера — в MR только пример). → это правка кода (иначе — анализ / без реп)."""
+    from orchestrator.agents.task.plan import repo_path
+
+    for st in plan["steps"]:  # и в сохранённом плане продолжения: «репа — пояснение» уже записан там
+        st["repo"] = repo_path(st["repo"])
     code = [s for s in plan["steps"] if s["repo"]]
     if plan["type"] == "analysis" or not code:
         return False
