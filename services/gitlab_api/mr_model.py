@@ -120,7 +120,8 @@ class MrModelMixin:
                     "path": pos.get("new_path") or pos.get("old_path", ""),
                     # реплики после первой (люди и агент) — тред целиком для gitlab_comments
                     "replies": [
-                        {"author": n["author"]["username"], "text": (n.get("body") or "").strip()} for n in human[1:]
+                        {"id": n.get("id", ""), "author": n["author"]["username"], "text": (n.get("body") or "").strip()}
+                        for n in human[1:]
                     ],
                 }
             )

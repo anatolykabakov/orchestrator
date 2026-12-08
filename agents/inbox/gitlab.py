@@ -75,13 +75,19 @@ def _actionable(ctx, mr):
     gl = ctx.services.gitlab
     me = gl.me()
     out = []
+    trig = str(ctx.settings.get("chat.trigger", "@qwen")).lower()
     for t in gl.unresolved_threads(mr["id"]):
         decision = _owner_decision(ctx, mr, t, me)
-        answered = _answered(t, me) and not decision
+        cmd = _open_command(t, me, trig)
+        if cmd and core.seen(ctx, "fc_seen", f"{_origin(mr, t['id'])}#{cmd}"):
+            cmd = ""
+        answered = _answered(t, me) and not decision and not cmd
         if answered or core.seen(ctx, "fc_seen", _seen_key(mr, t)) or _qwen_command(ctx, t, me):
             continue
         if decision:
             t["owner_decision"] = True
+        if cmd:
+            t["command_id"] = cmd
         if _acknowledgement(t, me):
             # 23.11 (ревью сессий appware!377, ход 5): тред, где последнее — короткое «ок/спасибо/согласен» без
             # вопроса, давал ход модели на 6,8 тыс. знаков с итогом ignore; такое — мимо модели
@@ -90,6 +96,21 @@ def _actionable(ctx, mr):
             continue
         out.append(t)
     return out
+
+
+def _open_command(t, me, trig: str) -> str:
+    """id моей команды боту без триггера чата («Убери так же в tlr»), на которую правки по ревью ещё не ответили
+    ('' — нет). 07.12 tsr!82: команда ждала, пока сессия задачи занята, а затем итог прошлого задания (роль chat)
+    встал последним в тред — тред сочли отвеченным, просьба пропала."""
+    from orchestrator.services.disclosure import is_ai, role_of
+
+    for r in reversed(t.get("replies") or []):
+        text = r.get("text") or ""
+        if role_of(text) == "fix_comments":
+            return ""
+        if r.get("author") == me and not is_ai(text) and trig not in text.lower() and _to_bot(text):
+            return str(r.get("id") or "")
+    return ""
 
 
 def _handed_key(mr, t) -> str:
@@ -179,6 +200,8 @@ def _reply(gl, mr, tid, text):
 
 def _mark(ctx, mr, t):
     core.mark(ctx, "fc_seen", _seen_key(mr, t))  # dry не мутирует дедуп (иначе засорит actionable)
+    if t.get("command_id"):
+        core.mark(ctx, "fc_seen", f"{_origin(mr, t['id'])}#{t['command_id']}")
     core.mark(ctx, "fc_handled", _origin(mr, t["id"]))
 
 
@@ -888,7 +911,7 @@ def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.
                 reply = _drop_desc_mentions(reply)
                 if r.desc_done:
                     reply += "\n\nОписание MR поправлено."  # desc — задание ходу описания, не текст
-            if last.get(t["id"]):  # уже ответили (гонка/повтор) — не дублируем
+            if last.get(t["id"]) and not t.get("command_id"):  # уже ответили (гонка/повтор) — не дублируем
                 _mark(ctx, mr, t)
                 continue
             if ctx.dry_run:

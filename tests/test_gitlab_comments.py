@@ -428,6 +428,43 @@ class TestFlow(unittest.TestCase):
         ctx = Context(self.settings, stub_services(gitlab=gl), self.ledger, Logger(quiet=True), dry_run=False)
         self.assertEqual(GC._actionable(ctx, mr), [])
 
+    def test_owner_command_buried_by_status_reply_is_pending(self):
+        """07.12 tsr!82: «Убери так же в tlr» ждало занятую сессию, затем итог прошлого задания (роль chat) встал
+        последним — тред считался отвеченным. Неразобранная команда держит тред до ответа правок по ревью."""
+        from orchestrator.agents.inbox import gitlab as GC
+        from orchestrator.services.disclosure import mark
+
+        mr = _mr()
+        reply = mark("Поправил в abc: убрал флаг.", "fix_comments")
+        status = mark("Сделал: adcu приспособлен.", "chat")
+        mr["threads"] = [
+            {
+                "id": "t7",
+                "text": "Зачем нужна эта опция?",
+                "author": "nik",
+                "last_author": "me",
+                "last_voice": "ai:chat",
+                "last_note_id": "n4",
+                "path": "",
+                "replies": [
+                    {"id": "n1", "author": "me", "text": "Согласен, убираю"},
+                    {"id": "n2", "author": "me", "text": reply},
+                    {"id": "n3", "author": "me", "text": "Убери так же в tlr"},
+                    {"id": "n4", "author": "me", "text": status},
+                ],
+            }
+        ]
+        gl = FakeGitlab([mr])
+        gl.me = lambda: "me"
+        ctx = Context(self.settings, stub_services(gitlab=gl), self.ledger, Logger(quiet=True), dry_run=False)
+        threads = GC._actionable(ctx, mr)
+        self.assertEqual([(t["id"], t["command_id"]) for t in threads], [("t7", "n3")])
+        GC._mark(ctx, mr, threads[0])
+        self.assertEqual(GC._actionable(ctx, mr), [])  # разобрана — больше не держит
+        mr["threads"][0]["replies"] = mr["threads"][0]["replies"][:2]  # команда уже отвечена правками
+        mr["threads"][0]["last_note_id"] = "n2"
+        self.assertEqual(GC._actionable(ctx, mr), [])
+
     def test_one_turn_fix_push_reply_and_description(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
         oc = DevOpencode()
