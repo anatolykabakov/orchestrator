@@ -376,107 +376,25 @@ def run_work(ctx, p) -> dict:
     """Задание fix / read: ход работы в сессии, где его решили (work.execute: правка → сборка → push, или
     чтение) → по каждому пункту «Сделал: …» по его адресу, не легло — «❗ к тебе». Сорвался ход — исключение
     (очередь повторит). Под локом цепочки сессии (порядок «сессия → репа»)."""
-    mr, ticket, skey, items = p.get("mr"), p.get("ticket", ""), p["skey"], p["items"]
-    # замечание к MR наката — правка в исходном MR задачи, перенос коммитом в ветку MR наката (care/ride_port)
-    from orchestrator.agents.care.ride import ride_port
-
-    ride_mr, src = None, ride_port.source_of(ctx, mr)
-    if src:
-        ride_mr, mr = mr, src
-    queued = (mr or {}).get("sha", "")  # head на момент постановки — для «уже сделано предыдущим ходом»
-    if mr:
-        # head на момент постановки устарел (свой пуш прошлым ходом) — дальше всё по текущему MR
-        now = ctx.services.gitlab.get_mr(mr["id"]) or {}
-        if now.get("sha") and now["sha"] != mr.get("sha"):
-            mr = {**mr, "sha": now["sha"]}
+    mr, ride_mr, queued = _work_mr(ctx, p.get("mr"))
     before = (mr or {}).get("sha", "")
-    if mr and not ctx.dry_run and hasattr(ctx.ledger, "set_state"):
-        ctx.ledger.set_state(f"land.infra.{mr['id']}", "")  # причина красной — только этой посадки
-    eng = ctx.services.engine
-    tasks = "\n".join(f"#{it['n']} {it['task']}" for it in items)
-    who = sorted({status.who(it["to"]) for it in items})
-    with session_chain(skey, lockdir(ctx)):
-        sid, prefix = open_session(ctx, eng, skey, ticket, mr)
-
-        def message_for(done):
-            return "fix: " + "; ".join(d["summary"] for d in done.values())[:200] + f" (по просьбе {', '.join(who)})"
-
-        sent: list[str] = []
-        done, skipped, sha, pushed, sid, bad = work.execute(
-            ctx,
-            eng,
-            sid,
-            mr,
-            lambda repo, sid0=sid: work_prompt(prefix, p.get("label") or ticket, mr, tasks, repo, ctx, sid0, sent),
-            "actwork",
-            message_for,
-            ns=[it["n"] for it in items],
-        )
-        if sid and not ctx.dry_run:
-            save_session(ctx, skey, sid, "actwork", eng)
-            prompts.mark_sent(ctx, sid, sent)
-    if bad:
-        raise RuntimeError(f"{p.get('label') or skey}: ход работы не разобран — повторю")
+    done, skipped, sha, pushed = _work_turn(ctx, p, mr)
     if mr and done and not pushed and not ctx.dry_run:
-        # 23.11 adas-spec!163: одну и ту же доработку поставили в очередь дважды (упоминание меня в треде и моя
-        # команда @qwen); первый ход запушил e3802f4, второй нашёл всё сделанным, отчитался «addressed» без правок —
-        # и ушло «к тебе: не сделал». Ветка ушла вперёд с постановки — значит, сделано там: «уже в <sha>».
-        gl = ctx.services.gitlab
-        now = (gl.get_mr(mr["id"]) or {}).get("sha", "")
-        if queued and now and now != queued:
-            sha, pushed = now, True
-            ctx.log.info(f"{mr['id']}: правок нет — уже в ветке ({queued[:8]} → {now[:8]})")
-            # коротко: подробный отчёт уже ушёл от первого хода (тред общий — не раздуваем, 23.11 замечание Тимура)
-            done = {n: {**d, "summary": "уже сделано предыдущим ходом", "result": ""} for n, d in done.items()}
+        done, sha, pushed = _already_pushed(ctx, mr, queued, done, sha, pushed)
     out = {"done": 0, "human": 0, "sha": sha}
     if ride_mr and pushed and sha and not ctx.dry_run:
-        why = ride_port.port(ctx, ride_mr, before, sha)
-        short = ride_mr["id"].rsplit("/", 1)[-1]
-        if why:
-            ctx.report(
-                mr, f"❗ к тебе: правку {sha[:9]} не перенёс в MR наката {short}: {why}", once=f"ride_port:{sha}"
-            )
-        else:
-            ctx.report(mr, f"правка по замечанию к {short} — здесь ({sha[:9]}), перенёс в ветку MR наката")
-        out["ported"] = not why
-    unit = units.unit(mr, ticket)
-    answered_jira = []
-    env = []  # пункты, отбитые средой (не моделью) — см. _env_fail
-    for it in items:
+        out["ported"] = _port_to_ride(ctx, ride_mr, mr, before, sha)
+    unit = units.unit(mr, p.get("ticket", ""))
+    env, answered = [], []  # пункты, отбитые средой (не моделью) — см. _env_fail; отвеченные в Jira
+    for it in p["items"]:
         n = it["n"]
         clean = mr and pushed is None and n in done  # дерево не менялось: описание MR, ответ — не «правка не легла»
         if n in done and (not mr or pushed or clean):
-            d = (
-                {**done[n], "summary": f"{done[n]['summary'].rstrip('.')} (в коде ничего не менял)"}
-                if clean
-                else done[n]
-            )
-            _reply(ctx, it["to"], d, mr, "" if clean else sha)
-            if done[n].get("left"):  # сделано частично: несделанное — и владельцу
-                core.to_human(
-                    ctx,
-                    "просьба",
-                    status.link(ctx, it["to"], (mr or {}).get("web_url", "")),
-                    f"{it['task'][:100]} — не сделано: {done[n]['left'][:300]}",
-                    once=f"act-partial:{n}:{it['task'][:40]}",
-                )
-            if mr and pushed and sha:
-                remember_ci(ctx, mr, sha, it["to"])
-            if "jira" in it["to"]:
-                answered_jira.append(it["to"]["jira"])
-            units.event(
-                ctx.ledger,
-                unit,
-                "правка" if mr else "разбор",
-                f"по просьбе {status.who(it['to'])}: {done[n]['summary'][:120]}" + (f" (коммит {sha[:9]})" if sha else ""),
-                (mr or {}).get("web_url", ""),
-                dry=ctx.dry_run,
-            )
+            _item_done(ctx, it, done[n], mr, "" if clean else sha, unit, clean, pushed)
+            answered += [it["to"]["jira"]] if "jira" in it["to"] else []
             out["done"] += 1
         else:
-            why = skipped.get(n) or ("правка не легла (сборка/проверки)" if n in done else "не сделал")
-            if mr and n in done:  # красная сборка по отказу среды (work.land сохраняет причину) — не провал задачи
-                why = getattr(ctx.ledger, "get_state", lambda k, d="": d)(f"land.infra.{mr['id']}", "") or why
+            why = _item_why(ctx, n, done, skipped, mr)
             if _env_fail(why):  # 05.12 tsr!82: симлинк-права / conan-профиль / ENOSPC — не провал задачи
                 ctx.log.info(f"#{n}: отказ среды — {why[:120]}")
                 env.append((n, why))
@@ -485,30 +403,143 @@ def run_work(ctx, p) -> dict:
             out["human"] += 1
         ctx.ledger.audit(
             "act.work",
-            unit or skey,
+            unit or p["skey"],
             "dry" if ctx.dry_run else "ok",
             f"#{n} {'done' if n in done else 'human'} {it['task'][:60]}",
             run_id=ctx.run_id,
         )
     if env:
-        # 05.12 tsr!82: права на чекаут / conan-профиль / ENOSPC — задача не провалена, среда не готова.
-        # Строка очереди возвращается в queued (run_one откатывает attempt), «Не получилось» в тред не идёт;
-        # сделанные пункты (уже в ветке) в остаток не попадают — повтор доведёт остальное.
-        import json as _json
-
-        from orchestrator.core.errors import EnvFailure
-
-        rest = [it for it in items if it["n"] in {n for n, _ in env}]
-        raise EnvFailure(f"среда не готова: {env[0][1][:160]} |остаток|{_json.dumps(rest, ensure_ascii=False)}")
-    if answered_jira:  # одна строка мне на тикет — со ссылками на комментарии (как у триажа jira_comments)
-        from orchestrator.agents.inbox.jira import _url
-
-        key = answered_jira[0]["key"]
-        links = ", ".join(
-            f"[{j.get('author') or j.get('login', '')}]({_url(key)}?focusedCommentId={j['id']})" for j in answered_jira
-        )
-        ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {links}")
+        _env_retry(p["items"], env)
+    _jira_answered(ctx, answered)
     return out
+
+
+def _work_mr(ctx, mr: dict | None) -> tuple[dict | None, dict | None, str]:
+    """MR правки → (MR, где править; MR наката или None; head на момент постановки).
+    Замечание к MR наката — правка в исходном MR задачи, перенос коммитом в ветку MR наката (care/ride_port).
+    Head устарел (свой пуш прошлым ходом) — дальше всё по текущему MR."""
+    from orchestrator.agents.care.ride import ride_port
+
+    ride_mr, src = None, ride_port.source_of(ctx, mr)
+    if src:
+        ride_mr, mr = mr, src
+    queued = (mr or {}).get("sha", "")  # для «уже сделано предыдущим ходом»
+    if mr:
+        now = ctx.services.gitlab.get_mr(mr["id"]) or {}
+        if now.get("sha") and now["sha"] != mr.get("sha"):
+            mr = {**mr, "sha": now["sha"]}
+        if not ctx.dry_run and hasattr(ctx.ledger, "set_state"):
+            ctx.ledger.set_state(f"land.infra.{mr['id']}", "")  # причина красной — только этой посадки
+    return mr, ride_mr, queued
+
+
+def _work_turn(ctx, p, mr: dict | None):
+    """Ход работы в сессии задания под локом её цепочки → (done, skipped, sha, pushed). Ход не разобран — исключение."""
+    skey, ticket, items, eng = p["skey"], p.get("ticket", ""), p["items"], ctx.services.engine
+    tasks = "\n".join(f"#{it['n']} {it['task']}" for it in items)
+    who = ", ".join(sorted({status.who(it["to"]) for it in items}))
+    with session_chain(skey, lockdir(ctx)):
+        sid, prefix = open_session(ctx, eng, skey, ticket, mr)
+        sent: list[str] = []
+        done, skipped, sha, pushed, sid, bad = work.execute(
+            ctx,
+            eng,
+            sid,
+            mr,
+            lambda repo, sid0=sid: work_prompt(prefix, p.get("label") or ticket, mr, tasks, repo, ctx, sid0, sent),
+            "actwork",
+            lambda d: "fix: " + "; ".join(x["summary"] for x in d.values())[:200] + f" (по просьбе {who})",
+            ns=[it["n"] for it in items],
+        )
+        if sid and not ctx.dry_run:
+            save_session(ctx, skey, sid, "actwork", eng)
+            prompts.mark_sent(ctx, sid, sent)
+    if bad:
+        raise RuntimeError(f"{p.get('label') or skey}: ход работы не разобран — повторю")
+    return done, skipped, sha, pushed
+
+
+def _already_pushed(ctx, mr: dict, queued: str, done: dict, sha: str, pushed):
+    """Правок нет, а ветка ушла вперёд с постановки — сделано там: «уже сделано предыдущим ходом».
+    23.11 adas-spec!163: одну доработку поставили дважды (упоминание и команда @qwen); второй ход нашёл всё
+    сделанным, отчитался addressed без правок — и ушло «к тебе: не сделал». → (done, sha, pushed)."""
+    now = (ctx.services.gitlab.get_mr(mr["id"]) or {}).get("sha", "")
+    if not (queued and now and now != queued):
+        return done, sha, pushed
+    ctx.log.info(f"{mr['id']}: правок нет — уже в ветке ({queued[:8]} → {now[:8]})")
+    # коротко: подробный отчёт уже ушёл от первого хода (тред общий — не раздуваем, 23.11 замечание Тимура)
+    return {n: {**d, "summary": "уже сделано предыдущим ходом", "result": ""} for n, d in done.items()}, now, True
+
+
+def _port_to_ride(ctx, ride_mr: dict, mr: dict, before: str, sha: str) -> bool:
+    """Правку из MR задачи — коммитом в ветку MR наката; итог — строкой мне. → перенесено ли."""
+    from orchestrator.agents.care.ride import ride_port
+
+    why = ride_port.port(ctx, ride_mr, before, sha)
+    short = ride_mr["id"].rsplit("/", 1)[-1]
+    if why:
+        ctx.report(mr, f"❗ к тебе: правку {sha[:9]} не перенёс в MR наката {short}: {why}", once=f"ride_port:{sha}")
+    else:
+        ctx.report(mr, f"правка по замечанию к {short} — здесь ({sha[:9]}), перенёс в ветку MR наката")
+    return not why
+
+
+def _item_done(ctx, it: dict, d: dict, mr: dict | None, sha: str, unit: str, clean: bool, pushed) -> None:
+    """Пункт сделан: «Сделал…» по адресу, недоделанное — мне, CI — просившему, событие в карточку работы."""
+    if clean:
+        d = {**d, "summary": f"{d['summary'].rstrip('.')} (в коде ничего не менял)"}
+    _reply(ctx, it["to"], d, mr, sha)
+    if d.get("left"):  # сделано частично: несделанное — и владельцу
+        core.to_human(
+            ctx,
+            "просьба",
+            status.link(ctx, it["to"], (mr or {}).get("web_url", "")),
+            f"{it['task'][:100]} — не сделано: {d['left'][:300]}",
+            once=f"act-partial:{it['n']}:{it['task'][:40]}",
+        )
+    if mr and pushed and sha:
+        remember_ci(ctx, mr, sha, it["to"])
+    units.event(
+        ctx.ledger,
+        unit,
+        "правка" if mr else "разбор",
+        f"по просьбе {status.who(it['to'])}: {d['summary'][:120]}" + (f" (коммит {sha[:9]})" if sha else ""),
+        (mr or {}).get("web_url", ""),
+        dry=ctx.dry_run,
+    )
+
+
+def _item_why(ctx, n: int, done: dict, skipped: dict, mr: dict | None) -> str:
+    """Почему пункт не сделан: отказ модели, красная сборка или отказ среды при посадке (work.land его сохраняет)."""
+    why = skipped.get(n) or ("правка не легла (сборка/проверки)" if n in done else "не сделал")
+    if mr and n in done:
+        why = getattr(ctx.ledger, "get_state", lambda k, d="": d)(f"land.infra.{mr['id']}", "") or why
+    return why
+
+
+def _env_retry(items: list[dict], env: list[tuple[int, str]]) -> None:
+    """05.12 tsr!82: права на чекаут / conan-профиль / ENOSPC — задача не провалена, среда не готова. Строка очереди
+    возвращается в queued (run_one откатывает attempt), «Не получилось» в тред не идёт; сделанные пункты (уже в ветке)
+    в остаток не попадают — повтор доведёт остальное."""
+    import json
+
+    from orchestrator.core.errors import EnvFailure
+
+    rest = [it for it in items if it["n"] in {n for n, _ in env}]
+    raise EnvFailure(f"среда не готова: {env[0][1][:160]} |остаток|{json.dumps(rest, ensure_ascii=False)}")
+
+
+def _jira_answered(ctx, answered: list[dict]) -> None:
+    """Одна строка мне на тикет — со ссылками на комментарии, на которые ответил (как у триажа jira_comments)."""
+    if not answered:
+        return
+    from orchestrator.agents.inbox.jira import _url
+
+    key = answered[0]["key"]
+    links = ", ".join(
+        f"[{j.get('author') or j.get('login', '')}]({_url(key)}?focusedCommentId={j['id']})" for j in answered
+    )
+    ctx.report({"id": key, "web_url": _url(key)}, f"ответил на комментарии: {links}")
 
 
 from orchestrator.core import events as _events  # noqa: E402

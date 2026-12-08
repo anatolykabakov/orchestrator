@@ -154,77 +154,14 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         for repo in repos:
             stack.enter_context(repo_lock(lockdir(ctx), repo))
         bases = {repo: stack_base(ctx, repo, steps) for repo in repos}
-        co = {
-            repo: _checkout(
-                ctx,
-                key,
-                repo,
-                bases[repo].get("branch", ""),
-                next((s.get("title") or "new" for s in steps if s["repo"] == repo and s.get("new_mr")), ""),
-                topic=next((s.get("title") or s.get("action", "") for s in steps if s["repo"] == repo), ""),
-            )
-            for repo in repos
-        }
-        labels = step_labels(steps)
+        co = {repo: _repo_checkout(ctx, key, repo, steps, bases[repo]) for repo in repos}
         applied = _apply_saved(steps, co)  # продолжение: правка прошлого прогона — без модели
-        lines = []
-        for n, st in enumerate(steps, 1):
-            wt, branch, ref = co[st["repo"]]
-            if not wt:
-                results[n - 1]["status"] = (
-                    f"MR {ref[5:].rsplit('/', 1)[-1]} на паузе — не правлю (сними паузу или попроси отдельный MR)"
-                    if ref.startswith("hold:")
-                    else "нет чекаута"
-                )
-                continue
-            if st["repo"] in applied:
-                continue
-            hint = f" (правка прошлого хода — в патче {st['patch']}: он не лёг, перенеси её)" if st.get("patch") else ""
-            lines.append(
-                f"#{n} ({labels.get(st.get('n', n), n)}) [{repo_dir(ctx, wt)}/, ветка {branch}] {st['action']}{hint}"
-                f" | Тест: {st['test'] or '(подбери сам)'}"
-            )
+        lines = _step_lines(ctx, steps, co, applied, results)
         if not lines and not applied:
             return results, sid
-        clash = overlaps(ctx, key, steps, bases)
-        if clash:
-            lines += [
-                "",
-                "ПЕРЕСЕЧЕНИЕ С МОИМИ ОТКРЫТЫМИ MR (эти файлы уже меняет другой невлитый MR — не делай его работу "
-                "заново и не перетирай: нужное там уже есть — используй/дополни по нему; спорное — в skipped с "
-                "причиной «пересекается с !N»):",
-                *clash,
-            ]
-            ctx.report(
-                key,
-                "пересечение плана с моими открытыми MR: " + "; ".join(c.lstrip("- ") for c in clash),
-                once=f"task-overlap:{key}:{'|'.join(clash)}",
-            )
-        data: dict = {}
-        if lines:
-            data, sid = _turn(
-                ctx,
-                prompts.render(
-                    "task.implement",
-                    tools=prompts.tools_note(resumed(eng, sid)),
-                    key=key,
-                    steps="\n".join(lines),
-                    # 22.11 (ревью сессий): ход правки заново исследовал то, что план уже нашёл (история могла уйти
-                    # в ротацию/сжатие) — опорные факты плана (файлы, строки) — прямо в задание
-                    context=(
-                        prompts.block(
-                            "ОПОРНЫЕ ФАКТЫ ПЛАНА (файлы и строки уже найдены — целиком не перечитывай):\n"
-                            + str(plan.get("context") or "")[:6000]
-                        )
-                        if plan.get("context")
-                        else ""
-                    ),
-                ),
-                sid=sid,
-                agent=DEV,
-                tag="implement",
-                eng=eng,
-            )
+        lines += _overlap_lines(ctx, key, steps, bases)
+        box = {"sid": sid}
+        data = _implement_turn(ctx, key, plan, lines, box, eng) if lines else {}
         # 28.11 (ревью сессий 25–27.11, 7 из 21): правка без build_check — оркестратор больше не тратит отдельный ход
         # модели «ты ни разу не вызвал build_check» (ход-упрёк, после которого модель всё равно собирала). Сборку
         # делает сам _land (land_check → стиль → сборка и тесты); зелёная — модель не зовём, красная — один ход
@@ -233,43 +170,10 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         for n, st in enumerate(steps, 1):
             if st["repo"] in applied:
                 addressed[n] = st.get("summary") or f"правка прошлого хода из {applied[st['repo']]}"
-        if str(data.get("jira_comment", "") or "").strip():
-            plan["jira_comment"] = str(data["jira_comment"]).strip()
-        if str(data.get("mr_notes", "") or "").strip():
-            plan["mr_notes"] = str(data["mr_notes"]).strip()
-
-        def fix_red(repo, wt, why):
-            """Красная сборка → один ход «почини» в той же сессии: упавшие тесты и вывод из лога."""
-            nonlocal sid
-            excerpt = red_excerpt(last_build_log(repo))
-            _, sid = _turn(
-                ctx,
-                prompts.render(
-                    "task.fix_red",
-                    repo=repo_dir(ctx, wt),
-                    repo_abs=wt,
-                    why=why,
-                    log=excerpt,
-                    log_path=last_build_log_path(repo) or "(нет)",
-                ),
-                sid=sid,
-                agent=DEV,
-                tag="fixred",
-                eng=eng,
-            )
-
-        def fix_gate(repo, wt, why):
-            """Гейт формулы AW до push красный → один ход «доделай» в той же сессии (config/prompts/aw.md fix_gate)."""
-            nonlocal sid
-            _, sid = _turn(
-                ctx,
-                prompts.render("aw.fix_gate", repo=repo_dir(ctx, wt), why=why),
-                sid=sid,
-                agent=DEV,
-                tag="fixgate",
-                eng=eng,
-            )
-
+        for k in ("jira_comment", "mr_notes"):
+            if str(data.get(k, "") or "").strip():
+                plan[k] = str(data[k]).strip()
+        fix_red, fix_gate = _repair_turns(ctx, box, eng)
         # пакеты задачи — первыми (локи выше — в общем порядке): 26.11 ревью — adcu (по алфавиту раньше rc) садился
         # до rc и пинился на старую сборку rc или уходил в «инфраструктуру»
         from orchestrator.services.facts import packages
@@ -293,7 +197,114 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
                     fix=fix_red,
                     fix_gate=fix_gate,
                 )
-    return results, sid
+    return results, box["sid"]
+
+
+def _repo_checkout(ctx, key: str, repo: str, steps: list[dict], base: dict):
+    """Чекаут ветки задачи в репе → (wt, ветка, MR | 'hold:<MR>' | '')."""
+    mine = [s for s in steps if s["repo"] == repo]
+    return _checkout(
+        ctx,
+        key,
+        repo,
+        base.get("branch", ""),
+        next((s.get("title") or "new" for s in mine if s.get("new_mr")), ""),
+        topic=next((s.get("title") or s.get("action", "") for s in mine), ""),
+    )
+
+
+def _step_lines(ctx, steps: list[dict], co: dict, applied: dict, results: list[dict]) -> list[str]:
+    """Шаги для хода правки: «#n (метка) [каталог/, ветка] что сделать | Тест». Нет чекаута / MR на паузе —
+    статус в итог, шаг не в ход; правка прошлого прогона уже наложена — не в ход."""
+    labels, lines = step_labels(steps), []
+    for n, st in enumerate(steps, 1):
+        wt, branch, ref = co[st["repo"]]
+        if not wt:
+            results[n - 1]["status"] = (
+                f"MR {ref[5:].rsplit('/', 1)[-1]} на паузе — не правлю (сними паузу или попроси отдельный MR)"
+                if ref.startswith("hold:")
+                else "нет чекаута"
+            )
+            continue
+        if st["repo"] in applied:
+            continue
+        hint = f" (правка прошлого хода — в патче {st['patch']}: он не лёг, перенеси её)" if st.get("patch") else ""
+        lines.append(
+            f"#{n} ({labels.get(st.get('n', n), n)}) [{repo_dir(ctx, wt)}/, ветка {branch}] {st['action']}{hint}"
+            f" | Тест: {st['test'] or '(подбери сам)'}"
+        )
+    return lines
+
+
+def _overlap_lines(ctx, key: str, steps: list[dict], bases: dict) -> list[str]:
+    """Файлы плана уже меняет другой мой невлитый MR — предупреждение в ход правки и строка мне."""
+    clash = overlaps(ctx, key, steps, bases)
+    if not clash:
+        return []
+    ctx.report(
+        key,
+        "пересечение плана с моими открытыми MR: " + "; ".join(c.lstrip("- ") for c in clash),
+        once=f"task-overlap:{key}:{'|'.join(clash)}",
+    )
+    return [
+        "",
+        "ПЕРЕСЕЧЕНИЕ С МОИМИ ОТКРЫТЫМИ MR (эти файлы уже меняет другой невлитый MR — не делай его работу "
+        "заново и не перетирай: нужное там уже есть — используй/дополни по нему; спорное — в skipped с "
+        "причиной «пересекается с !N»):",
+        *clash,
+    ]
+
+
+def _implement_turn(ctx, key: str, plan: dict, lines: list[str], box: dict, eng) -> dict:
+    """Ход правки по всем шагам; box["sid"] ← сессия хода. → отчёт модели."""
+    # 22.11 (ревью сессий): ход правки заново исследовал то, что план уже нашёл (история могла уйти в ротацию/
+    # сжатие) — опорные факты плана (файлы, строки) — прямо в задание
+    context = (
+        prompts.block(
+            "ОПОРНЫЕ ФАКТЫ ПЛАНА (файлы и строки уже найдены — целиком не перечитывай):\n"
+            + str(plan.get("context") or "")[:6000]
+        )
+        if plan.get("context")
+        else ""
+    )
+    data, box["sid"] = _turn(
+        ctx,
+        prompts.render(
+            "task.implement",
+            tools=prompts.tools_note(resumed(eng, box["sid"])),
+            key=key,
+            steps="\n".join(lines),
+            context=context,
+        ),
+        sid=box["sid"],
+        agent=DEV,
+        tag="implement",
+        eng=eng,
+    )
+    return data
+
+
+def _repair_turns(ctx, box: dict, eng):
+    """→ (fix_red, fix_gate) для _land: один ход той же сессии (box["sid"]) на красную сборку / красный гейт AW."""
+
+    def fix_red(repo, wt, why):
+        """Красная сборка → ход «почини»: упавшие тесты и вывод из лога."""
+        msg = prompts.render(
+            "task.fix_red",
+            repo=repo_dir(ctx, wt),
+            repo_abs=wt,
+            why=why,
+            log=red_excerpt(last_build_log(repo)),
+            log_path=last_build_log_path(repo) or "(нет)",
+        )
+        _, box["sid"] = _turn(ctx, msg, sid=box["sid"], agent=DEV, tag="fixred", eng=eng)
+
+    def fix_gate(repo, wt, why):
+        """Гейт формулы AW до push красный → ход «доделай» (config/prompts/aw.md fix_gate)."""
+        msg = prompts.render("aw.fix_gate", repo=repo_dir(ctx, wt), why=why)
+        _, box["sid"] = _turn(ctx, msg, sid=box["sid"], agent=DEV, tag="fixgate", eng=eng)
+
+    return fix_red, fix_gate
 
 
 # Сбой инфраструктуры, не модели: lock/экспорт пакетов, песочница хода (ADAS-54976: две из трёх попыток ступени 2
@@ -351,13 +362,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         for n in ns:
             results[n - 1].update(status=status, **extra)
 
-    for n in mine:
-        if n in skipped:
-            results[n - 1]["status"] = f"пропущен: {skipped[n]}"
-            if INFRA.search(str(skipped[n])):
-                infra(ctx, key, f"{repo}: пропущен пункт — {skipped[n]}")
-        elif n not in addressed:
-            results[n - 1]["status"] = "кодер не отчитался"
+    _mark_unaddressed(ctx, key, repo, mine, results, addressed, skipped)
     if not done:
         _discard(wt)
         return
@@ -366,47 +371,9 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
     if not _git(wt, "status", "--porcelain").strip():
         mark("кодер отчитался, но файлы не изменены", done)
         return
-    # патч — до land_check: он сам откатывает чекаут на красном lock (ADAS-54976: патч правки пустой, работа пропала)
-    red = os.path.join(tracedir(ctx), f"oc-taskred-{key}-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
-    try:
-        save_patch(wt, red)
-    except Exception:  # noqa: BLE001 — патч вспомогательный
-        red = ""
-    if not ctx.dry_run:
-        # пакет из соседнего шага задачи: stable ещё не выпущен — пин на сборку его MR, нет сборки — ждём её
-        from orchestrator.agents.care.mr import dep_pin
-        from orchestrator.agents.care.tickets import open_items
-
-        # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
-        fresh = {
-            r["repo"] for r in results if r.get("repo") != repo and str(r.get("status", "")).startswith("запушено")
-        }
-        try:
-            repinned, waiting = dep_pin.repin(ctx, key, wt, fresh=fresh)
-        except Exception as e:  # noqa: BLE001 — 502/таймаут GitLab: правка цела, сборка решит как раньше (ревью 26.11)
-            ctx.log.warn(f"task {key} / {repo}: перепин пакетов не проверен ({type(e).__name__}: {e}) — как есть")
-            repinned, waiting = [], []
-        if waiting:
-            for u, src in waiting:
-                open_items.add(
-                    ctx,
-                    key,
-                    "build",
-                    f"{u.name}@{u.project}",
-                    f"сборка {u.name} в MR задачи ({src or u.project})",
-                    src="task",
-                    blocks=True,
-                )
-            _discard(wt)
-            what = "; ".join(
-                f"{u.name}/{u.ver}@{u.chan} не выпущен, сборки MR {src or u.project} ещё нет" for u, src in waiting
-            )
-            mark(f"ждём сборку пакета: {what} — не собираю" + (f"; патч правки: {red}" if red else ""), done)
-            return
-        if repinned:
-            ctx.log.info(f"task {key} / {repo}: " + "; ".join(repinned))
-            for n in done:
-                results[n - 1]["summary"] = f"{results[n - 1].get('summary', '')} ({'; '.join(repinned)})".strip()
+    red = _red_patch(ctx, key, repo, wt)
+    if not ctx.dry_run and _pins_wait(ctx, key, repo, wt, results, done, red, mark):
+        return
     why = land_check(ctx.settings, repo, wt, ctx.log)  # lock-файлы → стиль → сборка
     if why.startswith("кодер правил lock"):
         mark(why, done)
@@ -418,16 +385,7 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         mark("dry: сборка красная" if why else "dry: сборка зелёная", done)
         return
     if not why and fix_gate is not None:
-        gate = aw_gate_local(ctx, key, repo, wt)
-        if gate:  # один ход починки по гейту формулы — до push, в той же сессии
-            ctx.log.info(f"task {key} / {repo}: гейт формулы до push красный — {gate[:300]} — ход починки")
-            fix_gate(repo, wt, gate)
-            why = land_check(ctx.settings, repo, wt, ctx.log)
-            left = "" if why else aw_gate_local(ctx, key, repo, wt)
-            if left:
-                ctx.log.info(
-                    f"task {key} / {repo}: гейт до push всё ещё красный ({left[:200]}) — пушу, рецепт поставит гейт"
-                )
+        why = _gate_turn(ctx, key, repo, wt, fix_gate)
     why = work.repair_once(
         ctx,
         why,
@@ -436,29 +394,114 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
         f"task {key} / {repo}",
     )
     if why:
-        fresh = work.drop_red(
-            wt,
-            red,
-            dirty=lambda: bool(_git(wt, "status", "--porcelain").strip()),
-            undo=lambda: _discard(wt),
-            save=save_patch,
-        )
-        dest = fresh or red  # свежего (после починки) нет — патч, снятый до сборки
-        if INFRA.search(why):
-            infra(ctx, key, f"{repo}: {why}")
-        why = why if "не пушу" in why else f"{why} — не пушу"
-        mark(why + (f"; патч правки: {dest}" if dest else ""), done)
+        _red_out(ctx, key, repo, wt, why, red, done, mark)
         return
+    _push(ctx, key, plan, repo, wt, branch, mr_ref, results, mine, done, base, red, mark)
+
+
+def _mark_unaddressed(ctx, key, repo, mine, results, addressed, skipped):
+    """Статусы пунктов репы, которые кодер пропустил или по которым не отчитался."""
+    for n in mine:
+        if n in skipped:
+            results[n - 1]["status"] = f"пропущен: {skipped[n]}"
+            if INFRA.search(str(skipped[n])):
+                infra(ctx, key, f"{repo}: пропущен пункт — {skipped[n]}")
+        elif n not in addressed:
+            results[n - 1]["status"] = "кодер не отчитался"
+
+
+def _red_patch(ctx, key, repo, wt) -> str:
+    """Патч правки — до land_check: он сам откатывает чекаут на красном lock (ADAS-54976: патч правки пустой,
+    работа пропала). → путь | '' (не снялся)."""
+    red = os.path.join(tracedir(ctx), f"oc-taskred-{key}-{ctx.run_id}-{repo.rsplit('/', 1)[-1]}.patch")
+    try:
+        save_patch(wt, red)
+    except Exception:  # noqa: BLE001 — патч вспомогательный
+        return ""
+    return red
+
+
+def _pins_wait(ctx, key, repo, wt, results, done, red, mark) -> bool:
+    """Пакет из соседнего шага задачи: stable ещё не выпущен — пин на сборку его MR; нет сборки — ждём её
+    (пункт open_items, чекаут откатан) → True."""
+    from orchestrator.agents.care.mr import dep_pin
+    from orchestrator.agents.care.tickets import open_items
+
+    # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
+    fresh = {r["repo"] for r in results if r.get("repo") != repo and str(r.get("status", "")).startswith("запушено")}
+    try:
+        repinned, waiting = dep_pin.repin(ctx, key, wt, fresh=fresh)
+    except Exception as e:  # noqa: BLE001 — 502/таймаут GitLab: правка цела, сборка решит как раньше (ревью 26.11)
+        ctx.log.warn(f"task {key} / {repo}: перепин пакетов не проверен ({type(e).__name__}: {e}) — как есть")
+        repinned, waiting = [], []
+    if waiting:
+        for u, src in waiting:
+            open_items.add(
+                ctx,
+                key,
+                "build",
+                f"{u.name}@{u.project}",
+                f"сборка {u.name} в MR задачи ({src or u.project})",
+                src="task",
+                blocks=True,
+            )
+        _discard(wt)
+        what = "; ".join(
+            f"{u.name}/{u.ver}@{u.chan} не выпущен, сборки MR {src or u.project} ещё нет" for u, src in waiting
+        )
+        mark(f"ждём сборку пакета: {what} — не собираю" + (f"; патч правки: {red}" if red else ""), done)
+        return True
+    if repinned:
+        ctx.log.info(f"task {key} / {repo}: " + "; ".join(repinned))
+        for n in done:
+            results[n - 1]["summary"] = f"{results[n - 1].get('summary', '')} ({'; '.join(repinned)})".strip()
+    return False
+
+
+def _gate_turn(ctx, key, repo, wt, fix_gate) -> str:
+    """Сборка зелёная, гейт формулы AW до push красный → один ход починки в той же сессии и пересборка.
+    → причина красной сборки | ''."""
+    gate = aw_gate_local(ctx, key, repo, wt)
+    if not gate:
+        return ""
+    ctx.log.info(f"task {key} / {repo}: гейт формулы до push красный — {gate[:300]} — ход починки")
+    fix_gate(repo, wt, gate)
+    why = land_check(ctx.settings, repo, wt, ctx.log)
+    left = "" if why else aw_gate_local(ctx, key, repo, wt)
+    if left:
+        ctx.log.info(f"task {key} / {repo}: гейт до push всё ещё красный ({left[:200]}) — пушу, рецепт поставит гейт")
+    return why
+
+
+def _red_out(ctx, key, repo, wt, why, red, done, mark):
+    """Сборка красная и после починки: правка — в патч, чекаут откатан, статус «не пушу»."""
+    fresh = work.drop_red(
+        wt,
+        red,
+        dirty=lambda: bool(_git(wt, "status", "--porcelain").strip()),
+        undo=lambda: _discard(wt),
+        save=save_patch,
+    )
+    dest = fresh or red  # свежего (после починки) нет — патч, снятый до сборки
+    if INFRA.search(why):
+        infra(ctx, key, f"{repo}: {why}")
+    why = why if "не пушу" in why else f"{why} — не пушу"
+    mark(why + (f"; патч правки: {dest}" if dest else ""), done)
+
+
+_PUSH_FAIL = {
+    "dry": "не запушено",
+    "failed": "push не удался",
+    "empty": "правка не попала в коммит (только сабмодуль или исключённые пути) — не запушено",
+}
+
+
+def _push(ctx, key, plan, repo, wt, branch, mr_ref, results, mine, done, base, red, mark):
+    """Зелёная сборка → коммит+push+MR, затем MR adcu со сдвигом сабмодуля."""
     from orchestrator.services.vcs import build_gate
 
     pre = build_gate.BASE_RED.get(repo) or []  # красные и без правки — MR назовёт их в «Как проверено»
-    title = (
-        results[done[0] - 1]["title"] or results[done[0] - 1]["action"][:60]
-        if len(done) == 1
-        else plan.get("summary") or key
-    )
-    # ключ — один раз: модель часто сама начинает заголовок с «ADAS-N: »
-    title = re.sub(rf"^\s*(?:{re.escape(key)}\s*[:\-—]\s*)+", "", title).strip() or title
+    title = _land_title(key, plan, results, done)
     subject = repo_style(ctx, repo)["commit"].format(key=key, title=title)
     how, mr_ref = work.push_branch_mr(
         ctx,
@@ -475,15 +518,8 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
     )
     # 27.11 (ревью): патч живёт до успешного push — push отклонён / acting не дал: следующий прогон кладёт правку из
     # патча, а не делает её заново (коммит был только в клоне, ensure_repo его сбрасывает)
-    kept = f"; патч правки: {red}" if red and os.path.exists(red) else ""
-    if how == "dry":
-        mark("не запушено" + kept, done)
-        return
-    if how == "failed":
-        mark("push не удался" + kept, done)
-        return
-    if how == "empty":
-        mark("правка не попала в коммит (только сабмодуль или исключённые пути) — не запушено" + kept, done)
+    if how in _PUSH_FAIL:
+        mark(_PUSH_FAIL[how] + (f"; патч правки: {red}" if red and os.path.exists(red) else ""), done)
         return
     if red and os.path.exists(red):
         os.remove(red)  # запушено — патч не нужен
@@ -496,6 +532,14 @@ def _land(ctx, key, plan, repo, wt, branch, mr_ref, results, addressed, skipped,
     if adcu_mr:
         status += f"; MR adcu со сдвигом сабмодуля: {adcu_mr}"
     mark(status, done, mr=mr_ref)
+
+
+def _land_title(key, plan, results, done) -> str:
+    """Заголовок коммита/MR: один пункт — его заголовок, несколько — суть плана; без повторного «KEY: »."""
+    first = results[done[0] - 1]
+    title = (first["title"] or first["action"][:60]) if len(done) == 1 else plan.get("summary") or key
+    # ключ — один раз: модель часто сама начинает заголовок с «ADAS-N: »
+    return re.sub(rf"^\s*(?:{re.escape(key)}\s*[:\-—]\s*)+", "", title).strip() or title
 
 
 _PATH = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]+\.[A-Za-z]{1,5})\b")

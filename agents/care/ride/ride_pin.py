@@ -459,6 +459,17 @@ def sub_paths(ctx) -> dict[str, str]:
     return {s["project"]: s["path"] for s in subs or [] if s.get("project") in allowed}
 
 
+class _Refused(Exception):
+    """Отказ работы в накат: чекаут ветки наката откатывается (ride_work), причина — в {"refused"}."""
+
+
+def _version(path: str, r: str) -> dict:
+    """main и conanfile adcu в ревизии r."""
+    from orchestrator.services.aw.migration import MAIN
+
+    return {"main": _git(path, "show", f"{r}:{MAIN}").stdout, "conanfile": _git(path, "show", f"{r}:{CONANFILE}").stdout}
+
+
 def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=None, supersede=None) -> dict:
     """Работа (тикет: MR adcu + MR пакетов) — одним коммитом прямо в накатную ветку бота, одна сборка.
 
@@ -469,7 +480,7 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
     `ADAS-N: … (MR…)` в своей ветке `orc/ride-<версия>-<тикет>` — в ветку наката сами не пушим (18.11), MR в неё
     открывает ride_bot. → {"ok", "source", "sha", "nodes", "pins", "resolved", "mrs", "combined"} | {"refused"} | {"dry"}.
     """
-    from orchestrator.services.vcs.repo import build_ok, git_authurl, git_net, lock_dep, repo_lock
+    from orchestrator.services.vcs.repo import repo_lock
     from orchestrator.agents.taskctx import lockdir
 
     git = ctx.services.git
@@ -484,130 +495,158 @@ def ride_work(ctx, branch: str, work: dict, key: str, ref: str = "", resolve=Non
         wt = git.prepared_checkout(PROJECT, branch)
         if not wt:
             return {"refused": f"ветки {branch} в adcu нет (или fetch упал)"}
-
-        def version(r: str) -> dict:
-            from orchestrator.services.aw.migration import MAIN
-
-            return {
-                "main": _git(wt.path, "show", f"{r}:{MAIN}").stdout,
-                "conanfile": _git(wt.path, "show", f"{r}:{CONANFILE}").stdout,
-            }
-
-        before, head0 = version("HEAD"), _git(wt.path, "rev-parse", "HEAD").stdout.strip()
+        path = wt.path
+        before, head0 = _version(path, "HEAD"), _git(path, "rev-parse", "HEAD").stdout.strip()
         sub_orig: dict[str, str] = {}  # сабмодуль → коммит до работы: reset --hard рабочее дерево сабмодуля не вернёт
-
-        def restore_subs() -> None:
-            for path, sha in sub_orig.items():
-                if sha:
-                    _git(os.path.join(wt.path, path), "checkout", "-q", "-f", sha)
-
-        def back(why: str) -> dict:
-            _git(wt.path, "merge", "--abort")
-            _git(wt.path, "reset", "-q", "--hard", head0)
-            restore_subs()
-            return {"refused": why}
-
-        touched, conflicted, mr_base, mr_head = [], [], before, before
-        if adcu:
-            iid = adcu["iid"]
-            mref = f"refs/orc-ride/mr-{iid}"
-            remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
-            f = git_net(
-                ["git", "-C", wt.path, "fetch", "-q", remote, f"+refs/merge-requests/{iid}/head:{mref}"],
-                log=ctx.log,
-                what=f"fetch !{iid}",
+        try:
+            touched, conflicted, mr_base, mr_head = (
+                _squash_mr(ctx, path, adcu, resolve) if adcu else ([], [], before, before)
             )
-            if f.returncode != 0:
-                return {"refused": f"ветку MR !{iid} не получил"}
-            if not int(_git(wt.path, "rev-list", "--count", f"HEAD..{mref}").stdout.strip() or 0):
-                return {"refused": "MR уже в накатной ветке"}
-            mb = _git(wt.path, "merge-base", "HEAD", mref).stdout.strip()
-            touched = _git(wt.path, "diff", "--name-only", mb, mref).stdout.split()
-            mr_base, mr_head = version(mb), version(mref)
-            _git(wt.path, "merge", "--squash", mref)
-            conflicted = [
-                f for f in _git(wt.path, "diff", "--name-only", "--diff-filter=U").stdout.split() if f != LOCK
-            ]
-            _git(wt.path, "checkout", head0, "--", LOCK)  # lock — ветки наката (перегенерируется ниже), не из MR
-            if conflicted and (resolve is None or CONANFILE in conflicted):
-                what = "конфликт пинов с веткой наката" if CONANFILE in conflicted else "конфликт со сборкой наката"
-                return back(f"{what}: " + ", ".join(conflicted[:8]))
-            if conflicted:
-                resolve(wt.path, conflicted)
-                left = [f for f in conflicted if _MARKER.search(_read(os.path.join(wt.path, f)))]
-                if left:
-                    return back("модель не разрешила конфликт (маркеры остались): " + ", ".join(left[:8]))
-        pins_done = []
-        if refs:
-            # пин, который сегодня уже поставил кто-то другой (в ветке наката ≠ master), не перетираем:
-            # 18.11 Иван залил navigation@temp в 2026.47.3, а работа ADAS-52713 пинует navigation@mr-418
-            master_cf = _git(wt.path, "show", f"origin/master:{CONANFILE}").stdout
-            day = {n: v for n, v in pinned(before["conanfile"]).items() if master_cf and pinned(master_cf).get(n) != v}
-            # supersede: чужой пин заменяет совмещённая сборка (их коммит + мой MR, care/ride_combine) — пока он тот же
-            sup = supersede or {}
-            taken = [
-                f"{n}: в ветке {day[n]}" for n in sorted({_name(r) for r in refs}) if n in day and sup.get(n) != day[n]
-            ]
-            if taken:
-                return back("пин уже поставлен другим в ветке наката — " + "; ".join(taken))
-            r = apply_pins(wt.path, refs)
-            if "refused" in r and "уже стоят" not in r["refused"]:
-                return back("пины: " + r["refused"])
-            pins_done = r.get("done", [])
-            touched.append(CONANFILE)
-        for s in subs:
-            # 03.12 atom_addon!346 (пулы DA): правка аддона едет сдвигом ссылки сабмодуля на голову MR — сборка ниже
-            # идёт уже с ней (чекаут сабмодуля, а не только gitlink)
-            m, path = s["mr"], s["path"]
-            sub_orig.setdefault(path, _git(os.path.join(wt.path, path), "rev-parse", "HEAD").stdout.strip())
-            head = m.get("sha") or "FETCH_HEAD"
-            if not git.set_submodule(wt, path, m["project"], f"refs/merge-requests/{m['iid']}/head", head):
-                return back(f"сабмодуль {path}: голову {m['id'].rsplit('/', 1)[-1]} не получил")
-            touched.append(path)
-        _git(wt.path, "add", "-A")
-        changed = _git(wt.path, "diff", "--cached", "--name-only", "HEAD").stdout.split()
-        extra = [f for f in changed if f not in touched and f not in conflicted and f != LOCK]
-        if extra:
-            return back("правка вышла за файлы MR: " + ", ".join(extra[:8]))
-        if not [f for f in changed if f != LOCK]:
-            return back("в ветке наката это уже есть — нечего докидывать")
-        if any(lock_dep(wt.path, f) for f in changed):
-            ok, log = check_graph(wt.path, out=os.path.join(wt.path, LOCK))
-            if not ok:
-                return back("граф conan на ветке наката не собрался: " + _tail(log))
-            _git(wt.path, "add", LOCK)
-        title = re.sub(rf"^\s*{re.escape(key)}\s*[:\-—]\s*", "", work.get("title", "")).strip() or key
-        msg = f"{key}: {title} ({', '.join(names)})" + (f"\n\nПины: {', '.join(refs)}" if refs else "")
-        c = _git(wt.path, "commit", "--no-verify", "-q", "-m", msg)
-        if c.returncode != 0:
-            return back("коммит не прошёл: " + (c.stderr or c.stdout)[:200])
-        after = version("HEAD")
-        own = {"main": mr_head["main"], "conanfile": after["conanfile"]}  # пины коммита — наши (MR + пины работы)
-        foreign = foreign_changes(before, after, {**mr_base, "conanfile": before["conanfile"]}, own)
-        if foreign:
-            return back("коммит задевает чужое: " + "; ".join(foreign[:6]))
-        if not build_ok(ctx.settings, PROJECT, wt.path, ctx.log, require=True):
-            return back("сборка или тесты adcu на ветке наката красные — накат не трогаю")
-        nodes = sorted(touched_nodes(before["main"], after["main"]))
-        pins = pin_diff(before["conanfile"], after["conanfile"])
-        sha = git.rev_parse(wt.path, "HEAD")
+            pins_done = _ride_pins(path, refs, before, supersede) if refs else []
+            if refs:
+                touched.append(CONANFILE)
+            touched += _ride_subs(git, wt, subs, sub_orig)
+            _ride_commit(path, key, work, names, refs, touched, conflicted)
+            after = _ride_check(ctx, path, before, mr_base, mr_head)
+        except _Refused as e:
+            _git(path, "merge", "--abort")
+            _git(path, "reset", "-q", "--hard", head0)
+            _restore_subs(path, sub_orig)
+            return {"refused": str(e)}
+        sha = git.rev_parse(path, "HEAD")
         out = {
             "sha": sha[:9],
-            "nodes": nodes,
-            "pins": pins or pins_done,
+            "nodes": sorted(touched_nodes(before["main"], after["main"])),
+            "pins": pin_diff(before["conanfile"], after["conanfile"]) or pins_done,
             "resolved": conflicted,
             "mrs": names,
             "mr_ids": [m["id"] for m in mrs],
             "combined": supersede or {},
         }
-        _git(wt.path, "reset", "-q", "--hard", head0)  # в ветку наката сами не пушим (18.11): MR в неё
-        restore_subs()
+        _git(path, "reset", "-q", "--hard", head0)  # в ветку наката сами не пушим (18.11): MR в неё
+        _restore_subs(path, sub_orig)
         if ctx.dry_run:
             return {"dry": True, **out}
-        # своя ветка под MR в накат: перезаписываем (+) — она только наша и только под этот MR
-        src = f"orc/ride-{branch.split('/', 1)[-1]}-{key}"
-        remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
-        p = git_net(["git", "-C", wt.path, "push", remote, f"+{sha}:refs/heads/{src}"], log=ctx.log, what=f"push {src}")
-        if p.returncode != 0:
-            return {"refused": f"push ветки {src} не прошёл: {(p.stderr or p.stdout)[-160:]}"}
-        return {"ok": True, "source": src, **out}
+        return _push_source(ctx, path, branch, key, sha, out)
+
+
+def _restore_subs(path: str, sub_orig: dict[str, str]) -> None:
+    """Сабмодули — на коммиты до работы."""
+    for sub, sha in sub_orig.items():
+        if sha:
+            _git(os.path.join(path, sub), "checkout", "-q", "-f", sha)
+
+
+def _squash_mr(ctx, path: str, adcu: dict, resolve) -> tuple[list[str], list[str], dict, dict]:
+    """squash MR adcu в чекаут ветки наката (lock — ветки наката); конфликт в коде — resolve, в conanfile — отказ.
+    → (файлы MR, разрешённые конфликты, версия базы MR, версия головы MR)."""
+    from orchestrator.services.vcs.repo import git_authurl, git_net
+
+    iid = adcu["iid"]
+    mref = f"refs/orc-ride/mr-{iid}"
+    remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
+    f = git_net(
+        ["git", "-C", path, "fetch", "-q", remote, f"+refs/merge-requests/{iid}/head:{mref}"],
+        log=ctx.log,
+        what=f"fetch !{iid}",
+    )
+    if f.returncode != 0:
+        raise _Refused(f"ветку MR !{iid} не получил")
+    if not int(_git(path, "rev-list", "--count", f"HEAD..{mref}").stdout.strip() or 0):
+        raise _Refused("MR уже в накатной ветке")
+    mb = _git(path, "merge-base", "HEAD", mref).stdout.strip()
+    touched = _git(path, "diff", "--name-only", mb, mref).stdout.split()
+    mr_base, mr_head = _version(path, mb), _version(path, mref)
+    _git(path, "merge", "--squash", mref)
+    conflicted = [f for f in _git(path, "diff", "--name-only", "--diff-filter=U").stdout.split() if f != LOCK]
+    _git(path, "checkout", "HEAD", "--", LOCK)  # lock — ветки наката (перегенерируется ниже), не из MR
+    if conflicted and (resolve is None or CONANFILE in conflicted):
+        what = "конфликт пинов с веткой наката" if CONANFILE in conflicted else "конфликт со сборкой наката"
+        raise _Refused(f"{what}: " + ", ".join(conflicted[:8]))
+    if conflicted:
+        resolve(path, conflicted)
+        left = [f for f in conflicted if _MARKER.search(_read(os.path.join(path, f)))]
+        if left:
+            raise _Refused("модель не разрешила конфликт (маркеры остались): " + ", ".join(left[:8]))
+    return touched, conflicted, mr_base, mr_head
+
+
+def _ride_pins(path: str, refs: list[str], before: dict, supersede) -> list[str]:
+    """Пины опубликованных сборок пакетов работы в conanfile ветки наката. → поставленные пины."""
+    # пин, который сегодня уже поставил кто-то другой (в ветке наката ≠ master), не перетираем:
+    # 18.11 Иван залил navigation@temp в 2026.47.3, а работа ADAS-52713 пинует navigation@mr-418
+    master_cf = _git(path, "show", f"origin/master:{CONANFILE}").stdout
+    day = {n: v for n, v in pinned(before["conanfile"]).items() if master_cf and pinned(master_cf).get(n) != v}
+    # supersede: чужой пин заменяет совмещённая сборка (их коммит + мой MR, care/ride_combine) — пока он тот же
+    sup = supersede or {}
+    taken = [f"{n}: в ветке {day[n]}" for n in sorted({_name(r) for r in refs}) if n in day and sup.get(n) != day[n]]
+    if taken:
+        raise _Refused("пин уже поставлен другим в ветке наката — " + "; ".join(taken))
+    r = apply_pins(path, refs)
+    if "refused" in r and "уже стоят" not in r["refused"]:
+        raise _Refused("пины: " + r["refused"])
+    return r.get("done", [])
+
+
+def _ride_subs(git, wt, subs: list[dict], sub_orig: dict[str, str]) -> list[str]:
+    """Ссылки сабмодулей — на головы их MR (с чекаутом сабмодуля). → пути сабмодулей."""
+    # 03.12 atom_addon!346 (пулы DA): правка аддона едет сдвигом ссылки сабмодуля на голову MR — сборка ниже
+    # идёт уже с ней (чекаут сабмодуля, а не только gitlink)
+    paths = []
+    for s in subs:
+        m, sub = s["mr"], s["path"]
+        sub_orig.setdefault(sub, _git(os.path.join(wt.path, sub), "rev-parse", "HEAD").stdout.strip())
+        head = m.get("sha") or "FETCH_HEAD"
+        if not git.set_submodule(wt, sub, m["project"], f"refs/merge-requests/{m['iid']}/head", head):
+            raise _Refused(f"сабмодуль {sub}: голову {m['id'].rsplit('/', 1)[-1]} не получил")
+        paths.append(sub)
+    return paths
+
+
+def _ride_commit(path, key, work, names, refs, touched, conflicted) -> None:
+    """Правка только в файлах MR/конфликтных → lock по графу ветки наката → один коммит `KEY: … (MR…)`."""
+    from orchestrator.services.vcs.repo import lock_dep
+
+    _git(path, "add", "-A")
+    changed = _git(path, "diff", "--cached", "--name-only", "HEAD").stdout.split()
+    extra = [f for f in changed if f not in touched and f not in conflicted and f != LOCK]
+    if extra:
+        raise _Refused("правка вышла за файлы MR: " + ", ".join(extra[:8]))
+    if not [f for f in changed if f != LOCK]:
+        raise _Refused("в ветке наката это уже есть — нечего докидывать")
+    if any(lock_dep(path, f) for f in changed):
+        ok, log = check_graph(path, out=os.path.join(path, LOCK))
+        if not ok:
+            raise _Refused("граф conan на ветке наката не собрался: " + _tail(log))
+        _git(path, "add", LOCK)
+    title = re.sub(rf"^\s*{re.escape(key)}\s*[:\-—]\s*", "", work.get("title", "")).strip() or key
+    msg = f"{key}: {title} ({', '.join(names)})" + (f"\n\nПины: {', '.join(refs)}" if refs else "")
+    c = _git(path, "commit", "--no-verify", "-q", "-m", msg)
+    if c.returncode != 0:
+        raise _Refused("коммит не прошёл: " + (c.stderr or c.stdout)[:200])
+
+
+def _ride_check(ctx, path, before, mr_base, mr_head) -> dict:
+    """Коммит не задевает чужого, сборка и тесты adcu зелёные. → версия после коммита."""
+    from orchestrator.services.vcs.repo import build_ok
+
+    after = _version(path, "HEAD")
+    own = {"main": mr_head["main"], "conanfile": after["conanfile"]}  # пины коммита — наши (MR + пины работы)
+    foreign = foreign_changes(before, after, {**mr_base, "conanfile": before["conanfile"]}, own)
+    if foreign:
+        raise _Refused("коммит задевает чужое: " + "; ".join(foreign[:6]))
+    if not build_ok(ctx.settings, PROJECT, path, ctx.log, require=True):
+        raise _Refused("сборка или тесты adcu на ветке наката красные — накат не трогаю")
+    return after
+
+
+def _push_source(ctx, path, branch, key, sha, out) -> dict:
+    """Своя ветка под MR в накат: перезаписываем (+) — она только наша и только под этот MR."""
+    from orchestrator.services.vcs.repo import git_authurl, git_net
+
+    src = f"orc/ride-{branch.split('/', 1)[-1]}-{key}"
+    remote = git_authurl(ctx.services.gitlab, PROJECT) or "origin"
+    p = git_net(["git", "-C", path, "push", remote, f"+{sha}:refs/heads/{src}"], log=ctx.log, what=f"push {src}")
+    if p.returncode != 0:
+        return {"refused": f"push ветки {src} не прошёл: {(p.stderr or p.stdout)[-160:]}"}
+    return {"ok": True, "source": src, **out}
