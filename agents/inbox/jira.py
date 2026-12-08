@@ -125,7 +125,7 @@ def _ticket_mrs(ctx, key: str) -> list[dict]:
 
 def _decide(ctx, v: dict, c: dict, by_mr: dict) -> dict:
     """Вердикт триажа → общая схема inbox/act (normalize + policy: мой MR, рамки автономии) → обратно в вердикты
-    jira_comments (answer / work / human / ignore). Тот же разбор, что у упоминаний в MM."""
+    jira_comments (answer / work / human / ignore). Словарь модели — общий (act.VERDICTS: fix / read …)."""
     d = act.normalize(v)
     if not d["verdict"]:
         return {**v, "verdict": HUMAN, "why": v.get("why") or "триаж не ответил"}

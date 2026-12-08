@@ -158,6 +158,14 @@ class TestParse(unittest.TestCase):
         v = _norm({"verdict": "human", "human": "противоречит тикету ADAS-1"})
         self.assertEqual((v["verdict"], v["why"]), ("human", "противоречит тикету ADAS-1"))
 
+    def test_norm_fixes_is_shared_word_for_other_mrs(self):
+        """Словарь триажа общий с чатом: «fixes» — правки в других моих MR; «elsewhere» — из кэша вердиктов."""
+        one = [{"mr": "g/lmb!182", "task": "поднять пин"}]
+        for word, field in (("fixes", "fixes"), ("elsewhere", "elsewhere")):
+            v = _norm({"verdict": word, field: one})
+            self.assertEqual((v["verdict"], v["elsewhere"]), ("elsewhere", one))
+        self.assertEqual(_norm({"verdict": "fix", "task": "x", "fixes": one})["elsewhere"], one)
+
     def test_norm_drops_nothing_deferred(self):
         self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "Ничего — закрывает"})["deferred"], "")
         self.assertEqual(_norm({"verdict": "fix", "task": "x", "deferred": "склейка у DA"})["deferred"], "склейка у DA")

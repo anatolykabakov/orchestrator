@@ -57,6 +57,9 @@ SPLIT = splitter.SPLIT  # вынести часть MR в отдельный MR 
 
 
 ELSEWHERE = "elsewhere"  # замечание в этом MR, правки — в других моих MR (кросс-репо, navigation!418 → lmb!182)
+# словарь триажа общий со всеми входами (inbox/act.VERDICTS): «fixes» — правки в других моих MR; «elsewhere» —
+# прежнее слово (кэш вердиктов fc.verdict.* за сутки)
+_ALIASES = {"fixes": ELSEWHERE}
 
 
 ANSWER, HUMAN, IGNORE = core.ANSWER, core.HUMAN, core.IGNORE
@@ -299,6 +302,7 @@ def _git_op(task: str) -> str:
 def _norm(item: dict) -> dict:
     """Пункт триажа → {verdict, task, deferred, reply, desc[, paths, title]}. Мусор/без текста → human."""
     v = str(item.get("verdict", "")).lower()
+    v = _ALIASES.get(v.strip(), v)
     verdict = next((x for x in (holds.HOLD, SPLIT, ELSEWHERE, FIX, ANSWER, HUMAN, IGNORE) if x in v), HUMAN)
     out = {k: str(item.get(k, "") or "").strip() for k in ("task", "deferred", "reply", "desc")}
     if verdict == SPLIT:
@@ -312,7 +316,7 @@ def _norm(item: dict) -> dict:
     if verdict in (ELSEWHERE, FIX):  # у fix — правки в соседних MR вдобавок к этой
         out["elsewhere"] = [
             {"mr": str(f.get("mr") or "").strip(), "task": str(f.get("task") or "").strip()}
-            for f in (item.get("elsewhere") or [])
+            for f in (item.get("fixes") or item.get("elsewhere") or [])
             if isinstance(f, dict) and str(f.get("task") or "").strip()
         ]
     if verdict == ELSEWHERE:
