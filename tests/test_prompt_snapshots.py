@@ -399,6 +399,9 @@ class _FPGit:
     def rev_parse(self, path, ref):
         return "head1234567890"
 
+    def dirty(self, path):
+        return True  # кодер правил
+
     def _git(self, path, *a):
         self.ops.append(("git", *a))
         return SimpleNamespace(stdout="base1234567890ab\n", returncode=0)
@@ -480,11 +483,11 @@ class TestFixPipelinePrompts(Snap):
         tmp, gl, git, eng, ctx = self._setup("cause: не объявлена x\nfix: объявил")
         ctx.ledger.set_state("opencode.session.ADAS-1", "ses_t")
         ctx.ledger.set_state("task.ADAS-1.seen.g/lmb!150", "oldsha000000")
-        with mock.patch.object(FP, "build_ok", return_value=True), mock.patch.object(FP, "precommit_fix") as pc:
+        with mock.patch.object(FP.work, "land_check", return_value="") as gate:  # гейт — общий (work.land)
             out = FP._code_fix(ctx, gl.get_mr("g/lmb!150"), [])
         self.check("fix_pipeline_code", eng.prompts, tmp)
         self.assertEqual(git.ops, [("commit", "fix: не объявлена x"), ("push", "fix/ADAS-1")])
-        self.assertEqual(pc.call_args.kwargs, {"amend": True})
+        gate.assert_called_once()
         self.assertEqual((out["pushed"], out["actions"]), (True, ["code-fix"]))
         self.assertEqual(ctx.ledger.get_state("task.ADAS-1.seen.g/lmb!150"), "head1234567890")
 
@@ -545,10 +548,10 @@ class TestFixPipelinePrompts(Snap):
         mr = gl.get_mr("g/lmb!150")
         wt = git.prepared_checkout(mr["project"], mr["branch"])
         with (
-            mock.patch.object(FP, "build_ok", side_effect=[False, True]),
+            mock.patch.object(FP, "build_ok", return_value=False),
+            mock.patch.object(FP, "land_check", return_value=""),  # правка после слияния — общий гейт
             mock.patch.object(FP, "discard"),
             mock.patch.object(FP, "build_configured", return_value=True),
-            mock.patch.object(FP, "precommit_fix"),
             mock.patch.object(
                 FP, "last_build_log", return_value="t.cpp:469: Failure\nnothing was published on /x/DaDebug"
             ),
@@ -570,9 +573,9 @@ class TestFixPipelinePrompts(Snap):
         wt = git.prepared_checkout(mr["project"], mr["branch"])
         with (
             mock.patch.object(FP, "build_ok", return_value=False),
+            mock.patch.object(FP, "land_check", return_value="сборка красная"),
             mock.patch.object(FP, "discard"),
             mock.patch.object(FP, "build_configured", return_value=True),
-            mock.patch.object(FP, "precommit_fix"),
             mock.patch.object(FP, "last_build_log", return_value="err"),
         ):
             ok, note = FP._merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")

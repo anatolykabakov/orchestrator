@@ -19,9 +19,8 @@ import fnmatch
 
 from orchestrator.core import ForEach, Limit
 from orchestrator.core import registry
-from orchestrator.core.errors import SkipItem
-from orchestrator.services.vcs.repo import build_ok, precommit_fix, repo_lock
-from orchestrator.services.vcs.repo import discard, touched_locks
+from orchestrator.core.errors import Later, SkipItem
+from orchestrator.services.vcs.repo import discard, repo_lock
 from orchestrator.services.vcs.repo import git as run_git
 from orchestrator.services.gitlab_api.live import trace_errors
 from orchestrator.agents.care.mr import bump_deps as BD
@@ -631,21 +630,8 @@ def _code_fix_locked(ctx, mr, actions):
     if sid:
         ctx.ledger.audit("fix_pipeline.opencode", mr["id"], "ok", sid, run_id=ctx.run_id)
     diagnosis = (final or "").strip()
-    locks = touched_locks(wt.path)
-    if locks:  # lock — только скрипт/CI (conan-lock-update), не модель
-        discard(wt.path, wt.remote_sha)
-        _human(
-            ctx,
-            mr,
-            f"кодер правил lock-файл ({', '.join(locks)}) — не пушу; lock перегенерирует скрипт/conan-lock-update",
-        )
-    files = work.commit(ctx, wt, _fix_msg(diagnosis))  # opencode не коммитит — коммитим сами
-    if not files:
-        ctx.log.warn(f"{mr['id']}: кодер не дал правок — {final[:160]}")
-        _human(ctx, mr, "CI красный, кодер не дал правок")
-    precommit_fix(wt.path, files, ctx.log, amend=True)  # стиль репы, не блокирует
     try:
-        undone = reverted_own(gl.diff(mr["id"]), run_git(wt.path, "diff", "HEAD~1", "HEAD").stdout)
+        undone = reverted_own(gl.diff(mr["id"]), run_git(wt.path, "diff", "HEAD").stdout)
     except Exception:  # noqa: BLE001 — проверка вспомогательная
         undone = []
     if undone:  # чинит CI, откатывая сам MR, — решать человеку, не пушим
@@ -657,14 +643,19 @@ def _code_fix_locked(ctx, mr, actions):
             f"{failed} красный; кодер чинит откатом части самого MR ({'; '.join(x[:60] for x in undone[:3])}) — не пушу, "
             f"решать тебе. Диагноз: {_first_line(diagnosis)}",
         )
-    if not build_ok(ctx.settings, mr["project"], wt.path, ctx.log):
-        _human(ctx, mr, "CI красный, правка кодера не собирается — не пушу")
-
-    # сборка — мягкий гейт ПОСЛЕ коммита (правка уже в коммите, pre-commit дописал в него стиль)
-    res = work.push(ctx, mr, wt, seen=key)
-    if res is False:
-        _human(ctx, mr, "push фикса CI отклонён (ветку двигали?)")
-    pushed = bool(res)
+    # посадка — общая с правками по тредам и задачам (work.land): пины задачи, lock, стиль, сборка, ход починки, push
+    repair = work.repairer(ctx, eng, {"sid": sid}, repo_dir(ctx, wt.path), "pipeline-repair", mr["project"], wt.path)
+    try:
+        landed, _sha = work.land(ctx, mr, wt, True, _fix_msg(diagnosis), repair=repair)
+    except Later as e:
+        raise SkipItem(f"{mr['id']}: {e}") from e
+    if landed is None:
+        ctx.log.warn(f"{mr['id']}: кодер не дал правок — {diagnosis[:160]}")
+        _human(ctx, mr, "CI красный, кодер не дал правок")
+    if not landed and not ctx.dry_run:
+        _human(ctx, mr, "CI красный, правка кодера не прошла сборку — не пушу")
+    pushed = bool(landed)
+    files = run_git(wt.path, "diff", "--name-only", "HEAD~1", "HEAD").stdout.split() if pushed else []
     actions.append("code-fix")
     ctx.ledger.audit(
         "fix_pipeline.code_fix",

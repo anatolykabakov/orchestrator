@@ -6,9 +6,9 @@ from __future__ import annotations
 from orchestrator import paths
 import os
 
-from orchestrator.services.vcs.repo import build_ok, lock_update, precommit_fix
+from orchestrator.services.vcs.repo import build_ok, land_check, lock_update
 from orchestrator.services.gitlab_api.live import trace_errors
-from orchestrator.services.vcs.repo import build_configured, discard, last_build_log, touched_locks
+from orchestrator.services.vcs.repo import build_configured, discard, last_build_log
 from orchestrator.services.vcs.checkout import sync_submodules
 from orchestrator.agents import prompts, work
 from orchestrator.agents.taskctx import (
@@ -286,13 +286,11 @@ def _merge_repair(ctx, mr, wt, target, base, tsha, key, sid, prefix, eng) -> tup
         ),
         "",
     )
-    if touched_locks(wt.path):
-        return False, "кодер правил lock-файл", sid
-    files = work.commit(ctx, wt, f"fix: после слияния {target} — {cause or 'контракт из ' + target}")
-    if not files:
+    if not git.dirty(wt.path):
         return False, "кодер не дал правок", sid
-    precommit_fix(wt.path, files, ctx.log, amend=True)
-    if not _build_ok(ctx, mr["project"], wt.path):
-        return False, "правка кодера не помогла", sid
+    why = land_check(ctx.settings, mr["project"], wt.path, ctx.log)  # гейт правки — общий (lock, стиль, сборка)
+    if why:
+        return False, f"правка кодера не помогла: {why[:200]}", sid
+    files = work.commit(ctx, wt, f"fix: после слияния {target} — {cause or 'контракт из ' + target}")
     ctx.log.info(f"{mr['id']}: после слияния {target} — починил ({len(files)} файл(ов)): {cause[:160]}")
     return True, cause or f"{len(files)} файл(ов)", sid
