@@ -100,9 +100,7 @@ def mr_pins(ctx, key: str, wt: str) -> list[tuple[Unreleased, str, str]]:
             head = (mr or {}).get("sha") or ""
             if not head or mr["id"].rsplit("!", 1)[-1] != m.group(1) or from_head(ver, head):
                 continue  # не MR задачи или пин уже на сборке head
-            ref = mr_build(ctx, mr["id"], name, head)
-            at_head = ref if ref and from_head(split_ref(ref)[1], head) else ""
-            out.append((Unreleased(name, ver, chan, project, path), mr["id"], at_head))
+            out.append((Unreleased(name, ver, chan, project, path), mr["id"], head_build(ctx, mr["id"], head, name)))
     return out
 
 
@@ -142,6 +140,12 @@ def mr_build(ctx, mr_id: str, name: str, sha: str = "") -> str:
     refs = [p["ref"] for p in published(ctx, mr_id, sha) if p.get("ref")]
     refs = [r for r in refs if split_ref(r)[0] == name]
     return refs[-1] if refs else ""
+
+
+def head_build(ctx, mr_id: str, head: str, name: str) -> str:
+    """Сборка пакета name, опубликованная с head MR (`…-g<head>@atom/mr-N`), или '' — ещё не вышла."""
+    ref = mr_build(ctx, mr_id, name, head)
+    return ref if ref and from_head(split_ref(ref)[1], head) else ""
 
 
 _WAIT = re.compile(r"мерж|тег|выпуск|релиз|опубликов|публикац", re.I)
@@ -213,19 +217,11 @@ def _set_pin(u: Unreleased, ref: str) -> None:
         f.write(replace_pin(text, u.name, u.ver, u.chan, ver, chan))
 
 
-def wait_builds(ctx, mr: dict, wt: str) -> None:
-    """До хода кодера: пин на сборку MR пакета задачи не с head, а сборки head ещё нет — Later (очередь отложит
-    задание: правка против старой сборки — красная сборка и к человеку)."""
-    from orchestrator.agents.taskctx import parent_ticket
-
-    waiting = [(u, src) for u, src, ref in mr_pins(ctx, parent_ticket(mr), wt) if not ref]
-    if waiting:
-        raise Later("ждём сборку head: " + ", ".join(f"{u.name} в {src}" for u, src in waiting))
-
-
-def refresh(ctx, mr: dict, wt: str) -> list[str]:
-    """Перед сборкой правки MR задачи: пины пакетов задачи — на сборки их MR (repin). → заметки; ждём — Later.
-    Сбой GitLab — правка как есть (сборка решит)."""
+def sync(ctx, mr: dict, wt: str) -> list[str]:
+    """Пины пакетов задачи — единственное место, где их двигает правка MR задачи (до хода кодера и перед сборкой):
+    невыпущенный stable и сборка не с head MR пакета → на сборку head (repin). → заметки; сборки head ещё нет —
+    Later (очередь отложит задание: правка против старой сборки — красная сборка и к человеку). Сбой GitLab —
+    как есть (сборка решит)."""
     from orchestrator.agents.taskctx import parent_ticket
 
     key = parent_ticket(mr)
@@ -237,5 +233,5 @@ def refresh(ctx, mr: dict, wt: str) -> list[str]:
         ctx.log.warn(f"{mr['id']}: перепин пакетов не проверен ({type(e).__name__}: {e}) — как есть")
         return []
     if waiting:
-        raise Later("ждём сборку: " + ", ".join(f"{u.name} в {src or u.project}" for u, src in waiting))
+        raise Later("ждём сборку head: " + ", ".join(f"{u.name} в {src or u.project}" for u, src in waiting))
     return notes

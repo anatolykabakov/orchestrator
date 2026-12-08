@@ -440,7 +440,7 @@ class TestStable(unittest.TestCase):
 
     def test_open_foreign_source_new_build_bumped(self):
         """MR-источник чужой (не в моих open_mrs), открыт, его head опубликовал новую сборку → поднять."""
-        self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": "", "sha": "h2"}}
+        self.gl.states = {"g/ldw!29": {"state": "opened", "merge_sha": "", "sha": "abc1234ffff"}}
         self.gl.pubs = {"g/ldw!29": [{"ref": "ldw/0.2.0-7-gabc1234@atom/mr-29", "job_url": "j"}]}
         b = BD.plan(self._ctx(), self.gl.get_mr("g/soc!2819"))
         self.assertEqual(

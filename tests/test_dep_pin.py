@@ -246,17 +246,17 @@ class MrBuildPinTest(unittest.TestCase):
         return open(os.path.join(self.wt, "conan", "conanfile.py")).read()
 
     def test_old_build_repinned_to_head_build(self):
-        notes = dep_pin.refresh(self.ctx, self.mr, self.wt)
+        notes = dep_pin.sync(self.ctx, self.mr, self.wt)
         self.assertIn('"tsr/2.4.0-6-g3dd5246@atom/mr-82"', self._conanfile())
         self.assertIn("g/tsr!82", notes[0])
-        dep_pin.wait_builds(self.ctx, self.mr, self.wt)  # уже на сборке head — ждать нечего
+        dep_pin.sync(self.ctx, self.mr, self.wt)  # уже на сборке head — ждать нечего
 
     def test_head_not_built_yet_waits(self):
         self.ctx.services.gitlab.mrs[0]["published"] = [{"ref": "tsr/2.4.0-5-g80955d8@atom/mr-82"}]  # head ещё идёт
         with self.assertRaises(Later):
-            dep_pin.wait_builds(self.ctx, self.mr, self.wt)
+            dep_pin.sync(self.ctx, self.mr, self.wt)
         with self.assertRaises(Later):
-            dep_pin.refresh(self.ctx, self.mr, self.wt)
+            dep_pin.sync(self.ctx, self.mr, self.wt)
         self.assertEqual(self._conanfile(), self.OLD)
 
     def test_semver_build_of_old_head_waits(self):
@@ -274,13 +274,13 @@ class MrBuildPinTest(unittest.TestCase):
         }
         self.ctx.services.gitlab.mrs.append(aw)
         with self.assertRaises(Later):
-            dep_pin.wait_builds(self.ctx, self.mr, self.wt)
+            dep_pin.sync(self.ctx, self.mr, self.wt)
         aw["published"] = [{"ref": "appware/2.8.0-dev.70+gd866eb1a@atom/mr-399"}]
-        dep_pin.wait_builds(self.ctx, self.mr, self.wt)  # сборка head есть — не ждём
+        dep_pin.sync(self.ctx, self.mr, self.wt)  # сборка head есть — не ждём
 
     def test_other_ticket_untouched(self):
         mr = {**self.mr, "title": "ADAS-1: другое", "branch": "orc/ADAS-1"}
-        self.assertEqual(dep_pin.refresh(self.ctx, mr, self.wt), [])
+        self.assertEqual(dep_pin.sync(self.ctx, mr, self.wt), [])
         self.assertEqual(self._conanfile(), self.OLD)
 
 

@@ -151,7 +151,7 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
         from orchestrator.agents.care.mr import dep_pin
 
         try:
-            for note in dep_pin.refresh(ctx, mr, wt.path):
+            for note in dep_pin.sync(ctx, mr, wt.path):  # кодер мог поставить невыпущенный stable
                 ctx.log.info(f"{mr['id']}: {note}")
         except Later:
             drop_red(
@@ -389,7 +389,12 @@ def execute(ctx, eng, sid: str, mr: dict | None, prompt_for, tag: str, message_f
         if wt is not None and not ctx.dry_run:  # пакет соседнего MR задачи ещё собирается — правка подождёт
             from orchestrator.agents.care.mr import dep_pin
 
-            dep_pin.wait_builds(ctx, mr, wt.path)
+            try:
+                for note in dep_pin.sync(ctx, mr, wt.path):
+                    ctx.log.info(f"{mr['id']}: {note}")
+            except Later:
+                discard(wt.path, "HEAD")
+                raise
         guard = protected_snapshot(ctx) if wt is not None else None
         data, sid = turn(
             ctx,

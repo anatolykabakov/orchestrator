@@ -20,7 +20,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 
@@ -28,7 +27,7 @@ from orchestrator.agents.care.mr import dep_pin
 from orchestrator.core.errors import SkipItem
 from orchestrator.services.vcs.build_gate import local_lock
 from orchestrator.services.vcs.repo import discard
-from orchestrator.services.conan.bump import (  # noqa: F401 — from_head: реэкспорт для тестов
+from orchestrator.services.conan.bump import (
     drop_from_lock,
     from_head,
     is_forward,
@@ -125,36 +124,26 @@ def _pinned(ctx, mr, path: str, text: str, changed: set) -> list[dict]:
                 )
                 continue
             if st["state"] == "opened":
-                pub = next(
-                    (
-                        p
-                        for p in dep_pin.published(ctx, src, st.get("sha", ""))
-                        if split_ref(p["ref"])[0] == name and split_ref(p["ref"])[2] == old_chan
-                    ),
-                    None,
-                )
-                if not pub:
-                    continue  # публикации на head ещё нет (пайплайн идёт / упал) — ждём
-                _, new_ver, new_chan = split_ref(pub["ref"])
-                if (new_ver, new_chan) == (old_ver, old_chan):
+                ref = dep_pin.head_build(ctx, src, st.get("sha", ""), name)  # то же правило, что у правок (sync)
+                if not ref or split_ref(ref)[2] != old_chan:
+                    continue  # сборки head ещё нет (пайплайн идёт / упал) — ждём
+                _, new_ver, new_chan = split_ref(ref)
+                if new_ver == old_ver or _tried(ctx, f"{mr['id']}:{ref}"):
                     continue  # уже стоит
-                if not is_forward(old_ver, new_ver) and not from_head(new_ver, st.get("sha", "")):
-                    ctx.log.info(f"{mr['id']}: {name} {old_ver}@{old_chan} → {pub['ref']} не вперёд — не трогаю")
-                    continue
-                if _tried(ctx, f"{mr['id']}:{pub['ref']}"):
-                    continue
                 out.append(
                     {
                         "name": name,
                         "old_ver": old_ver,
                         "old_chan": old_chan,
-                        "ref": pub["ref"],
+                        "ref": ref,
                         "new_ver": new_ver,
                         "new_chan": new_chan,
                         "why": f"новая сборка {_short(src)}",
                         "path": path,
                         "producer": src,
-                        "job_url": pub.get("job_url", ""),
+                        "job_url": next(
+                            (p.get("job_url", "") for p in dep_pin.published(ctx, src, st["sha"]) if p["ref"] == ref), ""
+                        ),
                     }
                 )
                 break
