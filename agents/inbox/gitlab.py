@@ -627,6 +627,8 @@ class _Landed:
     postponed: set = field(default_factory=set)  # n сверх лимита правок за ход
     splits: dict = field(default_factory=dict)  # n → итог разделения MR
     coder_failed: bool = False
+    files: list = field(default_factory=list)  # файлы коммита правки (live)
+    env_failed: str = ""  # сборка упала на среде (conan-профиль, сеть, диск) — правка не виновата, повтор позже
     desc_done: bool = False
 
 
@@ -697,9 +699,14 @@ def _gitlab_comments_one(ctx, mr):
                 ctx.log.info(f"фикс #{n} пропущен: {why[:120]}")
         box = {"sid": sid}
         repair = work.repairer(ctx, eng, box, repo, "fix-repair", mr["project"], wt.path) if wt else None
+        infra_key = f"land.infra.{mr['id']}"
+        if not ctx.dry_run:
+            ctx.ledger.set_state(infra_key, "")  # причина красной — только этой посадки
         pushed, sha = (
             _land(ctx, mr, wt, bool(addressed), _commit_msg(threads, addressed), repair=repair) if wt else (False, "")
         )
+        # среда сборки упала — треды не помечаются, правку повторит обычный прогон (не будим: среду чинят не за минуту)
+        env_failed = "" if pushed else ctx.ledger.get_state(infra_key, "") or ""
         sid = box["sid"]
         # разделение MR — после правок (режем уже поправленную голову), одно за прогон
         splits = {}
@@ -727,6 +734,9 @@ def _gitlab_comments_one(ctx, mr):
                 save_session(ctx, key, sid, "fixcomments", eng)
             ctx.ledger.audit("gitlab_comments.session", mr["id"], "ok", sid, run_id=ctx.run_id)
     r = _Landed(sha, pushed or (ctx.dry_run and bool(sha)), addressed, skipped, postponed, splits, coder_failed)
+    r.env_failed = env_failed if wt else ""
+    if wt and pushed and not ctx.dry_run:
+        r.files = _commit_files(wt.path)
     # описание — до ответов: ответ упоминает правку описания, только если она реально прошла
     r.desc_done = _describe(ctx, mr, verdicts, r, sid, eng)
     count, links = _reply_threads(ctx, mr, threads, verdicts, r)
@@ -783,6 +793,12 @@ def _final(ctx, mr, n: int, t: dict, v: dict, r: _Landed) -> tuple[str, str, dic
         ctx.log.info(f"итог {where}: fix отложен (лимит правок за ход)")
         return None
     if verdict == FIX:
+        missing = _not_in_commit(v.get("task", ""), r.files)
+        if n in r.addressed and r.landed and missing:
+            # 07.12 tlr!61: кодер «вернул двойные пробелы» в README, правка схлопнулась (README не в коммите), а в тред
+            # ушло «Поправил в e68f485d» — отчёт кодера сверяем с коммитом
+            ctx.log.info(f"итог {where}: fix не в коммите ({', '.join(missing)})")
+            return HUMAN, "", {**v, "why": f"кодер отчитался, но {', '.join(missing)} в коммите {r.sha} не изменён"}
         if n in r.addressed and r.landed:
             reply = f"Поправил в {r.sha}: {r.addressed[n].rstrip('.')}."
             if v["deferred"]:
@@ -796,6 +812,11 @@ def _final(ctx, mr, n: int, t: dict, v: dict, r: _Landed) -> tuple[str, str, dic
                     core.to_human(ctx, mr, _thread_link(mr, t), why, once=f"fcx:{where}")
         elif r.coder_failed:  # ход кодера сорвался — не человеку: следующий прогон повторит
             ctx.log.info(f"итог {where}: fix отложен (кодер не ответил)")
+            return None
+        elif r.env_failed:
+            # 05.12 lmb!201: conan без профиля — три правки ушли «человеку» и пометились сделанными навсегда;
+            # сбой среды не решение по треду: без ответа и дедупа, следующий прогон повторит (work.land уже сообщил мне)
+            ctx.log.info(f"итог {where}: fix отложен (среда: {r.env_failed[:120]})")
             return None
         else:  # кодер пропустил / правки нет / сборка красная
             verdict = HUMAN
@@ -823,6 +844,26 @@ def _final(ctx, mr, n: int, t: dict, v: dict, r: _Landed) -> tuple[str, str, dic
         if not reply:
             v, verdict = {**v, "why": why}, HUMAN
     return verdict, reply, v
+
+
+_TASK_PATH = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.[A-Za-z]{1,5})(?::\d+(?:-\d+)?)?(?=[\s:,;)»]|$)")
+
+
+def _not_in_commit(task: str, files: list) -> list[str]:
+    """Файлы из задания правки, ни один из которых не изменён в коммите → их список ([] — есть хоть один или
+    коммит неизвестен). Задание может назвать путь короче репо-пути — сравнение по хвосту."""
+    named = list(dict.fromkeys(_TASK_PATH.findall(task or "")))
+    if not files or not named:
+        return []
+    hit = any(f == p or f.endswith("/" + p) or p.endswith("/" + f) for p in named for f in files)
+    return [] if hit else named
+
+
+def _commit_files(path: str) -> list[str]:
+    """Файлы последнего коммита в чекауте."""
+    from orchestrator.services.vcs.repo import git as run_git
+
+    return run_git(path, "diff", "--name-only", "HEAD~1", "HEAD").stdout.split()
 
 
 def _reply_threads(ctx, mr, threads, verdicts, r: _Landed) -> tuple[collections.Counter, dict]:

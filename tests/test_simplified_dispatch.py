@@ -71,6 +71,23 @@ class TestFinalVerdict(unittest.TestCase):
         self.assertIsNone(self.final(self.v(GC.FIX), coder_failed=True))
         self.assertIsNone(self.final(self.v(GC.FIX), postponed={1}))
 
+    def test_fix_failed_on_environment_is_postponed_not_handed(self):
+        # 05.12 lmb!201: conan без профиля — правки ушли «человеку» и больше не повторялись
+        self.assertIsNone(self.final(self.v(GC.FIX), env_failed="default build profile doesn't exist"))
+        landed = self.final(self.v(GC.FIX), sha="abc", landed=True, addressed={1: "ок"}, env_failed="x")
+        self.assertEqual(landed[0], GC.FIX)  # легла — среда не при чём
+
+    def test_fix_claimed_but_file_not_in_commit_goes_to_human(self):
+        # 07.12 tlr!61: «вернул пробелы в README», а README в коммите не изменён — не «Поправил в …»
+        v = self.v(GC.FIX, task="README.md: вернуть два пробела в конце строк")
+        verdict, reply, out = self.final(v, sha="e68f485", landed=True, addressed={1: "вернул"}, files=[".gitignore"])
+        self.assertEqual((verdict, reply), (GC.HUMAN, ""))
+        self.assertIn("README.md в коммите e68f485 не изменён", out["why"])
+        ok = self.final(v, sha="e68f485", landed=True, addressed={1: "вернул"}, files=["README.md"])
+        self.assertEqual(ok[0], GC.FIX)
+        nameless = self.v(GC.FIX, task="переименовать переменную")
+        self.assertEqual(self.final(nameless, sha="s", landed=True, addressed={1: "ок"}, files=["a.cpp"])[0], GC.FIX)
+
     def test_split_ok_failed_and_postponed(self):
         ok = {"ok": True, "mode": "раздельно", "mr": "g/p!6", "sha": "s1", "files": ["a", "b"]}
         verdict, reply, _ = self.final(self.v(GC.SPLIT, title="тесты"), splits={1: ok})
