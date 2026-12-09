@@ -33,6 +33,14 @@ class TestYaml(unittest.TestCase):
     def test_empty_value_is_none(self):
         self.assertIsNone(parse_yaml(YAML)["empty"])
 
+    def test_inline_list_and_map(self):
+        """09.12: `new_ticket: {other: notify}` читалось строкой — рамка автономии не действовала."""
+        d = parse_yaml("autonomy:\n  new_ticket: {other: notify, owner: auto}\nskip: []\nwhere: [gitlab, jira]\n")
+        self.assertEqual(d["autonomy"]["new_ticket"], {"other": "notify", "owner": "auto"})
+        self.assertEqual(d["skip"], [])
+        self.assertEqual(d["where"], ["gitlab", "jira"])
+        self.assertEqual(Settings(d).get("autonomy.new_ticket.other"), "notify")
+
 
 class TestSettings(unittest.TestCase):
     def test_dotted_get(self):

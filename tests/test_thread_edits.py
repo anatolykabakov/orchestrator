@@ -145,6 +145,7 @@ class TestTicketFromThread(unittest.TestCase):
         _, _, v = self.run_one(self.ITEM)
         self.assertEqual(v.verdict, HUMAN)
         self.assertEqual(self.made, [])
+        self.assertEqual(v.desc, "")  # без задачи описание MR не трогаем («указать номер» без номера)
 
 
 if __name__ == "__main__":

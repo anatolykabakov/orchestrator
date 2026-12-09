@@ -17,8 +17,26 @@ import os
 from typing import Any
 
 
+def _flow(t: str) -> Any:
+    """Однострочные `[a, b]` и `{k: v, k2: v2}` без вложенности. 09.12: `new_ticket: {other: notify}` читалось
+    строкой — рамка автономии не действовала, а `[]` / `[gitlab, jira]` были строками, не списками."""
+    body = t[1:-1].strip()
+    parts = [x.strip() for x in body.split(",")] if body else []
+    if t.startswith("["):
+        return [_scalar(x) for x in parts]
+    out = {}
+    for x in parts:
+        k, sep, v = x.partition(":")
+        if not sep:
+            raise ValueError(f"settings: в {t!r} нет «ключ: значение»")
+        out[k.strip()] = _scalar(v)
+    return out
+
+
 def _scalar(token: str) -> Any:
     t = token.strip()
+    if (t.startswith("[") and t.endswith("]")) or (t.startswith("{") and t.endswith("}")):
+        return _flow(t)
     if (t.startswith('"') and t.endswith('"')) or (t.startswith("'") and t.endswith("'")):
         return t[1:-1]
     low = t.lower()

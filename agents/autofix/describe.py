@@ -60,7 +60,13 @@ def open_tickets(ctx, mr, verdicts: list) -> list:
         if not key:
             mode = autonomy.mode(ctx, "new_ticket", t.get("last_voice") in ("me", "ai:review"))
             if mode not in ("auto", "notify"):
-                out.append(v.but(verdict=HUMAN, why=f"завести задачу «{tk['summary']}»: решать тебе (new_ticket: {mode})"))
+                out.append(
+                    v.but(
+                        verdict=HUMAN,
+                        desc="",
+                        why=f"завести задачу «{tk['summary']}»: решать тебе (new_ticket: {mode})",
+                    )
+                )
                 continue
             if ctx.dry_run:
                 ctx.log.info(f"[dry] {mr['id']}: завёл бы задачу «{tk['summary']}»")
@@ -70,7 +76,7 @@ def open_tickets(ctx, mr, verdicts: list) -> list:
                 try:
                     key, _ = new_ticket.for_me(ctx, tk["summary"], body)
                 except Exception as e:  # noqa: BLE001 — Jira не дала завести: тред мне
-                    out.append(v.but(verdict=HUMAN, why=f"задача не завелась ({type(e).__name__}: {e})"[:300]))
+                    out.append(v.but(verdict=HUMAN, desc="", why=f"задача не завелась ({type(e).__name__}: {e})"[:300]))
                     continue
                 ctx.ledger.set_state(once, key)
                 ctx.log.info(f"{mr['id']}: завёл задачу {key} — {tk['summary']}")
