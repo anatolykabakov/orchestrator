@@ -9,20 +9,23 @@ from __future__ import annotations
 import re
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_UPLOAD = re.compile(r"Uploading recipe '([^'#\s]+)#([0-9a-f]+)'")
+# загружен сейчас или уже лежал на сервере (09.12 lmb 0.16.0: пайплайн тега выгрузил рецепт раньше, cpp_publish
+# написал «already in server, skipping upload» — пакет есть, но не узнавался: adcu!3047 остался на сборке lmb!201)
+_UPLOAD = re.compile(r"Uploading recipe '([^'#\s]+)#([0-9a-f]+)'|Recipe '([^'#\s]+)#([0-9a-f]+)' already in server")
 # Тег, пре-релиз semver (`-rc.2`, `-dev.35`), коммиты после тега git describe (`-22-gacea22e`) или
 # метаданные сборки semver (`+gd92df07d`, appware: `2.8.0-dev.35+gd92df07d`).
 _VER = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-([a-z]+)\.?(\d*))?(?:-(\d+)-g[0-9a-f]+)?(?:\+[0-9A-Za-z.-]+)?$")
 
 
 def parse_uploads(trace: str) -> list[tuple[str, str]]:
-    """Лог джобы → [(ref без ревизии, ревизия)] загруженных рецептов, без дублей; только если загрузка
-    завершилась («Upload completed»)."""
+    """Лог джобы → [(ref без ревизии, ревизия)] рецептов на сервере после загрузки — выгруженных или уже бывших
+    там («already in server»), без дублей; только если загрузка завершилась («Upload completed»)."""
     text = _ANSI.sub("", trace or "")
     if "Upload completed" not in text:
         return []
     seen, out = set(), []
-    for ref, rev in _UPLOAD.findall(text):
+    for m in _UPLOAD.finditer(text):
+        ref, rev = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
         if ref not in seen:
             seen.add(ref)
             out.append((ref, rev))

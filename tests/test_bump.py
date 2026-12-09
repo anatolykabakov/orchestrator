@@ -34,6 +34,21 @@ class TestPure(unittest.TestCase):
         )
         self.assertEqual(parse_uploads(TRACE.replace("Upload completed", "Upload failed")), [])
 
+    def test_parse_uploads_already_in_server(self):
+        # 09.12 lmb 0.16.0: рецепт уже на сервере — пакет есть, хоть джоба его и не выгружала заново
+        trace = (
+            "jsoncpp/1.9.6: Recipe 'jsoncpp/1.9.6#c3730c79' already in server, skipping upload\n"
+            "local_map_builder/0.16.0@atom/stable: Recipe 'local_map_builder/0.16.0@atom/stable#75157063' "
+            "already in server, skipping upload\n"
+            "local_map_builder/0.16.0@atom/stable: Package 'local_map_builder/0.16.0@atom/stable#75157063:48a5#6f7c' "
+            "already in server, skipping upload\n"
+            "Upload completed in 0s\n"
+        )
+        self.assertEqual(
+            parse_uploads(trace),
+            [("jsoncpp/1.9.6", "c3730c79"), ("local_map_builder/0.16.0@atom/stable", "75157063")],
+        )
+
     def test_pins_and_replace(self):
         self.assertEqual(pins(CONAN, "navigation"), [("0.14.1-20-geebca02", "atom/mr-254")])
         out = replace_pin(CONAN, "navigation", "0.14.1-20-geebca02", "atom/mr-254", "0.14.1-25-gabc", "atom/mr-254")
