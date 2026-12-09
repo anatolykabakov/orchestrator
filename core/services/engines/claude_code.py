@@ -79,6 +79,10 @@ def _claude_env() -> dict:
     return safe_env(**{k: v for k, v in os.environ.items() if k.startswith("ANTHROPIC_")})
 
 
+# id сессии Claude Code — UUID; у opencode — ses_…
+_SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
 def _linked_dirs(cwd: str) -> list[str]:
     """Реальные пути каталогов-симлинков в cwd (и в cwd/.orc): Claude Code пускает запись только в cwd, а путь через
     симлинк наружу считает чужим. 05.12 (adas-zomb-4): чекауты ~/atom/.orc → /data/…/orc — фикс в MR отклонён
@@ -153,6 +157,12 @@ class ClaudeCodeService(EngineBase):
             cmd += ["--add-dir", d]
         if model or self.model:
             cmd += ["--model", model or self.model]
+        if resume and not _SESSION_ID.match(resume):
+            # 09.12: ledger хранит сессии, начатые при engine: opencode (ses_…); claude --resume их отвергает (rc=1),
+            # и ход пропадал целиком — mm-follow слал «не разобрал: RuntimeError». Чужую сессию не продолжить — новая.
+            if self.log:
+                self.log.warn(f"claude: сессия {resume[:24]} не от Claude Code — ход в новой сессии")
+            resume = ""
         if resume:
             cmd += ["--resume", resume] + (["--fork-session"] if fork else [])
         try:

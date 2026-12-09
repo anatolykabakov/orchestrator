@@ -89,7 +89,7 @@ class TestClaudeAdapter(unittest.TestCase):
                 {"type": "result", "session_id": "s-1", "result": 'готово {"ok": true}'},
             ]
         )
-        (final, sid), call = self._run(stream, agent="orc-dev", resume="s-0", fork=True)
+        (final, sid), call = self._run(stream, agent="orc-dev", resume="0b6c1f2e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", fork=True)
         self.assertEqual((final, sid), ('готово {"ok": true}', "s-1"))
         cmd = call.args[0]
         self.assertEqual(call.kwargs["input"], "промпт")  # промпт — через stdin
@@ -97,9 +97,15 @@ class TestClaudeAdapter(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "project")
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "acceptEdits")
         self.assertIn("Edit", cmd)
-        self.assertEqual(cmd[cmd.index("--resume") + 1], "s-0")
+        self.assertEqual(cmd[cmd.index("--resume") + 1], "0b6c1f2e-3a4d-4e5f-8a9b-0c1d2e3f4a5b")
         self.assertIn("--fork-session", cmd)
         self.assertEqual(cmd[cmd.index("--model") + 1], "claude-sonnet-5-5")
+
+    def test_opencode_session_not_resumed(self):
+        """09.12: сессия из ledger, начатая при engine: opencode (ses_…), — claude --resume её отвергал (rc=1),
+        ход пропадал; теперь — новая сессия."""
+        _, call = self._run('{"type": "result", "session_id": "s-1", "result": "ok"}', resume="ses_db310aa9affe8Ja0vy9W5Uo52v")
+        self.assertNotIn("--resume", call.args[0])
 
     def test_reader_cannot_edit(self):
         _, call = self._run("", agent="orc-reader")
