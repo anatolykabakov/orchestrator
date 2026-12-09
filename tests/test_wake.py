@@ -50,6 +50,25 @@ class TestWake(unittest.TestCase):
         self.assertEqual(wake.gate(self.ctx, "gitlab-comments"), (True, set()))
         self.assertIsNone(wake.gate(self.ctx, "gitlab-comments"))
 
+    def test_restart_mid_run_returns_taken_events(self):
+        """09.12: рестарт посреди gitlab-comments — события tsr!82 пропадали до полного обхода (2 ч)."""
+        wake.poke(self.ctx, "gitlab-comments", "g/p!7")
+        self.assertEqual(wake.gate(self.ctx, "gitlab-comments"), (False, {"g/p!7"}))
+        self.assertEqual(wake.restore(self.led, "gitlab-comments"), ["g/p!7"])  # прогон оборван
+        self.assertEqual(wake.gate(self.ctx, "gitlab-comments"), (False, {"g/p!7"}))
+
+    def test_finished_run_restores_nothing_new(self):
+        wake.poke(self.ctx, "gitlab-comments", "g/p!7")
+        wake.gate(self.ctx, "gitlab-comments")
+        self.assertIsNone(wake.gate(self.ctx, "gitlab-comments"))  # следующий прогон пустой — взятое сброшено
+        self.assertEqual(wake.restore(self.led, "gitlab-comments"), [])
+
+    def test_cut_full_scan_is_repeated(self):
+        self.led.set_state("wake.full.gitlab-comments", "0")
+        wake.gate(self.ctx, "gitlab-comments")
+        wake.restore(self.led, "gitlab-comments")
+        self.assertEqual(wake.gate(self.ctx, "gitlab-comments"), (True, set()))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -34,6 +34,12 @@ def _recover(env) -> set[str]:
     twice = {j for j in cut if last_status(j) == "interrupted"}
     if twice:
         env.log.warn(f"daemon: {', '.join(sorted(twice))} оборваны два раза подряд — без быстрого старта")
+    from orchestrator.agents.events import wake
+
+    for job in sorted(cut):
+        back = wake.restore(env.ledger, job)
+        if back:
+            env.log.info(f"daemon: {job} — события оборванного прогона снова в очереди: {', '.join(back)[:200]}")
     closed = env.ledger.close_interrupted()
     if closed:
         env.log.info(f"daemon: {closed} прогон(ов) прошлого процесса помечены interrupted")

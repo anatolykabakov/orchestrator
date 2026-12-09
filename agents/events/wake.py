@@ -28,6 +28,25 @@ def _key(job: str) -> str:
     return f"wake.{job}"
 
 
+def _taken(job: str) -> str:
+    return f"wake.taken.{job}"
+
+
+def restore(ledger, job: str) -> list[str]:
+    """Старт демона, прогон джобы оборван: взятые им события — снова в очередь (09.12: рестарт посреди
+    gitlab-comments — просьба в tsr!82 ждала бы полного обхода, до 2 ч). '*' — был полный обход: повторить."""
+    taken = ledger.get_json(_taken(job), [])
+    if not taken:
+        return []
+    if "*" in taken:
+        ledger.set_state(f"wake.full.{job}", "0")
+    keys = set(taken) - {"*"}
+    if keys:
+        ledger.set_state(_key(job), json.dumps(sorted(set(ledger.get_json(_key(job), [])) | keys)))
+    ledger.set_state(_taken(job), "")
+    return sorted(taken)
+
+
 def poke(ctx, job: str, key: str) -> None:
     """Разбудить джобу по единице (MR id, тикет): возьмёт её при ближайшем прогоне."""
     if ctx.dry_run or not key:
@@ -42,6 +61,10 @@ def gate(ctx, job: str) -> tuple[bool, set[str]] | None:
     minutes = float((ctx.settings.get("event_jobs", {}) or {}).get(job, FULL_MIN.get(job, 120)))
     full = time.time() - float(ctx.ledger.get_state(f"wake.full.{job}", "0") or 0) >= 60 * minutes
     keys = set(ctx.ledger.get_json(_key(job), []))
+    if not ctx.dry_run:  # что взял этот прогон — вернёт restore, если его оборвёт рестарт
+        taken = sorted(keys) + (["*"] if full else [])
+        if taken or ctx.ledger.get_state(_taken(job), ""):
+            ctx.ledger.set_state(_taken(job), json.dumps(taken) if taken else "")
     if not full and not keys:
         return None
     if not ctx.dry_run:
