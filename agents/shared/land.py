@@ -38,6 +38,7 @@ from orchestrator.agents.shared.session import (
     workspace,
 )
 from orchestrator.core.services.vcs.repo import git_out as _git
+from orchestrator.core.services.vcs.run import git_ok as _git_ok
 
 
 def finish(ctx, eng, sid: str, agent: str, tag: str, timeout: int = 900):
@@ -311,6 +312,15 @@ def foreign_recent(ctx, mr: dict, window_s: int = FOREIGN_WINDOW_S) -> list[str]
     ]
 
 
+def _new_commits(wt) -> list[str]:
+    """Коммиты, которых не было в ветке до push (remote_sha..HEAD). После rebase у коммитов MR новые sha — без этого
+    foreign_recent счёл бы их чужими и 2 ч не давал автоправку (ревью 09.12)."""
+    base = getattr(wt, "remote_sha", "")
+    if not base or not os.path.isdir(getattr(wt, "path", "") or ""):
+        return []
+    return _git_ok(wt.path, "rev-list", "--max-count=200", f"{base}..HEAD").split()
+
+
 def _push_lease(git, wt, branch: str) -> bool:
     """push с lease; отклонён из-за коммита CI в lockfile'ах — правка поверх него и ещё раз (git.catch_up_locks)."""
     if git.push_with_lease(wt, branch):
@@ -337,7 +347,8 @@ def push(ctx, mr, wt, what: str = "push branch", *, ref: str = "", seen: str = "
         return False
     if hasattr(git, "rev_parse"):
         head = git.rev_parse(wt.path, "HEAD")
-        remember_push(ctx, head)
+        for sha in {head, *_new_commits(wt)}:
+            remember_push(ctx, sha)
         if seen:
             mark_seen(ctx, seen, mr["id"], head)
     return True

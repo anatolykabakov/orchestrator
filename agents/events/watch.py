@@ -34,6 +34,7 @@ class Event:
     payload: dict = field(default_factory=dict)
     text: str = ""
     link: str = ""
+    clears: str = ""  # снимок, который снять ПОСЛЕ записи события: сбой emit — следующий опрос увидит снова
 
 
 def poll(ctx, _p) -> dict:
@@ -149,8 +150,8 @@ def _gone_mrs(ctx, gl, seen: set[str]) -> list[Event]:
             continue
         unit = (_get(ctx, skey) or {}).get("unit") or f"mr:{mid}"
         text = f"{mid.rsplit('/', 1)[-1]}: {'влит' if state == 'merged' else 'закрыт без мержа'}"
-        out.append(Event("MR", unit, f"mr.{state}", f"mr.{state}:{mid}", {"mr": {"id": mid, "project": proj}}, text))
-        _put(ctx, skey, None)
+        payload = {"mr": {"id": mid, "project": proj}}
+        out.append(Event("MR", unit, f"mr.{state}", f"mr.{state}:{mid}", payload, text, clears=skey))
     return out
 
 
@@ -233,8 +234,8 @@ def _ticket_events(key: str, old: dict, now: dict) -> list[Event]:
     return out
 
 
-def _ticket_event(key: str, kind: str, dedup: str, text: str, **extra) -> Event:
-    return Event("Jira", key, kind, dedup, {"ticket": key, **extra}, text)
+def _ticket_event(key: str, kind: str, dedup: str, text: str, clears: str = "", **extra) -> Event:
+    return Event("Jira", key, kind, dedup, {"ticket": key, **extra}, text, clears=clears)
 
 
 def _gone_tickets(ctx, seen: set[str]) -> list[Event]:
@@ -243,15 +244,19 @@ def _gone_tickets(ctx, seen: set[str]) -> list[Event]:
         key = skey[len("watch.ticket.") :]
         if val and key not in seen:
             text = "задача закрыта или снята с меня"
-            out.append(_ticket_event(key, "ticket.gone", f"ticket.gone:{key}:{_stamp()}", text))
-            _put(ctx, skey, None)
+            out.append(_ticket_event(key, "ticket.gone", f"ticket.gone:{key}:{_stamp()}", text, clears=skey))
     return out
 
 
 # --- общее -------------------------------------------------------------------------------------------------------
 def _emit(ctx, evs: list[Event]) -> int:
-    """События → ledger (дедуп по ключу) → сколько встало новых."""
-    return sum(bool(events.emit(ctx, e.source, e.unit, e.kind, e.key, e.payload, e.text, e.link)) for e in evs)
+    """События → ledger (дедуп по ключу) → сколько встало новых. Снимок clears снимается только после записи."""
+    n = 0
+    for e in evs:
+        n += bool(events.emit(ctx, e.source, e.unit, e.kind, e.key, e.payload, e.text, e.link))
+        if e.clears:
+            _put(ctx, e.clears, None)
+    return n
 
 
 def _stamp() -> str:

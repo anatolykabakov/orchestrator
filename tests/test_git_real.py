@@ -395,6 +395,18 @@ class TestRebaseBeforeFix(_Remote):
         self.assertIn("коммит(ов) на", self._rebase())
         self.assertEqual(sh(self.wt_path, "merge-base", "HEAD", tsha).strip(), tsha)
 
+    def test_rebased_commits_are_ours_after_push(self):
+        """После rebase у коммитов MR новые sha — push запоминает все, иначе foreign_recent счёл бы их чужими."""
+        from orchestrator.agents.autofix.one import _rebased
+        from orchestrator.agents.shared.land import _new_commits
+
+        self.wt.remote_sha = self._commit(self.wt_path, "a.cpp", "int a = 2;\n", "ours")
+        self._commit(self.seed, "b.cpp", "int b;\n", "theirs", push="main")
+        self.assertTrue(_rebased(self._rebase()))
+        head = sh(self.wt_path, "rev-parse", "HEAD").strip()
+        self.assertNotEqual(head, self.wt.remote_sha)
+        self.assertIn(head, _new_commits(self.wt))
+
     def test_conflict_keeps_branch_as_is(self):
         head = self._commit(self.wt_path, "a.cpp", "int a = 10;\n", "ours")
         self._commit(self.seed, "a.cpp", "int a = 20;\n", "theirs", push="main")

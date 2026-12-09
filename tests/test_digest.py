@@ -426,6 +426,28 @@ class TestNoteLine(unittest.TestCase):
         self.assertTrue(out[0].endswith("…"))
 
 
+class TestDigestFromChat(unittest.TestCase):
+    def test_chat_digest_handler_runs(self):
+        """«@qwen digest» — обработчик очереди импортирует сбор дайджеста по актуальному имени (ревью 09.12)."""
+        from unittest import mock
+
+        from orchestrator.agents.chat import mm_work
+        from orchestrator.agents.reports import digest
+
+        to = {"channel": "c", "root": "r"}
+        with (
+            mock.patch.object(digest, "collect", return_value=[]) as collect,
+            mock.patch.object(digest, "narrate", return_value="n"),
+            mock.patch.object(digest, "compose", return_value=("текст", None)),
+            mock.patch.object(mm_work.status, "finish", return_value=5) as finish,
+            mock.patch.object(mm_work.status, "key", return_value="k"),
+        ):
+            out = mm_work.run_digest(SimpleNamespace(), {"to": to})
+        collect.assert_called_once()
+        finish.assert_called_once_with(mock.ANY, to, "текст")
+        self.assertEqual(out, {"to": "k", "chars": 5})
+
+
 if __name__ == "__main__":
     unittest.main()
 

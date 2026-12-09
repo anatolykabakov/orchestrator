@@ -26,9 +26,9 @@ def run_describe(ctx, p) -> dict:
 @queue.handler(DIGEST_KIND)
 def run_digest(ctx, p) -> dict:
     """«@qwen digest»: тот же дайджест, что утром (сбор, статусы задач, текст), — ответом сюда, не в канал."""
-    from orchestrator.agents.reports.digest import _collect, compose, narrate
+    from orchestrator.agents.reports.digest import collect, compose, narrate
 
-    text, _ = compose(ctx, narrate(ctx, _collect(ctx)))
+    text, _ = compose(ctx, narrate(ctx, collect(ctx)))
     return {"to": status.key(p["to"]), "chars": status.finish(ctx, p["to"], text)}
 
 

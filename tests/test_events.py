@@ -71,6 +71,18 @@ class TestEvents(unittest.TestCase):
         W.poll(self.ctx, None)
         self.assertEqual(sorted(self.kinds()), ["mr.merged", "ticket.gone"])
 
+    def test_merged_survives_emit_failure(self):
+        """Сбой записи события «влит» — снимок не снят, следующий опрос событие повторит (ревью 09.12)."""
+        W.poll(self.ctx, None)
+        self.mrs, self.states["g/lmb!182"] = [], "merged"
+        with mock.patch.object(W.events, "emit", side_effect=RuntimeError("database is locked")):
+            with self.assertRaises(RuntimeError):
+                W.poll(self.ctx, None)
+        self.assertTrue(self.led.get_state("watch.mr.g/lmb!182"))
+        W.poll(self.ctx, None)
+        self.assertIn("mr.merged", self.kinds())
+        self.assertFalse(self.led.get_state("watch.mr.g/lmb!182"))
+
     def test_transient_empty_snapshot_keeps_baseline(self):
         """Сбой опроса (пустой список MR / тикетов) не сбрасывает базу и не даёт ложных «ушло»."""
         W.poll(self.ctx, None)

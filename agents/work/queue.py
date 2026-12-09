@@ -4,7 +4,7 @@
 отвечает «взял» (без модели); джоба `work` (пайплайн work) берёт очередь БЕЗ приоритета на слот модели —
 её нет в loop.priority_jobs, быстрые ответы inbox идут вперёд. Хранение — таблица work в ledger:
 queued → running → done | failed; незавершённое прошлым процессом (running/interrupted) на старте демона
-снова queued (cli daemon → ledger.work_requeue). Сбой — повтор, после shared.inbox.work_attempts — failed и
+снова queued (cli daemon → ledger.work_requeue). Сбой — повтор, после inbox.work_attempts — failed и
 «❗ к тебе». Обработчик по виду задачи — @handler("вид"): fn(ctx, payload) → dict итога.
 dry: очередь не мутирует — задачи только показываются.
 """
@@ -150,7 +150,7 @@ def run_one(ctx, row):
     * сеть (до 12 сбоев подряд) — назад в queued без счёта попытки: окно падения NetBird — не попытка задачи;
     * отказ среды (EnvFailure: права, профиль, диск; до inbox.work_env_retries) — назад в queued без счёта, в payload —
       только невышедшие пункты; после капа — как обычный сбой;
-    * обычный сбой — повтор до shared.inbox.work_attempts, затем failed, «Не получилось» в тред просьбы и «❗ к тебе».
+    * обычный сбой — повтор до inbox.work_attempts, затем failed, «Не получилось» в тред просьбы и «❗ к тебе».
     """
     fn = HANDLERS.get(row["kind"])
     if fn is None:
@@ -225,7 +225,7 @@ def _requeue_env(ctx, row, e: BaseException, why: str) -> bool:
 
 
 def _retry_or_fail(ctx, row, why: str, env: bool = False) -> None:
-    """Обычный сбой: повтор до shared.inbox.work_attempts, затем failed — «Не получилось» в тред просьбы и «❗ к тебе»."""
+    """Обычный сбой: повтор до inbox.work_attempts, затем failed — «Не получилось» в тред просьбы и «❗ к тебе»."""
     if int(row.get("attempts") or 0) < inbox.limit(ctx, "inbox", "work_attempts", 2):
         ctx.ledger.work_finish(row["id"], "queued", why)
         ctx.log.warn(f"work#{row['id']} {row['kind']}: {why} — повторю")

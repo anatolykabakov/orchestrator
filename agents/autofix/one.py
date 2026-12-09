@@ -100,6 +100,8 @@ def fix_one_mr(ctx, mr) -> dict:
             if out.pushed and not ctx.dry_run:  # правка в ветке — ответы по ней переживут обрыв хода
                 out.files = commit_files(wt.path)
                 save_pending(ctx, mr, verdicts, out.addressed, out.sha)
+            if _rebased(out.rebase) and not out.pushed:  # rebase без правки не пушим — split режет исходную ветку
+                discard(wt.path, wt.remote_sha)
             out.splits = _split(ctx, mr, wt, verdicts, repo, sid, eng, out.pushed)
         _keep_session(ctx, mr, key, sid, eng)
     out.status = _status(out, fixes)
@@ -151,6 +153,11 @@ def _rebase(ctx, mr, wt) -> str:
         note, ok = "после rebase в ветке не осталось коммитов", False
     ctx.log.info(f"{mr['id']}: rebase на {target}: {note}" if ok else f"{mr['id']}: без rebase на {target}: {note}")
     return note if ok else f"без rebase: {note}"
+
+
+def _rebased(note: str) -> bool:
+    """Итог _rebase → ветка переписана (не '' «не нужен», не «без rebase», не «не зафетчился»)."""
+    return bool(note) and not note.startswith(("без rebase", "не зафетчился"))
 
 
 def _no_verify(ctx, mr, verdicts: list[Verdict]) -> list[Verdict]:

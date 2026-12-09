@@ -37,7 +37,7 @@ def _recover(env) -> set[str]:
     closed = env.ledger.close_interrupted()
     if closed:
         env.log.info(f"daemon: {closed} прогон(ов) прошлого процесса помечены interrupted")
-    requeued = env.ledger.work_requeue(max(3, int(env.settings.get("shared.inbox.work_attempts", 2)) + 1))
+    requeued = env.ledger.work_requeue(max(3, int(env.settings.get("inbox.work_attempts", 2)) + 1))
     if requeued:
         env.log.info(f"daemon: очередь work — {requeued} задач(и) прошлого процесса снова queued")
     return cut - twice

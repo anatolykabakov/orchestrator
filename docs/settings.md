@@ -61,7 +61,7 @@
 | `inbox.ticket_type` | `Task` | Тип тикета из треда | `agents/chat/mm.py _make_ticket` |
 | `inbox.ticket_fields` | `{}` (в yaml: `customfield_10111: "1455"` — Team = ADAS Appware) | Обязательные поля проекта при создании тикета из треда | `agents/chat/mm.py _make_ticket` |
 | `inbox.chat_attempts` | `3` | Сбоев на одном сообщении MM до отказа: дальше сообщение помечено, ошибка — в тред | `agents/chat/mm.py` |
-| `shared.inbox.work_attempts` | `2` | Попыток на задачу очереди; сбой — снова `queued`, после последней — `failed` и «❗ к тебе» | `agents/work/queue.py run_one` |
+| `inbox.work_attempts` | `2` | Попыток на задачу очереди; сбой — снова `queued`, после последней — `failed` и «❗ к тебе» | `agents/work/queue.py run_one` |
 
 ### `jira_comments`
 

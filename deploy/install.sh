@@ -46,6 +46,16 @@ plugins = src_cfg.get("plugin") or []
 cfg = json.load(open(dst))
 
 
+def moved_mcp(cfg):
+    """09.12 MCP-серверы переехали agents/mcp → core/mcp: старые пути в команде mcp — на новые."""
+    out = json.loads(json.dumps(cfg))
+    for srv in (out.get("mcp") or {}).values():
+        cmd = srv.get("command")
+        if isinstance(cmd, list):
+            srv["command"] = [c.replace("/orchestrator/agents/mcp/", "/orchestrator/core/mcp/") for c in cmd]
+    return out
+
+
 def with_variants(cfg):
     """Варианты reasoning_effort (settings opencode.effort → -m model#low) у каждой модели провайдеров: поверх
     chat_template_kwargs модели (preserve_thinking и пр. сохраняются)."""
@@ -62,11 +72,11 @@ def with_variants(cfg):
 
 if all(cfg.get("agent", {}).get(k) == v for k, v in want.items()) and all(
     i in (cfg.get("instructions") or []) for i in instr
-) and (cfg.get("plugin") or []) == plugins and with_variants(cfg) == cfg:
+) and (cfg.get("plugin") or []) == plugins and with_variants(cfg) == cfg and moved_mcp(cfg) == cfg:
     print("[install] агенты opencode уже актуальны")
 else:
     shutil.copy(dst, f"{dst}.bak-{int(time.time())}")
-    cfg = with_variants(cfg)
+    cfg = moved_mcp(with_variants(cfg))
     cfg.setdefault("agent", {}).update(want)
     # общие правила всем агентам (config/opencode/instructions.md)
     cfg["instructions"] = (cfg.get("instructions") or []) + [i for i in instr if i not in (cfg.get("instructions") or [])]
