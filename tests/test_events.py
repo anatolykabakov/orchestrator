@@ -139,8 +139,8 @@ class TestEvents(unittest.TestCase):
     def test_merged_resumes_waiting_task(self):
         from orchestrator.agents.task import wait as TW
 
+        self.ledger_wait = TW.remember(self.ctx, "ADAS-5", "ждём мержа g/lmb!182")  # пока открыт — ждём
         self.ctx.services.gitlab.mr_state = lambda p, i: {"state": "merged"}
-        self.ledger_wait = TW.remember(self.ctx, "ADAS-5", "ждём мержа g/lmb!182")
         W.poll(self.ctx, None)
         self.mrs = []
         W.poll(self.ctx, None)

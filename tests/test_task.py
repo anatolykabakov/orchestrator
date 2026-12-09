@@ -615,6 +615,20 @@ class TestOwnLastComment(unittest.TestCase):
         self.assertEqual(T.own_last_comment(self._ctx([ours, human]), "A"), "")
         self.assertEqual(T.own_last_comment(self._ctx([]), "A"), "")
 
+    def test_nothing_landed_keeps_previous_summary(self):
+        """09.12 ADAS-56112: прогон, который ничего не посадил, не затирает прошлый итог «в MR ничего не попало»."""
+        from orchestrator.agents.task.finish import post_comment
+
+        ours = {"id": "7", "body": "итог\n\n🤖 _Ответ подготовлен: ИИ-ассистент задачи · AI-generated_"}
+        jira = mock.Mock(comments_full=lambda k: [ours])
+        ctx = SimpleNamespace(
+            services=SimpleNamespace(jira=jira), dry_run=False, log=mock.Mock(), effect=lambda *a, **k: a[2]()
+        )
+        self.assertFalse(post_comment(ctx, "A", {}, "ничего не попало", landed=False))
+        jira.update_comment.assert_not_called()
+        self.assertTrue(post_comment(ctx, "A", {}, "новый итог", landed=True))
+        jira.update_comment.assert_called_once_with("A", "7", "новый итог")
+
 
 if __name__ == "__main__":
     unittest.main()

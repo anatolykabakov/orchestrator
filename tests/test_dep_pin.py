@@ -154,6 +154,16 @@ class DepPinTest(unittest.TestCase):
         task_wait.remember(self.ctx, "ADAS-55566", self.NEEDS)  # следующий прогон с теми же needs
         self.assertEqual([q["kind"] for q in open_items.open_list(self.ctx.ledger, "ADAS-55566")], [])
 
+    def test_no_wait_when_head_already_built(self):
+        """09.12 ADAS-56112: сборка с текущего head уже есть — пункт не заводим (иначе закрылся бы сразу → resume →
+        те же needs → по кругу); после push нового head — ждём снова."""
+        self.gl.mrs[0]["sha"] = "46fe766aaaa"
+        open_items.from_needs(self.ctx, "ADAS-55566", self.NEEDS)
+        self.assertNotIn("build", [p["kind"] for p in open_items.open_list(self.ctx.ledger, "ADAS-55566")])
+        self.gl.mrs[0]["sha"] = "0123456bbbb"  # новый head, его сборки ещё нет
+        open_items.from_needs(self.ctx, "ADAS-55566", self.NEEDS)
+        self.assertIn("build", [p["kind"] for p in open_items.open_list(self.ctx.ledger, "ADAS-55566")])
+
     def test_new_needs_wait_again(self):
         """27.11 (ревью): новые needs (фикс v2) — то же ожидание (сборка пакета) снова пункт, а не тишина."""
         from orchestrator.agents.task import wait as task_wait

@@ -72,7 +72,9 @@ def run_one_task(ctx, ticket) -> dict:
     if not ctx.dry_run and (sid or plan.get("continued")):
         remember_plan(ctx, key, plan, results, sig)
     plan["jira_comment"] = recap(ctx, key, plan, results, sid, eng)
-    commented = post_comment(ctx, key, plan, jira_comment(plan, results))
+    edits = [r for r in results if r.get("repo")]
+    landed = not edits or any(r.get("mr") for r in edits)  # анализ без репы — итог всегда
+    commented = post_comment(ctx, key, plan, jira_comment(plan, results), landed)
     report_task(ctx, key, plan, results, commented)
     if not ctx.dry_run:
         from orchestrator.agents.task.wait import remember

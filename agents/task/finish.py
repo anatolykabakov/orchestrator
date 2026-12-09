@@ -71,8 +71,10 @@ def save_task_session(ctx, skey: str, sid: str, eng) -> None:
         save_session(ctx, skey, sid, "task", eng)
 
 
-def post_comment(ctx, key: str, plan: dict, comment: str) -> bool:
-    """Итог задачи в тикет — на месте прошлого своего комментария, а не новым. → ушёл ли."""
+def post_comment(ctx, key: str, plan: dict, comment: str, landed: bool = True) -> bool:
+    """Итог задачи в тикет — на месте прошлого своего комментария, а не новым. → ушёл ли.
+    landed=False — прогон правки ничего не посадил: прошлый свой итог не затираем (09.12 ADAS-56112: ~35 прогонов
+    за ночь переписали «CreateNode → RegisterNode» на «в MR ничего не попало», хотя правки были в MR)."""
     if not comment:
         return False
     if ctx.dry_run:
@@ -81,6 +83,9 @@ def post_comment(ctx, key: str, plan: dict, comment: str) -> bool:
             f.write(comment + "\n")
         ctx.log.info(f"[dry] комментарий в {key} → {dest}:\n{comment}")
     prev = own_last_comment(ctx, key)
+    if prev and not landed:
+        ctx.log.info(f"task {key}: в MR ничего не попало — прошлый итог в тикете не трогаю")
+        return False
     jira = ctx.services.jira
 
     def post():

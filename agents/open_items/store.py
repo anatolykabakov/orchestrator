@@ -206,7 +206,9 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan", skip_waited: bo
     def put(ctx, unit, kind, ref, what, **kw):
         seen = (kind, ref, " ".join(what.split())[:240])  # как add хранит what
         recognized.append(kind)
-        return None if seen in waited else add(ctx, unit, kind, ref, what, **kw)
+        if seen in waited or _already(ctx, unit, kind, ref):
+            return None
+        return add(ctx, unit, kind, ref, what, **kw)
 
     out = []
     release = bool(_RELEASE.search(text))
@@ -260,6 +262,35 @@ def from_needs(ctx, unit: str, needs: str, source: str = "plan", skip_waited: bo
         else:
             out.append(put(ctx, unit, "manual", ref, text[:200], src=source, blocks=True))
     return [r for r in out if r]
+
+
+# ожидания, которые проверяются сразу и дёшево (GitLab): уже готово — пункт не заводим
+_CHECK_NOW = ("build", "merge", "release")
+
+
+def _already(ctx, unit: str, kind: str, ref: str) -> str:
+    """Ждать уже нечего (сборка есть, MR влит) → итог проверки, иначе ''. 09.12 ADAS-56112: needs каждого прогона
+    («ждём сборку appware в !399») заводили пункт по готовой сборке, open-items тут же закрывал его → task.resume →
+    те же needs другими словами (skip_waited не узнавал) → по кругу каждые 10–30 мин, ~35 ходов за ночь."""
+    if kind not in _CHECK_NOW:
+        return ""
+    from orchestrator.agents.ci import dep_pin
+    from orchestrator.agents.open_items.checks import CHECKS
+
+    try:
+        if kind == "build":  # сборка с ТЕКУЩЕГО head MR пакета: после свежего push старая сборка — не «готово»
+            name, _, project = ref.partition("@")
+            built = dep_pin.head_built(ctx, unit, project, name)
+            note = f"сборка {built}" if built else ""
+        else:
+            note = CHECKS[kind](ctx, unit, {"kind": kind, "ref": ref}, kind, ref)
+    except Exception:  # noqa: BLE001 — не знаем — ждём, как раньше
+        return ""
+    if note == UNMERGED:  # закрыт без мержа — не «готово»: пункт ждёт решения человека
+        return ""
+    if note:
+        ctx.log.info(f"open_items {unit}: {kind} {ref} уже готово ({note}) — не жду")
+    return note
 
 
 def sync_steps(ctx, unit: str, steps: list[dict]) -> None:

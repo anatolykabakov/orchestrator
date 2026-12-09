@@ -104,6 +104,13 @@ def mr_pins(ctx, key: str, wt: str) -> list[tuple[Unreleased, str, str]]:
     return out
 
 
+def head_built(ctx, key: str, project: str, name: str) -> str:
+    """Сборка пакета name с текущего head моего MR задачи (или '' — MR нет / сборки с head ещё нет)."""
+    mr = _task_mr(ctx, key, project) or {}
+    head = mr.get("sha") or ""
+    return head_build(ctx, mr["id"], head, name) if head else ""
+
+
 def _task_mr(ctx, key: str, project: str) -> dict | None:
     """Мой открытый MR пакета по задаче (ключ тикета в заголовке или ветке)."""
     for m in ctx.services.gitlab.open_mrs([project]) or []:
