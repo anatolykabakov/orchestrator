@@ -61,10 +61,16 @@ class TestMention(unittest.TestCase):
         )
         self.reports = []
 
-    def ctx(self, answers, mode="all", dry=False):
+    def ctx(self, answers, mode="all", dry=False, autonomy=None):
         self.eng = _Eng(answers)
         c = Context(
-            Settings({"workspace": os.path.dirname(self.ledger.path), "chat": {"mentions": mode}}),
+            Settings(
+                {
+                    "workspace": os.path.dirname(self.ledger.path),
+                    "chat": {"mentions": mode},
+                    **({"autonomy": autonomy} if autonomy else {}),
+                }
+            ),
             SimpleNamespace(engine=self.eng, mattermost=self.mm, gitlab=self.gl, jira=self.jira),
             self.ledger,
             Logger(quiet=True),
@@ -181,6 +187,61 @@ class TestMention(unittest.TestCase):
         self.run_one(ctx)
         self.assertEqual(self.ledger.work_items("queued"), [])
         self.assertIn("fix/read/task недоступны", self.eng.prompts[1])
+        self.assertTrue(any("❗ к тебе" in r for r in self.reports))
+
+    # --- 09.12: коллега просит завести задачу (и сделать) -------------------------------------------------------------
+    TICKET_ALLOWED = {"new_ticket": {"other": "notify"}}
+
+    def _ticket_run(self, do: bool, autonomy=None):
+        self.jira.create = mock.Mock(return_value="ADAS-900")
+        self.jira.assign = mock.Mock()
+        ctx = self.ctx(
+            [
+                {"help": True, "session": ""},
+                {"verdict": "ticket", "task": "lmb падает на пустом топике /localization", "do": do, "why": "просьба"},
+                {"summary": "LMB: пустой топик /localization", "description": "падает на пустом топике"},
+            ],
+            autonomy=autonomy,
+        )
+        from orchestrator.agents.chat import actions
+
+        with (
+            mock.patch.object(actions.identity, "login", return_value="me"),
+            mock.patch.object(actions.identity, "jira_url", return_value="https://jira"),
+        ):
+            return self.run_one(ctx)
+
+    def test_ticket_and_do_queues_task(self):
+        """«заведи задачу и сделай» (do=true): тикет на меня + задача по нему, итог — в тред просьбы, строка мне."""
+        out = self._ticket_run(True, self.TICKET_ALLOWED)
+        self.assertEqual(out["mention"], "ticket+task")
+        self.jira.assign.assert_called_once_with("ADAS-900", "me")
+        rows = self.ledger.work_items("queued")
+        self.assertEqual([(r["kind"], r["key"].split("#")[0]) for r in rows], [(act.TASK_KIND, "ADAS-900")])
+        self.assertIn('"post_id": "p1"', rows[0]["payload"])  # итог — по адресу просьбы
+        self.assertIn("взял в работу", self.sent[0][1])
+        self.assertTrue(any("завёл ADAS-900 и взял в работу" in r for r in self.reports))
+
+    def test_ticket_only_does_not_start_task(self):
+        out = self._ticket_run(False, self.TICKET_ALLOWED)
+        self.assertEqual(out["mention"], "ticket")
+        self.jira.create.assert_called_once()
+        self.assertEqual(self.ledger.work_items("queued"), [])
+        self.assertNotIn("взял в работу", self.sent[0][1])
+
+    def test_ticket_by_default_goes_to_me(self):
+        """Рамка new_ticket по умолчанию для других — ask: тикет не заводим, «❗ к тебе»."""
+        self.jira.create = mock.Mock(return_value="ADAS-900")
+        self.run_one(
+            self.ctx(
+                [
+                    {"help": True, "session": ""},
+                    {"verdict": "ticket", "task": "заведи задачу", "do": True, "why": "просьба"},
+                ]
+            )
+        )
+        self.jira.create.assert_not_called()
+        self.assertEqual(self.ledger.work_items("queued"), [])
         self.assertTrue(any("❗ к тебе" in r for r in self.reports))
 
     def test_bad_route_retried_then_marked(self):

@@ -46,11 +46,20 @@ def normalize(d: dict) -> dict:
             if isinstance(f, dict) and str(f.get("task") or "").strip()
         ],
         "human": str(d.get("human") or "").strip(),
+        # ticket: просят и сделать заведённую задачу (решает модель, не слова в тексте)
+        "do": d.get("do") is True or str(d.get("do") or "").strip().lower() == "true",
     }
 
 
 # решение политики → возможность реестра (agents/capabilities): рамки автономии берутся из её записи
 CAPABILITY = {"answer": "answer", "read": "background", "fix": "fix", "task": "do", "ticket": "ticket"}
+
+
+def mode_of(ctx, verdict: str, owner: bool) -> str:
+    """Режим рамок автономии для решения (auto / notify / ask / off)."""
+    from orchestrator.core import autonomy
+
+    return autonomy.mode(ctx, _row(verdict), owner)
 
 
 def _row(verdict: str) -> str:

@@ -181,14 +181,21 @@ def _source_block(ctx, msg) -> str:
 
 
 def _make_ticket(ctx, c) -> dict:
-    """Тред MM → тикет на меня (пересказ треда ходом в его сессии); в тред ссылка."""
-    msg = c.to["mm"]
+    """Команда @qwen «заведи тикет»: тред MM → тикет на меня (make_ticket)."""
+    return make_ticket(ctx, c.to, c.query, c.arg)
+
+
+def make_ticket(ctx, to: dict, query: str, what: str, done_line: str = "") -> dict:
+    """Тред MM → тикет на меня (пересказ треда ходом в его сессии); в тред ссылка. Общее у команды @qwen и просьбы
+    коллеги (agents/chat/mention, вердикт ticket). done_line — строка в тред вместо «Завёл задачу …» (её дописывает
+    вызывающий, если сразу берёт задачу в работу). → {"ticket": ключ} | {"draft": заголовок} (dry)."""
+    msg = to["mm"]
     root = os.path.expanduser(ctx.settings.get("chat.root", "~") or "~")
     tracedir = os.path.join(os.path.dirname(ctx.ledger.path), "traces")
     skey = thread_key(msg)
     resume = ctx.ledger.get_state(skey, "") or ""
     data, sid = ctx.services.engine.run_json(
-        prompts.render("inbox.ticket_from_thread", query=f"{c.query}\n\n(что оформить: {c.arg})"),
+        prompts.render("inbox.ticket_from_thread", query=f"{query}\n\n(что оформить: {what})"),
         cwd=root,
         resume=resume,
         agent=READER,
@@ -214,12 +221,14 @@ def _make_ticket(ctx, c) -> dict:
         return {"draft": summary}
     jira = ctx.services.jira
     extra = ctx.settings.get("inbox.ticket_fields", {}) or {}  # обязательные поля проекта (ADAS: Team)
-    key = jira.create(project, itype, summary, description, extra=extra) if extra else jira.create(
-        project, itype, summary, description
+    key = (
+        jira.create(project, itype, summary, description, extra=extra)
+        if extra
+        else jira.create(project, itype, summary, description)
     )
     if not key:
         raise RuntimeError("Jira не вернула ключ тикета")
-    status.done(ctx, c.to)  # тикет заведён — повтор не должен завести второй
+    status.done(ctx, to)  # тикет заведён — повтор не должен завести второй
     ctx.ledger.audit("inbox.ticket", key, "ok", f"{msg['post_id']} {summary[:60]}", run_id=ctx.run_id)
     assigned = ""
     try:
@@ -230,8 +239,9 @@ def _make_ticket(ctx, c) -> dict:
     # сессию треда задаче НЕ отдаём: задача стартует со своей сессии, контекст треда — в описании тикета (пересказ
     # уже сделан этим ходом). Аудит сессий 21.11: план ADAS-54796 стартовал со 172 тыс. токенов истории треда
     url = f"{identity.jira_url().rstrip('/')}/browse/{key}"
-    status.say(ctx, c.to, f"Завёл задачу [{key}]({url}) {assigned or '(назначь на себя — не назначилась)'}: {summary}")
-    return {"ticket": key}
+    line = f"Завёл задачу [{key}]({url}) {assigned or '(назначь на себя — не назначилась)'}: {summary}"
+    status.say(ctx, to, (line + done_line) if assigned else line)
+    return {"ticket": key, "assigned": bool(assigned)}
 
 
 def _take_wait(ctx, c, add: bool) -> dict:

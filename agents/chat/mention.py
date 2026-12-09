@@ -161,7 +161,7 @@ def handle(ctx, msg, query: str, thread: str) -> dict:
     d = act.policy(ctx, d, owner=False, mr=mr, ticket=ticket, can_work=can_work)
     root = root_of(msg)
     v = _carry_out(ctx, msg, query, d, tgt, index, can_work)
-    if d.get("notify") and v in ("fix", "read", "task"):  # рамки автономии: сделал сам — строка мне
+    if d.get("notify") and v in ("fix", "read", "task", "ticket"):  # рамки автономии: сделал сам — строка мне
         ctx.report(
             "упоминание", f"по просьбе {msg.get('author', '?')} ({act.thread_link(ctx, msg)}): {v} — {d['task'][:120]}"
         )
@@ -232,6 +232,8 @@ def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: 
         if queue_task(ctx, status.mm(msg), ticket, request):
             say(ctx, msg, f"взял в {ticket} — сделаю в задаче, MR пришлю сюда")
         sessions.remember_thread(ctx, root, session=tgt["key"])
+    elif v == "ticket":
+        v = _ticket(ctx, msg, query, d, can_work)
     elif v == "fixes":
         v = _fixes(ctx, msg, d, index, can_work)
     elif v == "human":
@@ -239,6 +241,24 @@ def _carry_out(ctx, msg, query: str, d: dict, tgt: dict, index: dict, can_work: 
             ctx, "упоминание", act.thread_link(ctx, msg), (d["why"] or query)[:160], once=f"mention:{msg['post_id']}"
         )
     return v
+
+
+def _ticket(ctx, msg, query: str, d: dict, can_work: bool) -> str:
+    """Коллега просит завести задачу (рамка new_ticket) и, если do, сделать её — задача по свежему тикету на мне
+    (рамка task_my_ticket; режим «только ответы» — только заводим). → итоговый вердикт для журнала."""
+    from orchestrator.agents.chat.actions import make_ticket, queue_task
+
+    to = status.mm(msg)
+    take = d.get("do") and can_work and act.mode_of(ctx, "task", False) in ("auto", "notify")
+    out = make_ticket(ctx, to, query, d["task"], " — взял в работу, MR пришлю сюда" if take else "")
+    key = out.get("ticket", "")
+    if not (key and take and out.get("assigned")):
+        return "ticket"
+    queue_task(ctx, to, key, f"{act.thread_link(ctx, msg)} просит: {d['task']}")
+    ctx.report(
+        "упоминание", f"по просьбе {msg.get('author', '?')} ({act.thread_link(ctx, msg)}) завёл {key} и взял в работу"
+    )
+    return "ticket+task"
 
 
 def _fixes(ctx, msg, d: dict, index: dict, can_work: bool) -> str:
