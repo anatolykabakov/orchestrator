@@ -149,6 +149,11 @@ class WriteMixin:
         )
         self.descriptions[mr_id] = body
 
+    def set_title(self, mr_id: str, title: str):
+        proj, iid = self._parts(mr_id)
+        self.cli.json("PUT", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}", body={"title": title})
+        self._invalidate()
+
     def rebase(self, mr_id: str, wait: float = 180.0, poll: float = 3.0) -> str:
         """Серверный rebase (API, без чекаута). Асинхронный: PUT лишь ставит его в очередь — ждём конца
         (`rebase_in_progress`) и читаем `merge_error`. → '' — ветка перебазирована; иначе причина

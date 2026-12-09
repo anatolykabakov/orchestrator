@@ -35,6 +35,8 @@ class Verdict:
     desc: str = ""  # задание ходу описания MR
     human: str = ""  # fixes: что из треда не правка
     elsewhere: list = field(default_factory=list)  # fixes / fix: правки в других моих MR [{mr, task}]
+    mr_title: str = ""  # новое название MR по просьбе в треде (describe.retitle)
+    jira: dict = field(default_factory=dict)  # правка описания моего тикета {key, old, new} (agents/shared/ticket_desc)
     paths: list = field(default_factory=list)  # split: что выносить
     title: str = ""  # split
     body: str = ""  # split

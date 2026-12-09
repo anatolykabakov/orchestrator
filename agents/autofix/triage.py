@@ -120,7 +120,13 @@ def norm(item: dict) -> Verdict:
             out["task"] = out["task"] or out["human"]
     if re.match(r"(ничего|нет|не требуется|—|-|n/?a)(\W|$)", out["deferred"], re.I):
         out["deferred"] = ""  # «Ничего — правка закрывает…» — не остаток
-    if (verdict == FIX and not out["task"]) or (verdict == ANSWER and not out["reply"]):
+    if verdict in (FIX, ANSWER) and str(item.get("mr_title") or "").strip():
+        out["mr_title"] = " ".join(str(item["mr_title"]).split())[:255]
+    jira = item.get("jira") if isinstance(item.get("jira"), dict) else {}
+    if verdict in (FIX, ANSWER) and jira.get("key") and jira.get("old") and jira.get("new"):
+        out["jira"] = {k: str(jira[k]) for k in ("key", "old", "new")}
+    edits = out.get("jira") or out.get("mr_title")  # правка тикета / названия — ответ в тред пишет оркестратор
+    if (verdict == FIX and not out["task"]) or (verdict == ANSWER and not out["reply"] and not edits):
         verdict = HUMAN
     if verdict == FIX and _git_op(out["task"]):
         verdict, out["why"] = HUMAN, _git_op(out["task"])

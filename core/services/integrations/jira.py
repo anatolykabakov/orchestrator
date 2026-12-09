@@ -195,6 +195,14 @@ class JiraLive:
         self.created.append((project, key, summary))
         return key
 
+    def description(self, key: str) -> str:
+        """Описание тикета как есть (вики-разметка Jira, без обрезки)."""
+        return self._c().get_issue(key, fields=["description"]).description or ""
+
+    def set_description(self, key: str, text: str) -> None:
+        """Записать описание тикета целиком (agents/shared/ticket_desc)."""
+        self._c().update_issue(key, {"description": text})
+
     def assign(self, key: str, login: str) -> None:
         """Назначить тикет (логин Jira)."""
         self._c().assign_issue(key, login)

@@ -85,6 +85,10 @@ class FakeGitlab:
     def set_description(self, mr_id: str, body: str, role: str = "fix_comments"):
         self.descriptions[mr_id] = body
 
+    def set_title(self, mr_id: str, title: str):
+        (self.get_mr(mr_id) or {})["title"] = title
+        self.titles = getattr(self, "titles", []) + [(mr_id, title)]
+
     # --- CI / rebase (fix_pipeline) --------------------------------------
     def ci(self, mr_id: str) -> dict:
         return (self.get_mr(mr_id) or {}).get("ci", {"status": "passed"})
@@ -428,6 +432,15 @@ class FakeJira:
 
     def comments(self, key: str) -> list[str]:
         return [b for k, b in self.commented if k == key]
+
+    def description(self, key: str) -> str:
+        return str(self.issue(key).get("description") or "")
+
+    def set_description(self, key: str, text: str) -> None:
+        t = next((t for t in self.tickets if t.get("id") == key or t.get("key") == key), None)
+        if t is None:
+            self.tickets.append(t := {"key": key})
+        t["description"] = text
 
     def transition(self, key: str, to_status: str, comment: str = "", role: str = "task") -> str:
         self.transitions.append((key, to_status))

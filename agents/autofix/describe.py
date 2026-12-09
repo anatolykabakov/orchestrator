@@ -11,6 +11,35 @@ from orchestrator.agents.autofix.models import FIX, SPLIT, Outcome
 from orchestrator.agents.autofix.threads import clean
 
 
+def retitle(ctx, mr, title: str, *, owner: bool) -> tuple[bool, str]:
+    """Переименовать мой MR по просьбе в треде → (сделано, строка в тред | причина мне). Draft: сохраняется,
+    рамки — autonomy `mr_title`."""
+    from orchestrator.core import autonomy
+
+    old = str(mr.get("title") or "")
+    draft = re.match(r"\s*(draft:|\[draft\]|wip:)\s*", old, re.I)
+    title = re.sub(r"^\s*(draft:|\[draft\]|wip:)\s*", "", title, flags=re.I).strip()
+    if draft:
+        title = f"Draft: {title}"
+    if not title.strip():
+        return False, "переименовать MR: не ясно, в какое название"
+    if title == old:
+        return True, f"MR уже называется «{title}»."
+    mode = autonomy.mode(ctx, "mr_title", owner)
+    if mode not in ("auto", "notify"):
+        return False, f"переименовать MR в «{title}»: решать тебе (рамки автономии mr_title: {mode})"
+    done = f"Переименовал MR: «{old}» → «{title}»."
+    if ctx.dry_run:
+        ctx.log.info(f"[dry] {mr['id']}: {done}")
+        return True, done
+    ctx.services.gitlab.set_title(mr["id"], title)
+    mr["title"] = title
+    ctx.log.info(f"{mr['id']}: {done}")
+    if mode == "notify":
+        ctx.report(mr, done)
+    return True, done
+
+
 def drop_desc_mentions(reply: str) -> str:
     """Фразы модели про описание MR («Описание привожу в соответствие») — вон: о правке описания
     пишет оркестратор, и только если она прошла."""

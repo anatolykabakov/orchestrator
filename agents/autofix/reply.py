@@ -128,6 +128,23 @@ def final_reply(ctx, mr, v: Verdict, r: Outcome) -> tuple[str, str, Verdict] | N
         reply, why = _elsewhere(ctx, mr, v)
         if not reply:
             v, verdict = v.but(why=why), HUMAN
+    if verdict in (ANSWER, FIX):  # просьбы переименовать MR / поправить описание тикета — делаю сам
+        from orchestrator.agents.autofix.describe import retitle
+        from orchestrator.agents.shared import ticket_desc
+
+        owner = t.get("last_voice") in ("me", "ai:review")
+        done = []
+        if v.mr_title:
+            done.append(retitle(ctx, mr, v.mr_title, owner=owner))
+        if v.jira:
+            done.append(ticket_desc.edit(ctx, v.jira, owner=owner))
+        for ok, line in done:
+            if ok:
+                reply = f"{reply}\n\n{line}".strip()
+            elif not reply:
+                v, verdict = v.but(why=line), HUMAN
+            else:
+                inbox.to_human(ctx, mr, thread_link(mr, t), line, once=f"fce:{where}")
     return verdict, reply, v
 
 
