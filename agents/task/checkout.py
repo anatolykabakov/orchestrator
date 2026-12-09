@@ -10,10 +10,16 @@ from orchestrator.core.services.vcs.repo import git as run_git
 
 
 def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
-    """База цепочки для репы: шаг плана с base="group/proj!N" — мой открытый MR той же репы → {id, branch, web_url};
-    иначе {} (ветка от дефолтной, как раньше). Задачи одной цепочки (ADAS-54815…18) — веткой поверх ветки."""
-    ref = next((st.get("base") for st in steps if st.get("repo") == repo and st.get("base")), "")
-    if not ref:
+    """База цепочки для репы: шаг плана с base="group/proj!N" и base_uses (что берёт из того MR) — мой открытый MR
+    той же репы → {id, branch, web_url}; иначе {} (ветка от дефолтной). Задачи одной цепочки (ADAS-54815…18) — веткой
+    поверх ветки. Без base_uses — нет: 08.12 ADAS-56112 встала поверх !3047 (ADAS-52487) только из-за тех же строк
+    atomApptoCAN_node.cpp, и adcu_soc_sw!3070 ушёл в чужую ветку, хотя ничего из неё не брал."""
+    step = next((st for st in steps if st.get("repo") == repo and st.get("base")), None)
+    if not step:
+        return {}
+    ref = step["base"]
+    if not str(step.get("base_uses") or "").strip():
+        ctx.log.info(f"{repo}: база {ref} без base_uses (что берём из того MR) — ветка от дефолтной")
         return {}
     gl = ctx.services.gitlab
     try:

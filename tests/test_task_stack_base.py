@@ -13,7 +13,7 @@ class StackBase(unittest.TestCase):
 
     def test_merged_base_is_ignored(self):
         mr = {"id": "g/nav!418", "project": "g/nav", "branch": "ADAS-52713/x", "mine": True, "state": "merged"}
-        steps = [{"repo": "g/nav", "base": "g/nav!418"}]
+        steps = [{"repo": "g/nav", "base": "g/nav!418", "base_uses": "scripts/x.sh:run"}]
         self.assertEqual(T.stack_base(self._ctx(mr), "g/nav", steps), {})
 
     def test_open_base_is_used(self):
@@ -25,7 +25,7 @@ class StackBase(unittest.TestCase):
             "state": "opened",
             "web_url": "u",
         }
-        steps = [{"repo": "g/nav", "base": "g/nav!420"}]
+        steps = [{"repo": "g/nav", "base": "g/nav!420", "base_uses": "scripts/x.sh:run"}]
         self.assertEqual(T.stack_base(self._ctx(mr), "g/nav", steps)["branch"], "orc/A-1")
 
 

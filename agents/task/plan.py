@@ -329,7 +329,7 @@ def _parse_plan(data: dict) -> dict:
     for s in data.get("steps") or []:
         if not isinstance(s, dict):
             continue
-        base = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when", "base")}
+        base = {k: str(s.get(k, "") or "").strip() for k in ("repo", "title", "test", "done_when", "base", "base_uses")}
         base["new_mr"] = str(s.get("new_mr", "")).lower() in ("true", "1", "yes", "да")
         items = (
             [str(x).strip() for x in (s.get("items") or []) if str(x).strip()]

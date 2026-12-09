@@ -781,9 +781,12 @@ class TestStackedChain(unittest.TestCase):
             "g/other!1": {"id": "g/other!1", "project": "g/other", "branch": "x", "mine": True},
         }
         ctx, _ = self._ctx(mrs)
-        steps = [{"repo": "g/replay", "base": "g/replay!67"}]
+        steps = [{"repo": "g/replay", "base": "g/replay!67", "base_uses": "scripts/x.sh:run"}]
         self.assertEqual(T.stack_base(ctx, "g/replay", steps)["branch"], "orc/ADAS-54815")
-        self.assertEqual(T.stack_base(ctx, "g/replay", [{"repo": "g/replay", "base": "g/other!1"}]), {})  # другая репа
+        other = [{"repo": "g/replay", "base": "g/other!1", "base_uses": "scripts/x.sh:run"}]
+        self.assertEqual(T.stack_base(ctx, "g/replay", other), {})  # другая репа
+        # 08.12 ADAS-56112: base только ради тех же строк, без того, что берём из MR, — ветка от дефолтной
+        self.assertEqual(T.stack_base(ctx, "g/replay", [{"repo": "g/replay", "base": "g/replay!67"}]), {})
         self.assertEqual(T.stack_base(ctx, "g/replay", [{"repo": "g/replay"}]), {})
 
     def test_checkout_from_base_branch(self):
