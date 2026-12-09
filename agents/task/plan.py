@@ -81,11 +81,9 @@ def remember_plan(ctx, key: str, plan: dict, results: list[dict], sig: str) -> N
 
 def still_blocked(ctx, step: dict) -> str:
     """Блокер прошлого прогона, который проверяется без модели и всё ещё на месте → причина; снят / не проверяется → ''."""
-    from orchestrator.core.services.vcs.repo import build_configured
+    from orchestrator.agents.shared.verify import ensure_verify
 
-    if "нет verify" in step.get("last", "") and not build_configured(
-        ctx.settings, step["repo"], _plan_path(ctx, step["repo"])
-    ):
+    if "нет verify" in step.get("last", "") and not ensure_verify(ctx, step["repo"], _plan_path(ctx, step["repo"])):
         return f"всё ещё нет verify для {step['repo']} (config/verify) — не правлю"
     return ""
 

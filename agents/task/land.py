@@ -8,6 +8,7 @@ import time
 from orchestrator.core.services import units
 from orchestrator.core.services.vcs.repo import dry_patch, land_check, save_patch, stage_all
 from orchestrator.agents.shared import land
+from orchestrator.agents.shared.verify import ensure_verify
 from orchestrator.agents.shared.session import session_key, tracedir
 from orchestrator.core.services.vcs.repo import git_out as _git
 from orchestrator.core.services.vcs.repo import git as run_git
@@ -84,6 +85,7 @@ def land_repo(
     red = _red_patch(ctx, key, repo, wt)
     if not ctx.dry_run and _pins_wait(ctx, key, repo, wt, results, done, red, mark):
         return
+    ensure_verify(ctx, repo, wt)  # нет verify — собрать из .gitlab-ci.yml (не вышло — land_check откажет)
     why = land_check(ctx.settings, repo, wt, ctx.log)  # lock-файлы → стиль → сборка
     if why.startswith("кодер правил lock"):
         mark(why, done)

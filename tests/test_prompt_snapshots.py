@@ -502,7 +502,7 @@ class TestFixPipelinePrompts(Snap):
         with (
             mock.patch.object(FP, "build_ok", return_value=True),
             mock.patch.object(FP, "discard"),
-            mock.patch.object(FP, "build_configured", return_value=True),
+            mock.patch.object(FP, "ensure_verify", return_value=True),
         ):
             ok, note = FP.merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "конфликт не в lockfile")
         self.check("fix_pipeline_merge", eng.prompts, tmp)
@@ -553,7 +553,7 @@ class TestFixPipelinePrompts(Snap):
             mock.patch.object(FP, "build_ok", return_value=False),
             mock.patch.object(FP, "land_check", return_value=""),  # правка после слияния — общий гейт
             mock.patch.object(FP, "discard"),
-            mock.patch.object(FP, "build_configured", return_value=True),
+            mock.patch.object(FP, "ensure_verify", return_value=True),
             mock.patch.object(
                 FP, "last_build_log", return_value="t.cpp:469: Failure\nnothing was published on /x/DaDebug"
             ),
@@ -577,7 +577,7 @@ class TestFixPipelinePrompts(Snap):
             mock.patch.object(FP, "build_ok", return_value=False),
             mock.patch.object(FP, "land_check", return_value="сборка красная"),
             mock.patch.object(FP, "discard"),
-            mock.patch.object(FP, "build_configured", return_value=True),
+            mock.patch.object(FP, "ensure_verify", return_value=True),
             mock.patch.object(FP, "last_build_log", return_value="err"),
         ):
             ok, note = FP.merge_resolve(ctx, mr, wt, "master", "tsha1234567890", "")

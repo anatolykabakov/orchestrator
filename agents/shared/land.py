@@ -184,6 +184,9 @@ def land(ctx, mr, wt, want_fix, message="fix: address review comments", repair=N
                 undo=lambda: discard(wt.path, "HEAD"),
             )
             raise
+    from orchestrator.agents.shared.verify import ensure_verify
+
+    ensure_verify(ctx, mr["project"], wt.path)  # нет verify — собрать из .gitlab-ci.yml (не вышло — land_check откажет)
     check = lambda: land_check(ctx.settings, mr["project"], wt.path, ctx.log)  # noqa: E731
     why = repair_once(ctx, check(), repair, check, mr["id"], dirty=lambda: git.dirty(wt.path))
     if why.startswith("кодер правил lock"):

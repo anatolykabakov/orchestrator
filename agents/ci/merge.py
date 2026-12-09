@@ -8,7 +8,8 @@ import os
 
 from orchestrator.core.services.vcs.repo import build_ok, land_check, lock_update
 from orchestrator.core.services.gitlab_api.live import trace_errors
-from orchestrator.core.services.vcs.repo import build_configured, discard, last_build_log
+from orchestrator.core.services.vcs.repo import discard, last_build_log
+from orchestrator.agents.shared.verify import ensure_verify
 from orchestrator.core.services.vcs.checkout import sync_submodules
 from orchestrator.agents.shared import prompts, land
 from orchestrator.agents.shared.session import (
@@ -117,7 +118,7 @@ def _merge_attempt_locked(ctx, mr, wt, target, tsha) -> tuple[bool, str]:
         # gitlink подмодуля, сдвинутый target без конфликта, git merge меняет только в индексе — дерево подмодуля
         # оставалось на старом коммите, сборка шла не с тем (бэклог 29.11, ADAS-55324)
         sync_submodules(wt.path, ctx.services.gitlab, ctx.log)
-        if not build_configured(ctx.settings, mr["project"], wt.path):  # не «красная»: проверить нечем
+        if not ensure_verify(ctx, mr["project"], wt.path):  # не «красная»: проверить нечем
             return False, f"нет verify для {mr['project']} (config/verify) — не пушу; итог — {preview}"
         if not _build_ok(ctx, mr["project"], wt.path):
             # смысловой конфликт: текст слился, но target поменял контракт, а код MR о нём не знает

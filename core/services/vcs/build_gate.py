@@ -33,6 +33,12 @@ def lock_update(project: str, wt: str, log=None) -> bool | None:
 
 
 _VERIFY_DIR = os.path.join(paths.ROOT, "config", "verify")
+# собранные демоном из .gitlab-ci.yml (agents/shared/verify) — после ручных config/verify
+GEN_VERIFY_DIR = os.path.join(paths.ROOT, "var", "verify")
+
+
+def verify_slug(project: str) -> str:
+    return project.replace("/", "__") + ".sh"
 
 
 def _conan_with_tests(wt: str) -> bool:
@@ -52,9 +58,12 @@ def verify_cmd(settings, project: str, wt: str = "") -> tuple[str | None, str]:
     по умолчанию _conan.sh для conan-рецепта с build_testing. ADAS-55566: новая репа rc — обычный conan-пакет,
     но без своего скрипта демон не пушил («нет verify»). Без тестов _conan.sh красный (CTestTestfile не найден),
     так что дефолт не даёт ложного зелёного."""
-    script = os.path.join(_VERIFY_DIR, project.replace("/", "__") + ".sh")
+    script = os.path.join(_VERIFY_DIR, verify_slug(project))
     if os.path.isfile(script):
         return f"bash {script}", "config/verify"
+    gen = os.path.join(GEN_VERIFY_DIR, verify_slug(project))
+    if os.path.isfile(gen):  # хелперы (_ctest.sh, _conan.sh) — из config/verify: ORC_VERIFY
+        return f"ORC_VERIFY={_VERIFY_DIR} bash {gen}", "var/verify (из .gitlab-ci.yml)"
     builds = (settings.get("builds") if settings is not None else None) or {}
     if isinstance(builds, dict) and builds.get(project):
         return builds[project], "settings.builds"

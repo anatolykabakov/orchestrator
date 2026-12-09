@@ -20,7 +20,8 @@ from __future__ import annotations
 import os
 
 from orchestrator.core.errors import SkipItem
-from orchestrator.core.services.vcs.repo import build_configured, discard, repo_lock
+from orchestrator.core.services.vcs.repo import discard, repo_lock
+from orchestrator.agents.shared.verify import ensure_verify
 from orchestrator.agents.shared import prompts
 from orchestrator.agents.shared.session import (
     DEV,
@@ -79,7 +80,7 @@ def fix_one_mr(ctx, mr) -> dict:
         hold = _of(verdicts, holds.HOLD)
         if hold:  # «пока ничего не правьте» — пауза на весь MR, этим ходом ничего не трогаем
             return hold_mr(ctx, mr, hold[0])
-        if wt and _of(verdicts, FIX) and not build_configured(ctx.settings, mr["project"], wt.path):
+        if wt and _of(verdicts, FIX) and not ensure_verify(ctx, mr["project"], wt.path):
             verdicts = _no_verify(ctx, mr, verdicts)
 
         fixes = _of(verdicts, FIX)
