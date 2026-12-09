@@ -266,6 +266,26 @@ class TestPendingNotify(unittest.TestCase):
         self.assertTrue(led.done("notify", "k1"))
         self.assertEqual(led.get_json(RN.PENDING), [])
 
+        # 09.12: три джобы закончились разом — «недоставленное» пришло трижды; очередь забирает одна
+        import threading
+        import time as _t
+
+        class Slow(MM):
+            def post(self, target, msg):
+                _t.sleep(0.2)
+                super().post(target, msg)
+
+        c = ctx(MM(True))
+        c.report("ADAS-2", "❗ к тебе: другой тред", once="k2")
+        RN._notify(c, "gitlab-comments", "p", False)
+        slow = Slow(False)
+        runs = [threading.Thread(target=RN._notify, args=(ctx(slow), j, "p", False)) for j in ("a", "b", "c")]
+        for t in runs:
+            t.start()
+        for t in runs:
+            t.join()
+        self.assertEqual(sum("другой тред" in m for m in slow.sent), 1)
+
 
 class TestReviewNotifyFixes(unittest.TestCase):
     """Ревью 26.11: п.58 (разные треды — одна подпись), п.7 (подпись до доставки), п.57 (корень демона — команда)."""

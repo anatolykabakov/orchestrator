@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from dataclasses import dataclass
 
@@ -23,6 +24,17 @@ class RunOutcome:
 
 
 PENDING = "notify.pending"  # недоставленные ❗ (Mattermost не ответил) — досылаются следующим уведомлением любой джобы
+_PENDING_MU = threading.Lock()  # джобы — потоки одного процесса: очередь досылки забирает одна
+
+
+def _take_pending(ctx) -> list:
+    """Забрать очередь досылки целиком. 09.12: три джобы закончились разом, каждая прочла очередь до того, как
+    первая её очистила, — одно «недоставленное» пришло трижды."""
+    with _PENDING_MU:
+        pending = ctx.ledger.get_json(PENDING, []) or []
+        if pending:
+            ctx.ledger.set_state(PENDING, "[]")
+    return pending
 
 
 def _notify(ctx, job: str, name: str, dry_run: bool):
@@ -30,8 +42,7 @@ def _notify(ctx, job: str, name: str, dry_run: bool):
     Только live, только если есть строки, не для джоб из `notify.skip_jobs` (чаты, дайджест).
     Сбой доставки прогон не роняет: ❗ уходят в очередь PENDING и досылаются следующим уведомлением — повторного
     прогона может не быть (07.12: тред tsr!82 уже помечен обработанным, ❗ «к тебе» потерялась на TLS-таймауте)."""
-    pending = [] if dry_run else (ctx.ledger.get_json(PENDING, []) or [])
-    if dry_run or not (ctx.reports or pending):
+    if dry_run or not (ctx.reports or ctx.ledger.get_json(PENDING, [])):
         return
     st = ctx.settings
     target = st.get("notify.channel")
@@ -39,10 +50,13 @@ def _notify(ctx, job: str, name: str, dry_run: bool):
     if not target or not mm or job in (st.get("notify.skip_jobs", []) or []):
         _mark_once(ctx)  # доставлять некуда по конфигу — не повторять каждый тик
         return
-    if pending and _send(ctx, "недоставленное", pending, mm, target):
-        for it in pending:
-            ctx.ledger.mark("notify", it["once"])
-        ctx.ledger.set_state(PENDING, "[]")
+    pending = _take_pending(ctx)
+    if pending:
+        if _send(ctx, "недоставленное", pending, mm, target):
+            for it in pending:
+                ctx.ledger.mark("notify", it["once"])
+        else:
+            _queue(ctx, pending)  # снова не дошло — вернуть в очередь
     if not ctx.reports:
         return
     if _send(ctx, job if job != "-" else name, ctx.report_items, mm, target, ctx.reports):
@@ -70,13 +84,14 @@ def _send(ctx, head: str, items: list, mm, target: str, lines=None) -> bool:
 
 def _queue(ctx, items: list) -> None:
     """❗ этого прогона — в очередь досылки (без дублей по ключу once, без служебных полей deliver)."""
-    pending = ctx.ledger.get_json(PENDING, []) or []
-    have = {it["once"] for it in pending}
-    for it in items:
-        if it["once"] not in have:
-            have.add(it["once"])
-            pending.append({k: v for k, v in it.items() if not k.startswith("_")})
-    ctx.ledger.set_state(PENDING, json.dumps(pending, ensure_ascii=False))
+    with _PENDING_MU:
+        pending = ctx.ledger.get_json(PENDING, []) or []
+        have = {it["once"] for it in pending}
+        for it in items:
+            if it["once"] not in have:
+                have.add(it["once"])
+                pending.append({k: v for k, v in it.items() if not k.startswith("_")})
+        ctx.ledger.set_state(PENDING, json.dumps(pending, ensure_ascii=False))
     if items:
         ctx.log.info(f"notify: {len(items)} ❗ в очереди досылки")
 
