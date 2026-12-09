@@ -629,6 +629,20 @@ class TestOwnLastComment(unittest.TestCase):
         self.assertTrue(post_comment(ctx, "A", {}, "новый итог", landed=True))
         jira.update_comment.assert_called_once_with("A", "7", "новый итог")
 
+    def test_gitlab_robot_mention_does_not_hide_our_summary(self):
+        """09.12 ADAS-56201: после итога GitLab Robot отметил MR — повторный прогон «ничего не посадил» дописал ложное
+        «ни один MR не создан» новым комментарием."""
+        from orchestrator.agents.task.finish import post_comment
+
+        ours = {"id": "7", "body": "итог\n\n🤖 _Ответ подготовлен: ИИ-ассистент задачи · AI-generated_"}
+        robot = {"id": "8", "login": "gitlab-integration", "body": "[A] mentioned this issue in merge request !204"}
+        jira = mock.Mock(comments_full=lambda k: [ours, robot])
+        ctx = SimpleNamespace(
+            services=SimpleNamespace(jira=jira), dry_run=False, log=mock.Mock(), effect=lambda *a, **k: a[2]()
+        )
+        self.assertFalse(post_comment(ctx, "A", {}, "ничего не попало", landed=False))
+        jira.add_comment.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

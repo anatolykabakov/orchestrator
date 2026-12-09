@@ -18,8 +18,16 @@ def own_last_comment(ctx, key: str) -> str:
         cs = jira.comments_full(key)
     except Exception:  # noqa: BLE001
         return ""
-    last = (cs or [{}])[-1] if cs else {}
+    # служебные «mentioned this issue in commit / MR» интеграции GitLab — не ответ человека: 09.12 ADAS-56201 между
+    # итогом и повторным прогоном (рестарт демона) GitLab Robot отметил MR !204, итог прогона «ничего не посадил»
+    # ушёл новым комментарием «ни один MR не создан» поверх верного
+    people = [c for c in cs or [] if not _robot(c)]
+    last = people[-1] if people else {}
     return str(last.get("id") or "") if role_of(str(last.get("body") or "")) == "task" else ""
+
+
+def _robot(c: dict) -> bool:
+    return c.get("login") == "gitlab-integration" or "mentioned this issue in" in str(c.get("body") or "")
 
 
 def _step_no(r: dict, n: int) -> int:
