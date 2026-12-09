@@ -30,9 +30,19 @@ def find(gl, what: str, rows: list[dict]) -> str:
     """what — версия наката / коммит adcu / MR / задача; rows — строки каталога. → беги по сборкам, текстом."""
     test = matcher(gl, what.strip())
     rows = [r for r in rows if r.get("adas_root_commit")]
-    why = {sha: test(sha) for sha in dict.fromkeys(r["adas_root_commit"] for r in rows)}
+    why, foreign = {}, 0
+    for sha in dict.fromkeys(r["adas_root_commit"] for r in rows):
+        try:
+            why[sha] = test(sha)
+        except Exception as e:  # noqa: BLE001
+            # 09.12: в каталоге беги со сборок не из adcu_soc_sw (коммита нет в репе) — merge_base 400/404 ронял
+            # весь запрос чата «найди беги по ADAS-55840»; такую сборку просто не считаем
+            if not re.search(r"\b40[04]\b", str(e)):
+                raise
+            why[sha], foreign = "", foreign + 1
     hits = [r for r in rows if why[r["adas_root_commit"]]]
     head = f"сборок проверено {len(why)}, бегов {len(rows)}; совпало: сборок {sum(map(bool, why.values()))}, бегов {len(hits)}"
+    head += f"; сборок не из adcu_soc_sw (пропущены): {foreign}" if foreign else ""
     lines = [
         f"{r.get('bag_name')}  {r.get('vehicle', '')}  {r.get('start_time', '')}  {int(r.get('duration') or 0)} с"
         f"  сборка {r['adas_root_commit'][:9]} — {why[r['adas_root_commit']]}"
@@ -99,8 +109,10 @@ def _mr(gl, ref: str):
 
 
 def _mr_ref(gl, ref: str) -> tuple[str, int]:
-    """URL / «группа/проект!N» / «проект!N» (имя сабмодуля adcu) → (проект, iid)."""
+    """URL / «группа/проект!N» / «проект!N» (adcu_soc_sw или имя её сабмодуля) → (проект, iid)."""
     proj, iid = parse_ref(ref)
+    if proj == ADCU.rsplit("/", 1)[-1]:
+        return ADCU, iid
     if "/" not in proj:
         subs = [s["project"] for s in gl.submodules(ADCU, "master") if s["project"].rsplit("/", 1)[-1] == proj]
         if not subs:

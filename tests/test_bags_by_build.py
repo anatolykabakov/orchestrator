@@ -13,6 +13,7 @@ NAV = "adas/software/navigation"
 # история adcu: M1 ← M2 (master); M1 ← R1 ← R2 (test/2026.49.4)
 M1, M2, R1, R2 = ("a" * 39 + "1", "a" * 39 + "2", "b" * 39 + "1", "b" * 39 + "2")
 PARENTS = {M2: M1, R1: M1, R2: R1}
+FOREIGN = "f" * 40  # сборка не из adcu_soc_sw: коммита нет в репе
 ADDON_PARENTS = {"a2": "a1", "a1": "a0"}
 
 
@@ -45,6 +46,8 @@ class Gl:
         return {"master": M2, "test/2026.49.4": R2}.get(branch, "")
 
     def is_ancestor(self, proj, a, b):
+        if b == FOREIGN:
+            raise RuntimeError("HTTP Error 400: Bad Request")
         return _anc(PARENTS if proj == ADCU else ADDON_PARENTS, a, b)
 
     def submodules(self, proj, ref):
@@ -65,6 +68,7 @@ ROWS = [
     {"bag_name": "BAG_M", "vehicle": "pt-1", "adas_root_commit": M2, "duration": 600},
     {"bag_name": "BAG_M1", "vehicle": "pt-2", "adas_root_commit": M1, "duration": 600},
     {"bag_name": "BAG_X", "vehicle": "pt-2", "adas_root_commit": "", "duration": 600},
+    {"bag_name": "BAG_F", "vehicle": "vc-1", "adas_root_commit": FOREIGN, "duration": 600},
 ]
 
 
@@ -86,6 +90,7 @@ def test_commit_short_sha_and_descendants():
 
 def test_mr_adcu_submodule_and_package_pin():
     assert _bags(f"{ADCU}!5") == ["BAG_R"]
+    assert _bags("adcu_soc_sw!5") == ["BAG_R"]
     assert _bags("ft_project_atom_addon!346") == ["BAG_R"]  # имя сабмодуля → проект; a1 в a2
     assert _bags(f"{NAV}!77") == ["BAG_M"]  # пин сборки MR в conan.lock
 
@@ -101,3 +106,8 @@ def test_ticket_any_of_its_mrs():
 def test_unknown_project_short_name():
     with pytest.raises(ValueError, match="полный путь"):
         by_build.find(Gl(), "lmb!1", ROWS)
+
+
+def test_foreign_build_is_skipped_not_fatal():
+    out = by_build.find(Gl(), f"{ADCU}!5", ROWS)
+    assert "не из adcu_soc_sw (пропущены): 1" in out.splitlines()[0]
