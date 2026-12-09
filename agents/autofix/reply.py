@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import json
+import re
 
 from orchestrator.agents.shared import inbox, status
 from orchestrator.agents.shared import hold as holds
@@ -65,6 +66,20 @@ def save_pending(ctx, mr, verdicts: list[Verdict], addressed: dict, sha: str) ->
         "last": {tid: str(t.get("last_note_id", "")) for tid, (_, t) in done.items()},
     }
     ctx.ledger.set_state(pending_key(mr), json.dumps(state, ensure_ascii=False))
+
+
+_TICKET_TALK = re.compile(r"задач|тикет|jira|заявк", re.I)
+
+
+def drop_ticket_talk(reply: str) -> str:
+    """Фразы модели про заведение задачи — вон: задачу заводит оркестратор и пишет об этом сам. 09.12 lmb!202: модель
+    ответила «Задачу ещё не создавал: … номера пока нет», а следом оркестратор — «Завёл задачу ADAS-56201»."""
+    out = []
+    for para in (reply or "").split("\n\n"):
+        keep = [s for s in re.split(r"(?<=[.!?])[ \t]+", para) if s.strip() and not _TICKET_TALK.search(s)]
+        if keep:
+            out.append(" ".join(keep).strip())
+    return "\n\n".join(out)
 
 
 def final_reply(ctx, mr, v: Verdict, r: Outcome) -> tuple[str, str, Verdict] | None:
@@ -137,6 +152,7 @@ def final_reply(ctx, mr, v: Verdict, r: Outcome) -> tuple[str, str, Verdict] | N
         if v.ticket.get("key"):
             from orchestrator.agents.shared import new_ticket
 
+            reply = drop_ticket_talk(reply)
             k = v.ticket["key"]
             link = f"[{k}]({new_ticket.url(k)})" if k != "ADAS-?" else k
             done.append((True, f"Завёл задачу {link}: {v.ticket['summary']}; ссылка — в описании MR."))

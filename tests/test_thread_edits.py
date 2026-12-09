@@ -117,6 +117,7 @@ class TestTicketFromThread(unittest.TestCase):
 
     ITEM = {
         "verdict": "answer",
+        "reply": "Задачу ещё не создавал: номера пока нет. Условие живёт в LocalMapService.",
         "ticket": {
             "summary": "LMB: поза отстаёт от кадра J3",
             "description": "линии отбрасываются",
@@ -134,6 +135,8 @@ class TestTicketFromThread(unittest.TestCase):
         self.assertEqual(len(self.reports), 1)
         verdict, reply, _ = final_reply(ctx, mr, v, Outcome())
         self.assertIn("Завёл задачу [ADAS-901]", reply)
+        self.assertNotIn("не создавал", reply)  # фразы модели про задачу — вон, суть остаётся
+        self.assertIn("Условие живёт в LocalMapService.", reply)
 
     def test_repeat_turn_does_not_make_second_ticket(self):
         self.run_one(self.ITEM)

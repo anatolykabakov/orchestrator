@@ -120,6 +120,17 @@ class TestRestack(unittest.TestCase):
         self.assertEqual(sh(self.origin, "log", "-1", "--format=%s", new), "ADAS-2: своё")
         self.assertEqual(sh(self.origin, "diff", "--name-only", "master", new), "b.txt")  # только своё
 
+    def test_description_forgets_merged_base(self):
+        arg = RS.need_restack(self.ctx, self.gl, self.mr)
+        self.ctx.report = lambda *a, **k: None
+        with (
+            mock.patch.object(RS.land, "push", self._push),
+            mock.patch("orchestrator.agents.autofix.describe._update_description") as upd,
+        ):
+            RS.do_restack(self.ctx, self.gl, self.mr, arg)
+        notes = upd.call_args.args[2]
+        self.assertIn("g/p!1 уже влит в master", notes[0])
+
     def test_merge_commit_base_is_left_to_rebase(self):
         self.gl.ancestry = lambda project, a, b: True  # база влита merge-коммитом
         self.assertEqual(RS.need_restack(self.ctx, self.gl, self.mr), {})

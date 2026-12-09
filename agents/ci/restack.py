@@ -64,7 +64,25 @@ def do_restack(ctx, gl, mr, arg: dict):
         to_human(ctx, mr, f"ветку после влитой {arg['base']} не пересобрал — {note}")
         raise SkipItem(f"{mr['id']}: {note}")
     ctx.report(mr, f"пересобрал на {arg['target']}: {note}, push")
+    _forget_base(ctx, gl, mr, arg)
     return Outcome(mr["id"], "restack", pushed=not ctx.dry_run)
+
+
+def _forget_base(ctx, gl, mr, arg: dict) -> None:
+    """Описание MR после пересборки — без «поверх влитой базы»: 09.12 lmb!202 после ручной пересборки описание ещё
+    говорило «MR идёт в ветку открытого !201» и «Поверх local_map_builder!201». Сбой — не беда: ветка уже верная."""
+    from orchestrator.agents.autofix.describe import _update_description
+
+    try:
+        fresh = gl.get_mr(mr["id"]) or mr
+        note = (
+            f"{arg['base']} уже влит в {arg['target']}, ветка MR пересобрана прямо на {arg['target']}: убери то, что"
+            f" MR идёт поверх / в ветку {arg['base']} (раздел о цепочке MR, «Поверх …», «вливать после …»);"
+            " остальное не трогай"
+        )
+        _update_description(ctx, {**mr, **fresh}, [note], sid="")
+    except Exception as e:  # noqa: BLE001
+        ctx.log.info(f"{mr['id']}: описание после пересборки не поправил ({type(e).__name__})")
 
 
 def restack_branch(ctx, mr, arg: dict) -> tuple[bool, str]:
