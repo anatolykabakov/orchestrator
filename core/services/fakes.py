@@ -135,7 +135,12 @@ class FakeGitlab:
         return getattr(self, "subs", {}).get((project, ref), [])
 
     def project_mrs(self, project: str, state: str = "opened") -> list[dict]:
+        if state == "merged":
+            return getattr(self, "merged_mrs", {}).get(project, [])
         return getattr(self, "sub_mrs", {}).get(project, [])
+
+    def mr_commits(self, mr_id: str) -> list[str]:
+        return getattr(self, "commits", {}).get(mr_id, [])
 
     def is_ancestor(self, project: str, a: str, b: str) -> bool:
         anc = getattr(self, "ancestry", {})

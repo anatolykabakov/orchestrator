@@ -255,6 +255,12 @@ class RepoFilesMixin:
         )
         return (r.get("id") or "") == a
 
+    def mr_commits(self, mr_id: str) -> list[str]:
+        """sha коммитов MR (до 100)."""
+        proj, iid = self._parts(mr_id)
+        rows = self.cli.json("GET", f"/api/v4/projects/{self._enc(proj)}/merge_requests/{iid}/commits?per_page=100")
+        return [c["id"] for c in rows or []]
+
     def project_mrs(self, project: str, state: str = "opened") -> list[dict]:
         """MR проекта: [{iid, ref, sha, branch, target, author, merged_sha}]."""
         rows = (

@@ -4,6 +4,7 @@ head). Правила — в порядке проверки:
 * только мои MR (явный --mr — и чужой); MR на паузе («пока не правьте» — agents/shared/hold) не трогаем;
 * пустой MR (ветка = target) — ни ребейза, ни починки: пуш только гонял бы CI;
 * указатели подмодулей — за MR подмодуля; откатанные ботом CI — вернуть; двигали люди — не трогаем;
+* стоял на другом MR, тот влит squash-ем — свой дифф одним коммитом на target (agents/ci/restack);
 * отстал от target — ребейз, только когда нужен: конфликт, красный CI (кроме «красное у всех»), need_rebase;
   пока шаг задачи ждёт сборку из этого MR — target не вливаем;
 * ребейз: без конфликтов — GitLab API; lockfile — механически; код — merge, конфликты разрешает модель, затем
@@ -23,6 +24,7 @@ from orchestrator.agents.ci.bump import do_bump, need_bump
 from orchestrator.agents.ci.ci import do_ci, need_ci
 from orchestrator.agents.ci.jobs import do_play, do_retry, need_play, need_retry
 from orchestrator.agents.ci.rebase import do_rebase, rebase_needed
+from orchestrator.agents.ci.restack import do_restack, need_restack
 from orchestrator.agents.ci.submodules import do_subdrift, do_subfollow, need_subdrift, need_subfollow
 
 # Шаги доводки по порядку: (имя, нужен(ctx, gl, mr) → данные или пусто, сделать(ctx, gl, mr, данные) → Outcome).
@@ -31,6 +33,7 @@ from orchestrator.agents.ci.submodules import do_subdrift, do_subfollow, need_su
 STEPS = (
     ("subfollow", need_subfollow, do_subfollow),
     ("subdrift", need_subdrift, do_subdrift),
+    ("restack", need_restack, do_restack),  # база стека влита squash-ем — до ребейза: её коммиты ему мешают
     ("rebase", rebase_needed, do_rebase),
     ("bump", need_bump, do_bump),
     ("play", need_play, do_play),
