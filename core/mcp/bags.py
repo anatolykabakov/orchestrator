@@ -58,6 +58,15 @@ def _find(a):
     )
 
 
+def _by_build(a):
+    from orchestrator.core.services.bags import DEFAULT_API, by_build, catalog
+    from orchestrator.core.services.gitlab_api.live import GitlabLive
+
+    since, until = by_build.window(a.get("since") or "", a.get("until") or "")
+    rows = catalog(DEFAULT_API, since, until, a.get("vehicle", ""), 2000)
+    return by_build.find(GitlabLive(), a["what"], rows)
+
+
 def _topics(a):
     rows = _store().topics(a["bag"])
     q = (a.get("filter") or "").lower()
@@ -371,6 +380,16 @@ TOOLS = {
         "Бэги в каталоге: по имени (BAG_YYYY_MM_DD_HH_MM_SS) или за даты since/until (YYYY-MM-DD), "
         "опц. машина. → имя, машина, время, длительность, размер.",
         _find,
+    ),
+    "bag_by_build": (
+        {"what": _S, "since": _S, "until": _S, "vehicle": _S},
+        ["what"],
+        "Беги, записанные на прошивке, в которой есть what: версия наката (2026.49.4 — сборка ветки наката), "
+        "коммит adcu, MR (ссылка, группа/проект!N или имя сабмодуля adcu: ft_project_atom_addon!346; MR пакета — "
+        "по пину сборки MR @atom/mr-N в conan) или задача (ADAS-NNNNN — любой её MR). Окно каталога since/until "
+        "(YYYY-MM-DD, деф. последние 14 дней), опц. машина. Бег не качает. → имя, машина, время, длительность, "
+        "сборка и почему подходит.",
+        _by_build,
     ),
     "bag_topics": (
         {"bag": _S, "filter": _S},

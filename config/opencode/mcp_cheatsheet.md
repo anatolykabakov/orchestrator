@@ -53,6 +53,7 @@
 - bag_ab(bag_a*, bag_b*, target, v_min, v_max)
 - bag_agg(bag*, topic*, expr*, by, bucket_s, where, t0, t1, limit)
 - bag_build(bag*)
+- bag_by_build(what*, since, until, vehicle)
 - bag_da_windows(bag*, v_min, v_max, kappa_max, min_s)
 - bag_export(bags*, topics*, fields*, format*, t0, t1)
 - bag_fetch(bag*, topics*, t0, t1, pad_s)
