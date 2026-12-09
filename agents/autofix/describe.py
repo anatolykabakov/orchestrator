@@ -40,6 +40,50 @@ def retitle(ctx, mr, title: str, *, owner: bool) -> tuple[bool, str]:
     return True, done
 
 
+def open_tickets(ctx, mr, verdicts: list) -> list:
+    """Просьба в треде завести задачу (поле ticket) → задача на меня (рамки new_ticket) до правки описания MR:
+    ссылку на неё ход описания ставит туда, куда просили (where). 09.12 lmb!202: Даниил просил задачу и её номер в
+    «Остаётся» — демон не умел и отдал мне. Один тикет на реплику треда (ledger), повтор хода второй не заводит."""
+    from orchestrator.core import autonomy
+    from orchestrator.agents.autofix.models import ANSWER, HUMAN
+    from orchestrator.agents.autofix.threads import origin, thread_link
+    from orchestrator.agents.shared import new_ticket
+
+    out = []
+    for v in verdicts:
+        if not v.ticket or v.verdict not in (FIX, ANSWER):
+            out.append(v)
+            continue
+        t, tk = v.thread, dict(v.ticket)
+        once = f"fc.ticket.{origin(mr, t['id'])}:{t.get('last_note_id', '')}"
+        key = ctx.ledger.get_state(once, "") if ctx.ledger is not None else ""
+        if not key:
+            mode = autonomy.mode(ctx, "new_ticket", t.get("last_voice") in ("me", "ai:review"))
+            if mode not in ("auto", "notify"):
+                out.append(v.but(verdict=HUMAN, why=f"завести задачу «{tk['summary']}»: решать тебе (new_ticket: {mode})"))
+                continue
+            if ctx.dry_run:
+                ctx.log.info(f"[dry] {mr['id']}: завёл бы задачу «{tk['summary']}»")
+                key = "ADAS-?"
+            else:
+                body = (tk.get("description") or tk["summary"]) + f"\n\nИсточник: {thread_link(mr, t)} в {mr['id']}"
+                try:
+                    key, _ = new_ticket.for_me(ctx, tk["summary"], body)
+                except Exception as e:  # noqa: BLE001 — Jira не дала завести: тред мне
+                    out.append(v.but(verdict=HUMAN, why=f"задача не завелась ({type(e).__name__}: {e})"[:300]))
+                    continue
+                ctx.ledger.set_state(once, key)
+                ctx.log.info(f"{mr['id']}: завёл задачу {key} — {tk['summary']}")
+                if mode == "notify":
+                    ctx.report(mr, f"завёл задачу {key} по просьбе в треде: {tk['summary']}")
+        tk["key"] = key
+        link = f"[{key}]({new_ticket.url(key)})" if key != "ADAS-?" else key
+        where = tk.get("where") or "раздел про открытое"
+        desc = f"добавить ссылку на задачу {link} ({tk['summary']}) — {where}"
+        out.append(v.but(ticket=tk, desc=f"{v.desc}; {desc}" if v.desc else desc))
+    return out
+
+
 def drop_desc_mentions(reply: str) -> str:
     """Фразы модели про описание MR («Описание привожу в соответствие») — вон: о правке описания
     пишет оркестратор, и только если она прошла."""

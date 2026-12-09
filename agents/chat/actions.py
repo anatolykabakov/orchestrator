@@ -219,23 +219,12 @@ def make_ticket(ctx, to: dict, query: str, what: str, done_line: str = "") -> di
             f.write(f"{project} / {itype}\n# {summary}\n\n{description}\n")
         ctx.log.info(f"[dry] would create jira {project}/{itype} «{summary}» — черновик → {dest}")
         return {"draft": summary}
-    jira = ctx.services.jira
-    extra = ctx.settings.get("inbox.ticket_fields", {}) or {}  # обязательные поля проекта (ADAS: Team)
-    key = (
-        jira.create(project, itype, summary, description, extra=extra)
-        if extra
-        else jira.create(project, itype, summary, description)
-    )
-    if not key:
-        raise RuntimeError("Jira не вернула ключ тикета")
+    from orchestrator.agents.shared import new_ticket
+
+    key, ok = new_ticket.for_me(ctx, summary, description)
     status.done(ctx, to)  # тикет заведён — повтор не должен завести второй
     ctx.ledger.audit("inbox.ticket", key, "ok", f"{msg['post_id']} {summary[:60]}", run_id=ctx.run_id)
-    assigned = ""
-    try:
-        jira.assign(key, identity.login())
-        assigned = "на тебя"
-    except Exception as e:  # noqa: BLE001 — тикет есть, назначение вторично
-        ctx.log.warn(f"{key}: не назначился ({type(e).__name__}: {e})"[:200])
+    assigned = "на тебя" if ok else ""
     # сессию треда задаче НЕ отдаём: задача стартует со своей сессии, контекст треда — в описании тикета (пересказ
     # уже сделан этим ходом). Аудит сессий 21.11: план ADAS-54796 стартовал со 172 тыс. токенов истории треда
     url = f"{identity.jira_url().rstrip('/')}/browse/{key}"

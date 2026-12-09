@@ -38,7 +38,7 @@ from orchestrator.agents.shared.session import (
 from orchestrator.agents.shared import inbox
 from orchestrator.agents.shared import hold as holds
 from orchestrator.agents.shared import split as splitter
-from orchestrator.agents.autofix.describe import describe_mr
+from orchestrator.agents.autofix.describe import describe_mr, open_tickets
 from orchestrator.agents.autofix.fix import commit_files, implement, land_fix
 from orchestrator.agents.autofix.models import ANSWER, FIX, HUMAN, SPLIT, Outcome, Verdict
 from orchestrator.agents.autofix.queue import actionable, wake_again
@@ -107,6 +107,7 @@ def fix_one_mr(ctx, mr) -> dict:
         _keep_session(ctx, mr, key, sid, eng)
     out.status = _status(out, fixes)
 
+    verdicts = open_tickets(ctx, mr, verdicts)  # задачи по просьбам в тредах — до описания: в нём их ссылки
     out.desc_done = describe_mr(ctx, mr, verdicts, out, sid, eng)  # до ответов: ответ упоминает правку описания
     count, links = reply_threads(ctx, mr, verdicts, out)
     if not ctx.dry_run:

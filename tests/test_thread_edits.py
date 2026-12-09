@@ -77,5 +77,75 @@ class TestThreadEdits(unittest.TestCase):
         self.assertFalse(getattr(self.gl, "titles", []))
 
 
+class TestTicketFromThread(unittest.TestCase):
+    """09.12 lmb!202: «заведи задачу и поставь ссылку в описание MR (раздел «Остаётся»)» — демон отдавал мне."""
+
+    def setUp(self):
+        import os
+        import tempfile
+
+        from orchestrator.core.ledger import Ledger
+
+        self.ledger = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
+        self.jira = FakeJira([])
+        self.made = []
+
+        def create(project, itype, summary, description, **kw):
+            self.made.append((summary, description))
+            return f"ADAS-{900 + len(self.made)}"
+
+        self.jira.create = create
+        self.jira.assign = lambda key, login: None
+        self.reports = []
+        self.settings = {"autonomy.new_ticket.other": "notify"}
+
+    def run_one(self, item):
+        from orchestrator.agents.autofix.describe import open_tickets
+
+        ctx = SimpleNamespace(
+            services=SimpleNamespace(jira=self.jira),
+            settings=self.settings,
+            log=QUIET,
+            ledger=self.ledger,
+            dry_run=False,
+            report=lambda target, text, once="": self.reports.append(text),
+        )
+        mr = {"id": "g/lmb!202", "web_url": "https://gl/g/lmb/-/merge_requests/202"}
+        v = norm(item).but(thread={"id": "t1", "last_voice": "other", "last_note_id": "77"}, n=1)
+        (v,) = open_tickets(ctx, mr, [v])
+        return ctx, mr, v
+
+    ITEM = {
+        "verdict": "answer",
+        "ticket": {
+            "summary": "LMB: поза отстаёт от кадра J3",
+            "description": "линии отбрасываются",
+            "where": "«Остаётся»",
+        },
+    }
+
+    def test_ticket_made_linked_in_desc_and_reply(self):
+        ctx, mr, v = self.run_one(self.ITEM)
+        self.assertEqual(v.verdict, ANSWER)
+        self.assertEqual(v.ticket["key"], "ADAS-901")
+        self.assertIn("note_77", self.made[0][1])  # источник — ссылка на тред
+        self.assertIn("ADAS-901", v.desc)
+        self.assertIn("«Остаётся»", v.desc)
+        self.assertEqual(len(self.reports), 1)
+        verdict, reply, _ = final_reply(ctx, mr, v, Outcome())
+        self.assertIn("Завёл задачу [ADAS-901]", reply)
+
+    def test_repeat_turn_does_not_make_second_ticket(self):
+        self.run_one(self.ITEM)
+        _, _, v = self.run_one(self.ITEM)
+        self.assertEqual((len(self.made), v.ticket["key"]), (1, "ADAS-901"))
+
+    def test_ask_goes_to_me(self):
+        self.settings = {"autonomy.new_ticket.other": "ask"}
+        _, _, v = self.run_one(self.ITEM)
+        self.assertEqual(v.verdict, HUMAN)
+        self.assertEqual(self.made, [])
+
+
 if __name__ == "__main__":
     unittest.main()

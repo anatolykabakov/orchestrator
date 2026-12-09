@@ -134,6 +134,12 @@ def final_reply(ctx, mr, v: Verdict, r: Outcome) -> tuple[str, str, Verdict] | N
 
         owner = t.get("last_voice") in ("me", "ai:review")
         done = []
+        if v.ticket.get("key"):
+            from orchestrator.agents.shared import new_ticket
+
+            k = v.ticket["key"]
+            link = f"[{k}]({new_ticket.url(k)})" if k != "ADAS-?" else k
+            done.append((True, f"Завёл задачу {link}: {v.ticket['summary']}; ссылка — в описании MR."))
         if v.mr_title:
             done.append(retitle(ctx, mr, v.mr_title, owner=owner))
         if v.jira:
