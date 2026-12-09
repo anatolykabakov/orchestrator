@@ -3,9 +3,9 @@ import os
 import tempfile
 import unittest
 
-from orchestrator.agents.care.node_health import _span_s
+from orchestrator.agents.node_health import _span_s
 from orchestrator.core.ledger import Ledger
-from orchestrator.services.bags import fitness as F
+from orchestrator.core.services.bags import fitness as F
 
 
 class Fitness(unittest.TestCase):

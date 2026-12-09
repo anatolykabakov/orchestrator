@@ -2,7 +2,7 @@
 
 import unittest
 
-from orchestrator.services.engines.opencode import OpencodeService, turn_kind
+from orchestrator.core.services.engines.opencode import OpencodeService, turn_kind
 
 
 class Effort(unittest.TestCase):
@@ -36,8 +36,8 @@ class OwnConfigDir(unittest.TestCase):
         import tempfile
         from unittest import mock
 
-        from orchestrator.services.engines import opencode as O
-        from orchestrator.services.engines import opencode_server as S
+        from orchestrator.core.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode_server as S
 
         d = tempfile.mkdtemp()
         with mock.patch.object(S, "ORC_XDG", d):

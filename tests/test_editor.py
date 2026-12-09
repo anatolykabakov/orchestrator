@@ -2,10 +2,10 @@
 
 import unittest
 
-from orchestrator.agents import editor
+from orchestrator.agents.shared import editor
 from orchestrator.core.settings import Settings
-from orchestrator.services import disclosure
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import disclosure
+from orchestrator.core.services.engines.base import EngineBase
 
 SRC = (
     "Ход починки: сборка красная — упали тесты: gnss_full_cycle_aw (лог: /workspace/atom/orchestrator/var/traces/"

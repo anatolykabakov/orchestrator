@@ -9,9 +9,9 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.mcp.gitlab_tools import code as CODE
-from orchestrator.agents.mcp.gitlab_tools import orc as ORC
-from orchestrator.services.vcs import build_gate as BG
+from orchestrator.core.mcp.gitlab_tools import code as CODE
+from orchestrator.core.mcp.gitlab_tools import orc as ORC
+from orchestrator.core.services.vcs import build_gate as BG
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

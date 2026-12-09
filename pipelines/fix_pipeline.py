@@ -8,10 +8,10 @@
 - rebase — через API GitLab; конфликт — merge target, dev по конфликтным файлам, сборка (local_lock), merge-fix;
 - bump — пин @atom/mr-N на сборку head источника (dep_pin.head_build), lock — local_lock; не вышел — дальше;
 - play / retry_job — ручные джобы из fix_pipeline.play_manual, повтор инфра-сбоя;
-- ci — lock-check -> conan-lock-update · линт -> code-style-apply · код -> dev, посадка work.land.
+- ci — lock-check -> conan-lock-update · линт -> code-style-apply · код -> dev, посадка land.land.
 """
 
-from orchestrator.agents.care.mr.pipeline import one, queue, report
+from orchestrator.agents.ci import one, queue, report
 from orchestrator.core import ForEach, Limit, registry
 
 fix_pipeline = registry.pipeline(

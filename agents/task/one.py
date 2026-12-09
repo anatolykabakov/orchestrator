@@ -16,10 +16,10 @@
 
 from __future__ import annotations
 import time
-from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import lockdir, session_key, task_session
-from orchestrator.services.bags.passports import passports as _bag_passports
-from orchestrator.services.bags.passports import prefetch as _prefetch_bags
+from orchestrator.agents.shared import prompts
+from orchestrator.agents.shared.session import lockdir, session_key, task_session
+from orchestrator.core.services.bags.passports import passports as _bag_passports
+from orchestrator.core.services.bags.passports import prefetch as _prefetch_bags
 from orchestrator.agents.task.change import implement
 from orchestrator.agents.task.finish import not_done, post_comment, recap, report_task, save_task_session
 from orchestrator.agents.task.plan import remember_plan, continuation, landable, plan_turn, solve_turn, still_blocked
@@ -75,7 +75,7 @@ def run_one_task(ctx, ticket) -> dict:
     commented = post_comment(ctx, key, plan, jira_comment(plan, results))
     report_task(ctx, key, plan, results, commented)
     if not ctx.dry_run:
-        from orchestrator.agents.care.tickets.task_wait import remember
+        from orchestrator.agents.task.wait import remember
 
         remember(ctx, key, plan.get("needs") or "")  # needs с MR → продолжить, когда их вольют (task_wait)
     status = _status(plan, results, blocked, commented)
@@ -120,8 +120,8 @@ def _status(plan: dict, results: list[dict], blocked: list[dict], commented: boo
 
 def _resume_instead_of_land(ctx, key: str, request: str) -> dict:
     """Посадка по патчу невозможна (задача изменилась / патча нет) — полное продолжение задачи в очередь work."""
-    from orchestrator.agents.inbox import queue
-    from orchestrator.agents.care.tickets.open_items import RESUME_KIND
+    from orchestrator.agents.work import queue
+    from orchestrator.agents.open_items import RESUME_KIND
 
     ctx.log.info(f"task {key}: посадка по патчу невозможна (задача изменилась / нет патча) — полное продолжение")
     queue.enqueue(

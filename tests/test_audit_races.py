@@ -9,11 +9,11 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.tickets import open_items as P
+from orchestrator.agents import open_items as P
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services.engines import opencode as OC
+from orchestrator.core.services.engines import opencode as OC
 
 
 class TestOpenItemsRace(unittest.TestCase):

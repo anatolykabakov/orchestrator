@@ -13,7 +13,7 @@ from orchestrator.agents import task as T
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
+from orchestrator.core.services import units
 from orchestrator.tests._task_patch import patch_task
 
 KEY = "ADAS-1"
@@ -106,9 +106,9 @@ class ContinuationTest(unittest.TestCase):
 
     def test_still_blocked_by_verify(self):
         st = {"repo": "g/rc", "last": "нет verify для g/rc (config/verify) — не пушу"}
-        with mock.patch("orchestrator.services.vcs.repo.build_configured", return_value=False):
+        with mock.patch("orchestrator.core.services.vcs.repo.build_configured", return_value=False):
             self.assertIn("всё ещё нет verify", T.still_blocked(self.ctx, st))
-        with mock.patch("orchestrator.services.vcs.repo.build_configured", return_value=True):
+        with mock.patch("orchestrator.core.services.vcs.repo.build_configured", return_value=True):
             self.assertEqual(T.still_blocked(self.ctx, st), "")
         self.assertEqual(T.still_blocked(self.ctx, {"repo": "g/rc", "last": "сборка красная"}), "")
 
@@ -174,7 +174,7 @@ class ContinuationTest(unittest.TestCase):
             patch_task("recap", return_value=""),
             patch_task("own_last_comment", return_value=""),
             mock.patch.object(self.ctx, "report"),
-            mock.patch("orchestrator.services.vcs.repo.build_configured", return_value=True),
+            mock.patch("orchestrator.core.services.vcs.repo.build_configured", return_value=True),
         ):
             out = T.run_one_task(self.ctx, {"id": KEY, "request": "продолжи"})
         self.assertEqual([s["repo"] for s in seen["steps"]], ["g/rc"])
@@ -245,7 +245,7 @@ class LandOnlyTest(unittest.TestCase):
 
 class ChatChangeFlagTest(unittest.TestCase):
     def test_do_change_survives_parsing(self):
-        from orchestrator.agents.inbox import mm
+        from orchestrator.agents.chat import mm
 
         text = 'ок\n```json\n{"actions": [{"do": "ADAS-1", "change": true}]}\n```'
         _, acts, broken = mm.actions(text)

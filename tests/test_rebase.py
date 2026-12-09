@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services.vcs.git import GitService, Worktree
-from orchestrator.services.fakes import FakeGitlab
+from orchestrator.core.services.vcs.git import GitService, Worktree
+from orchestrator.core.services.fakes import FakeGitlab
 
 LOCK = {"requires": ["a/1.0", "rcta/0.5.4", "x/1", "y/1", "z/1", "local_map_builder/0.4.11", "b/2.0"]}
 

@@ -10,7 +10,7 @@ try:
 except ImportError:  # на хосте protobuf нет — тесты только в контейнере
     raise unittest.SkipTest("нет protobuf")
 
-from orchestrator.services.bags import read as R
+from orchestrator.core.services.bags import read as R
 
 
 class _Bag:

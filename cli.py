@@ -1,7 +1,7 @@
 """Точка входа демона: `python3 -m orchestrator.cli daemon` (deploy/entrypoint.sh).
 
 Собирает окружение, приводит в порядок следы прошлого процесса и запускает планировщик джоб из config/jobs.yaml.
-Проверка здоровья — `python3 -m orchestrator.services.health`.
+Проверка здоровья — `python3 -m orchestrator.core.services.health`.
 """
 
 from __future__ import annotations
@@ -11,9 +11,9 @@ import faulthandler
 import os
 import signal
 
-from .bootstrap import _read, build_environment
-from .core.settings import parse_yaml
-from .runtime import Runner, Scheduler, load_jobs
+from orchestrator.bootstrap import _read, build_environment
+from orchestrator.core.settings import parse_yaml
+from orchestrator.core.runtime import Runner, Scheduler, load_jobs
 
 _HERE = os.path.dirname(__file__)
 STATE = os.path.join(_HERE, "var")
@@ -37,7 +37,7 @@ def _recover(env) -> set[str]:
     closed = env.ledger.close_interrupted()
     if closed:
         env.log.info(f"daemon: {closed} прогон(ов) прошлого процесса помечены interrupted")
-    requeued = env.ledger.work_requeue(max(3, int(env.settings.get("inbox.work_attempts", 2)) + 1))
+    requeued = env.ledger.work_requeue(max(3, int(env.settings.get("shared.inbox.work_attempts", 2)) + 1))
     if requeued:
         env.log.info(f"daemon: очередь work — {requeued} задач(и) прошлого процесса снова queued")
     return cut - twice

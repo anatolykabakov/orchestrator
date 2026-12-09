@@ -1,4 +1,4 @@
-"""care/dep_pin: stable-пин на невыпущенную версию пакета → пин на сборку MR пакета из той же задачи (ADAS-55566:
+"""agents/ci/dep_pin: stable-пин на невыпущенную версию пакета → пин на сборку MR пакета из той же задачи (ADAS-55566:
 adcu ставил rc/1.0.0@atom/stable без тега — lock не собрался, хотя rc!1 уже опубликовал rc@atom/mr-1)."""
 
 import os
@@ -8,14 +8,14 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.mr import dep_pin
+from orchestrator.agents.ci import dep_pin
 from orchestrator.core.errors import Later
 
-from orchestrator.agents.care.tickets import open_items
+from orchestrator.agents import open_items
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab
+from orchestrator.core.services import FakeGitlab
 
 PKGS = {
     "rc": "adas/software/rc",
@@ -133,7 +133,7 @@ class DepPinTest(unittest.TestCase):
         self.assertNotIn("manual", [k for k, _ in kinds])
 
     def test_pipeline_event_resumes_waiting_task(self):
-        from orchestrator.agents.care.events import handlers
+        from orchestrator.agents.events import handlers
 
         open_items.add(self.ctx, "ADAS-55566", "manual", "9e143ef9", self.NEEDS[:200], blocks=True)
         self.ctx.report = lambda *a, **k: None
@@ -146,7 +146,7 @@ class DepPinTest(unittest.TestCase):
     # --- ревью 26.11 ---------------------------------------------------------------------------------------------
     def test_no_rewait_after_build_came(self):
         """п.6: needs пишутся в конце каждого прогона — закрытый build заводился заново → закрывался → resume → план."""
-        from orchestrator.agents.care.tickets import task_wait
+        from orchestrator.agents.task import wait as task_wait
 
         task_wait.remember(self.ctx, "ADAS-55566", self.NEEDS)
         p = next(p for p in open_items.open_list(self.ctx.ledger, "ADAS-55566") if p["kind"] == "build")
@@ -156,7 +156,7 @@ class DepPinTest(unittest.TestCase):
 
     def test_new_needs_wait_again(self):
         """27.11 (ревью): новые needs (фикс v2) — то же ожидание (сборка пакета) снова пункт, а не тишина."""
-        from orchestrator.agents.care.tickets import task_wait
+        from orchestrator.agents.task import wait as task_wait
 
         task_wait.remember(self.ctx, "ADAS-55566", self.NEEDS)
         p = next(p for p in open_items.open_list(self.ctx.ledger, "ADAS-55566") if p["kind"] == "build")
@@ -286,7 +286,7 @@ class MrBuildPinTest(unittest.TestCase):
 
 class BuildShaTest(unittest.TestCase):
     def test_build_sha_both_formats(self):
-        from orchestrator.services.conan.bump import build_sha, from_head
+        from orchestrator.core.services.conan.bump import build_sha, from_head
 
         self.assertEqual(build_sha("2.4.0-8-g2d2fe03"), "2d2fe03")
         self.assertEqual(build_sha("2.8.0-dev.69+g963f6c95@atom/mr-399"), "963f6c95")
@@ -299,7 +299,7 @@ class WorkDeferTest(unittest.TestCase):
     """Задание ждёт сборку — откладывается без счёта попытки и не берётся до срока; ждёт дольше work_wait_h — сбой."""
 
     def test_defer_then_claim_after_due(self):
-        from orchestrator.agents.inbox import queue
+        from orchestrator.agents.work import queue
 
         now = [1000.0]
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"), clock=lambda: now[0])

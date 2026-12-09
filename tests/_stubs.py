@@ -3,13 +3,13 @@ delete), чтобы код звал их без hasattr (02.12)."""
 
 from types import SimpleNamespace
 
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services.engines.base import EngineBase
 
 
 def gitlab(**methods):
     """FakeGitlab([]) с подменёнными методами/атрибутами: вместо неполного SimpleNamespace(open_mrs=…) — остальной
     интерфейс GitlabLive есть (код зовёт его без hasattr)."""
-    from orchestrator.services.fakes import FakeGitlab
+    from orchestrator.core.services.fakes import FakeGitlab
 
     g = FakeGitlab([])
     for name, value in methods.items():
@@ -20,7 +20,7 @@ def gitlab(**methods):
 def services(**over):
     """Полный набор сервисов ctx.services: по умолчанию заглушки (FakeGitlab/FakeJira/FakeMattermost/StubEngine),
     тест подменяет нужное. Код зовёт сервисы без getattr(..., None) — сервис всегда есть (02.12)."""
-    from orchestrator.services.fakes import FakeGitlab, FakeJira, FakeMattermost
+    from orchestrator.core.services.fakes import FakeGitlab, FakeJira, FakeMattermost
 
     rb = SimpleNamespace(item=lambda n: ("", "", "", ""))
     base = dict(

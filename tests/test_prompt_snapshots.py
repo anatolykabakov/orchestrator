@@ -1,4 +1,4 @@
-"""Снимок промптов: всё, что уходит модели в юзкейсах inbox/task, побайтно как до реструктуризации.
+"""Снимок промптов: всё, что уходит модели в юзкейсах chat/task, побайтно как до реструктуризации.
 
 Реструктуризация (docs/archive/inbox_restructure_plan.md) меняет устройство кода, а не поведение модели: на каждом
 этапе тексты промптов на одних и тех же входах обязаны совпасть с tests/snapshots/*.txt.
@@ -15,10 +15,10 @@ from unittest import mock
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab, FakeJira, FakeMattermost
+from orchestrator.core.services import FakeGitlab, FakeJira, FakeMattermost
 from orchestrator.tests._task_patch import patch_task
 from orchestrator.tests._mm_patch import patch_mm
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services.engines.base import EngineBase
 
 SNAP = os.path.join(os.path.dirname(__file__), "snapshots")
 T0 = 1794470400.0  # 12.11.2026 — фиксированное время для детерминированных промптов
@@ -46,7 +46,7 @@ class Snap(unittest.TestCase):
 
 class TestGitlabCommentsPrompts(Snap):
     def test_triage_fix_description(self):
-        from orchestrator.agents.inbox.gitlab.one import gitlab_comments_one
+        from orchestrator.agents.autofix.one import gitlab_comments_one
         from orchestrator.tests import test_gitlab_comments as TG
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -69,7 +69,7 @@ class TestGitlabCommentsPrompts(Snap):
             Logger(quiet=True),
             dry_run=False,
         )
-        with mock.patch("orchestrator.agents.work.land_check", return_value=""):
+        with mock.patch("orchestrator.agents.shared.land.land_check", return_value=""):
             gitlab_comments_one(ctx, gl.mrs[0])
         self.check("gitlab_comments", [r["prompt"] for r in oc.runs], tmp)
 
@@ -77,7 +77,7 @@ class TestGitlabCommentsPrompts(Snap):
 class TestTaskPrompts(Snap):
     def test_analyze_and_implement(self):
         from orchestrator.agents import task as T
-        from orchestrator.agents import work as W
+        from orchestrator.agents.shared import land as W
         from orchestrator.tests import test_task as TT
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -112,8 +112,8 @@ class TestTaskPrompts(Snap):
 
 class TestJiraCommentsPrompts(Snap):
     def _run(self, items, work, mrs=()):
-        from orchestrator.agents.inbox import jira as JC
-        from orchestrator.agents.inbox import queue as Q
+        from orchestrator.agents.jira import comments as JC
+        from orchestrator.agents.work import queue as Q
         from orchestrator.tests import test_jira_comments as TJ
 
         tmp = tempfile.mkdtemp(prefix="snap_")
@@ -146,10 +146,10 @@ class TestJiraCommentsPrompts(Snap):
             mock.patch.object(JC.identity, "login", return_value="me"),
             mock.patch.object(JC.identity, "jira_url", return_value="https://jira"),
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
-            mock.patch("orchestrator.agents.inbox.act.open_task_session", return_value=("ses_t", "")),
+            mock.patch("orchestrator.agents.shared.act.open_task_session", return_value=("ses_t", "")),
             mock.patch.object(JC, "_ticket_mrs", return_value=list(mrs)),
             mock.patch.object(JC.time, "localtime", side_effect=lambda t: __import__("time").gmtime(t)),
-            mock.patch("orchestrator.agents.work.land", return_value=(False, "")),
+            mock.patch("orchestrator.agents.shared.land.land", return_value=(False, "")),
         ):
             JC.handle_one(ctx, JC.poll(ctx, None)[0])
             for row in ctx.ledger.work_claim(10):  # work — через очередь (джоба work)
@@ -179,7 +179,7 @@ class TestJiraCommentsPrompts(Snap):
 
 class TestGitlabChatPrompts(Snap):
     def test_task_chat(self):
-        from orchestrator.agents.inbox import gitlab_chat as GCH
+        from orchestrator.agents.chat import gitlab_chat as GCH
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "traces"))
@@ -225,7 +225,7 @@ class TestGitlabChatPrompts(Snap):
 
 class TestChatPrompts(Snap):
     def test_mm(self):
-        from orchestrator.agents.inbox import mm as CH
+        from orchestrator.agents.chat import mm as CH
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "traces"))
@@ -255,7 +255,7 @@ class TestInboxTicketPrompts(Snap):
     """Новое (этап 5): пересказ треда MM для тикета — ход inbox.ticket_from_thread."""
 
     def test_ticket_from_thread(self):
-        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.agents.chat import mm as MM
 
         tmp = tempfile.mkdtemp(prefix="snap_")
         os.makedirs(os.path.join(tmp, "traces"))
@@ -314,8 +314,8 @@ class TestReviewPrompts(Snap):
         )
 
     def _run(self, ctx, tmp, mr_id, delta=None):
-        from orchestrator.agents.care.mr.review import diff as D
-        from orchestrator.agents.care.mr.review import one as O
+        from orchestrator.agents.review import diff as D
+        from orchestrator.agents.review import one as O
 
         git = lambda wt, *a: SimpleNamespace(stdout="base123456789abc\n" if a[0] == "merge-base" else "", returncode=1)
         with (
@@ -480,12 +480,12 @@ class TestFixPipelinePrompts(Snap):
         return tmp, gl, git, eng, ctx
 
     def test_code_fix(self):
-        from orchestrator.agents.care.mr.pipeline import code_fix as FP
+        from orchestrator.agents.ci import code_fix as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: не объявлена x\nfix: объявил")
         ctx.ledger.set_state("opencode.session.ADAS-1", "ses_t")
         ctx.ledger.set_state("task.ADAS-1.seen.g/lmb!150", "oldsha000000")
-        with mock.patch.object(FP.work, "land_check", return_value="") as gate:  # гейт — общий (work.land)
+        with mock.patch.object(FP.land, "land_check", return_value="") as gate:  # гейт — общий (land.land)
             out = FP.code_fix(ctx, gl.get_mr("g/lmb!150"))
         self.check("fix_pipeline_code", eng.prompts, tmp)
         self.assertEqual(git.ops, [("commit", "fix: не объявлена x"), ("push", "fix/ADAS-1")])
@@ -494,7 +494,7 @@ class TestFixPipelinePrompts(Snap):
         self.assertEqual(ctx.ledger.get_state("task.ADAS-1.seen.g/lmb!150"), "head1234567890")
 
     def test_merge_resolve(self):
-        from orchestrator.agents.care.mr.pipeline import merge as FP
+        from orchestrator.agents.ci import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("=== context ===\nконтекст\nготово")
         mr = gl.get_mr("g/lmb!150")
@@ -523,7 +523,7 @@ class TestFixPipelinePrompts(Snap):
 
     def test_merge_attempt_marked_after_not_before(self):
         """Метка попытки — после неё: оборванная перезапуском (сборка убита) не блокирует повтор на 4 ч."""
-        from orchestrator.agents.care.mr.pipeline import merge as FP
+        from orchestrator.agents.ci import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("готово")
         mr = gl.get_mr("g/lmb!150")
@@ -544,7 +544,7 @@ class TestFixPipelinePrompts(Snap):
     def test_merge_red_build_gets_one_repair_turn(self):
         """navigation!254: текст слился, verify красный (смысловой конфликт) — один ход кодера с ошибками
         сборки и коммитами target, коммит правки, verify снова зелёный → пуш слияния вместе с правкой."""
-        from orchestrator.agents.care.mr.pipeline import merge as FP
+        from orchestrator.agents.ci import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: AW-нода слала сырой DaDebug, dev перевёл топик на POD")
         mr = gl.get_mr("g/lmb!150")
@@ -568,7 +568,7 @@ class TestFixPipelinePrompts(Snap):
         self.assertEqual(git.ops[-2], ("push", "fix/ADAS-1"))
 
     def test_merge_repair_that_does_not_help_is_not_pushed(self):
-        from orchestrator.agents.care.mr.pipeline import merge as FP
+        from orchestrator.agents.ci import merge as FP
 
         tmp, gl, git, eng, ctx = self._setup("cause: что-то")
         mr = gl.get_mr("g/lmb!150")

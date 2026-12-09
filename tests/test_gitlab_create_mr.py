@@ -2,8 +2,8 @@
 
 import unittest
 
-from orchestrator.services.gitlab_api.base import GitlabBase
-from orchestrator.services.gitlab_api.write import WriteMixin
+from orchestrator.core.services.gitlab_api.base import GitlabBase
+from orchestrator.core.services.gitlab_api.write import WriteMixin
 
 
 class _Cli:

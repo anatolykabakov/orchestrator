@@ -8,12 +8,12 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents import taskctx
+from orchestrator.agents.shared import session as taskctx
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services.engines.claude_code import ClaudeCodeService, _linked_dirs, _project_dir
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services.engines.claude_code import ClaudeCodeService, _linked_dirs, _project_dir
+from orchestrator.core.services.engines.base import EngineBase
 
 
 class Eng(EngineBase):
@@ -139,7 +139,7 @@ class TestGitRead(unittest.TestCase):
         )
 
     def _call(self, repo, args):
-        from orchestrator.agents.mcp import gitlab as m
+        from orchestrator.core.mcp import gitlab as m
 
         with mock.patch.dict(os.environ, {"ORC_WORKSPACE": self.ws}):
             return m._git_read({"repo": repo, "args": args})
@@ -178,7 +178,7 @@ class TestOpencodeFailure(unittest.TestCase):
     def test_stderr_is_not_an_answer(self):
         from types import SimpleNamespace
         from unittest import mock
-        from orchestrator.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode as O
 
         svc = O.OpencodeService.__new__(O.OpencodeService)
         svc.log, svc.timeout = None, 10
@@ -193,7 +193,7 @@ class TestJsonNotLast(unittest.TestCase):
         import json as _j
         from types import SimpleNamespace
         from unittest import mock
-        from orchestrator.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode as O
 
         lines = [
             _j.dumps({"type": "text", "part": {"text": 'Итог:\n```json\n{"type": "analysis", "steps": []}\n```'}}),
@@ -213,8 +213,8 @@ class TestSessionBackend(unittest.TestCase):
     def test_export_and_delete_use_daemon_server(self):
         """26.11: export/delete без --server шли в background service хоста со старой базой — сессии демона
         «не существовали», каждая задача стартовала холодно."""
-        from orchestrator.services.engines import opencode as O
-        from orchestrator.services.engines import opencode_server as S
+        from orchestrator.core.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode_server as S
 
         svc = O.OpencodeService.__new__(O.OpencodeService)
         svc.log, svc.server, svc.server_port = None, True, 49480
@@ -245,7 +245,7 @@ class TestServerResilience(unittest.TestCase):
     перезапуск ждёт ходов во всех процессах."""
 
     def _svc(self):
-        from orchestrator.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode as O
 
         svc = O.OpencodeService.__new__(O.OpencodeService)
         svc.log, svc.server, svc.server_port, svc.timeout = None, True, 49480, 60
@@ -253,8 +253,8 @@ class TestServerResilience(unittest.TestCase):
         return svc
 
     def test_tool_output_does_not_mark_server_down(self):
-        from orchestrator.services.engines import opencode as O
-        from orchestrator.services.engines import opencode_server as S
+        from orchestrator.core.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode_server as S
 
         tool = json.dumps({"type": "tool_use", "part": {"state": {"output": "Unable to connect to remote atom"}}})
         srv = {"url": "http://127.0.0.1:49480", "password": "pw"}
@@ -267,8 +267,8 @@ class TestServerResilience(unittest.TestCase):
         bad.assert_not_called()
 
     def test_retry_standalone_keeps_shared_flag(self):
-        from orchestrator.services.engines import opencode as O
-        from orchestrator.services.engines import opencode_server as S
+        from orchestrator.core.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode_server as S
 
         svc, cmds = self._svc(), []
 
@@ -291,7 +291,7 @@ class TestServerResilience(unittest.TestCase):
         self.assertTrue(svc.server)  # общий флаг не тронут
 
     def test_mark_bad_spares_other_server_and_foreign_pid(self):
-        from orchestrator.services.engines import opencode_server as S
+        from orchestrator.core.services.engines import opencode_server as S
 
         d = tempfile.mkdtemp()
         state = os.path.join(d, "state.json")
@@ -310,7 +310,7 @@ class TestServerResilience(unittest.TestCase):
 
     def test_mark_bad_spares_server_that_still_answers(self):
         """Аудит 28.11: разовый «socket hang up» — сервер жив, его не гасим (killpg убивал ходы второго слота)."""
-        from orchestrator.services.engines import opencode_server as S
+        from orchestrator.core.services.engines import opencode_server as S
 
         d = tempfile.mkdtemp()
         state = os.path.join(d, "state.json")
@@ -326,7 +326,7 @@ class TestServerResilience(unittest.TestCase):
         self.assertTrue(os.path.exists(state))
 
     def test_active_turn_blocks_restart(self):
-        from orchestrator.services.engines import opencode_server as S
+        from orchestrator.core.services.engines import opencode_server as S
 
         d = tempfile.mkdtemp()
         with mock.patch.object(S, "_TURNS", os.path.join(d, "turns")):
@@ -344,7 +344,7 @@ class TestReviewEngineFixes(unittest.TestCase):
     """Ревью 26.11: п.3 (JSON прошлого хода после таймаута), п.4 (``` с кодом), п.11 (итог сейчас), п.63 (wait)."""
 
     def test_json_with_code_blocks(self):
-        from orchestrator.services.engines.opencode import _extract_json
+        from orchestrator.core.services.engines.opencode import _extract_json
 
         whole = '{"items":[{"n":1,"verdict":"answer","reply":"Так: ```cpp\nfoo();\n``` готово"}]}'
         self.assertEqual(_extract_json(whole)["items"][0]["n"], 1)
@@ -357,7 +357,7 @@ class TestReviewEngineFixes(unittest.TestCase):
         self.assertEqual(_extract_json(stray)["items"][0]["task"], 'комментарий «Must come after "lmb"» над блоком')
 
     def test_timeout_does_not_reuse_previous_turn(self):
-        from orchestrator.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode as O
 
         svc = O.OpencodeService.__new__(O.OpencodeService)
         svc.log, svc.timeout, svc.server = None, 10, False
@@ -381,7 +381,7 @@ class TestReviewEngineFixes(unittest.TestCase):
 
     def test_timeout_before_first_event_interrupts_resumed_session(self):
         """Аудит 28.11: таймаут до первого JSON-события — id в выводе нет; продолжали ses_r — его и прерываем."""
-        from orchestrator.services.engines import opencode as O
+        from orchestrator.core.services.engines import opencode as O
 
         svc = O.OpencodeService.__new__(O.OpencodeService)
         svc.log, svc.timeout, svc.server = None, 10, False
@@ -393,10 +393,10 @@ class TestReviewEngineFixes(unittest.TestCase):
             mock.patch.object(O, "record_turn"),
             mock.patch.object(svc, "_backend", return_value=(srv, ["--server", srv["url"]], {})),
             mock.patch(
-                "orchestrator.services.engines.opencode_server.active",
+                "orchestrator.core.services.engines.opencode_server.active",
                 return_value=__import__("contextlib").nullcontext(),
             ),
-            mock.patch("orchestrator.services.engines.opencode_server.interrupt", return_value=True) as intr,
+            mock.patch("orchestrator.core.services.engines.opencode_server.interrupt", return_value=True) as intr,
         ):
             _, sid = svc.run("p", cwd="/tmp", resume="ses_r")
             self.assertEqual(sid, "ses_r")
@@ -407,11 +407,11 @@ class TestReviewEngineFixes(unittest.TestCase):
             intr.assert_not_called()
 
     def test_empty_answer_is_not_parsed(self):
-        from orchestrator.agents import work
+        from orchestrator.agents.shared import land
 
         eng = SimpleNamespace(run_json=lambda *a, **k: ({}, "ses_x"))
         ctx = SimpleNamespace(
             dry_run=False, run_id="r", ledger=SimpleNamespace(path="/tmp/l.sqlite3"), settings=Settings({})
         )
-        with mock.patch.object(work, "workspace", return_value="/tmp"):
-            self.assertEqual(work.turn(ctx, eng, "p", "ses_x", "orc-dev", "t"), (None, "ses_x"))
+        with mock.patch.object(land, "workspace", return_value="/tmp"):
+            self.assertEqual(land.turn(ctx, eng, "p", "ses_x", "orc-dev", "t"), (None, "ses_x"))

@@ -236,8 +236,8 @@ def _sessions(ctx, days: float) -> dict[str, str]:
 
 
 def _export(ctx, sid: str) -> dict:
-    from orchestrator.services.engines.opencode import OpencodeService
-    from orchestrator.agents.taskctx import workspace
+    from orchestrator.core.services.engines.opencode import OpencodeService
+    from orchestrator.agents.shared.session import workspace
 
     eng = ctx.services.engine
     eng = eng if hasattr(eng, "export_session") else OpencodeService()  # тестовый движок без экспорта — формат opencode
@@ -351,7 +351,7 @@ def report(ctx, results):
 
 
 def main(argv=None):
-    from orchestrator.services.engines.opencode import OpencodeService
+    from orchestrator.core.services.engines.opencode import OpencodeService
 
     for sid in argv if argv is not None else sys.argv[1:]:
         exp = OpencodeService().export_session(sid, "/workspace")

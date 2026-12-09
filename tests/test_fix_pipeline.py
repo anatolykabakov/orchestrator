@@ -6,18 +6,12 @@ import unittest
 import unittest.mock
 from types import SimpleNamespace
 
-from orchestrator.agents.care.mr.pipeline import (
-    ci as FP_ci,
-    jobs as FP_jobs,
-    one as FP,
-    queue as FP_queue,
-    rebase as FP_rebase,
-)
+from orchestrator.agents.ci import ci as FP_ci, jobs as FP_jobs, one as FP, queue as FP_queue, rebase as FP_rebase
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings, load_settings
-from orchestrator.services import FakeGitlab
+from orchestrator.core.services import FakeGitlab
 
 MR = {
     "id": "g/p!1",
@@ -132,7 +126,7 @@ class TestFixPipeline(unittest.TestCase):
     def test_unmergeable_lockfile_goes_to_merge_path(self):
         """Lockfile, не слившийся построчно при rebase, — в merge (lock берётся стороной MR и
         перегенерируется), как и конфликт в коде; раньше оба шли под «конфликт не в lockfile»."""
-        from orchestrator.agents.care.mr.pipeline import rebase as MG
+        from orchestrator.agents.ci import rebase as MG
 
         ctx, gl = self._ctx({**MR, "merge_status": "need_rebase", "has_conflicts": True})
         ctx.dry_run = False
@@ -147,7 +141,7 @@ class TestFixPipeline(unittest.TestCase):
         self.assertEqual(mr_.call_count, 1)
 
     def test_live_rebase_waits_and_reads_merge_error(self):
-        from orchestrator.services.gitlab_api.live import GitlabLive
+        from orchestrator.core.services.gitlab_api.live import GitlabLive
 
         states = iter(
             [

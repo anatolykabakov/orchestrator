@@ -3,10 +3,10 @@
 
 from __future__ import annotations
 import re
-from orchestrator.services.vcs.repo import discard
-from orchestrator.services.vcs.repo import ensure_repo, fresh_worktree
-from orchestrator.services.vcs.repo import git_out as _git
-from orchestrator.services.vcs.repo import git as run_git
+from orchestrator.core.services.vcs.repo import discard
+from orchestrator.core.services.vcs.repo import ensure_repo, fresh_worktree
+from orchestrator.core.services.vcs.repo import git_out as _git
+from orchestrator.core.services.vcs.repo import git as run_git
 
 
 def stack_base(ctx, repo: str, steps: list[dict]) -> dict:
@@ -42,7 +42,7 @@ def _checkout(ctx, key: str, repo: str, base_branch: str = "", new_mr: str = "",
     MR) или от дефолтной. new_mr (заголовок) — просят отдельный MR: новая ветка (от base_branch, если план строит
     поверх MR, иначе от дефолтной), открытый MR задачи не трогаем. MR задачи на ручной паузе — не правим: → (None, "", "hold:<id>"). → (wt, branch, mr_ref).
     """
-    from orchestrator.agents.inbox import hold as holds
+    from orchestrator.agents.shared import hold as holds
 
     gl = ctx.services.gitlab
     # только МОЙ открытый MR задачи: MR коллеги с тем же ключом — не наша ветка, правка туда не идёт

@@ -9,10 +9,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents import capabilities as caps
-from orchestrator.agents.care.tickets import open_items as OI
-from orchestrator.agents.inbox import actions as A
-from orchestrator.agents.care.ride import ride_pin as RP
+from orchestrator.agents.shared import capabilities as caps
+from orchestrator.agents import open_items as OI
+from orchestrator.agents.chat import actions as A
+from orchestrator.agents.ride import ride_pin as RP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -145,7 +145,7 @@ class TestRideUpdate(unittest.TestCase):
         ctx = self._ctx()
         with (
             mock.patch.object(RP, "check_graph", self._regen),
-            mock.patch("orchestrator.agents.work.push", return_value=True) as push,
+            mock.patch("orchestrator.agents.shared.land.push", return_value=True) as push,
         ):
             r = RP.update(ctx, "test/1", ref="x")
         self.assertTrue(r.get("ok"), r)
@@ -169,7 +169,10 @@ class TestRideUpdate(unittest.TestCase):
             f.write("master\n")
         _git(self.repo, "commit", "-qam", "master code")
         ctx = self._ctx()
-        with mock.patch.object(RP, "check_graph", self._regen), mock.patch("orchestrator.agents.work.push") as push:
+        with (
+            mock.patch.object(RP, "check_graph", self._regen),
+            mock.patch("orchestrator.agents.shared.land.push") as push,
+        ):
             r = RP.update(ctx, "test/1", ref="x")
         self.assertEqual(r, {"refused": "конфликт в коде, решают люди: src.txt"})
         push.assert_not_called()

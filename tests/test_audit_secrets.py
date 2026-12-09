@@ -7,10 +7,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.services import identity
-from orchestrator.services.vcs import checkout as CO
-from orchestrator.services.vcs import net as NET
-from orchestrator.services.vcs import run as RUN
+from orchestrator.core.services import identity
+from orchestrator.core.services.vcs import checkout as CO
+from orchestrator.core.services.vcs import net as NET
+from orchestrator.core.services.vcs import run as RUN
 
 
 def _repo() -> str:

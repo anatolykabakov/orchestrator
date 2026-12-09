@@ -294,7 +294,7 @@ def render_md(name: str, sid: str, review: dict, dig: str) -> str:
 def review(ctx, sid: str, name: str, export: dict | None = None, dry: bool = False) -> dict:
     """Одна сессия → {summary, outcome, findings, digest, path}. dry — только дайджест, без хода ревьюера."""
 
-    from orchestrator.agents import prompts
+    from orchestrator.agents.shared import prompts
 
     exp = export if export is not None else audit._export(ctx, sid)
     msgs = exp.get("messages") or []
@@ -404,7 +404,7 @@ def _cut(text: str, n: int = 260) -> str:
 
 
 def _where(w: str) -> str:
-    """«Где» — только если это путь в репе оркестратора (а не пересказ: «services/ (подключение MCP…)»)."""
+    """«Где» — только если это путь в репе оркестратора (а не пересказ: «core/services/ (подключение MCP…)»)."""
     w = (w or "").strip().strip("`")
     return w if re.fullmatch(r"[\w./-]+(?::\d+)?", w) and "/" in w else ""
 
@@ -434,7 +434,7 @@ def report(ctx, results):
     mm, target = ctx.services.mattermost, ctx.settings.get("notify.channel")
     if not hot or ctx.dry_run or not target:
         return {"reviewed": len(res)}
-    from orchestrator.runtime import notify
+    from orchestrator.core.runtime import notify
 
     # 24.11: корень на каждый прогон (4 за сутки) → один тред в день, корень — список сессий дня
     k = f"session_review.day.{notify.today()}"

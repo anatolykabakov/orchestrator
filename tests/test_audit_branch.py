@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents import work as W
+from orchestrator.agents.shared import land as W
 from orchestrator.agents.task import checkout as L
 
 

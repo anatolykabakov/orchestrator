@@ -7,7 +7,7 @@
 # Запуск: ~/atom/orchestrator/deploy/restart.sh [--no-wait] [--now]
 #   --no-wait — не ждать ручные прогоны в контейнере (они оборвутся);
 #   --now     — не ждать и текущую джобу демона: stop -t 30 (джоба прервётся, незаконченный merge/rebase
-#               в чекауте демон снимет сам — services/vcs/repo.abort_unfinished).
+#               в чекауте демон снимет сам — core/services/vcs/repo.abort_unfinished).
 set -euo pipefail
 C=orchestrator
 # Один перезапуск за раз: второй docker stop поверх идущего (13.11, 20:01) оборвал gitlab-comments между

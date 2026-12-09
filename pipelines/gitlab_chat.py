@@ -3,11 +3,11 @@
     треды с @qwen (дедуп mr#тред#последняя реплика) -> cap
       -> (на тред: сессия задачи в моём MR с тикетом, иначе сессия треда -> reader: ответ + действия) -> отчёт
 
-- действия — те же возможности, что у чата MM (inbox/actions), отчёт — по адресу треда (inbox/status);
+- действия — те же возможности, что у чата MM (agents/chat/actions), отчёт — по адресу треда (agents/shared/status);
 - свои ответы помечены и не двигают состояние треда — не будят сами себя.
 """
 
-from orchestrator.agents.inbox import gitlab_chat as GC
+from orchestrator.agents.chat import gitlab_chat as GC
 from orchestrator.core import ForEach, Limit, registry
 
 gitlab_chat = registry.pipeline(

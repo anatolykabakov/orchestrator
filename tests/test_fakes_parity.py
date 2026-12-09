@@ -4,10 +4,10 @@
 import inspect
 import unittest
 
-from orchestrator.services.fakes import FakeGitlab, FakeJira, FakeMattermost
-from orchestrator.services.gitlab_api.live import GitlabLive
-from orchestrator.services.integrations.jira import JiraLive
-from orchestrator.services.integrations.mattermost import MattermostLive
+from orchestrator.core.services.fakes import FakeGitlab, FakeJira, FakeMattermost
+from orchestrator.core.services.gitlab_api.live import GitlabLive
+from orchestrator.core.services.integrations.jira import JiraLive
+from orchestrator.core.services.integrations.mattermost import MattermostLive
 
 
 def _public(cls) -> dict:

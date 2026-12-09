@@ -1,4 +1,4 @@
-"""Графики по бэгам (services/bags/plot, MCP orcbags.bag_plot): PNG и цифры; 04.12 — гладкость mono_ts_us против
+"""Графики по бэгам (core/services/bags/plot, MCP orcbags.bag_plot): PNG и цифры; 04.12 — гладкость mono_ts_us против
 timestamp по нескольким бэгам."""
 
 import os
@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from orchestrator.services.bags import read as R
+from orchestrator.core.services.bags import read as R
 
 
 
@@ -50,7 +50,7 @@ class BagPlotTest(unittest.TestCase):
         os.environ.pop("ORC_PLOTS_DIR", None)
 
     def _plot(self, kind, fields, bags=("BAG_A", "BAG_B")):
-        from orchestrator.services.bags import plot as P
+        from orchestrator.core.services.bags import plot as P
 
         runs = {"BAG_A": _frames(1_764_750_000_000), "BAG_B": _frames(1_764_751_000_000)}
         with mock.patch.object(R, "frames", side_effect=lambda root, bag, *a: runs[bag](root, bag, *a)):
@@ -79,7 +79,7 @@ class BagPlotTest(unittest.TestCase):
 
 
 class BagExportTest(unittest.TestCase):
-    """CSV для PlotJuggler и .rrd для Rerun (services/bags/export)."""
+    """CSV для PlotJuggler и .rrd для Rerun (core/services/bags/export)."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -89,7 +89,7 @@ class BagExportTest(unittest.TestCase):
         os.environ.pop("ORC_PLOTS_DIR", None)
 
     def _export(self, fmt):
-        from orchestrator.services.bags import export as E
+        from orchestrator.core.services.bags import export as E
 
         runs = {"BAG_A": _frames(1_764_750_000_000, n=50, jump_at=25)}
         with mock.patch.object(R, "frames", side_effect=lambda root, bag, *a: runs[bag](root, bag, *a)):

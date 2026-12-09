@@ -9,7 +9,7 @@ import json
 import os
 import unittest
 
-from orchestrator.services.gitlab_api.live import GitlabLive
+from orchestrator.core.services.gitlab_api.live import GitlabLive
 
 _FX = os.path.join(os.path.dirname(__file__), "fixtures")
 

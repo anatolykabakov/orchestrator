@@ -1,4 +1,4 @@
-"""Единый вход чата: каталог и выбор сессии (inbox/sessions), политика решений (inbox/act), @qwen и упоминания
+"""Единый вход чата: каталог и выбор сессии (agents/chat/sessions), политика решений (agents/shared/act), @qwen и упоминания
 в сессии нужной работы, правка через fix, task по моему тикету, занятая сессия — форк."""
 
 import json
@@ -11,20 +11,20 @@ from unittest import mock
 
 from orchestrator.tests._stubs import gitlab as stub_gitlab
 from orchestrator.tests._stubs import StubEngine
-from orchestrator.agents.capabilities import Call
-from orchestrator.agents.inbox import act, core, status
-from orchestrator.agents.inbox import actions as A
-from orchestrator.agents.inbox import mm_base
-from orchestrator.agents.inbox import mention as MN
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.shared.capabilities import Call
+from orchestrator.agents.shared import act, inbox, status
+from orchestrator.agents.chat import actions as A
+from orchestrator.agents.chat import mm_base
+from orchestrator.agents.chat import mention as MN
+from orchestrator.agents.chat import mm as MM
 from orchestrator.tests._mm_patch import patch_mm
-from orchestrator.agents.inbox import sessions as S
+from orchestrator.agents.chat import sessions as S
 from orchestrator.core import slots
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import units
+from orchestrator.core.services.engines.base import EngineBase
 
 MR = {
     "id": "adas/mw/adcu/adcu_soc_sw!2830",
@@ -223,7 +223,7 @@ class TestMentionFixes(_Base):
         with (
             mock.patch.object(act, "open_task_session", return_value=("s0", "")),
             mock.patch.object(act, "save_session"),
-            mock.patch.object(core, "to_human") as human,
+            mock.patch.object(inbox, "to_human") as human,
         ):
             out = MM.handle_one(ctx, dict(self.MSG))
         self.assertEqual(out["mention"], "fixes")
@@ -245,7 +245,7 @@ class TestMentionFixes(_Base):
         self.gl.open_mrs = lambda: (_ for _ in ()).throw(TimeoutError("timed out"))
         oc = StubEngine(run_json=lambda prompt, **kw: ({"help": True, "session": ""}, "s1"))
         with self.assertRaises(RuntimeError):
-            from orchestrator.agents.inbox import mention
+            from orchestrator.agents.chat import mention
 
             mention.handle(self.ctx(oc), dict(self.MSG), self.MSG["text"], "")
 
@@ -412,7 +412,7 @@ class TestGitlabChatFix(_Base):
             mock.patch.object(act, "open_task_session", return_value=("s0", "")),
             mock.patch.object(act, "save_session"),
             mock.patch.object(
-                act.work,
+                act.land,
                 "execute",
                 return_value=({1: {"summary": "последняя строка", "result": ""}}, {}, "abc1234", True, "s", False),
             ),
@@ -433,8 +433,8 @@ class TestGitlabChatFix(_Base):
 
 class TestCards(_Base):
     def test_events_hint_render_and_status(self):
-        from orchestrator.services import units
-        from orchestrator.agents.mcp import orc_state
+        from orchestrator.core.services import units
+        from orchestrator.core.mcp import orc_state
 
         self.ledger.set_state("task.ADAS-7.context", "LMB публикует пустую полосу")
         units.event(self.ledger, "ADAS-7", "MM", "daniil: sync помогает, проверка падает ложно", "https://mm/pl/x")
@@ -454,7 +454,7 @@ class TestCards(_Base):
         self.assertEqual(units.unit({"id": "g/p!3", "branch": "x", "title": ""}), "mr:g/p!3")
 
     def test_mention_writes_event(self):
-        from orchestrator.services import units
+        from orchestrator.core.services import units
 
         answers = [{"help": True, "session": "mr:adas/infra/smoke!33"}, {"verdict": "answer", "reply": "уже в 33e3dc8"}]
         oc = StubEngine(run_json=lambda prompt, **kw: (answers.pop(0), "s1"))
@@ -519,8 +519,8 @@ class TestFollow(_Base):
         ]
 
     def test_discover_follow_and_check(self):
-        from orchestrator.agents.inbox import follow as F
-        from orchestrator.services import units
+        from orchestrator.agents.follow import threads as F
+        from orchestrator.core.services import units
 
         self.mm.search = lambda q, limit=20: (
             [
@@ -565,7 +565,7 @@ class TestFollow(_Base):
         self.assertEqual(F._get(ctx, "r1")["last_at"], 330)
 
     def test_unfollow_closed_and_quiet(self):
-        from orchestrator.agents.inbox import follow as F
+        from orchestrator.agents.follow import threads as F
 
         ctx = self.ctx(SimpleNamespace())
         self.ledger.set_state("mm.follow.x1", json.dumps({"unit": "ADAS-99", "last_at": 9e9}))  # закрыта
@@ -617,8 +617,8 @@ class TestAutonomy(_Base):
 
 class TestGitlabCommentsPolicy(_Base):
     def test_default_table_keeps_verdicts_ask_sends_to_me(self):
-        from orchestrator.agents.inbox.gitlab.models import Verdict
-        from orchestrator.agents.inbox.gitlab.triage import policy
+        from orchestrator.agents.autofix.models import Verdict
+        from orchestrator.agents.autofix.triage import policy
 
         t = {"id": "t1", "last_voice": "zein"}
         fix = Verdict("fix", task="вынеси константу", thread=t, n=1)
@@ -710,7 +710,7 @@ class TestDirectMessages(_Base):
             )
 
         ctx = self.ctx(StubEngine(run_json=run_json))
-        from orchestrator.agents.inbox import mention as MN2
+        from orchestrator.agents.chat import mention as MN2
 
         msgs = MN2.poll(ctx)
         self.assertEqual([m["post_id"] for m in msgs], ["d2"])
@@ -730,7 +730,7 @@ class TestDirectMessages(_Base):
     def test_dms_can_be_switched_off(self):
         self.mm.poll_mentions_of_me = lambda **kw: []
         self.mm.poll_dms_to_me = lambda **kw: [dict(self.DM)]
-        from orchestrator.agents.inbox import mention as MN2
+        from orchestrator.agents.chat import mention as MN2
 
         self.assertEqual(MN2.poll(self.ctx(settings={"chat": {"dms": "off"}})), [])
 
@@ -743,11 +743,11 @@ class TestFixTargetAndBump(_Base):
         self.assertIsNone(A._fix_mr(self.ctx(), "доделай", "детектор", tgt))  # у ADAS-7 MR нет — не угадываем
 
     def test_bump_resumes_task_waiting_for_package(self):
-        from orchestrator.agents.care.tickets import task_wait as TW
-        from orchestrator.agents.care.events import handlers as W
+        from orchestrator.agents.task import wait as TW
+        from orchestrator.agents.events import handlers as W
         from orchestrator.core import events
 
-        from orchestrator.agents.care.tickets import open_items as prereqs
+        from orchestrator.agents import open_items as prereqs
 
         ctx = self.ctx()
         prereqs.add(ctx, "ADAS-7", "package", "adas-spec", "пин adas-spec с полем input_status", blocks=True)
@@ -776,12 +776,12 @@ class TestFixTargetAndBump(_Base):
 
 class TestWaitCommands(_Base):
     def test_wait_then_unwait_resumes(self):
-        from orchestrator.agents.care.tickets import open_items as P
+        from orchestrator.agents import open_items as P
 
         tgt = {"key": "task:ADAS-7", "skey": "opencode.session.ADAS-7", "mr": None, "ticket": "ADAS-7"}
         ctx = self.ctx()
         msg = {"post_id": "p1", "root_id": "p1", "channel_id": "c1", "text": "x"}
-        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value={}):
             out = A._take_wait(ctx, Call("заезда со сборкой с фиксом", to=status.mm(msg), tgt=tgt), True)
         self.assertEqual(out["added"], 1)
         self.assertEqual(P.open_list(self.ledger, "ADAS-7")[0]["kind"], "ride")
@@ -794,7 +794,7 @@ class TestQwenInReviewerThread(_Base):
     """claude-plugins!8: тред ревьюера, моя последняя реплика «@qwen … сделай правку» — команда gitlab_chat."""
 
     def _gl(self, notes):
-        from orchestrator.services.gitlab_api.queries import MrQueriesMixin
+        from orchestrator.core.services.gitlab_api.queries import MrQueriesMixin
 
         class G(MrQueriesMixin):
             def open_mrs(self):
@@ -829,7 +829,7 @@ class TestQwenInReviewerThread(_Base):
         self.assertEqual(got[0]["transcript"], [])
 
     def test_review_flow_skips_my_command(self):
-        from orchestrator.agents.inbox.gitlab.queue import qwen_command
+        from orchestrator.agents.autofix.queue import qwen_command
 
         t = {"notes": [{"author": "peter", "body": "x"}, {"author": "me", "body": "@qwen сделай правку"}]}
         self.assertTrue(qwen_command(self.ctx(), t, "me"))
@@ -838,7 +838,7 @@ class TestQwenInReviewerThread(_Base):
     def test_review_flow_skips_my_command_in_mr_model_thread(self):
         """25.11 lmb!150: треды gitlab_comments из mr_model — author/text + replies, без notes; команда @qwen
         в ответе должна уходить gitlab_chat, иначе на неё отвечали обе джобы."""
-        from orchestrator.agents.inbox.gitlab.queue import qwen_command
+        from orchestrator.agents.autofix.queue import qwen_command
 
         t = {
             "author": "daniil",
@@ -857,7 +857,7 @@ class TestQwenInReviewerThread(_Base):
 
 class TestAnsweredByAnyAssistant(unittest.TestCase):
     def test_chat_reply_counts_as_answered(self):
-        from orchestrator.agents.inbox.gitlab.queue import is_answered
+        from orchestrator.agents.autofix.queue import is_answered
 
         self.assertTrue(is_answered({"last_voice": "ai:chat"}, "me"))
         self.assertTrue(is_answered({"last_voice": "ai:fix_comments"}, "me"))

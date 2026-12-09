@@ -19,8 +19,8 @@ from orchestrator.core import registry
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.runtime import Runner
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.runtime import Runner
+from orchestrator.core.services.engines.base import EngineBase
 
 
 def _sig(**kw):
@@ -143,7 +143,9 @@ class TestDigestDegraded(unittest.TestCase):
         env.ledger.set_state("my_tickets", json.dumps({"at": 0, "tickets": [tk]}))
         from unittest import mock
 
-        with mock.patch("orchestrator.services.facts.jira_hygiene", return_value=["  ADAS-8 в «Backlog» — проверка"]):
+        with mock.patch(
+            "orchestrator.core.services.facts.jira_hygiene", return_value=["  ADAS-8 в «Backlog» — проверка"]
+        ):
             self.assertIn("🗂 JIRA НЕ ПО ФАКТУ\n  ADAS-8 в «Backlog» — проверка", self.run_digest(env))
 
 
@@ -399,9 +401,9 @@ class TestEvents(unittest.TestCase):
 
 class TestMcpTools(unittest.TestCase):
     def test_mr_discussions_groups_threads(self):
-        from orchestrator.agents.mcp import gitlab as m
+        from orchestrator.core.mcp import gitlab as m
 
-        from orchestrator.agents.mcp.gitlab_tools import common as GC
+        from orchestrator.core.mcp.gitlab_tools import common as GC
 
         GC._GL = EvGitlab()
         try:
@@ -488,8 +490,8 @@ class TestLinksAndChat(unittest.TestCase):
         self.assertEqual(Dg.mlink({"id": "a/b/nav!5"}), "nav!5")
 
     def test_chat_skips_daemon_posts(self):
-        from orchestrator.agents.inbox import mm as MM
-        from orchestrator.services.disclosure import mark
+        from orchestrator.agents.chat import mm as MM
+        from orchestrator.core.services.disclosure import mark
 
         self.assertTrue(MM.from_daemon("**jira-close**\n• ADAS-1 — закрыть? команда боту: `закрой ADAS-1` @qwen"))
         self.assertTrue(MM.from_daemon("СТАТУС · 12 задач/MR"))
@@ -500,9 +502,9 @@ class TestLinksAndChat(unittest.TestCase):
 class TestChatThread(unittest.TestCase):
     def test_thread_block(self):
         from types import SimpleNamespace
-        from orchestrator.agents.inbox import mm as MM
+        from orchestrator.agents.chat import mm as MM
         from orchestrator.core.settings import Settings
-        from orchestrator.services.disclosure import mark
+        from orchestrator.core.services.disclosure import mark
 
         posts = [
             {"post_id": "r", "author": "ivan", "text": "катаем 2.7.0 завтра?"},
@@ -561,7 +563,7 @@ class TestModelHealth(unittest.TestCase):
         led = Ledger(os.path.join(d, "l.sqlite3"))
         led.audit("fix_comments.fix", "x", "ok")
         led.audit("fix_comments.human", "x", "ok")
-        with mock.patch("orchestrator.services.engines.opencode._turns_log", return_value=log):
+        with mock.patch("orchestrator.core.services.engines.opencode._turns_log", return_value=log):
             out = "\n".join(Dg.model_health(SimpleNamespace(ledger=led)))
         self.assertIn("ходов 3: без итога 1 (33%), JSON не разобран 1 из 2", out)
         self.assertIn("самый долгий 47 мин", out)

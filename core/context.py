@@ -38,7 +38,7 @@ class Logger:
 
     def _emit(self, level: str, msg: str):
         th = threading.current_thread()
-        # поток джобы назван её именем (runtime/loop) — в параллельном логе видно, чья строка
+        # поток джобы назван её именем (core/runtime/loop) — в параллельном логе видно, чья строка
         who = f"[{th.name}] " if th is not threading.main_thread() and th.name.startswith("job:") else ""
         line = f"[{level}] {who}{msg}"
         with self._lock:
@@ -64,7 +64,7 @@ class Logger:
 Services = SimpleNamespace
 
 
-# «❗ к тебе» → обработчики (agents/care/tickets/open_items.capture: открытый пункт с правилом закрытия) — ядро не
+# «❗ к тебе» → обработчики (agents/open_items.capture: открытый пункт с правилом закрытия) — ядро не
 # импортирует agents (27.11, ревью: core → agents было обратной зависимостью); регистрирует сам обработчик
 HUMAN_HOOKS: list = []
 
@@ -86,7 +86,7 @@ class Context:
     agent: str = "-"
     reports: list = field(default_factory=list)  # строки «что сделал» за прогон (общий список на bind)
     once_keys: list = field(default_factory=list)
-    report_items: list = field(default_factory=list)  # те же строки с единицей работы — runtime/notify (треды)
+    report_items: list = field(default_factory=list)  # те же строки с единицей работы — core/runtime/notify (треды)
     item_errors: list = field(
         default_factory=list
     )  # упавшие элементы ForEach за прогон → статус partial  # ключи дедупа строк — метятся ПОСЛЕ доставки (runner._notify)
@@ -140,9 +140,9 @@ class Context:
 
     @staticmethod
     def _unit_of(mr) -> str:
-        """Единица работы строки отчёта (тикет / mr:<id>) или '' — для тредов в канале (runtime/notify)."""
+        """Единица работы строки отчёта (тикет / mr:<id>) или '' — для тредов в канале (core/runtime/notify)."""
         try:
-            from ..services import units
+            from orchestrator.core.services import units
 
             if isinstance(mr, dict) and mr.get("id"):
                 return units.unit(mr)
@@ -151,12 +151,12 @@ class Context:
         return mr if isinstance(mr, str) and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", mr) else ""
 
     def _card_event(self, mr, text: str) -> None:
-        """Каждое «что сделал» по MR / тикету — и в журнал карточки единицы работы (services/units): так трекается
+        """Каждое «что сделал» по MR / тикету — и в журнал карточки единицы работы (core/services/units): так трекается
         вся работа (CI, ревью, комментарии, задачи, сценарии), а не только то, что прошло через чат."""
         if self.dry_run:
             return
         try:
-            from ..services import units
+            from orchestrator.core.services import units
 
             if isinstance(mr, dict) and mr.get("id"):
                 unit, link = units.unit(mr), mr.get("web_url", "")

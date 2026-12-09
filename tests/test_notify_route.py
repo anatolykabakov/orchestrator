@@ -1,4 +1,4 @@
-"""Отчёты по уровням (runtime/notify): рутина — в лог, работа — в тред единицы, ❗/✅ — в канал со ссылкой."""
+"""Отчёты по уровням (core/runtime/notify): рутина — в лог, работа — в тред единицы, ❗/✅ — в канал со ссылкой."""
 
 import os
 import tempfile
@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.runtime import notify as N
-from orchestrator.runtime import runner as RN
+from orchestrator.core.runtime import notify as N
+from orchestrator.core.runtime import runner as RN
 
 
 class MM:

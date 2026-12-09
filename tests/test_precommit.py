@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services import precommit_fix
+from orchestrator.core.services import precommit_fix
 
 FMT = """repos:
   - repo: local

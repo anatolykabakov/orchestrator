@@ -13,20 +13,20 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import gitlab as stub_gitlab
-from orchestrator.agents.capabilities import Call
-from orchestrator.agents.inbox import actions as ACT
-from orchestrator.agents.care.tickets import close as CL
-from orchestrator.agents.care.tickets import open_items as OI
-from orchestrator.agents.care.tickets.open_items import one as OI1
-from orchestrator.agents.care.tickets.open_items import aw as OIA
-from orchestrator.agents.care.ride import ride_bot as RB
-from orchestrator.agents.care.ride import ride_checklist as RC
-from orchestrator.agents.care.ride import ride_pin as RP
+from orchestrator.agents.shared.capabilities import Call
+from orchestrator.agents.chat import actions as ACT
+from orchestrator.agents.tickets import close as CL
+from orchestrator.agents import open_items as OI
+from orchestrator.agents.open_items import one as OI1
+from orchestrator.agents.open_items import aw as OIA
+from orchestrator.agents.ride import ride_bot as RB
+from orchestrator.agents.ride import ride_checklist as RC
+from orchestrator.agents.ride import ride_pin as RP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services.aw import migration as A
-from orchestrator.services import units
+from orchestrator.core.services.aw import migration as A
+from orchestrator.core.services import units
 
 MAIN = """
 namespace detail {
@@ -265,8 +265,8 @@ class TestRideWork(unittest.TestCase):
 
     def test_ride_after_build_and_foreign_check(self):
         with (
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True) as build,
-            mock.patch("orchestrator.agents.work.push", return_value=True) as push,
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=True) as build,
+            mock.patch("orchestrator.agents.shared.land.push", return_value=True) as push,
         ):
             r = self._ride()
         self.assertTrue(r.get("ok"), r)
@@ -284,8 +284,8 @@ class TestRideWork(unittest.TestCase):
 
     def test_red_build_not_pushed(self):
         with (
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=False),
-            mock.patch("orchestrator.agents.work.push") as push,
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=False),
+            mock.patch("orchestrator.agents.shared.land.push") as push,
         ):
             r = self._ride()
         self.assertIn("сборка или тесты adcu", r["refused"])
@@ -300,7 +300,7 @@ class TestRideWork(unittest.TestCase):
             f.write(t.replace("rc_node->Handle_FT_DBC_VehicleData(data);", "rc_node->Other(data);"))
         _git(self.wt, "commit", "-qam", "чужая правка в накате")
         head = _git(self.wt, "rev-parse", "HEAD")
-        with mock.patch("orchestrator.agents.work.push") as push:
+        with mock.patch("orchestrator.agents.shared.land.push") as push:
             r = self._ride()
         self.assertIn("конфликт", r["refused"])
         push.assert_not_called()
@@ -333,8 +333,8 @@ class TestRideWork(unittest.TestCase):
             open(f, "w").write(text)
 
         with (
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
-            mock.patch("orchestrator.agents.work.push", return_value=True) as push,
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.shared.land.push", return_value=True) as push,
         ):
             r = self._ride(resolve=resolve)
         self.assertTrue(r.get("ok"), r)
@@ -348,7 +348,7 @@ class TestRideWork(unittest.TestCase):
 
     def test_conflict_markers_left_or_scope_refused(self):
         head = self._day_change("rc_node->Handle_FT_DBC_VehicleData(data);", "rc_node->Other(data);")
-        with mock.patch("orchestrator.agents.work.push") as push:
+        with mock.patch("orchestrator.agents.shared.land.push") as push:
             r = self._ride(resolve=lambda path, files: None)
             self.assertIn("маркеры остались", r["refused"])
 
@@ -400,8 +400,8 @@ class TestRideWork(unittest.TestCase):
         }
         work = {"adcu": None, "pkgs": [], "subs": [{"mr": mr, "path": "depend/atom_addon"}], "title": "ADAS-9: пулы DA"}
         with (
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True) as build,
-            mock.patch("orchestrator.agents.work.push", return_value=True),
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=True) as build,
+            mock.patch("orchestrator.agents.shared.land.push", return_value=True),
         ):
             r = RP.ride_work(ctx, "test/2026.48.2", work, "ADAS-9")
         self.assertTrue(r.get("ok"), r)
@@ -433,8 +433,8 @@ class TestRideWork(unittest.TestCase):
         with (
             mock.patch.object(RP, "apply_pins", side_effect=pins),
             mock.patch.object(RP, "check_graph", return_value=(True, "")) as graph,
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
-            mock.patch("orchestrator.agents.work.push", return_value=True),
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.shared.land.push", return_value=True),
         ):
             r = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8")
         self.assertTrue(r.get("ok"), r)
@@ -453,7 +453,7 @@ class TestRideWork(unittest.TestCase):
             "pkgs": [{"mr": {"id": "g/nav!418"}, "refs": ["nav/9@atom/mr-418"]}],
             "title": "ADAS-8: x",
         }
-        with mock.patch.object(RP, "apply_pins") as pins, mock.patch("orchestrator.agents.work.push") as push:
+        with mock.patch.object(RP, "apply_pins") as pins, mock.patch("orchestrator.agents.shared.land.push") as push:
             _git(self.wt, "update-ref", "refs/remotes/origin/master", _git(self.origin, "rev-parse", "master").strip())
             r = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8")
         self.assertIn("уже поставлен другим", r["refused"])
@@ -474,8 +474,8 @@ class TestRideWork(unittest.TestCase):
         with (
             mock.patch.object(RP, "apply_pins", side_effect=pins),
             mock.patch.object(RP, "check_graph", return_value=(True, "")),
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
-            mock.patch("orchestrator.agents.work.push", return_value=True),
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.shared.land.push", return_value=True),
         ):
             other = RP.ride_work(self._ctx(), "test/2026.48.2", work, "ADAS-8", supersede={"nav": "nav/6@atom/temp"})
             self.assertIn("уже поставлен другим", other["refused"])  # совмещали с другим пином — нельзя
@@ -485,8 +485,8 @@ class TestRideWork(unittest.TestCase):
 
     def test_already_in_ride(self):
         with (
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
-            mock.patch("orchestrator.agents.work.push", return_value=True),
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.shared.land.push", return_value=True),
         ):
             self._ride()
             r = self._ride()
@@ -524,7 +524,7 @@ class TestRideBot(unittest.TestCase):
 
     def test_flagged_waiting_work_blocks_rival(self):
         # 18.11: ADAS-52713 (LMB !182) помечена и ждёт navigation!418; ADAS-52774 (LMB !150) — тот же пакет: не катить
-        from orchestrator.agents.care.ride import ride_works as RW
+        from orchestrator.agents.ride import ride_works as RW
 
         lmb = lambda iid: {"mr": {"id": f"g/lmb!{iid}"}, "refs": [f"local_map_builder/0.4.14-{iid}@atom/mr-{iid}"]}
         all_ws = {
@@ -574,7 +574,7 @@ class TestRideBot(unittest.TestCase):
         }
         with (
             mock.patch.object(RB, "minutes_left", return_value=120),
-            mock.patch("orchestrator.agents.care.ride.ride_pin.ride_work", return_value=dict(res)),
+            mock.patch("orchestrator.agents.ride.ride_pin.ride_work", return_value=dict(res)),
         ):
             r = RB.run_merge(ctx, {"post": post, "key": "ADAS-1", "mr": {"id": "x!1"}, "desc": "RC → AW", "work": {}})
         self.assertEqual(r["mr"], "adas/mw/adcu/adcu_soc_sw!77")
@@ -896,7 +896,7 @@ void atomApptoCAN_node::Start() { if (rc_node) { rc_node->Start(); } }
 
 class TestBagGate(unittest.TestCase):
     def test_pick_and_evaluate(self):
-        from orchestrator.agents.care.ride import bag_gate as BG
+        from orchestrator.agents.ride import bag_gate as BG
 
         rows = [
             {
@@ -931,7 +931,7 @@ TO = {"mm": {"post_id": "p"}}
 
 class TestMigrateEpic(unittest.TestCase):
     def test_epic_becomes_task_under_it(self):
-        from orchestrator.agents.inbox import aw as AW
+        from orchestrator.agents.chat import aw as AW
 
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
         jira = SimpleNamespace(
@@ -987,7 +987,7 @@ class TestMigrateEpic(unittest.TestCase):
         self.assertEqual([p["kind"] for p in OI.open_list(led, "ADAS-9")], ["aw_formula"])
 
     def test_no_key_creates_task_then_stage1(self):
-        from orchestrator.agents.inbox import aw as AW
+        from orchestrator.agents.chat import aw as AW
 
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
         jira = SimpleNamespace(
@@ -1060,7 +1060,7 @@ class TestPassportFacts(unittest.TestCase):
 
 class TestLockUpdate(unittest.TestCase):
     def test_deps_change_triggers_lock(self):
-        from orchestrator.services.vcs import repo as R
+        from orchestrator.core.services.vcs import repo as R
 
         d = tempfile.mkdtemp()
         _git(d, "init", "-q")
@@ -1091,7 +1091,7 @@ class TestAwTaskRetry(unittest.TestCase):
         import tempfile
         from types import SimpleNamespace
 
-        from orchestrator.agents.inbox import aw as AW
+        from orchestrator.agents.chat import aw as AW
         from orchestrator.core.context import Context, Logger
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings

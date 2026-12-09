@@ -51,7 +51,7 @@ flowchart TD
     CH1 --> T0 & R0 & A0
     JC1 -->|fix / read| A0
 
-    subgraph LAND_["единый путь правки · work.land"]
+    subgraph LAND_["единый путь правки · land.land"]
         L1["dep_pin.sync: пины задачи → сборка head (нет → Later)"] --> L2["land_check: local_lock → pre-commit / clang-format → сборка verify"]
         L2 -.красная.-> L2r(["dev · repair"]) --> L2
         L2 --> L3["commit → push (lease, догон CI-lock) → отчёт по адресу задания"]
@@ -95,7 +95,7 @@ flowchart TD
 
 ## Джобы
 
-Расписание — `config/jobs.yaml`, планировщик — `runtime/loop` (до 4 джоб параллельно, 2 слота модели: фоновым — 1,
+Расписание — `config/jobs.yaml`, планировщик — `core/runtime/loop` (до 4 джоб параллельно, 2 слота модели: фоновым — 1,
 `chat` и `gitlab-chat` — вне очереди). Джобы MR без события ходят только в свои ключи из `wake.*`; полный обход —
 раз в `event_jobs` (мин).
 
@@ -181,7 +181,7 @@ sudo netbird up -m https://vpn.e-kama.com:443   # открыть ссылку SS
 ```bash
 cd ~/atom
 python3 -m unittest discover -s orchestrator/tests -t .        # тесты, офлайн
-python3 -m orchestrator.services.health                     # конфиг, сервисы, модель, свежесть демона
+python3 -m orchestrator.core.services.health                     # конфиг, сервисы, модель, свежесть демона
 docker logs -f orchestrator                                    # лог (или var/orchestrator.log)
 ```
 
@@ -195,7 +195,7 @@ docker logs -f orchestrator                                    # лог (или 
 | `config/verify/`, `config/lock/` | сборка перед push, перегенерация conan lock по репам |
 | `pipelines/` | пайплайны джоб — по модулю-оглавлению: строка потока, порядок, шаги из `agents/` |
 | `docs/style.md` | стиль кода: оглавление → сценарий → стадии, правила в шапке, dataclass со статусом |
-| `agents/` | шаги и исполнители: `inbox/` (входящие), `care/` (MR, тикеты, события), `task/`, `reports/`, `infra/`; `work.py` — правка, коммит, push |
-| `core/`, `runtime/`, `services/` | реестр, ledger, планировщик; адаптеры GitLab/Jira/MM, opencode, MCP (`orcgitlab`, `orcbags`) |
+| `agents/` | сценарии по смыслу: `autofix/` (треды ревью моих MR), `review/` (ревью чужих MR), `ci/` (довести MR до мёржабл), `task/`, `chat/`, `jira/`, `follow/`, `events/`, `open_items/`, `tickets/`, `precheck/`, `ride/`, `node_health/`, `work/` (очередь), `reports/`, `infra/`; `shared/` — общее: посадка правки (`land`), сессия задачи (`session`), промпты, вход от людей |
+| `core/`, `core/runtime/`, `core/services/`, `core/mcp/` | реестр, ledger, планировщик; адаптеры GitLab/Jira/MM, opencode; MCP-серверы (`orcgitlab`, `orcbags`) |
 | `var/` | состояние: `ledger.sqlite3`, лог, `traces/` |
 | `deploy/` | Dockerfile, compose, entrypoint, restart, сторож |

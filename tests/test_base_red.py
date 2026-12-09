@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from orchestrator.services.vcs import build_gate as B
+from orchestrator.core.services.vcs import build_gate as B
 
 ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
@@ -83,7 +83,7 @@ class BaseRedTest(unittest.TestCase):
             mock.patch.object(B, "build_configured", return_value=True),
             mock.patch.object(B, "precommit_fix"),
             mock.patch.object(B, "base_red", return_value=["Smoke.Ivi"]),
-            mock.patch("orchestrator.services.vcs.clang_format.format_changed"),
+            mock.patch("orchestrator.core.services.vcs.clang_format.format_changed"),
         ):
             self.assertEqual(B.land_check({}, "g/pn", self.wt), "")
         self.assertEqual(B.BASE_RED["g/pn"], ["Smoke.Ivi"])

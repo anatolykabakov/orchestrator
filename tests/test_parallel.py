@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from orchestrator.core import Ledger, registry, slots
-from orchestrator.runtime import loop as L
+from orchestrator.core.runtime import loop as L
 
 registry.load_all()  # pipeline джоб резолвится; Runner — заглушка
 
@@ -248,7 +248,7 @@ class TestModelSlots(unittest.TestCase):
         self.assertEqual(order, ["chat", "bg"])
 
     def test_opencode_run_goes_through_global_slot(self):
-        from orchestrator.services.engines.opencode import OpencodeService
+        from orchestrator.core.services.engines.opencode import OpencodeService
 
         cur, peak, mu = [0], [0], threading.Lock()
 
@@ -265,7 +265,7 @@ class TestModelSlots(unittest.TestCase):
         slots.configure(1)
         try:
             svc = OpencodeService()
-            with mock.patch("orchestrator.services.engines.opencode.subprocess.run", fake_run):
+            with mock.patch("orchestrator.core.services.engines.opencode.subprocess.run", fake_run):
                 ts = [threading.Thread(target=svc.ask, args=("q",)) for _ in range(4)]
                 for t in ts:
                     t.start()
@@ -307,7 +307,7 @@ class TestSharedStateThreads(unittest.TestCase):
             led.close()
 
     def test_repo_lock_serializes_threads_and_is_reentrant(self):
-        from orchestrator.services import RepoBusy, repo_lock
+        from orchestrator.core.services import RepoBusy, repo_lock
 
         d = tempfile.mkdtemp(prefix="orc_locks_")
         inside, peak, mu = [0], [0], threading.Lock()

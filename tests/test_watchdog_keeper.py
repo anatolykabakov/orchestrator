@@ -47,13 +47,13 @@ class TestKeeper(unittest.TestCase):
                 {"connected": True, "link": ""},
             ]
         )
-        from orchestrator.services.integrations import mattermost, netbird
+        from orchestrator.core.services.integrations import mattermost, netbird
 
         with (
             mock.patch.object(W, "KEEPER", Path(d) / "k.json"),
             mock.patch.object(netbird, "login", side_effect=lambda **k: next(seq)),
             mock.patch.object(mattermost, "MattermostLive", mm),
-            mock.patch("orchestrator.services.identity.notify_channel", return_value="c1"),
+            mock.patch("orchestrator.core.services.identity.notify_channel", return_value="c1"),
             mock.patch("time.sleep"),
         ):
             self.assertEqual(W.keeper(), 0)

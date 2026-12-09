@@ -4,8 +4,8 @@ import os
 import tempfile
 import unittest
 
-from orchestrator.services import flamegraph
-from orchestrator.services.integrations.confluence import parse_ref, storage_to_text
+from orchestrator.core.services import flamegraph
+from orchestrator.core.services.integrations.confluence import parse_ref, storage_to_text
 
 
 def _svg(frames, total=1000):

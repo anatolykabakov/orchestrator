@@ -9,8 +9,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.core.settings import Settings
-from orchestrator.services.vcs import git as G
-from orchestrator.services.fakes import FakeGitlab
+from orchestrator.core.services.vcs import git as G
+from orchestrator.core.services.fakes import FakeGitlab
 
 
 def sh(cwd, *a):
@@ -46,13 +46,15 @@ class TestIsOwn(unittest.TestCase):
     """27.11 (ревью): ручной клон с локальным автором человека (.orc/ldw) не считается клоном демона."""
 
     def test_only_daemon_email_counts(self):
-        from orchestrator.services.vcs import repo as RP
+        from orchestrator.core.services.vcs import repo as RP
 
         human, daemon = tempfile.mkdtemp(), tempfile.mkdtemp()
         for d, email in ((human, "anatoly@mail.ru"), (daemon, "orc@atom.team")):
             sh(d, "init", "-q")
             sh(d, "config", "user.email", email)
-        with mock.patch("orchestrator.services.identity.git_author", return_value=("orchestrator", "orc@atom.team")):
+        with mock.patch(
+            "orchestrator.core.services.identity.git_author", return_value=("orchestrator", "orc@atom.team")
+        ):
             self.assertFalse(RP._is_own(human))
             self.assertTrue(RP._is_own(daemon))
         self.assertFalse(os.path.exists(os.path.join(human, ".git", RP._OWN_MARK)))
@@ -62,7 +64,7 @@ class TestIsOwn(unittest.TestCase):
 class TestBuildEnv(unittest.TestCase):
     def test_build_gets_no_daemon_secrets(self):
         """27.11 (ревью): сборка гоняет тесты модели — пароли демона в её окружение не попадают."""
-        from orchestrator.services.vcs import repo as RP
+        from orchestrator.core.services.vcs import repo as RP
 
         with mock.patch.dict(os.environ, {"ATOM_MM_PASSWORD": "s3cret", "ORC_PLAIN": "ok"}):
             out = RP._bounded("env", timeout=30, shell=True).stdout
@@ -141,8 +143,8 @@ class TestUntrackIgnored(unittest.TestCase):
     только если файл закоммичен и есть в .gitignore."""
 
     def test_only_tracked_and_ignored_file_is_untracked(self):
-        from orchestrator.agents.inbox.gitlab.fix import untrack_ignored
-        from orchestrator.agents.inbox.gitlab.models import Verdict
+        from orchestrator.agents.autofix.fix import untrack_ignored
+        from orchestrator.agents.autofix.models import Verdict
 
         d = tempfile.mkdtemp()
         sh(d, "init", "-q")
@@ -168,8 +170,8 @@ class TestUntrackIgnored(unittest.TestCase):
 
     def test_human_thread_command_from_why(self):
         """08.12 tlr!61: смешанный тред (git rm + решения владельца) триаж отдаёт human — git rm делаем всё равно."""
-        from orchestrator.agents.inbox.gitlab.fix import untrack_ignored
-        from orchestrator.agents.inbox.gitlab.models import Verdict
+        from orchestrator.agents.autofix.fix import untrack_ignored
+        from orchestrator.agents.autofix.models import Verdict
 
         d = tempfile.mkdtemp()
         sh(d, "init", "-q")
@@ -192,8 +194,8 @@ class TestMergeBuildLock(unittest.TestCase):
     перегенерирует его только для себя и возвращает как в ветке."""
 
     def test_lock_regenerated_for_build_then_restored(self):
-        from orchestrator.agents.care.mr.pipeline import merge as M
-        from orchestrator.services.vcs import build_gate as BG
+        from orchestrator.agents.ci import merge as M
+        from orchestrator.core.services.vcs import build_gate as BG
 
         d = tempfile.mkdtemp()
         sh(d, "init", "-q")
@@ -244,7 +246,7 @@ class TestLocalLock(unittest.TestCase):
         return regen
 
     def test_ci_owned_lock_fresh_for_build_then_restored(self):
-        from orchestrator.services.vcs import build_gate as BG
+        from orchestrator.core.services.vcs import build_gate as BG
 
         d = self._repo()
         with mock.patch.object(BG, "lock_update", side_effect=self._regen(d)):
@@ -254,7 +256,7 @@ class TestLocalLock(unittest.TestCase):
         self.assertEqual(open(os.path.join(d, "conan", "conan.lock")).read(), "old\n")
 
     def test_other_repo_only_on_dependency_change_and_keeps_lock(self):
-        from orchestrator.services.vcs import build_gate as BG
+        from orchestrator.core.services.vcs import build_gate as BG
 
         d = self._repo()
         with mock.patch.object(BG, "lock_update", side_effect=self._regen(d)) as lu:
@@ -267,7 +269,7 @@ class TestLocalLock(unittest.TestCase):
         self.assertEqual(open(os.path.join(d, "conan", "conan.lock")).read(), "new\n")  # в правке
 
     def test_ci_lag_refresh_failure_builds_with_branch_lock(self):
-        from orchestrator.services.vcs import build_gate as BG
+        from orchestrator.core.services.vcs import build_gate as BG
 
         d = self._repo()
         with mock.patch.object(BG, "lock_update", return_value=False):
@@ -381,7 +383,7 @@ class TestRebaseBeforeFix(_Remote):
     """gitlab_comments: ветка MR — на свежий target до правки (как autofix orchestra); конфликт — правим как есть."""
 
     def _rebase(self):
-        from orchestrator.agents.inbox.gitlab.one import _rebase
+        from orchestrator.agents.autofix.one import _rebase
 
         ctx = SimpleNamespace(settings=Settings({}), services=SimpleNamespace(git=self.svc), log=mock.Mock())
         with mock.patch.object(G, "git_authurl", return_value=self.bare):

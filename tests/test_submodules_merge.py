@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.services.vcs import checkout as CO
+from orchestrator.core.services.vcs import checkout as CO
 
 
 def g(*a, cwd=None):

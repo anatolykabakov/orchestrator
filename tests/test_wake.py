@@ -1,4 +1,4 @@
-"""Джобы по событиям (agents/care/wake): watch будит только нужные джобы и только по своей единице."""
+"""Джобы по событиям (agents/events/handlers): watch будит только нужные джобы и только по своей единице."""
 
 import os
 import tempfile
@@ -6,8 +6,8 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.events import wake
-from orchestrator.agents.care.events.handlers import wake_jobs
+from orchestrator.agents.events import wake
+from orchestrator.agents.events.handlers import wake_jobs
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

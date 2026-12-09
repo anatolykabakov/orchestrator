@@ -9,8 +9,8 @@ from unittest import mock
 
 from orchestrator.agents import task as T
 from orchestrator.core.ledger import Ledger
-from orchestrator.services import units
-from orchestrator.services.aw import migration as aw_migration
+from orchestrator.core.services import units
+from orchestrator.core.services.aw import migration as aw_migration
 from orchestrator.tests._task_patch import patch_task
 
 ITEMS = [

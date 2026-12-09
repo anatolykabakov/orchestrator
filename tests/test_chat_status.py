@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.inbox import status
+from orchestrator.agents.shared import status
 from orchestrator.core.context import Logger
 from orchestrator.core.ledger import Ledger
 
@@ -98,7 +98,7 @@ class TestChatStatus(unittest.TestCase):
         """Фоновый ход блок действий не исполняет, кроме attach своих файлов; чужой путь — строкой, ход не падает."""
         from unittest import mock
 
-        from orchestrator.agents.inbox import mm
+        from orchestrator.agents.chat import mm
 
         plots = tempfile.mkdtemp()
         png = os.path.join(plots, "p.png")

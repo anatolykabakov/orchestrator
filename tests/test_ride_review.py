@@ -1,4 +1,4 @@
-"""Разбор бегов наката по задачам (care/ride_review): правки — в MR, правок нет — последний гейт."""
+"""Разбор бегов наката по задачам (agents/ride/ride_review): правки — в MR, правок нет — последний гейт."""
 
 import json
 import os
@@ -8,13 +8,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import services
-from orchestrator.agents.care.tickets import open_items
-from orchestrator.agents.care.ride import ride_review as RR
-from orchestrator.agents.care.tickets import task_review
+from orchestrator.agents import open_items
+from orchestrator.agents.ride import ride_review as RR
+from orchestrator.agents.task import review as task_review
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
+from orchestrator.core.services import units
 
 BAG = "BAG_2026_11_19_09_00_00"
 MR = {"id": "g/adcu!2918", "project": "g/adcu", "title": "RC на AW", "branch": "orc/ADAS-1", "target": "master"}
@@ -84,7 +84,7 @@ class TestRideReview(unittest.TestCase):
             return ["2026.47.4"] if sha == "abc" else []
 
         with (
-            mock.patch("orchestrator.services.bags.catalog", return_value=rows),
+            mock.patch("orchestrator.core.services.bags.catalog", return_value=rows),
             mock.patch.object(RR, "ride_versions", side_effect=versions),
         ):
             items = RR.select(self.ctx(), None)
@@ -114,13 +114,13 @@ class TestRideReview(unittest.TestCase):
         other = {"id": "g/navigation!999", "title": "ADAS-9: nav", "mine": True, "sha": "z"}
         adcu = {"id": "adas/mw/adcu/adcu_soc_sw!5", "title": "ADAS-7: adcu", "mine": True, "sha": "aaa"}
         self.open = [lmb, spec, other, adcu]
-        with mock.patch("orchestrator.agents.care.ride.ride_bot.ride_project", return_value="adas/mw/adcu/adcu_soc_sw"):
+        with mock.patch("orchestrator.agents.ride.ride_bot.ride_project", return_value="adas/mw/adcu/adcu_soc_sw"):
             got = RR.riders(self.ctx(), "2026.47.3")
         self.assertEqual(sorted(got), ["ADAS-52713", "ADAS-7"])
         self.assertEqual([m["id"] for m in got["ADAS-52713"]["mrs"]], [lmb["id"], spec["id"]])
 
     def test_ride_bags_announced_once_in_aw_thread(self):
-        from orchestrator.agents.care.ride import aw_ride
+        from orchestrator.agents.ride import aw_ride
 
         said = []
         aw_ride._save(self.ctx(), "2026.47.4", {"post_id": "root1", "phase": "adcu", "links": {}})
@@ -145,9 +145,9 @@ class TestRideReview(unittest.TestCase):
 
     def _run(self, answer):
         with (
-            mock.patch("orchestrator.services.bags.smoke.smoke", return_value="паспорт"),
-            mock.patch("orchestrator.services.bags.read.env_root", return_value="/r"),
-            mock.patch.object(RR.work, "turn", return_value=(answer, "s")),
+            mock.patch("orchestrator.core.services.bags.smoke.smoke", return_value="паспорт"),
+            mock.patch("orchestrator.core.services.bags.read.env_root", return_value="/r"),
+            mock.patch.object(RR.land, "turn", return_value=(answer, "s")),
         ):
             return RR.run(self.ctx(), {"unit": "ADAS-1", "bag": BAG, "version": "2026.47.4"})
 
@@ -180,7 +180,7 @@ class TestRideReview(unittest.TestCase):
         self.assertTrue(any(p["ref"] == "ride_off:ADAS-1:rc" for p in open_items.items(self.led, "ADAS-1")))
         with (
             mock.patch.object(RR, "_rnc", return_value={"rc": False, "da": True}),
-            mock.patch.object(RR.work, "turn") as turn,
+            mock.patch.object(RR.land, "turn") as turn,
         ):
             r = RR.run(self.ctx(), {"unit": "ADAS-1", "bag": "BAG_2026_11_21_08_00_00", "version": "2026.47.5"})
         self.assertEqual(r["skipped"], "rc")
@@ -199,9 +199,9 @@ class TestRideReview(unittest.TestCase):
         ctx.services.gitlab.cli = SimpleNamespace(json=lambda m, path, body=None: commits)
         passport = "local_map_builder 0.4.14-8-g85ad0240@atom/mr-2918"
         with (
-            mock.patch("orchestrator.services.bags.smoke.smoke", return_value=passport),
-            mock.patch("orchestrator.services.bags.read.env_root", return_value="/r"),
-            mock.patch.object(RR.work, "turn", return_value=({"verdict": "clean", "summary": "ок"}, "s")),
+            mock.patch("orchestrator.core.services.bags.smoke.smoke", return_value=passport),
+            mock.patch("orchestrator.core.services.bags.read.env_root", return_value="/r"),
+            mock.patch.object(RR.land, "turn", return_value=({"verdict": "clean", "summary": "ок"}, "s")),
         ):
             r = RR.run(ctx, {"unit": "ADAS-1", "bag": BAG, "version": "2026.47.4"})
         self.assertEqual(r["stale"], ["g/adcu!2918"])
@@ -213,10 +213,10 @@ class TestRideReview(unittest.TestCase):
         ctx = self.ctx()
         ctx.services.jira = SimpleNamespace(add_comment=lambda key, text, role="": notes.append((key, text)))
         with (
-            mock.patch("orchestrator.services.bags.smoke.smoke", return_value="паспорт"),
-            mock.patch("orchestrator.services.bags.read.env_root", return_value="/r"),
+            mock.patch("orchestrator.core.services.bags.smoke.smoke", return_value="паспорт"),
+            mock.patch("orchestrator.core.services.bags.read.env_root", return_value="/r"),
             mock.patch.object(
-                RR.work, "turn", return_value=({"verdict": "unclear", "summary": "нода не работала"}, "s")
+                RR.land, "turn", return_value=({"verdict": "unclear", "summary": "нода не работала"}, "s")
             ),
         ):
             RR.run(ctx, {"unit": "ADAS-1", "bag": BAG, "version": "2026.47.4"})

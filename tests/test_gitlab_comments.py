@@ -8,13 +8,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import services as stub_services
-from orchestrator.agents.inbox.gitlab.one import gitlab_comments_one
-from orchestrator.agents.inbox.gitlab.triage import norm, render_threads
+from orchestrator.agents.autofix.one import gitlab_comments_one
+from orchestrator.agents.autofix.triage import norm, render_threads
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import FakeGitlab
+from orchestrator.core.services.engines.base import EngineBase
 
 DESC = "Шаг 2 контракта. Сделано: convert.cpp заполняет поле horizon_segment. " * 3
 
@@ -116,7 +116,7 @@ def _mr():
 class TestParse(unittest.TestCase):
     def test_extract_json_skips_braces_in_reasoning(self):
         """ldw!29: рассуждение с `x{true}` и `{}` перед JSON — вердикт не должен теряться (→ human)."""
-        from orchestrator.services.engines.opencode import _extract_json
+        from orchestrator.core.services.engines.opencode import _extract_json
 
         d = _extract_json(
             "поле `bool flag{true}` → `std::optional<bool> flag{}`; см. {см. node.h}\n\n"
@@ -125,14 +125,14 @@ class TestParse(unittest.TestCase):
         self.assertEqual(d["items"][0]["verdict"], "fix")
 
     def test_extract_json_tolerates_missing_last_brace(self):
-        from orchestrator.services.engines.opencode import _extract_json
+        from orchestrator.core.services.engines.opencode import _extract_json
 
         d = _extract_json('итог:\n{"items": [{"n": 1, "verdict": "fix", "task": "a {b}"}]')
         self.assertEqual(d["items"][0]["task"], "a {b}")
 
     def test_extract_json_wrong_closing_bracket(self):
         """rc!1, 26.11: массив закрыт `}` — брался вложенный пункт без items, вердикт fix уходил человеку."""
-        from orchestrator.services.engines.opencode import _extract_json
+        from orchestrator.core.services.engines.opencode import _extract_json
 
         d = _extract_json(
             'Тред ясен.\n{"items": [{"n": 1, "verdict": "fix", "task": "conan build conan -o \\"&:x=True\\" {a}"}}}'
@@ -142,7 +142,7 @@ class TestParse(unittest.TestCase):
 
     def test_extract_json_raw_newlines_in_string(self):
         """Тикет из треда MM: модель пишет переносы строк прямо внутри строки description."""
-        from orchestrator.services.engines.opencode import _extract_json
+        from orchestrator.core.services.engines.opencode import _extract_json
 
         raw = '{"summary": "Доки appware", "description": "Контекст:' + chr(10) + "h3. Шаги" + chr(10) + '* раз"}'
         d = _extract_json(raw)
@@ -150,7 +150,7 @@ class TestParse(unittest.TestCase):
         self.assertIn("h3. Шаги", d["description"])
 
     def test_drop_desc_mentions(self):
-        from orchestrator.agents.inbox.gitlab.describe import drop_desc_mentions
+        from orchestrator.agents.autofix.describe import drop_desc_mentions
 
         self.assertEqual(
             drop_desc_mentions("Верно: line (a.cpp:1). Описание привожу в соответствие."),
@@ -176,7 +176,7 @@ class TestParse(unittest.TestCase):
 
     def test_desc_resent_as_diff_when_bot_edits_it(self):
         """26.11 (52774): бот правит описание после фикса — в следующий ход уходит только изменение."""
-        from orchestrator.agents.inbox.gitlab.describe import desc_for_triage, desc_sent
+        from orchestrator.agents.autofix.describe import desc_for_triage, desc_sent
 
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.db"))
         ctx = SimpleNamespace(ledger=led, dry_run=False)
@@ -234,7 +234,7 @@ class TestFlow(unittest.TestCase):
         gl.me = lambda: "me"
         services = stub_services(engine=oc, gitlab=gl, git=git)
         ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=dry)
-        with mock.patch("orchestrator.agents.work.land_check", return_value=""):
+        with mock.patch("orchestrator.agents.shared.land.land_check", return_value=""):
             return gitlab_comments_one(ctx, gl.mrs[0]), gl
 
     def test_red_build_gets_one_repair_turn(self):
@@ -250,7 +250,7 @@ class TestFlow(unittest.TestCase):
 
         oc = RepairOc()
         checks = iter(["сборка красная — ошибка компиляции: no member SteadyNow", ""])
-        with mock.patch("orchestrator.agents.work.land_check", side_effect=lambda *a, **k: next(checks)):
+        with mock.patch("orchestrator.agents.shared.land.land_check", side_effect=lambda *a, **k: next(checks)):
             gl = FakeGitlab([_mr()])
             gl.me = lambda: "me"
             ctx = Context(
@@ -274,7 +274,7 @@ class TestFlow(unittest.TestCase):
         self.assertFalse([r for r in oc.runs if "Внеси правки" in r["prompt"]])
 
     def test_manual_hold_without_thread_stays(self):
-        from orchestrator.agents.inbox import hold
+        from orchestrator.agents.shared import hold
         from orchestrator.core.context import Context, Logger
 
         ctx = Context(self.settings, stub_services(), self.ledger, Logger(quiet=True), dry_run=False)
@@ -284,7 +284,7 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(hold.active(ctx, {"id": "g/x!1"}), {})
 
     def test_thread_gets_code_around_its_line(self):
-        from orchestrator.agents.inbox.gitlab.triage import render_threads
+        from orchestrator.agents.autofix.triage import render_threads
 
         root = os.path.join(self.tmp, "clone")
         os.makedirs(root)
@@ -332,7 +332,7 @@ class TestFlow(unittest.TestCase):
         }
         other = {"id": "g/lmb!182", "project": "g/lmb", "branch": "orc/ADAS-2", "mine": True, "title": "ADAS-2: x"}
         index = {"mr:g/lmb!182": {"mr": other, "ticket": "ADAS-2", "thread": ""}}
-        with mock.patch("orchestrator.agents.inbox.sessions.catalog", return_value=("", index)):
+        with mock.patch("orchestrator.agents.chat.sessions.catalog", return_value=("", index)):
             out, gl = self._run(DevOpencode(triage=tri), FakeGit(os.path.join(self.tmp, "lmb"), dirty=False))
         reply = {r["thread"]: r["text"] for r in gl.replies}["t2"]
         self.assertTrue(reply.startswith("Взял: lmb!182 — детектор — на часы AppWare."), reply)
@@ -344,7 +344,7 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(payload["items"][0]["to"], {"gl": {"mr": "g/lmb!150", "thread": "t2"}})
         self.assertIn("добавить Ивана", " ".join(v for k, v in self.ledger.states("").items() if "open" in k))
         # 05.12 adcu!3047: «Взял» в тред — ack-нота в ledger, итог работы правит её, а не пишет вторую
-        from orchestrator.agents.inbox import status
+        from orchestrator.agents.shared import status
 
         ack = json.loads(self.ledger.get_state(status.ACK + status.key(status.gl("g/lmb!150", "t2"))) or "{}")
         self.assertTrue(ack.get("ack"))
@@ -367,14 +367,14 @@ class TestFlow(unittest.TestCase):
                 {"n": 3, "verdict": "ignore"},
             ]
         }
-        with mock.patch("orchestrator.agents.inbox.sessions.catalog", return_value=("", self._other_mr_index())):
+        with mock.patch("orchestrator.agents.chat.sessions.catalog", return_value=("", self._other_mr_index())):
             _, gl = self._run(DevOpencode(triage=tri), FakeGit(os.path.join(self.tmp, "lmb")))
         reply = {r["thread"]: r["text"] for r in gl.replies}["t1"]
         self.assertTrue(reply.startswith("Поправил в 1234567890ab"), reply)
         self.assertIn("Взял: lmb!182 — убрать флаг", reply)
         q = self.ledger.work_items("queued")
         self.assertEqual([json.loads(r["payload"])["mr"]["id"] for r in q], ["g/lmb!182"])
-        from orchestrator.agents.inbox import status
+        from orchestrator.agents.shared import status
 
         # «Поправил…» — не ack: итог работы в lmb!182 придёт отдельной нотой, а не затрёт эту
         self.assertFalse(self.ledger.get_state(status.ACK + status.key(status.gl("g/lmb!150", "t1"))))
@@ -390,14 +390,14 @@ class TestFlow(unittest.TestCase):
                 },
             ]
         }
-        with mock.patch("orchestrator.agents.inbox.sessions.catalog", return_value=("", self._other_mr_index())):
+        with mock.patch("orchestrator.agents.chat.sessions.catalog", return_value=("", self._other_mr_index())):
             oc = DevOpencode(triage=tri, fix={"addressed": [], "skipped": []})
             self._run(oc, FakeGit(os.path.join(self.tmp, "lmb")))
         self.assertEqual(self.ledger.work_items("queued"), [])
 
     def test_owner_reply_in_handed_thread_is_a_decision(self):
         """Тред отдали мне (human) → мой ответ в нём — решение: снова триаж с пометкой ⚑, ответ демона в тред."""
-        from orchestrator.agents.inbox.gitlab.queue import actionable
+        from orchestrator.agents.autofix.queue import actionable
 
         mr = _mr()
         for i, t in enumerate(mr["threads"], 1):
@@ -407,7 +407,7 @@ class TestFlow(unittest.TestCase):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
         services = stub_services(engine=DevOpencode(), gitlab=gl, git=git)
         ctx = Context(self.settings, services, self.ledger, Logger(quiet=True), dry_run=False)
-        with mock.patch("orchestrator.agents.work.land_check", return_value=""):
+        with mock.patch("orchestrator.agents.shared.land.land_check", return_value=""):
             gitlab_comments_one(ctx, gl.mrs[0])  # TRIAGE: t2 — human
         t2 = gl.mrs[0]["threads"][1]
         self.assertEqual(self.ledger.get_state("fc.human.g/lmb!150#t2"), "n2")
@@ -418,14 +418,14 @@ class TestFlow(unittest.TestCase):
 
         oc = DevOpencode(triage={"items": [{"n": 1, "verdict": "answer", "reply": "Убрал."}]})
         ctx.services.engine = oc
-        with mock.patch("orchestrator.agents.work.land_check", return_value=""):
+        with mock.patch("orchestrator.agents.shared.land.land_check", return_value=""):
             gitlab_comments_one(ctx, gl.mrs[0])
         self.assertIn("⚑ тред отдавался владельцу", oc.runs[0]["prompt"])
         self.assertEqual(gl.replies[-1]["thread"], "t2")
         self.assertEqual(self.ledger.get_state("fc.human.g/lmb!150#t2"), "")  # решение выполнено
 
     def test_owner_reply_in_ordinary_thread_stays_answered(self):
-        from orchestrator.agents.inbox.gitlab.queue import actionable
+        from orchestrator.agents.autofix.queue import actionable
 
         mr = _mr()
         mr["threads"] = [
@@ -439,9 +439,9 @@ class TestFlow(unittest.TestCase):
     def test_owner_command_buried_by_status_reply_is_pending(self):
         """07.12 tsr!82: «Убери так же в tlr» ждало занятую сессию, затем итог прошлого задания (роль chat) встал
         последним — тред считался отвеченным. Неразобранная команда держит тред до ответа правок по ревью."""
-        from orchestrator.agents.inbox.gitlab.queue import actionable
-        from orchestrator.agents.inbox.gitlab.threads import mark_seen
-        from orchestrator.services.disclosure import mark
+        from orchestrator.agents.autofix.queue import actionable
+        from orchestrator.agents.autofix.threads import mark_seen
+        from orchestrator.core.services.disclosure import mark
 
         mr = _mr()
         reply = mark("Поправил в abc: убрал флаг.", "fix_comments")
@@ -477,10 +477,10 @@ class TestFlow(unittest.TestCase):
     def test_handed_thread_retriaged_after_new_commit(self):
         """08.12 tlr!61: тред отдан мне (human), потом в MR новый коммит закрыл вопрос — тред снова в триаж,
         закэшированный вердикт не берётся; без нового коммита — тихо."""
-        from orchestrator.agents.inbox.gitlab.queue import actionable
-        from orchestrator.agents.inbox.gitlab.threads import handed_key, head_key, mark_seen
-        from orchestrator.agents.inbox.gitlab.triage import cached_verdicts, store_verdicts
-        from orchestrator.agents.inbox.gitlab.models import Verdict
+        from orchestrator.agents.autofix.queue import actionable
+        from orchestrator.agents.autofix.threads import handed_key, head_key, mark_seen
+        from orchestrator.agents.autofix.triage import cached_verdicts, store_verdicts
+        from orchestrator.agents.autofix.models import Verdict
 
         mr = _mr()
         mr["sha"] = "aaa"
@@ -626,7 +626,7 @@ class TestFlow(unittest.TestCase):
 
     def test_dry_writes_nothing_and_resets(self):
         git = FakeGit(os.path.join(self.tmp, "lmb"))
-        with mock.patch("orchestrator.agents.work.dry_patch") as dry_patch:
+        with mock.patch("orchestrator.agents.shared.land.dry_patch") as dry_patch:
             out, gl = self._run(DevOpencode(), git, dry=True)
         self.assertEqual(gl.replies, [])
         self.assertNotIn("g/lmb!150", gl.descriptions)
@@ -668,8 +668,8 @@ class TestVerdictCache(unittest.TestCase):
     """Сорвавшаяся попытка (push/прокси) — повтор без триажа, пока в треде нет новых реплик."""
 
     def test_cache_hit_until_new_reply(self):
-        from orchestrator.agents.inbox.gitlab.triage import cached_verdicts, store_verdicts
-        from orchestrator.agents.inbox.gitlab.models import Verdict
+        from orchestrator.agents.autofix.triage import cached_verdicts, store_verdicts
+        from orchestrator.agents.autofix.models import Verdict
 
         tmp = tempfile.mkdtemp(prefix="vc_")
         ctx = Context(
@@ -687,7 +687,7 @@ class TestVerdictCache(unittest.TestCase):
 
 class TestVoices(unittest.TestCase):
     def test_answered_by_voice(self):
-        from orchestrator.agents.inbox.gitlab.queue import is_answered
+        from orchestrator.agents.autofix.queue import is_answered
 
         self.assertTrue(is_answered({"last_voice": "ai:fix_comments"}, "me"))
         self.assertFalse(is_answered({"last_voice": "me"}, "me"))  # мой ответ без подписи — реагируем
@@ -702,8 +702,8 @@ if __name__ == "__main__":
 
 class CommitMsgTest(unittest.TestCase):
     def test_lists_threads(self):
-        from orchestrator.agents.inbox.gitlab.fix import commit_msg
-        from orchestrator.agents.inbox.gitlab.models import Verdict
+        from orchestrator.agents.autofix.fix import commit_msg
+        from orchestrator.agents.autofix.models import Verdict
 
         threads = [{"path": "a.cpp", "line": 3, "author": "zein"}, {"author": "ivan"}]
         threads = [Verdict(thread=t, n=n) for n, t in enumerate(threads, 1)]

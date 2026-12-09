@@ -6,13 +6,13 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.tickets import close as C
-from orchestrator.agents.care.tickets import task_review as R
+from orchestrator.agents.tickets import close as C
+from orchestrator.agents.task import review as R
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab, FakeJira
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import FakeGitlab, FakeJira
+from orchestrator.core.services.engines.base import EngineBase
 
 DESC = (
     "Что сделать:\n* актуализировать существующую доку по appware: параметр менеджер\n"
@@ -83,10 +83,10 @@ class TestTaskReview(unittest.TestCase):
         p = {"ticket": "ADAS-7", "mr": _mr(1, "opened"), "tasks": [[1, {"task": "доки параметров"}]]}
         done = {1: {"summary": "доки", "result": ""}}
         with (
-            mock.patch.object(R.work, "foreign_recent", return_value=[]),
+            mock.patch.object(R.land, "foreign_recent", return_value=[]),
             mock.patch.object(R, "open_task_session", return_value=("ses", "")),
             mock.patch.object(R, "save_session"),
-            mock.patch.object(R.work, "execute", return_value=(done, {}, "abc1234", True, "ses", False)) as ex,
+            mock.patch.object(R.land, "execute", return_value=(done, {}, "abc1234", True, "ses", False)) as ex,
         ):
             got = R.fill_gaps(ctx, p)
         self.assertEqual(got, {"ticket": "ADAS-7", "status": "done", "done": 1, "left": 0})
@@ -103,10 +103,10 @@ class TestTaskReview(unittest.TestCase):
         p = {"ticket": "ADAS-7", "mr": _mr(1, "opened"), "tasks": [[1, {"task": "доки параметров"}]]}
         done = {1: {"summary": "доки уже есть", "result": ""}}
         with (
-            mock.patch.object(R.work, "foreign_recent", return_value=[]),
+            mock.patch.object(R.land, "foreign_recent", return_value=[]),
             mock.patch.object(R, "open_task_session", return_value=("ses", "")),
             mock.patch.object(R, "save_session"),
-            mock.patch.object(R.work, "execute", return_value=(done, {}, "", None, "ses", False)),
+            mock.patch.object(R.land, "execute", return_value=(done, {}, "", None, "ses", False)),
         ):
             got = R.fill_gaps(ctx, p)
         self.assertEqual(got, {"ticket": "ADAS-7", "status": "done", "done": 1, "left": 0})
@@ -199,7 +199,7 @@ class TestTaskReview(unittest.TestCase):
         self.assertFalse(any("закрыть?" in r for r in ctx.reports))
 
     def test_ticket_mrs_cached_between_jobs(self):
-        from orchestrator.agents.care.tickets.ticket_mrs import all_mrs
+        from orchestrator.agents.shared.ticket_mrs import all_mrs
 
         calls = []
         self.gl.mrs_for_ticket = lambda key, repo=None, state="opened": calls.append(key) or [_mr(1, "opened")]
@@ -218,7 +218,7 @@ class TestRetry429(unittest.TestCase):
         import io
         import urllib.error
         from unittest import mock
-        from orchestrator.services.gitlab_api import base
+        from orchestrator.core.services.gitlab_api import base
 
         n = {"k": 0}
 
@@ -346,8 +346,8 @@ class TestTaskReplySummary(unittest.TestCase):
     def test_short(self):
         from unittest import mock
 
-        from orchestrator.agents.inbox import mm_work
-        from orchestrator.services import identity
+        from orchestrator.agents.chat import mm_work
+        from orchestrator.core.services import identity
 
         t = "[ADAS-52978]: Python user guide"
         det = [
@@ -411,7 +411,7 @@ class TestEventDriven(unittest.TestCase):
         import time as _t
         from types import SimpleNamespace
 
-        from orchestrator.agents.care.events import wake
+        from orchestrator.agents.events import wake
         from orchestrator.core.context import Context, Logger
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings

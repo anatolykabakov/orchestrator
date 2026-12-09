@@ -7,13 +7,13 @@ import os
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from .core import Context, Ledger, Logger, Settings, registry, slots
-from .core.settings import validate
-from .services import disclosure
-from .services.engines.opencode import FakeOpencode
-from .services.fakes import FakeGitlab, FakeJira, FakeMattermost
-from .services.identity import settings as load_settings
-from .services.runbooks import Runbooks
+from orchestrator.core import Context, Ledger, Logger, Settings, registry, slots
+from orchestrator.core.settings import validate
+from orchestrator.core.services import disclosure
+from orchestrator.core.services.engines.opencode import FakeOpencode
+from orchestrator.core.services.fakes import FakeGitlab, FakeJira, FakeMattermost
+from orchestrator.core.services.identity import settings as load_settings
+from orchestrator.core.services.runbooks import Runbooks
 
 _HERE = os.path.dirname(__file__)
 
@@ -42,7 +42,7 @@ def build_environment(state_dir: str, quiet: bool = False, live: bool = False) -
     services.runbooks = Runbooks(settings.get("runbooks", {}), base_dir=_HERE)
     services.usecase_runbooks = Runbooks(settings.get("usecase_runbooks", {}), base_dir=_HERE)
     if live:  # редактор: ход «перепиши для человека» перед публикацией в GitLab/Jira
-        from .agents import editor
+        from orchestrator.agents.shared import editor
 
         disclosure.POLISH = editor.make(settings, services.engine)
 
@@ -51,10 +51,10 @@ def build_environment(state_dir: str, quiet: bool = False, live: bool = False) -
 
 
 def _live_services(settings, log) -> SimpleNamespace:
-    from .services.gitlab_api.live import GitlabLive
-    from .services.integrations.jira import JiraLive
-    from .services.integrations.mattermost import MattermostLive
-    from .services.vcs.git import GitService
+    from orchestrator.core.services.gitlab_api.live import GitlabLive
+    from orchestrator.core.services.integrations.jira import JiraLive
+    from orchestrator.core.services.integrations.mattermost import MattermostLive
+    from orchestrator.core.services.vcs.git import GitService
 
     gitlab = GitlabLive()
     return SimpleNamespace(
@@ -70,10 +70,10 @@ def _engine(settings, log):
     """Движок ходов модели — settings `engine`: opencode (по умолчанию) или claude (Claude Code)."""
     timeout = int(settings.get("coder.timeout", 3000))
     if settings.get("engine", "opencode") == "claude":
-        from .services.engines.claude_code import ClaudeCodeService
+        from orchestrator.core.services.engines.claude_code import ClaudeCodeService
 
         return ClaudeCodeService(model=settings.get("claude.model") or None, timeout=timeout, log=log)
-    from .services.engines.opencode import OpencodeService
+    from orchestrator.core.services.engines.opencode import OpencodeService
 
     return OpencodeService(
         model=settings.get("coder.opencode_model", "local-server/halogen-qwen3.8-flash-next"),

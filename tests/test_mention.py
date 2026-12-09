@@ -1,4 +1,4 @@
-"""Упоминания меня другими в MM (inbox/mention): маршрут → триаж в сессии → ответ / work / к тебе / тишина."""
+"""Упоминания меня другими в MM (agents/chat/mention): маршрут → триаж в сессии → ответ / work / к тебе / тишина."""
 
 import os
 import tempfile
@@ -7,13 +7,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import gitlab as stub_gitlab
-from orchestrator.agents.inbox import act, status
-from orchestrator.agents.inbox import mention as MN
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.shared import act, status
+from orchestrator.agents.chat import mention as MN
+from orchestrator.agents.chat import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services.engines.base import EngineBase
 
 MR = {
     "id": "adas/infra/smoke!33",
@@ -82,7 +82,7 @@ class TestMention(unittest.TestCase):
             return MM.handle_one(ctx, MSG)
 
     def test_catalog_lists_mrs_and_tasks(self):
-        from orchestrator.agents.inbox import sessions
+        from orchestrator.agents.chat import sessions
 
         text, index = sessions.catalog(self.ctx([]))
         self.assertIn("- mr:adas/infra/smoke!33 — sysmetrics sync (ветка fix/x)", text)
@@ -120,7 +120,7 @@ class TestMention(unittest.TestCase):
         # но вопрос не теряем — «к тебе»
         msg = dict(MSG, post_id="p9", text="@anatoly.kabakov а не решается ли всё переходом на SteadyNow()?")
         with (
-            mock.patch("orchestrator.services.identity.login", return_value="anatoly.kabakov"),
+            mock.patch("orchestrator.core.services.identity.login", return_value="anatoly.kabakov"),
             mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
             mock.patch.object(act, "save_session"),
         ):
@@ -221,7 +221,7 @@ class TestMention(unittest.TestCase):
             mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
             mock.patch.object(act, "save_session"),
             mock.patch.object(
-                act.work,
+                act.land,
                 "execute",
                 return_value=(
                     {1: {"summary": "сравнение по последней строке.", "result": ""}},
@@ -248,7 +248,7 @@ class TestMention(unittest.TestCase):
             mock.patch.object(act, "open_task_session", return_value=("sid0", "")),
             mock.patch.object(act, "save_session"),
             mock.patch.object(
-                act.work, "execute", return_value=({1: {"summary": "s", "result": ""}}, {}, "", False, "s", False)
+                act.land, "execute", return_value=({1: {"summary": "s", "result": ""}}, {}, "", False, "s", False)
             ),
         ):
             out = act.run_work(ctx, p)

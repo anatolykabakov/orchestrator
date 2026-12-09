@@ -3,12 +3,12 @@ skipped, демон откатывал готовые тесты. partial: за�
 
 import unittest
 
-from orchestrator.agents import work
+from orchestrator.agents.shared import land
 
 
 class TestPartial(unittest.TestCase):
     def test_partial_lands_with_left_in_summary(self):
-        done, skipped = work.parse_report(
+        done, skipped = land.parse_report(
             {
                 "addressed": [],
                 "partial": [{"n": 1, "summary": "добавил тесты cap_trimmed_m_.", "left": "A/B: нет корпуса"}],
@@ -19,7 +19,7 @@ class TestPartial(unittest.TestCase):
         self.assertEqual(done[1]["summary"], "добавил тесты cap_trimmed_m_. Не сделано: A/B: нет корпуса")
 
     def test_skipped_and_addressed_win_over_partial(self):
-        done, skipped = work.parse_report(
+        done, skipped = land.parse_report(
             {"skipped": [{"n": 1, "reason": "нельзя"}], "partial": [{"n": 1, "summary": "x"}, {"n": 2, "summary": ""}]}
         )
         self.assertEqual((done, skipped), ({}, {1: "нельзя"}))

@@ -8,13 +8,13 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.tickets import lessons as L
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.task import lessons as L
+from orchestrator.agents.chat import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeJira
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import FakeJira
+from orchestrator.core.services.engines.base import EngineBase
 
 
 class Eng(EngineBase):

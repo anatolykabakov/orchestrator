@@ -2,7 +2,7 @@
 
 import unittest
 
-from orchestrator.agents.care.mr.precheck import rules
+from orchestrator.agents.precheck.check import rules
 
 DIFF = """--- a/conan/conanfile.py
 +++ b/conan/conanfile.py

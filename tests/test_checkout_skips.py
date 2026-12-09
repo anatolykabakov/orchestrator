@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from orchestrator.services.vcs.checkout import apply_skips
+from orchestrator.core.services.vcs.checkout import apply_skips
 
 GITMODULES = """[submodule "depend/psd_weights"]
 \tpath = depend/psd_weights

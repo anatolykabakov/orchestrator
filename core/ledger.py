@@ -175,7 +175,7 @@ class Ledger:
     def recent_runs(self, limit: int = 20) -> list[dict]:
         return [dict(r) for r in self._q("SELECT * FROM runs ORDER BY started DESC LIMIT ?", (limit,))]
 
-    # --- очередь work (agents/inbox/queue.py) ----------------------------
+    # --- очередь work (agents/work/queue.py) ----------------------------
     def work_enqueue(self, kind: str, key: str, payload: str = "") -> int | None:
         """В очередь (queued). (kind, key) уже был — None: повторно не ставим."""
         with self._lock, self._db:

@@ -6,7 +6,7 @@ import time
 import unittest
 
 from orchestrator.core.ledger import Ledger
-from orchestrator.services.health import job_problems
+from orchestrator.core.services.health import job_problems
 
 
 class TestJobProblems(unittest.TestCase):

@@ -5,7 +5,7 @@ import os
 import re
 import unittest
 
-from orchestrator.agents import prompts
+from orchestrator.agents.shared import prompts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,11 +21,11 @@ def _used_names() -> set[str]:
     for f in glob.glob(os.path.join(prompts._DIR, "*.md")):
         names |= set(re.findall(r"\{p\[([\w.]+)\]\}", open(f, encoding="utf-8").read()))
     # строки действий реестра возможностей: actions.<имя> (agents/capabilities)
-    from orchestrator.agents import capabilities as caps
+    from orchestrator.agents.shared import capabilities as caps
 
     caps.load()
-    # рецепты гейта формулы AW: секции aw.<recipe> (services/aw/migration.formula_gate)
-    src = open(os.path.join(ROOT, "services", "aw", "migration.py"), encoding="utf-8").read()
+    # рецепты гейта формулы AW: секции aw.<recipe> (core/services/aw/migration.formula_gate)
+    src = open(os.path.join(ROOT, "core", "services", "aw", "migration.py"), encoding="utf-8").read()
     names |= {
         f"aw.{r}"
         for r in re.findall(r'"recipe":\s*"(\w+)"', src) + re.findall(r'"(contract_oracle|contract)" if moved', src)
@@ -198,7 +198,7 @@ class TestDecisions(unittest.TestCase):
     ]
 
     def test_once_per_session_and_near_files_in_detail(self):
-        from orchestrator.agents import prompts as P
+        from orchestrator.agents.shared import prompts as P
 
         ctx = self._ctx()
         block, kinds = P.decisions_once(ctx, "ses1", self.LOG, ["src/aw_parameters.hpp"])

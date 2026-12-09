@@ -9,15 +9,15 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import gitlab as stub_gitlab
-from orchestrator.agents.inbox import act
-from orchestrator.agents.inbox import jira as JC
-from orchestrator.agents.inbox import queue as Q
+from orchestrator.agents.shared import act
+from orchestrator.agents.jira import comments as JC
+from orchestrator.agents.work import queue as Q
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeJira
-from orchestrator.services.disclosure import mark
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import FakeJira
+from orchestrator.core.services.disclosure import mark
+from orchestrator.core.services.engines.base import EngineBase
 
 NOW = time.time()
 
@@ -126,7 +126,7 @@ class TestJiraComments(unittest.TestCase):
 
     def test_busy_task_session_is_skipped_and_woken(self):
         """27.11 (ревью): идёт task.run — не висеть на локе сессии задачи часами; тикет — на следующий прогон."""
-        from orchestrator.agents.care.events import wake
+        from orchestrator.agents.events import wake
         from orchestrator.core.errors import SkipItem
 
         ctx = self._ctx(Eng([]))
@@ -247,7 +247,7 @@ class TestJiraComments(unittest.TestCase):
             mock.patch.object(JC, "open_task_session", return_value=("ses_t", "")),
             mock.patch.object(act, "open_task_session", return_value=("ses_t", "")),
             mock.patch.object(JC, "_ticket_mrs", return_value=[mr]),
-            mock.patch("orchestrator.agents.work.land", return_value=(True, "abc123def456")) as land,
+            mock.patch("orchestrator.agents.shared.land.land", return_value=(True, "abc123def456")) as land,
         ):
             out = JC.handle_one(ctx, JC.poll(ctx, None)[0])
             _drain(ctx)
@@ -314,7 +314,7 @@ class TestJiraComments(unittest.TestCase):
         self.assertEqual(eng.agents, ["orc-reader"])  # в триаже — только ход триажа
 
     def test_autonomy_table_applies_to_jira(self):
-        """Общая политика (inbox/act): анализ по чужому комментарию — по рамкам «спросить» → к тебе, не в очередь."""
+        """Общая политика (agents/shared/act): анализ по чужому комментарию — по рамкам «спросить» → к тебе, не в очередь."""
         eng = Eng(
             [{"n": 1, "verdict": "work", "task": "беги"}, {"n": 2, "verdict": "ignore"}, {"n": 3, "verdict": "ignore"}]
         )

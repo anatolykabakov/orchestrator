@@ -7,7 +7,7 @@ from unittest import mock
 
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import health
+from orchestrator.core.services import health
 
 
 class HealthTest(unittest.TestCase):
@@ -22,10 +22,11 @@ class HealthTest(unittest.TestCase):
         led.start_run("r1", "gitlab-comments", "gitlab_comments", "interval", False)  # 2 ч назад
         with (
             mock.patch.object(health, "_model_url", side_effect=OSError("нет конфига")),
-            mock.patch("orchestrator.services.GitlabLive", side_effect=RuntimeError("нет токена")),
-            mock.patch("orchestrator.services.integrations.jira.JiraLive", side_effect=RuntimeError("нет сети")),
+            mock.patch("orchestrator.core.services.GitlabLive", side_effect=RuntimeError("нет токена")),
+            mock.patch("orchestrator.core.services.integrations.jira.JiraLive", side_effect=RuntimeError("нет сети")),
             mock.patch(
-                "orchestrator.services.integrations.mattermost.MattermostLive", side_effect=RuntimeError("нет сети")
+                "orchestrator.core.services.integrations.mattermost.MattermostLive",
+                side_effect=RuntimeError("нет сети"),
             ),
         ):
             res = {n: ok for n, ok, _ in health.run_checks(Settings({}), state, stale_after=60)}
@@ -37,10 +38,10 @@ class HealthTest(unittest.TestCase):
     def test_change_me_and_missing_ledger(self):
         st = Settings({"user": {"login": "CHANGE_ME"}})
         with (
-            mock.patch("orchestrator.services.GitlabLive", side_effect=RuntimeError("офлайн")),
-            mock.patch("orchestrator.services.integrations.jira.JiraLive", side_effect=RuntimeError("офлайн")),
+            mock.patch("orchestrator.core.services.GitlabLive", side_effect=RuntimeError("офлайн")),
+            mock.patch("orchestrator.core.services.integrations.jira.JiraLive", side_effect=RuntimeError("офлайн")),
             mock.patch(
-                "orchestrator.services.integrations.mattermost.MattermostLive", side_effect=RuntimeError("офлайн")
+                "orchestrator.core.services.integrations.mattermost.MattermostLive", side_effect=RuntimeError("офлайн")
             ),
             mock.patch.object(health, "_model_url", side_effect=OSError("офлайн")),
         ):

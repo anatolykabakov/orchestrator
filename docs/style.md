@@ -1,7 +1,7 @@
 # Стиль кода
 
 Цель одна: открыл файл и сразу понял, что он делает, в каком порядке и почему ему можно доверять.
-Образец — `pipelines/gitlab_comments.py` → `agents/inbox/gitlab/one.py`.
+Образец — `pipelines/gitlab_comments.py` → `agents/autofix/one.py`.
 
 ## 1. Три уровня чтения
 

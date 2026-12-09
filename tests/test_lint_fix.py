@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.mr import lint as L
+from orchestrator.agents.ci import lint as L
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -39,9 +39,9 @@ class TestLintFix(unittest.TestCase):
                 f.write("\n")
 
         with (
-            mock.patch("orchestrator.services.vcs.repo.precommit_fix", side_effect=fake_precommit),
-            mock.patch.object(L.work, "commit", return_value=["params.json"]) as commit,
-            mock.patch.object(L.work, "push", return_value="abc"),
+            mock.patch("orchestrator.core.services.vcs.repo.precommit_fix", side_effect=fake_precommit),
+            mock.patch.object(L.land, "commit", return_value=["params.json"]) as commit,
+            mock.patch.object(L.land, "push", return_value="abc"),
         ):
             files = L._lint_fix_locked(self.ctx, MR)
         self.assertEqual(files, ["params.json"])

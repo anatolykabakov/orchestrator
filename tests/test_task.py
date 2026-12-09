@@ -7,14 +7,15 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import gitlab as stub_gitlab, services as stub_services
+from orchestrator.agents.shared import land as shared_land
 from orchestrator.agents import task as T
-from orchestrator.agents import work as W
+from orchestrator.agents.shared import land as W
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab, FakeJira, FakeMattermost
+from orchestrator.core.services import FakeGitlab, FakeJira, FakeMattermost
 from orchestrator.tests._task_patch import patch_task
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services.engines.base import EngineBase
 
 TICKET = {
     "id": "ADAS-1",
@@ -158,7 +159,7 @@ class TestTask(unittest.TestCase):
             patch_task("_checkout", return_value=("/wt", "orc/ADAS-1", "")),
             patch_task("_git", side_effect=lambda wt, *a: " M a.cpp" if a[0] == "status" else "sha"),
             patch_task("land_check", return_value=""),
-            mock.patch.object(T.work, "push_branch_mr", return_value=("pushed", "g/lmb!8")) as push,
+            mock.patch.object(shared_land, "push_branch_mr", return_value=("pushed", "g/lmb!8")) as push,
             patch_task("repo_dir", return_value="lmb"),
         ):
             T.task_one(ctx, {"id": "ADAS-1"})
@@ -408,7 +409,7 @@ class TestPrefetch(unittest.TestCase):
         }
         ctx = Context(Settings({}), SimpleNamespace(), None, Logger(quiet=True))
         fetched = []
-        with mock.patch("orchestrator.services.bags.BagStore.fetch", side_effect=lambda b, t: fetched.append(b)):
+        with mock.patch("orchestrator.core.services.bags.BagStore.fetch", side_effect=lambda b, t: fetched.append(b)):
             done = T._prefetch_bags(ctx, tk)
         self.assertEqual(
             sorted(fetched), ["BAG_2026_11_10_08_20_29", "BAG_2026_11_10_08_40_29", "BAG_2026_11_10_11_04_49"]
@@ -427,7 +428,7 @@ class TestTaskPipeline(unittest.TestCase):
 
     def _run(self, settings, jira):
         from orchestrator.core import registry
-        from orchestrator.runtime import Runner
+        from orchestrator.core.runtime import Runner
 
         oc = Oc({"analysis": "a", "steps": [], "needs": "", "jira_comment": "ответ"})
         services = SimpleNamespace(engine=oc, gitlab=FakeGitlab([]), git=None, jira=jira, mattermost=FakeMattermost())
@@ -472,7 +473,7 @@ class TestJiraCommentFacts(unittest.TestCase):
 
 class TestTaskReviewUnlanded(unittest.TestCase):
     def test_plan_repo_without_mr_is_a_gap(self):
-        from orchestrator.agents.care.tickets import task_review as TR
+        from orchestrator.agents.task import review as TR
         import json as _j
 
         led = Ledger(":memory:")
@@ -642,7 +643,7 @@ class TestEmptyPlanAndThread(unittest.TestCase):
 
     def test_owner_clarification_in_thread_reaches_task(self):
         from types import SimpleNamespace
-        from orchestrator.agents.inbox import mm_work
+        from orchestrator.agents.chat import mm_work
         from orchestrator.core.settings import Settings
 
         posts = [
@@ -683,8 +684,8 @@ class TestFinishNow(unittest.TestCase):
             ledger=SimpleNamespace(path="/tmp/l.sqlite3"),
         )
         with (
-            mock.patch.object(T.work, "workspace", return_value="/tmp"),
-            mock.patch.object(T.work.prompts, "text", return_value="ИТОГ"),
+            mock.patch.object(shared_land, "workspace", return_value="/tmp"),
+            mock.patch.object(shared_land.prompts, "text", return_value="ИТОГ"),
         ):
             data, sid = T.turn(ctx, "план", sid="", agent="r", tag="plan", eng=SimpleNamespace(run_json=run_json))
         self.assertEqual(data, {"steps": [], "needs": "x"})

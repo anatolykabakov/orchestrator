@@ -1,4 +1,4 @@
-"""Открытые пункты / пререквизиты задач (care/open_items) и task_wait.remember: needs плана → чего ждём → проверка → продолжение задачи."""
+"""Открытые пункты / пререквизиты задач (agents/open_items) и task_wait.remember: needs плана → чего ждём → проверка → продолжение задачи."""
 
 import json
 import os
@@ -8,13 +8,13 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.tickets import open_items as P
-from orchestrator.agents.care.tickets.open_items import one as P1
-from orchestrator.agents.care.tickets import task_wait as TW
+from orchestrator.agents import open_items as P
+from orchestrator.agents.open_items import one as P1
+from orchestrator.agents.task import wait as TW
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
+from orchestrator.core.services import units
 
 
 class _Gl:
@@ -56,7 +56,7 @@ class TestPrereqs(unittest.TestCase):
         return [P1.check(self.ctx, it) for it in P1.select(self.ctx, None)]
 
     def test_needs_to_prereqs(self):
-        with mock.patch("orchestrator.services.facts.packages", return_value={"adas-spec": "adas/adas-spec"}):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value={"adas-spec": "adas/adas-spec"}):
             TW.remember(
                 self.ctx,
                 "ADAS-1",
@@ -66,7 +66,7 @@ class TestPrereqs(unittest.TestCase):
         types = sorted(p["kind"] for p in P.items(self.led, "ADAS-1"))
         self.assertEqual(types, ["answer", "merge", "package", "ride"])
         self.assertEqual(units.wait(self.led, "ADAS-1")[:10], "ждём мержа")
-        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value={}):
             TW.remember(self.ctx, "ADAS-2", "релиз adas/adas-spec!159")
             TW.remember(self.ctx, "ADAS-3", "согласовать формат с командой DA")
         self.assertEqual([p["kind"] for p in P.items(self.led, "ADAS-2")], ["release"])
@@ -75,7 +75,7 @@ class TestPrereqs(unittest.TestCase):
     def test_analysis_and_nothing_blocking_make_no_prereqs(self):
         # 19.11, ADAS-52487: «Ничего блокирующего нет: бэг и топики скачаны…» дало «заезд с фиксом» и пины tsr/tlr
         pk = {"navigation": "g/nav", "tsr": "g/tsr", "tlr": "g/tlr"}
-        with mock.patch("orchestrator.services.facts.packages", return_value=pk):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value=pk):
             TW.remember(self.ctx, "ADAS-1", "Ничего блокирующего нет: бэг и топики скачаны, re-scope на ноды tlr/tsr")
             self.assertEqual(P.items(self.led, "ADAS-1"), [])
             self.assertEqual(units.get(self.led, "ADAS-1", "wait"), {})
@@ -86,7 +86,7 @@ class TestPrereqs(unittest.TestCase):
             self.assertEqual([p["kind"] for p in P.items(self.led, "ADAS-3")], ["manual"])
 
     def test_merge_then_resume_once(self):
-        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value={}):
             TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159")
         self.assertEqual(self.run_check()[0]["closed"], 0)
         self.gl.states["adas/adas-spec!159"] = "merged"
@@ -100,7 +100,7 @@ class TestPrereqs(unittest.TestCase):
 
     def test_mr_closed_without_merge_stops_task_and_asks_me(self):
         # 28.11 (ревью сессий 26.11, ADAS-55324): MR закрыли без мержа — пункт «выполнен», task.resume шёл дальше
-        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value={}):
             TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159")
         self.gl.states["adas/adas-spec!159"] = "closed"
         out = self.run_check()
@@ -110,7 +110,7 @@ class TestPrereqs(unittest.TestCase):
 
     def test_unmerged_keeps_task_stopped_when_another_wait_closes_later(self):
         # ревью 28.11: закрытый «без мержа» пункт не держал задачу — второй дождавшийся пункт ставил task.resume
-        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value={}):
             TW.remember(self.ctx, "ADAS-1", "после мержа adas/adas-spec!159 и adas/appware!387")
         self.gl.states["adas/adas-spec!159"] = "closed"
         self.run_check()
@@ -148,12 +148,12 @@ class TestPrereqs(unittest.TestCase):
 
     def test_old_wait_migrated(self):
         units.put(self.led, "ADAS-9", "wait", {"mrs": ["a/b!1"], "needs": "ждём мержа a/b!1"})
-        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value={}):
             P1.select(self.ctx, None)
         self.assertEqual([p["ref"] for p in P.items(self.led, "ADAS-9")], ["a/b!1"])
 
     def test_needs_cleared(self):
-        with mock.patch("orchestrator.services.facts.packages", return_value={}):
+        with mock.patch("orchestrator.core.services.facts.packages", return_value={}):
             TW.remember(self.ctx, "ADAS-1", "ждём a/b!1")
             TW.remember(self.ctx, "ADAS-1", "")
         self.assertEqual(units.get(self.led, "ADAS-1", "wait"), {})

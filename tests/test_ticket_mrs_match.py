@@ -2,7 +2,7 @@
 
 import unittest
 
-from orchestrator.services.gitlab_api.queries import MrQueriesMixin
+from orchestrator.core.services.gitlab_api.queries import MrQueriesMixin
 
 
 class Cli:

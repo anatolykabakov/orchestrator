@@ -5,13 +5,13 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.mr.pipeline import one as FP
+from orchestrator.agents.ci import one as FP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.runtime.runner import Runner
-from orchestrator.services import FakeGitlab
-from orchestrator.services.fakes import FakeMattermost
+from orchestrator.core.runtime.runner import Runner
+from orchestrator.core.services import FakeGitlab
+from orchestrator.core.services.fakes import FakeMattermost
 
 
 class MM(FakeMattermost):
@@ -115,7 +115,7 @@ class TestDisclosure(unittest.TestCase):
     """Подпись ИИ: «🤖: » в начале + метка роли (GitLab — тег, Jira — anchor, MM — без метки); по метке голоса."""
 
     def test_mark_once_with_role(self):
-        from orchestrator.services.disclosure import mark, role_of
+        from orchestrator.core.services.disclosure import mark, role_of
 
         out = mark("Поправил.", "fix_comments")
         self.assertTrue(out.startswith("🤖: Поправил."))
@@ -125,14 +125,14 @@ class TestDisclosure(unittest.TestCase):
         self.assertEqual(mark(""), "")
 
     def test_block_start_on_own_line(self):
-        from orchestrator.services.disclosure import mark
+        from orchestrator.core.services.disclosure import mark
 
         self.assertTrue(mark("## Что сделано\n- x", "task").startswith("🤖:\n\n## Что сделано"))
         self.assertTrue(mark("h3. Итог", "task", where="jira").startswith("🤖:\n\nh3. Итог"))
 
     def test_legacy_marker_does_not_suppress_signature(self):
         """claude-plugins!4: ответы со старой меткой <!-- orc:fix-comments --> уходили без подписи ИИ."""
-        from orchestrator.services.disclosure import mark, role_of
+        from orchestrator.core.services.disclosure import mark, role_of
 
         out = mark("Поправил.\n<!-- orc:fix-comments -->", "fix_comments")
         self.assertTrue(out.startswith("🤖: "))
@@ -140,7 +140,7 @@ class TestDisclosure(unittest.TestCase):
         self.assertEqual(role_of("x <!-- orc:fix-comments -->"), "fix_comments")  # читаем по-прежнему
 
     def test_voices(self):
-        from orchestrator.services.disclosure import mark, voice
+        from orchestrator.core.services.disclosure import mark, voice
 
         self.assertEqual(voice("zein", "fix it", "me"), "zein")
         self.assertEqual(voice("me", "сам пишу", "me"), "me")
@@ -151,7 +151,7 @@ class TestDisclosure(unittest.TestCase):
         self.assertEqual(voice("me", old, "me"), "ai:review")  # прежний футер
 
     def test_jira_anchor_role(self):
-        from orchestrator.services.disclosure import mark, plain, role_of
+        from orchestrator.core.services.disclosure import mark, plain, role_of
 
         out = mark("Итог", "task", where="jira")
         self.assertEqual(out, "🤖: Итог\n{anchor:orc-role-task}")
@@ -162,7 +162,7 @@ class TestDisclosure(unittest.TestCase):
         self.assertEqual(plain(out), "Итог")
 
     def test_mm_prefix_only(self):
-        from orchestrator.services.disclosure import is_ai, mark
+        from orchestrator.core.services.disclosure import is_ai, mark
 
         out = mark("Завёл задачу ADAS-1", "chat", where="mm")
         self.assertEqual(out, "🤖: Завёл задачу ADAS-1")
@@ -177,7 +177,7 @@ if __name__ == "__main__":
 
 class NotifyChunksTest(unittest.TestCase):
     def test_long_report_is_split_by_lines(self):
-        from orchestrator.runtime.runner import _chunks
+        from orchestrator.core.runtime.runner import _chunks
 
         lines = [f"• тред {i}: " + "x" * 600 for i in range(30)]
         msgs = _chunks("**gitlab-comments**", lines, limit=9000)
@@ -195,7 +195,7 @@ class TestOnceAfterDelivery(unittest.TestCase):
         from orchestrator.core.context import Context, Logger
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings
-        from orchestrator.runtime import runner as RN
+        from orchestrator.core.runtime import runner as RN
 
         class MM(FakeMattermost):
             def __init__(self, fail):
@@ -228,7 +228,7 @@ class TestPendingNotify(unittest.TestCase):
     уведомлением любой джобы, даже без своих строк."""
 
     def test_failed_flag_is_resent_by_next_run(self):
-        from orchestrator.runtime import runner as RN
+        from orchestrator.core.runtime import runner as RN
 
         class MM(FakeMattermost):
             def __init__(self, fail):
@@ -276,7 +276,7 @@ class TestReviewNotifyFixes(unittest.TestCase):
         )
 
     def test_signature_keeps_thread(self):
-        from orchestrator.runtime.notify import signature
+        from orchestrator.core.runtime.notify import signature
 
         a = "❗ к тебе: [тред](https://g/x!1#note_1200202) — триаж: решать тебе"
         b = "❗ к тебе: [тред](https://g/x!1#note_1200209) — триаж: решать тебе"
@@ -287,7 +287,7 @@ class TestReviewNotifyFixes(unittest.TestCase):
         )
 
     def test_signature_marked_after_delivery(self):
-        from orchestrator.runtime import notify as N
+        from orchestrator.core.runtime import notify as N
 
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
         led.set_state("notify.thread.ADAS-1", "root1")
@@ -312,8 +312,8 @@ class TestReviewNotifyFixes(unittest.TestCase):
         self.assertTrue(any("CI красный" in m for m in up.sent))  # после сбоя — не «повтор»
 
     def test_daemon_roots_are_not_commands(self):
-        from orchestrator.agents.inbox.mm import from_daemon as _from_daemon
-        from orchestrator.runtime.notify import _no_mention
+        from orchestrator.agents.chat.mm import from_daemon as _from_daemon
+        from orchestrator.core.runtime.notify import _no_mention
 
         self.assertTrue(_from_daemon("📣 **Оркестратор · 26.11** — сеть\n❗ 13:30 ride-bot: закинь — «@qwen …»"))
         self.assertTrue(_from_daemon("🧵 **ADAS-1** — журнал работы"))

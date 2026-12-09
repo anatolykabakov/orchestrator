@@ -7,7 +7,7 @@
 Мерж и бамп пина закрываются сразу событиями (events), сборки задачи — джобой land; здесь — раз в 30 мин всё.
 """
 
-from orchestrator.agents.care.tickets.open_items import one
+from orchestrator.agents.open_items import one
 from orchestrator.core import ForEach, registry
 
 open_items = registry.pipeline(

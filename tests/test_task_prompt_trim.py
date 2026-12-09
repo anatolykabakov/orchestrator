@@ -59,7 +59,7 @@ class TestMrBranchNote(unittest.TestCase):
         from unittest import mock
 
         from orchestrator.agents.task import plan as P
-        from orchestrator.services.vcs.checkout import RepoBusy
+        from orchestrator.core.services.vcs.checkout import RepoBusy
 
         mr = {"id": "g/nav!5", "title": "ADAS-1: x", "branch": "orc/ADAS-1"}
         ctx = SimpleNamespace(
@@ -78,9 +78,9 @@ class TestMrBranchNote(unittest.TestCase):
 
         with (
             mock.patch.object(P, "_plan_path", return_value="/w/.orc/nav"),
-            mock.patch("orchestrator.agents.taskctx.lockdir", return_value="/tmp"),
-            mock.patch("orchestrator.services.vcs.repo.repo_lock", return_value=Busy()) as lk,
-            mock.patch("orchestrator.services.vcs.net.git_net") as net,
+            mock.patch("orchestrator.agents.shared.session.lockdir", return_value="/tmp"),
+            mock.patch("orchestrator.core.services.vcs.repo.repo_lock", return_value=Busy()) as lk,
+            mock.patch("orchestrator.core.services.vcs.net.git_net") as net,
         ):
             note = P._mr_branch_note(ctx, "ADAS-1", "g/nav")
         self.assertIn("не подтянута", note)
@@ -90,7 +90,7 @@ class TestMrBranchNote(unittest.TestCase):
 
 class TestNudge(unittest.TestCase):
     def test_refusal_is_not_nudged(self):
-        from orchestrator.agents import taskctx
+        from orchestrator.agents.shared import session as taskctx
 
         self.assertTrue(taskctx._refusal('{"skipped": [{"n": 1, "reason": "lock-файл — только CI"}]}'))
         self.assertTrue(taskctx._refusal("Перегенерировать lock нельзя: нет доступа к conan-remote"))

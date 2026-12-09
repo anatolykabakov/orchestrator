@@ -3,7 +3,7 @@ import unittest
 from orchestrator.core import Context, Ledger, Logger
 from orchestrator.core.agent import FunctionAgent
 from orchestrator.core.errors import SkipItem
-from orchestrator.runtime import Runner
+from orchestrator.core.runtime import Runner
 
 
 class TestRunner(unittest.TestCase):

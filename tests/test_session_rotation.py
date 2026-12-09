@@ -7,13 +7,13 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.tests._stubs import services
-from orchestrator.agents import taskctx as T
+from orchestrator.agents.shared import session as T
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services.engines import opencode as OC
-from orchestrator.services import units
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services.engines import opencode as OC
+from orchestrator.core.services import units
+from orchestrator.core.services.engines.base import EngineBase
 
 
 class Eng(EngineBase):

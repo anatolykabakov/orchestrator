@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care import node_health as N
+from orchestrator.agents import node_health as N
 
 
 def line(a0, conf=80, length=30.0):
@@ -77,7 +77,7 @@ class SelectAllBags(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
 
-        from orchestrator.agents.care import node_health as NH
+        from orchestrator.agents import node_health as NH
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings
 
@@ -96,8 +96,8 @@ class SelectAllBags(unittest.TestCase):
         ]
         vers = {"0aca5c9e01ff": [], "1111111111": ["2026.47.3"]}
         with (
-            mock.patch("orchestrator.services.bags.catalog", return_value=rows),
-            mock.patch("orchestrator.agents.care.ride.ride_review.ride_versions", lambda c, b, s: vers[s]),
+            mock.patch("orchestrator.core.services.bags.catalog", return_value=rows),
+            mock.patch("orchestrator.agents.ride.ride_review.ride_versions", lambda c, b, s: vers[s]),
         ):
             out = NH.select(ctx, None)
         out = [o for o in out if o["node"] == "lmb"]  # 24.11: бег выбирается на каждую включённую ноду
@@ -108,7 +108,7 @@ class SelectAllBags(unittest.TestCase):
 
 class EpisodesGap(unittest.TestCase):
     def test_gap_between_bad_frames_splits_episode(self):
-        from orchestrator.agents.care import node_health as NH
+        from orchestrator.agents import node_health as NH
 
         ts = [0, 40, 80, 120_000, 120_040]  # два кадра далеко друг от друга — не одно окно на 2 минуты
         self.assertEqual(NH._episodes(ts, [True] * 5, 1000), [])
@@ -138,7 +138,7 @@ class MeasureCatchesRealBugs(unittest.TestCase):
         return {"host": [mk(l), mk(r)] if n else [{"confi": 0, "curve": {"a0": 0, "length": 0}}] * 2}
 
     def test_silence_and_stuck_lane_are_still_flagged(self):
-        from orchestrator.agents.care import node_health as NH
+        from orchestrator.agents import node_health as NH
 
         raw, lmb = {}, {}
         for i in range(500):  # 20 с по 40 мс, полоса 3,6 м
@@ -161,7 +161,7 @@ class GenericScheme(unittest.TestCase):
     """23.11: общая схема — критерии оркестратора поверх реестра, «не выполнено» в реестре — известно, кадровые метрики."""
 
     def test_overlay_adds_checks_and_registry_unmet_is_known(self):
-        from orchestrator.agents.care.node_health import core
+        from orchestrator.agents.node_health import core
 
         reqs = [
             {"id": "T3", "title": "темп", "check": "source", "status": "unmet"},
@@ -182,7 +182,7 @@ class GenericScheme(unittest.TestCase):
         self.assertEqual(out[1]["checks"][0][4], "оркестратор")
 
     def test_frame_metrics_from_output_fields(self):
-        from orchestrator.agents.care.node_health import lmb as L
+        from orchestrator.agents.node_health import lmb as L
 
         def ln(a0, st=2, typ=2, life=0):
             return {"curve": {"a0": a0, "length": 30.0}, "track_status": st, "type": typ, "color": 1, "life_time": life}
@@ -213,8 +213,8 @@ class FunctionChecks(unittest.TestCase):
     """24.11: критерии функций по сигналам — never / implies, scope, неизвестное значение не «нарушено»."""
 
     def _run(self, c, series):
-        from orchestrator.agents.care.node_health import fn
-        from orchestrator.services.bags.signals import Series
+        from orchestrator.agents.node_health import fn
+        from orchestrator.core.services.bags.signals import Series
 
         ser = {n: Series(r, 2000) for n, r in series.items()}
         ts = sorted({t for s in ser.values() for t in s.t})
@@ -251,8 +251,8 @@ class FunctionChecks2(unittest.TestCase):
     """24.11 (сверка агентами): опора — по реально проверенному; запрещённый прямой переход."""
 
     def _run(self, c, series, stale=2000):
-        from orchestrator.agents.care.node_health import fn
-        from orchestrator.services.bags.signals import Series
+        from orchestrator.agents.node_health import fn
+        from orchestrator.core.services.bags.signals import Series
 
         ser = {n: Series(r, stale) for n, r in series.items()}
         ts = sorted({t for s in ser.values() for t in s.t})
@@ -285,7 +285,7 @@ class ReportGrouping(unittest.TestCase):
         import tempfile
         import time as _t
 
-        from orchestrator.agents.care.node_health import NODES, core
+        from orchestrator.agents.node_health import NODES, core
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings
 
@@ -346,7 +346,7 @@ class ReviewFixes(unittest.TestCase):
     """Ревью 26.11: п.25 (бег без вердиктов — не 🟢), п.23 (бег без GNSS — кэш, не перебор каждые 6 ч)."""
 
     def test_blank_run_is_not_green(self):
-        from orchestrator.agents.care.node_health import core
+        from orchestrator.agents.node_health import core
 
         nd = SimpleNamespace(title="LMB")
         runs = [{"reqs": [{"id": "a", "verdict": "нет данных"}]}, {"reqs": [{"id": "b", "verdict": "ok"}]}]
@@ -361,13 +361,13 @@ class ReviewFixes(unittest.TestCase):
         from unittest import mock
 
         from orchestrator.core.ledger import Ledger
-        from orchestrator.services.bags import BagError
-        from orchestrator.services.bags import fitness as F
+        from orchestrator.core.services.bags import BagError
+        from orchestrator.core.services.bags import fitness as F
 
         led = Ledger(os.path.join(tempfile.mkdtemp(), "l.sqlite3"))
         store = mock.Mock()
         store.return_value.fetch.side_effect = BagError("топика /GNSSInfo нет в скачанном")
-        with mock.patch("orchestrator.services.bags.BagStore", store):
+        with mock.patch("orchestrator.core.services.bags.BagStore", store):
             why, m = F.motion_check(led, "/tmp", "BAG_X")
         self.assertTrue(why and m.get("no_gnss"))
         self.assertTrue(json.loads(led.get_state("bag_fit.BAG_X", ""))["m"]["no_gnss"])

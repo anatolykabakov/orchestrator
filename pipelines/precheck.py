@@ -3,7 +3,7 @@
 мои MR -> cap 5 -> (на MR: проверки) -> отчёт
 """
 
-from orchestrator.agents.care.mr import precheck as P
+from orchestrator.agents.precheck import check as P
 from orchestrator.core import ForEach, Limit, registry
 
 precheck = registry.pipeline(

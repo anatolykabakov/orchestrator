@@ -1,4 +1,4 @@
-"""Накат AW (care/aw_ride): пост в ~adas-aw, гейт MR из треда, ветка appware, MR в накат adcu."""
+"""Накат AW (agents/ride/aw_ride): пост в ~adas-aw, гейт MR из треда, ветка appware, MR в накат adcu."""
 
 import json
 import os
@@ -9,8 +9,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.ride import aw_ride as AW
-from orchestrator.agents.care.ride import ride_bot
+from orchestrator.agents.ride import aw_ride as AW
+from orchestrator.agents.ride import ride_bot
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -110,7 +110,7 @@ class TestGate(_Base):
         едет работой subs (сдвиг ссылки на голову MR), а не squash в adcu."""
         addon = "adas/mw/adcu/ft_project_atom_addon"
         self.mr(346, title="ADAS-55840: пулы DA")
-        with mock.patch("orchestrator.agents.care.ride.ride_pin.sub_paths", return_value={addon: "depend/atom_addon"}):
+        with mock.patch("orchestrator.agents.ride.ride_pin.sub_paths", return_value={addon: "depend/atom_addon"}):
             mr, why = AW.gate(self.ctx(), f"{addon}!346")
         self.assertEqual((why, mr["sub_path"]), ("", "depend/atom_addon"))
         st = {"post": POST, "post_id": "p", "links": {mr["id"]: {"ok": True, "mr": mr, "by": "me"}}}
@@ -125,10 +125,10 @@ class TestGate(_Base):
     def test_appware_public_headers_go_through_abi(self):
         self.mr(7)
         self.gl.changes["7"] = {"changes": [{"new_path": "include/aw/node.h", "diff": "+ int added_member;"}]}
-        with mock.patch.object(AW.work, "turn", return_value=({"compatible": False, "why": "раскладка Node"}, "")):
+        with mock.patch.object(AW.land, "turn", return_value=({"compatible": False, "why": "раскладка Node"}, "")):
             self.assertEqual(AW.gate(self.ctx(), f"{AW.APPWARE}!7")[1], "ABI: раскладка Node")
         self.gl.changes["7"] = {"changes": [{"new_path": "src/node.cpp", "diff": "+x"}]}
-        with mock.patch.object(AW.work, "turn") as turn:
+        with mock.patch.object(AW.land, "turn") as turn:
             self.assertEqual(AW.gate(self.ctx(), f"{AW.APPWARE}!7")[1], "")
             turn.assert_not_called()  # только src — модель не нужна
 
@@ -222,10 +222,10 @@ class TestBranch(_Base):
     def test_squash_per_mr_conflict_dropped(self):
         items = [{"mr": {"id": f"{AW.APPWARE}!{i}", "iid": i, "title": f"MR {i}"}} for i in (1, 2, 3)]
         with (
-            mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=self.base),
-            mock.patch("orchestrator.services.vcs.repo.git_authurl", return_value=None),
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=True),
-            mock.patch("orchestrator.agents.taskctx.lockdir", return_value=self.tmp),
+            mock.patch("orchestrator.core.services.vcs.repo.ensure_repo", return_value=self.base),
+            mock.patch("orchestrator.core.services.vcs.repo.git_authurl", return_value=None),
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=True),
+            mock.patch("orchestrator.agents.shared.session.lockdir", return_value=self.tmp),
             mock.patch.object(AW, "_resolve"),  # модель не разрешила — маркеры остались
         ):
             r = AW.build_branch(self.ctx(), "orc/aw-ride-2026.47.4", items, "AW-1")
@@ -260,7 +260,7 @@ class MergedAppwareGate(unittest.TestCase):
         return SimpleNamespace(services=SimpleNamespace(gitlab=gl), settings={})
 
     def test_merged(self):
-        from orchestrator.agents.care.ride import aw_ride as A
+        from orchestrator.agents.ride import aw_ride as A
 
         mr, why = A.gate(self._ctx("merged"), f"{A.APPWARE}!374")
         self.assertEqual(why, "")
@@ -294,7 +294,7 @@ class TestRideWorksSubmodule(unittest.TestCase):
         }
 
     def test_addon_and_adcu_mr_one_work(self):
-        from orchestrator.agents.care.ride import ride_works as RW
+        from orchestrator.agents.ride import ride_works as RW
 
         addon, adcu = self._mr(self.ADDON, 346), self._mr(ADCU, 2950)
         w = RW.works(self._ctx([addon, adcu]), "")["ADAS-55840"]
@@ -302,7 +302,7 @@ class TestRideWorksSubmodule(unittest.TestCase):
         self.assertEqual(RW.mrs_of(w), [adcu, addon])
 
     def test_red_addon_blocks_work(self):
-        from orchestrator.agents.care.ride import ride_works as RW
+        from orchestrator.agents.ride import ride_works as RW
 
         # MR adcu готов, аддон красный — ждёт вся работа (иначе в накат ушла бы её часть)
         ctx = self._ctx([self._mr(self.ADDON, 346, status="failed"), self._mr(ADCU, 2950)])

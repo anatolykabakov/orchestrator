@@ -6,12 +6,12 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.mr import bump_deps as BD
+from orchestrator.agents.ci import bump_deps as BD
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab
-from orchestrator.services.vcs.git import GitService
+from orchestrator.core.services import FakeGitlab
+from orchestrator.core.services.vcs.git import GitService
 
 MR = {"id": "g/soc!2841", "project": "g/soc", "branch": "mig", "mine": True, "sha": "h", "threads": []}
 SUB = "g/addon"
@@ -203,7 +203,7 @@ if __name__ == "__main__":
 class TestSuccessor(unittest.TestCase):
     def test_rebuilt_branch_head_contains_target(self):
         from orchestrator.core.settings import Settings
-        from orchestrator.services.vcs.git import GitService
+        from orchestrator.core.services.vcs.git import GitService
 
         class Cli:
             def json(self, method, path, body=None):

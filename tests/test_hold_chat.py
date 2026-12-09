@@ -1,4 +1,4 @@
-"""Пауза MR по просьбе в чате (inbox/hold + mm pause/resume): поставить, снять, «паузы нет», чужой MR — отказ,
+"""Пауза MR по просьбе в чате (agents/shared/hold + mm pause/resume): поставить, снять, «паузы нет», чужой MR — отказ,
 решение — блок действий модели."""
 
 import os
@@ -7,9 +7,9 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents import capabilities as caps
-from orchestrator.agents.inbox import actions as A
-from orchestrator.agents.inbox import core, hold, status
+from orchestrator.agents.shared import capabilities as caps
+from orchestrator.agents.chat import actions as A
+from orchestrator.agents.shared import inbox, hold, status
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -46,7 +46,7 @@ class TestHoldChat(unittest.TestCase):
     def setUp(self):
         self.ctx, self.sent = _ctx(), []
         self.ctx.services.mattermost = SimpleNamespace(reply=lambda ch, text, **kw: self.sent.append(text) or "n1")
-        p = mock.patch.object(core, "mark", lambda *a: None)
+        p = mock.patch.object(inbox, "mark", lambda *a: None)
         p.start()
         self.addCleanup(p.stop)
 

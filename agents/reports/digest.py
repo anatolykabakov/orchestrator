@@ -18,9 +18,9 @@ import re
 import time
 from collections import Counter
 
-from orchestrator.agents import prompts
-from orchestrator.agents.care.tickets.ticket_mrs import my_tickets
-from orchestrator.agents.taskctx import (
+from orchestrator.agents.shared import prompts
+from orchestrator.agents.shared.ticket_mrs import my_tickets
+from orchestrator.agents.shared.session import (
     READER,
     delta_note,
     mark_seen,
@@ -31,7 +31,7 @@ from orchestrator.agents.taskctx import (
     tracedir,
     workspace,
 )
-from orchestrator.services.units import when as _when
+from orchestrator.core.services.units import when as _when
 
 # меньше = срочнее
 _URGENCY = {
@@ -232,10 +232,10 @@ def unit_facts(u: dict) -> str:
 
 
 def _journal(ctx, u: dict) -> str:
-    """Свежий журнал работы (services/units: что демон заметил и сделал — «падает у всех», откат пина, факты из
+    """Свежий журнал работы (core/services/units: что демон заметил и сделал — «падает у всех», откат пина, факты из
     тредов) — в факты статус-хода: модель не советует того, что демон уже выяснил (перезапуск CI, который падает
     у всех)."""
-    from orchestrator.services import units as unitstore
+    from orchestrator.core.services import units as unitstore
 
     keys = [u["key"]] if u.get("kind") == "ticket" else []
     keys += [
@@ -409,7 +409,7 @@ def _unit_session(ctx, u: dict, budget: dict) -> str:
     first = mrs[0]["mr"]
     ticket = u["key"] if u["kind"] == "ticket" else parent_ticket(first)
     key = session_key(first, ticket)
-    from orchestrator.agents.taskctx import needs_rotation
+    from orchestrator.agents.shared.session import needs_rotation
 
     if needs_rotation(ctx, key):
         # 26.11 (ревью сессий): статус дня ротировал сессии задач (5 из 22 ротаций за неделю) и форкал историю на
@@ -585,7 +585,7 @@ def _state(ctx, key: str) -> dict:
 
 def tlink(key: str) -> str:
     """Ключ тикета → ссылка Markdown на Jira (дайджест читают в MM — ключ должен кликаться)."""
-    from orchestrator.services import identity
+    from orchestrator.core.services import identity
 
     return f"[{key}]({identity.jira_url().rstrip('/')}/browse/{key})" if key else key
 
@@ -599,7 +599,7 @@ def mlink(r: dict) -> str:
 
 def pipeline_line(ctx, key: str) -> str:
     """Где задача в конвейере (из ledger, без запросов): MR k из n по плану, ревью задачи, выводы анализа."""
-    from orchestrator.services import units as unitstore
+    from orchestrator.core.services import units as unitstore
 
     line = unitstore.pipeline(unitstore.load(ctx.ledger, key))
     return "     ⚙ " + line if line else ""
@@ -611,7 +611,7 @@ def model_health(ctx, hours: int = 24) -> list[str]:
     import json as _json
     import time as _t
 
-    from orchestrator.services.engines.opencode import _turns_log
+    from orchestrator.core.services.engines.opencode import _turns_log
 
     since = _t.time() - hours * 3600
     turns = []
@@ -688,7 +688,7 @@ def job_problems(ctx, hours: int = 24) -> list[str]:
 
 def pending_commands(ctx) -> list[str]:
     """Вопросы демона, ждущие команды в чате: закрыть, перевести в ревью, принять уроки."""
-    from orchestrator.services import units as unitstore
+    from orchestrator.core.services import units as unitstore
 
     out = []
     # мои незакрытые тикеты (кэш jira-close, my_tickets): закрыл руками — вопрос снят (15.11: ADAS-53560, 52766
@@ -719,7 +719,7 @@ def pending_commands(ctx) -> list[str]:
             try:
                 import time
 
-                from orchestrator.agents.care.tickets.lessons import _load
+                from orchestrator.agents.task.lessons import _load
 
                 at = float(_load(os.path.join(d, f)).get("at") or 0)
                 left = at + float(ctx.settings.get("lessons.auto_accept_h", 24)) * 3600 - time.time()
@@ -736,9 +736,9 @@ def render(ctx, units):
     target = ctx.settings.get("digest.notify_channel") or ctx.settings.get("notify.channel")
     mm = ctx.services.mattermost
     if target and mm:
-        from orchestrator.runtime.runner import _chunks
+        from orchestrator.core.runtime.runner import _chunks
 
-        from orchestrator.runtime import notify
+        from orchestrator.core.runtime import notify
 
         lines = text.splitlines()
 
@@ -792,7 +792,7 @@ def compose(ctx, units):
                 if u.get("from_session"):
                     out += _note_lines(u["note"])
     try:  # уборка моих MR: брошенные черновики, без движения, дубли (план, D2)
-        from orchestrator.services.facts import cleanup
+        from orchestrator.core.services.facts import cleanup
 
         tidy = cleanup(ctx.services.gitlab) if ctx.services.gitlab.live else []
     except Exception as e:  # noqa: BLE001 — дайджест без уборки, но не без дайджеста
@@ -801,7 +801,7 @@ def compose(ctx, units):
     if tidy:
         out += ["\n🧹 УБОРКА MR"] + tidy
     try:  # меня упомянули, ответа нет (план, D4)
-        from orchestrator.services.integrations.mm_facts import unanswered_mentions
+        from orchestrator.core.services.integrations.mm_facts import unanswered_mentions
 
         mm = ctx.services.mattermost
         ment = unanswered_mentions(mm)
@@ -813,11 +813,11 @@ def compose(ctx, units):
     for title, fn in (
         (
             "📦 ВЫПУСТИТЬ ТЕГ (смержено, тега нет)",
-            lambda gl: __import__("orchestrator.services.facts", fromlist=["x"]).untagged_merges(gl),
+            lambda gl: __import__("orchestrator.core.services.facts", fromlist=["x"]).untagged_merges(gl),
         ),
         (
             "⏳ ЖДУТ ТОЛЬКО АПРУВА",
-            lambda gl: __import__("orchestrator.services.facts", fromlist=["x"]).review_waiting(gl),
+            lambda gl: __import__("orchestrator.core.services.facts", fromlist=["x"]).review_waiting(gl),
         ),
     ):
         try:
@@ -828,10 +828,10 @@ def compose(ctx, units):
         if lines:
             out += ["\n" + title] + lines
     try:  # гигиена Jira по кэшам (без запросов): статус не по факту, без описания
-        from orchestrator.services.facts import jira_hygiene
+        from orchestrator.core.services.facts import jira_hygiene
 
         tickets = ctx.ledger.get_json("my_tickets", {}).get("tickets") or []
-        from orchestrator.services import units as unitstore
+        from orchestrator.core.services import units as unitstore
 
         tm = {
             t.get("id")
@@ -845,7 +845,7 @@ def compose(ctx, units):
     if hyg:
         out += ["\n🗂 JIRA НЕ ПО ФАКТУ"] + hyg
     try:  # шаги до закрытия моих задач и эпиков (care/close_plan, утром до дайджеста)
-        from orchestrator.agents.care.tickets.close_plan import digest_lines
+        from orchestrator.agents.tickets.close_plan import digest_lines
 
         shown = {u["key"] for u in units if _SECTION[u["bucket"]][0] == "you"}  # уже в «ждут тебя» — не повторяем
         close = digest_lines(ctx.ledger, shown)
@@ -854,8 +854,8 @@ def compose(ctx, units):
         close = []
     if close:
         out += ["\n🎯 ЧТОБЫ ЗАКРЫТЬ (шаги от тебя)"] + close
-    try:  # открытые пункты: «к тебе», ожидания других, что делает демон — самые старые первыми (care/open_items)
-        from orchestrator.agents.care.tickets.open_items import lines as open_lines
+    try:  # открытые пункты: «к тебе», ожидания других, что делает демон — самые старые первыми (agents/open_items)
+        from orchestrator.agents.open_items import lines as open_lines
 
         hang = open_lines(ctx.ledger, 15)
     except Exception as e:  # noqa: BLE001

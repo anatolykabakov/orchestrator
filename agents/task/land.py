@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 import re
 import time
-from orchestrator.services import units
-from orchestrator.services.vcs.repo import dry_patch, land_check, save_patch, stage_all
-from orchestrator.agents import work
-from orchestrator.agents.taskctx import session_key, tracedir
-from orchestrator.services.vcs.repo import git_out as _git
-from orchestrator.services.vcs.repo import git as run_git
+from orchestrator.core.services import units
+from orchestrator.core.services.vcs.repo import dry_patch, land_check, save_patch, stage_all
+from orchestrator.agents.shared import land
+from orchestrator.agents.shared.session import session_key, tracedir
+from orchestrator.core.services.vcs.repo import git_out as _git
+from orchestrator.core.services.vcs.repo import git as run_git
 from orchestrator.agents.task.checkout import discard_worktree, repo_style
 from orchestrator.agents.task.render import mr_body
 from orchestrator.agents.task.sub_bump import sub_bump_mr
@@ -39,7 +39,7 @@ STAGE_GATE = {"contract": ("contract", "contract_bus")}  # ступень → п
 
 def aw_gate_local(ctx, key: str, repo: str, wt: str) -> str:
     """AW-задача: гейт формулы по локальной правке (снимок рабочего дерева коммитом без HEAD) → красное или ''."""
-    from orchestrator.services.aw import migration as aw_migration
+    from orchestrator.core.services.aw import migration as aw_migration
 
     card = units.get(ctx.ledger, key, "aw") or {}
     if repo != aw_migration.PROJECT or not card.get("node"):
@@ -96,7 +96,7 @@ def land_repo(
         return
     if not why and fix_gate is not None:
         why = _gate_turn(ctx, key, repo, wt, fix_gate)
-    why = work.repair_once(
+    why = land.repair_once(
         ctx,
         why,
         (lambda w: fix(repo, wt, w)) if fix else None,
@@ -134,8 +134,8 @@ def _red_patch(ctx, key, repo, wt) -> str:
 def _pins_wait(ctx, key, repo, wt, results, done, red, mark) -> bool:
     """Пакет из соседнего шага задачи: stable ещё не выпущен — пин на сборку его MR; нет сборки — ждём её
     (пункт open_items, чекаут откатан) → True."""
-    from orchestrator.agents.care.mr import dep_pin
-    from orchestrator.agents.care.tickets import open_items
+    from orchestrator.agents.ci import dep_pin
+    from orchestrator.agents import open_items
 
     # пакет этой задачи запушен в ЭТОМ прогоне — любая найденная сборка его MR старая: ждём новую
     fresh = {r["repo"] for r in results if r.get("repo") != repo and str(r.get("status", "")).startswith("запушено")}
@@ -185,7 +185,7 @@ def _gate_turn(ctx, key, repo, wt, fix_gate) -> str:
 
 def _red_out(ctx, key, repo, wt, why, red, done, mark):
     """Сборка красная и после починки: правка — в патч, чекаут откатан, статус «не пушу»."""
-    fresh = work.drop_red(
+    fresh = land.drop_red(
         wt,
         red,
         dirty=lambda: bool(_git(wt, "status", "--porcelain").strip()),
@@ -208,12 +208,12 @@ _PUSH_FAIL = {
 
 def _push(ctx, key, plan, repo, wt, branch, mr_ref, results, mine, done, base, red, mark):
     """Зелёная сборка → коммит+push+MR, затем MR adcu со сдвигом сабмодуля."""
-    from orchestrator.services.vcs import build_gate
+    from orchestrator.core.services.vcs import build_gate
 
     pre = build_gate.BASE_RED.get(repo) or []  # красные и без правки — MR назовёт их в «Как проверено»
     title = _land_title(key, plan, results, done)
     subject = repo_style(ctx, repo)["commit"].format(key=key, title=title)
-    how, mr_ref = work.push_branch_mr(
+    how, mr_ref = land.push_branch_mr(
         ctx,
         repo,
         wt,

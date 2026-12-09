@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.tickets import task_review as TR
+from orchestrator.agents.task import review as TR
 from orchestrator.agents.task import _stale_blocks
 from orchestrator.core.ledger import Ledger
 
@@ -41,7 +41,7 @@ if __name__ == "__main__":
 
 class BagTime(unittest.TestCase):
     def test_small_number_is_not_epoch(self):
-        from orchestrator.services.bags import BagError, parse_time
+        from orchestrator.core.services.bags import BagError, parse_time
 
         with self.assertRaises(BagError):
             parse_time("1670", "BAG_2026_09_03_10_27_23", 0)
@@ -52,8 +52,8 @@ class BackgroundIsReadOnly(unittest.TestCase):
     def test_write_task_not_queued(self):
         from unittest import mock
 
-        from orchestrator.agents.capabilities import Call
-        from orchestrator.agents.inbox import actions as A
+        from orchestrator.agents.shared.capabilities import Call
+        from orchestrator.agents.chat import actions as A
 
         sent = []
         ctx = SimpleNamespace(dry_run=False)
@@ -70,8 +70,8 @@ class BackgroundIsReadOnly(unittest.TestCase):
     def test_read_task_queued(self):
         from unittest import mock
 
-        from orchestrator.agents.capabilities import Call
-        from orchestrator.agents.inbox import actions as A
+        from orchestrator.agents.shared.capabilities import Call
+        from orchestrator.agents.chat import actions as A
 
         ctx = SimpleNamespace(dry_run=False, ledger=SimpleNamespace(audit=lambda *a, **k: None), run_id="r")
         with (
@@ -87,7 +87,7 @@ class AlreadyLanded(unittest.TestCase):
     def test_no_changes_but_branch_moved_is_done(self):
         from unittest import mock
 
-        from orchestrator.agents.inbox import act as A
+        from orchestrator.agents.shared import act as A
 
         replies, human = [], []
         gl = SimpleNamespace(get_mr=lambda i: {"sha": "e3802f4"})
@@ -101,7 +101,7 @@ class AlreadyLanded(unittest.TestCase):
         p = {"mr": {"id": "g/p!1", "sha": "de4e61d"}, "skey": "k", "items": [{"n": 1, "task": "t", "to": {"mm": {}}}]}
         with (
             mock.patch.object(
-                A.work, "execute", return_value=({1: {"summary": "s", "result": "r"}}, {}, "", False, "", False)
+                A.land, "execute", return_value=({1: {"summary": "s", "result": "r"}}, {}, "", False, "", False)
             ),
             mock.patch.object(A, "session_chain", mock.MagicMock()),
             mock.patch.object(A, "lockdir", lambda c: ""),
@@ -120,7 +120,7 @@ class AlreadyLanded(unittest.TestCase):
 
 class Acknowledgement(unittest.TestCase):
     def test_short_approval_without_question(self):
-        from orchestrator.agents.inbox.gitlab.queue import acknowledgement
+        from orchestrator.agents.autofix.queue import acknowledgement
 
         t = lambda body, who="roman": {"notes": [{"author": "me", "body": "поправил"}, {"author": who, "body": body}]}
         self.assertTrue(acknowledgement(t("Ок, спасибо"), "me"))

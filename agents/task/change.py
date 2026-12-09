@@ -3,11 +3,11 @@
 from __future__ import annotations
 import re
 from contextlib import ExitStack
-from orchestrator.services.vcs.repo import last_build_log, last_build_log_path
-from orchestrator.services.vcs.repo import repo_lock
-from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import DEV, lockdir, repo_dir, resumed
-from orchestrator.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
+from orchestrator.core.services.vcs.repo import last_build_log, last_build_log_path
+from orchestrator.core.services.vcs.repo import repo_lock
+from orchestrator.agents.shared import prompts
+from orchestrator.agents.shared.session import DEV, lockdir, repo_dir, resumed
+from orchestrator.core.services.vcs.repo import red_excerpt  # noqa: F401 — разбор лога сборки (общий с MCP)
 from orchestrator.agents.task.checkout import apply_saved, repo_checkout, stack_base
 from orchestrator.agents.task.land import land_repo
 from orchestrator.agents.task.plan import turn
@@ -56,7 +56,7 @@ def implement(ctx, key: str, plan: dict, sid: str, eng) -> tuple[list[dict], str
         fix_red, fix_gate = _repair_turns(ctx, box, eng)
         # пакеты задачи — первыми (локи выше — в общем порядке): 26.11 ревью — adcu (по алфавиту раньше rc) садился
         # до rc и пинился на старую сборку rc или уходил в «инфраструктуру»
-        from orchestrator.services.facts import packages
+        from orchestrator.core.services.facts import packages
 
         pkgs = set(packages().values())
         for repo in sorted(repos, key=lambda r: r not in pkgs):

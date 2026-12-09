@@ -7,10 +7,10 @@ import sys
 import unittest
 from unittest import mock
 
-from orchestrator.agents.mcp import cheatsheet as mcp_cheatsheet
-from orchestrator.agents.mcp import gitlab as M
-from orchestrator.agents.mcp.gitlab_tools import common as GC  # клиенты MCP живут здесь
-from orchestrator.agents.mcp import server as S
+from orchestrator.core.mcp import cheatsheet as mcp_cheatsheet
+from orchestrator.core.mcp import gitlab as M
+from orchestrator.core.mcp.gitlab_tools import common as GC  # клиенты MCP живут здесь
+from orchestrator.core.mcp import server as S
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -66,9 +66,9 @@ class McpNarrow(unittest.TestCase):
             + [f"x.cpp:{i}: error: e" * 5 for i in range(400)]
         )
         with (
-            mock.patch("orchestrator.services.vcs.repo.build_ok", return_value=False),
-            mock.patch("orchestrator.services.vcs.repo.last_build_log", return_value=log),
-            mock.patch("orchestrator.services.vcs.repo.last_build_log_path", return_value="/l.log"),
+            mock.patch("orchestrator.core.services.vcs.repo.build_ok", return_value=False),
+            mock.patch("orchestrator.core.services.vcs.repo.last_build_log", return_value=log),
+            mock.patch("orchestrator.core.services.vcs.repo.last_build_log_path", return_value="/l.log"),
             mock.patch("subprocess.run", return_value=mock.Mock(stdout="git@h:adas/x.git\n")),
             mock.patch("os.path.isdir", return_value=True),
         ):
@@ -83,7 +83,7 @@ class Cheatsheet(unittest.TestCase):
             self.assertEqual(
                 f.read(),
                 mcp_cheatsheet.render(),
-                "обнови: python3 -m orchestrator.agents.mcp.cheatsheet > config/opencode/mcp_cheatsheet.md",
+                "обнови: python3 -m orchestrator.core.mcp.cheatsheet > config/opencode/mcp_cheatsheet.md",
             )
 
     def test_in_opencode_instructions(self):

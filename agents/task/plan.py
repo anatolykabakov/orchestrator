@@ -6,11 +6,13 @@ from orchestrator import paths
 import os
 import re
 import subprocess
-from orchestrator.services import units
-from orchestrator.agents import prompts, work
-from orchestrator.agents.taskctx import handoff_note, READER, repo_dir, resumed, session_key, workspace
-from orchestrator.services.bags.passports import BAG as _BAG  # noqa: F401 — бэги задачи (services/bags/passports)
-from orchestrator.services.vcs.repo import git as run_git
+from orchestrator.core.services import units
+from orchestrator.agents.shared import prompts, land
+from orchestrator.agents.shared.session import handoff_note, READER, repo_dir, resumed, session_key, workspace
+from orchestrator.core.services.bags.passports import (
+    BAG as _BAG,
+)  # noqa: F401 — бэги задачи (core/services/bags/passports)
+from orchestrator.core.services.vcs.repo import git as run_git
 
 _ROOT = paths.ROOT  # корень оркестратора (config/…)
 
@@ -79,7 +81,7 @@ def remember_plan(ctx, key: str, plan: dict, results: list[dict], sig: str) -> N
 
 def still_blocked(ctx, step: dict) -> str:
     """Блокер прошлого прогона, который проверяется без модели и всё ещё на месте → причина; снят / не проверяется → ''."""
-    from orchestrator.services.vcs.repo import build_configured
+    from orchestrator.core.services.vcs.repo import build_configured
 
     if "нет verify" in step.get("last", "") and not build_configured(
         ctx.settings, step["repo"], _plan_path(ctx, step["repo"])
@@ -162,7 +164,7 @@ def _comments(tk: dict, limit: int = 15) -> str:
 
 def turn(ctx, prompt, *, sid, agent, tag, eng):
     """Ход в сессии задачи (agents/work.turn); неразобранный ответ — {}."""
-    data, new = work.turn(ctx, eng, prompt, sid, agent, tag, finish_now=True)
+    data, new = land.turn(ctx, eng, prompt, sid, agent, tag, finish_now=True)
     return data or {}, new or sid
 
 
@@ -207,7 +209,7 @@ def _where(ctx, project: str) -> str:
 def _plan_path(ctx, project: str) -> str:
     """Чекаут репы для плана: клон демона `.orc/<репа>`, если есть, иначе ручной. 22.11 (ревью сессий lmb!151):
     план показывал ручные ~/atom/<репа> — а instructions.md говорит, что ручные копии не этот MR."""
-    from orchestrator.services.vcs.repo import checkout_path, daemon_path
+    from orchestrator.core.services.vcs.repo import checkout_path, daemon_path
 
     d = daemon_path(ctx.settings, project)
     return d if os.path.isdir(os.path.join(d, ".git")) else checkout_path(ctx.settings, project)
@@ -235,10 +237,10 @@ def _mr_branch_note(ctx, key: str, project: str) -> str:
     path = _plan_path(ctx, project)
     if not mr or "/.orc/" not in path + "/" or ctx.dry_run:
         return ""
-    from orchestrator.agents.taskctx import lockdir
-    from orchestrator.services.vcs.checkout import RepoBusy
-    from orchestrator.services.vcs.net import git_authurl, git_net
-    from orchestrator.services.vcs.repo import repo_lock
+    from orchestrator.agents.shared.session import lockdir
+    from orchestrator.core.services.vcs.checkout import RepoBusy
+    from orchestrator.core.services.vcs.net import git_authurl, git_net
+    from orchestrator.core.services.vcs.repo import repo_lock
 
     br = mr["branch"]
     remote = git_authurl(gl, project) or "origin"

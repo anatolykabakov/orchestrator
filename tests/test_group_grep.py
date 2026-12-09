@@ -3,7 +3,7 @@
 
 import unittest
 
-from orchestrator.services.gitlab_api.files import RepoFilesMixin
+from orchestrator.core.services.gitlab_api.files import RepoFilesMixin
 
 
 class _Cli:
@@ -31,7 +31,7 @@ class TestGroupGrep(unittest.TestCase):
 
 class TestAwInventory(unittest.TestCase):
     def test_legacy_vs_typed_src_vs_tests(self):
-        from orchestrator.services.aw import inventory as inv
+        from orchestrator.core.services.aw import inventory as inv
 
         class G:
             live = False

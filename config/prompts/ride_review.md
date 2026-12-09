@@ -1,4 +1,4 @@
-<!-- ride_review: разбор бега наката по задаче (agents/care/ride/ride_review.py). Секции — маркер «prompt: имя». -->
+<!-- ride_review: разбор бега наката по задаче (agents/ride/ride_review.py). Секции — маркер «prompt: имя». -->
 
 <!-- prompt: review -->
 Задача {unit} ехала в накате {version}: {what}

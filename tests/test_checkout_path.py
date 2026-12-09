@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.services.vcs.repo import checkout_path
+from orchestrator.core.services.vcs.repo import checkout_path
 
 
 def repo(path, origin):
@@ -48,7 +48,7 @@ class TestGitNet(unittest.TestCase):
 
     def _run(self, *results):
         from unittest import mock
-        from orchestrator.services.vcs import net as R  # git_net зовёт _run своего модуля
+        from orchestrator.core.services.vcs import net as R  # git_net зовёт _run своего модуля
 
         calls = []
 
@@ -81,7 +81,7 @@ class TestStageAll(unittest.TestCase):
     """Общий workspace: чужое неотслеживаемое (каталоги, вложенные репы) не попадает в наш коммит."""
 
     def test_foreign_untracked_not_committed_new_file_is(self):
-        from orchestrator.services.vcs.repo import remember_foreign, stage_all
+        from orchestrator.core.services.vcs.repo import remember_foreign, stage_all
 
         d = tempfile.mkdtemp(prefix="stage_")
         g = lambda *a: subprocess.run(
@@ -112,7 +112,7 @@ class TestIsolatedCheckout(unittest.TestCase):
     не попадает к демону; игнорируемые каталоги из checkout_links — ссылками."""
 
     def test_daemon_clone_leaves_manual_checkout_alone(self):
-        from orchestrator.services.vcs.repo import daemon_path, ensure_repo
+        from orchestrator.core.services.vcs.repo import daemon_path, ensure_repo
 
         ws = tempfile.mkdtemp(prefix="iso_")
         g = lambda d, *a: subprocess.run(
@@ -159,7 +159,7 @@ class TestResetSubmodules(unittest.TestCase):
 
     def test_dirty_submodule_on_wrong_commit_is_reset(self):
         import subprocess, tempfile, os
-        from orchestrator.services.vcs.repo import reset_submodules
+        from orchestrator.core.services.vcs.repo import reset_submodules
 
         def g(*a, cwd):
             return subprocess.run(
@@ -200,7 +200,7 @@ class TestResetSubmodules(unittest.TestCase):
 class TestStageAllSkipsSubmodules(unittest.TestCase):
     def test_moved_submodule_pin_is_not_staged(self):
         import subprocess, tempfile, os
-        from orchestrator.services.vcs.repo import stage_all
+        from orchestrator.core.services.vcs.repo import stage_all
 
         def g(*a, cwd):
             return subprocess.run(
@@ -233,7 +233,7 @@ class TestStageAllSkipsSubmodules(unittest.TestCase):
 class TestTouchedLocks(unittest.TestCase):
     def test_lock_edit_detected(self):
         import subprocess, tempfile, os
-        from orchestrator.services.vcs.repo import touched_locks
+        from orchestrator.core.services.vcs.repo import touched_locks
 
         d = tempfile.mkdtemp(prefix="lk_")
         g = lambda *a: subprocess.run(

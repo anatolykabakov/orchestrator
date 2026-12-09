@@ -8,16 +8,16 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.inbox import act
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.shared import act
+from orchestrator.agents.chat import mm as MM
 from orchestrator.pipelines.work import work as WORK
-from orchestrator.services import identity
+from orchestrator.core.services import identity
 from orchestrator.tests._mm_patch import patch_mm
-from orchestrator.agents.inbox import queue as Q
+from orchestrator.agents.work import queue as Q
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings, parse_yaml
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services.engines.base import EngineBase
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORDS = {}
@@ -225,7 +225,7 @@ class TestTicketFromThread(unittest.TestCase):
         self.ledger.set_state("opencode.session.thread-r0", "ses_thread")
         self.replies = []
         self.mm = SimpleNamespace(reply=lambda ch, text, root_id=None: self.replies.append((root_id, text)))
-        self.jira = __import__("orchestrator.services", fromlist=["FakeJira"]).FakeJira([])
+        self.jira = __import__("orchestrator.core.services", fromlist=["FakeJira"]).FakeJira([])
         self.n0 = len(self.jira.tickets)  # FakeJira([]) — с демо-тикетами
         self.seen = []
 
@@ -321,7 +321,7 @@ class TestTicketFromThread(unittest.TestCase):
         key = out["actions"][0]["ticket"]["ticket"]
         rows = self.ledger.work_items("queued")
         self.assertEqual([(r["kind"], r["key"]) for r in rows], [(act.TASK_KIND, f"{key}#p1")])
-        # 28.11: одно сообщение на запрос — текст модели, под ним строки действий (inbox/status)
+        # 28.11: одно сообщение на запрос — текст модели, под ним строки действий (agents/shared/status)
         self.assertEqual(len(self.replies), 1, self.replies)
         text = self.replies[0][1]
         self.assertTrue(text.startswith("Заведу и возьму."), text)
@@ -431,7 +431,7 @@ class TestTaskFromChat(unittest.TestCase):
         self.ledger = Ledger(os.path.join(self.tmp, "l.sqlite3"))
         self.replies = []
         self.mm = SimpleNamespace(reply=lambda ch, text, root_id=None: self.replies.append((root_id, text)))
-        from orchestrator.services import FakeJira
+        from orchestrator.core.services import FakeJira
 
         self.jira = FakeJira(
             [{"id": "ADAS-54775", "title": "Поля DaDebug"}, {"id": "ADAS-1", "title": "чужая", "mine": False}]

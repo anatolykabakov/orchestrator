@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.inbox import restore as R
+from orchestrator.agents.chat import restore as R
 from orchestrator.core.ledger import Ledger
 
 ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -60,12 +60,12 @@ class TestRestore(unittest.TestCase):
         )
         mr = {"id": "g/p!1", "project": "g/p", "branch": "orc/ADAS-1", "target": "master", "mine": True}
         c = SimpleNamespace(arg="conan/conan.lock", owner=True, tgt={"mr": mr})
-        with mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=wt):
+        with mock.patch("orchestrator.core.services.vcs.repo.ensure_repo", return_value=wt):
             note = R._restore(ctx, c)
         self.assertIn("вернул conan/conan.lock к версии master", note)
         remote = g("show", "orc/ADAS-1:conan/conan.lock", cwd=origin)
         self.assertEqual(remote, "master lock")  # в ветке MR на origin — версия master
-        with mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=wt):
+        with mock.patch("orchestrator.core.services.vcs.repo.ensure_repo", return_value=wt):
             self.assertIn("уже как в master", R._restore(ctx, c))
 
 

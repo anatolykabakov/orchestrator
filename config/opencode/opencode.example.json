@@ -581,7 +581,7 @@
       "type": "local",
       "command": [
         "python3",
-        "/workspace/atom/orchestrator/agents/mcp/gitlab.py"
+        "/workspace/atom/orchestrator/core/mcp/gitlab.py"
       ],
       "enabled": true
     },
@@ -589,7 +589,7 @@
       "type": "local",
       "command": [
         "python3",
-        "/workspace/atom/orchestrator/agents/mcp/bags.py"
+        "/workspace/atom/orchestrator/core/mcp/bags.py"
       ],
       "enabled": true
     }

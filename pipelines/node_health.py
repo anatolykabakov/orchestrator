@@ -3,7 +3,7 @@
 ноды (node_health.nodes) -> (на ноду: требования против записи) -> отчёт в канал
 """
 
-from orchestrator.agents.care import node_health as NH
+from orchestrator.agents import node_health as NH
 from orchestrator.core import ForEach, registry
 
 node_health = registry.pipeline(

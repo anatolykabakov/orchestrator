@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class TestNoShadowedDefs(unittest.TestCase):
     def test_unique_top_level_defs(self):
         bad = []
-        for top in ("agents", "services", "core", "runtime"):
+        for top in ("agents", "core"):
             for f in glob.glob(os.path.join(ROOT, top, "**", "*.py"), recursive=True):
                 tree = ast.parse(open(f, encoding="utf-8").read())
                 seen = {}

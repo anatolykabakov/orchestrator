@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.inbox import core
+from orchestrator.agents.shared import inbox
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -16,40 +16,40 @@ def _ctx(settings=None, dry=False):
 class TestInboxCore(unittest.TestCase):
     def test_session_for(self):
         # тикет → сессия задачи (Jira, мой MR); ключи — прежние, они уже в ledger
-        self.assertEqual(core.session_for("ADAS-1", None, "t"), ("opencode.session.ADAS-1", True))
+        self.assertEqual(inbox.session_for("ADAS-1", None, "t"), ("opencode.session.ADAS-1", True))
         mine = {"id": "g/p!1", "mine": True}
-        self.assertEqual(core.session_for("ADAS-1", mine, "t"), ("opencode.session.ADAS-1", True))
+        self.assertEqual(inbox.session_for("ADAS-1", mine, "t"), ("opencode.session.ADAS-1", True))
         # чужой MR / нет тикета → сессия треда, которую строит адаптер
-        self.assertEqual(core.session_for("ADAS-1", {"id": "x", "mine": False}, "t"), ("t", False))
+        self.assertEqual(inbox.session_for("ADAS-1", {"id": "x", "mine": False}, "t"), ("t", False))
         self.assertEqual(
-            core.session_for("", None, "opencode.session.thread-p1"), ("opencode.session.thread-p1", False)
+            inbox.session_for("", None, "opencode.session.thread-p1"), ("opencode.session.thread-p1", False)
         )
 
     def test_by_n(self):
         data = {"items": [{"n": "#2", "v": "a"}, {"n": "x"}, {"n": 1, "v": "b"}]}
-        self.assertEqual(core.by_n(data), {2: {"n": "#2", "v": "a"}, 1: {"n": 1, "v": "b"}})
-        self.assertEqual(core.by_n(data, lambda it: it.get("v")), {2: "a", 1: "b"})
-        self.assertEqual(core.by_n(None), {})
+        self.assertEqual(inbox.by_n(data), {2: {"n": "#2", "v": "a"}, 1: {"n": 1, "v": "b"}})
+        self.assertEqual(inbox.by_n(data, lambda it: it.get("v")), {2: "a", 1: "b"})
+        self.assertEqual(inbox.by_n(None), {})
 
     def test_mark_dry_and_seen(self):
         ctx = _ctx(dry=True)
-        core.mark(ctx, "jc_seen", "5")
-        self.assertFalse(core.seen(ctx, "jc_seen", "5"))  # dry не мутирует дедуп
+        inbox.mark(ctx, "jc_seen", "5")
+        self.assertFalse(inbox.seen(ctx, "jc_seen", "5"))  # dry не мутирует дедуп
         ctx = _ctx()
-        core.mark(ctx, "jc_seen", "5", "")
-        self.assertTrue(core.seen(ctx, "jc_seen", "5"))
-        self.assertFalse(core.seen(ctx, "jc_seen", ""))
+        inbox.mark(ctx, "jc_seen", "5", "")
+        self.assertTrue(inbox.seen(ctx, "jc_seen", "5"))
+        self.assertFalse(inbox.seen(ctx, "jc_seen", ""))
 
     def test_limit(self):
-        self.assertEqual(core.limit(_ctx(), "jira_comments", "max_works", 3), 3)
-        self.assertEqual(core.limit(_ctx({"inbox": {"max_works": 1}}), "jira_comments", "max_works", 3), 1)
+        self.assertEqual(inbox.limit(_ctx(), "jira_comments", "max_works", 3), 3)
+        self.assertEqual(inbox.limit(_ctx({"inbox": {"max_works": 1}}), "jira_comments", "max_works", 3), 1)
         both = {"inbox": {"max_works": 1}, "jira_comments": {"max_works": 2}}
-        self.assertEqual(core.limit(_ctx(both), "jira_comments", "max_works", 3), 2)
+        self.assertEqual(inbox.limit(_ctx(both), "jira_comments", "max_works", 3), 2)
 
     def test_to_human(self):
         got = []
         ctx = SimpleNamespace(report=lambda target, text, once=None: got.append((target["id"], text, once)))
-        core.to_human(ctx, {"id": "ADAS-1"}, "[коммент](u)", "решай", once="jc:5")
+        inbox.to_human(ctx, {"id": "ADAS-1"}, "[коммент](u)", "решай", once="jc:5")
         self.assertEqual(got, [("ADAS-1", "❗ к тебе: [коммент](u) — решай", "jc:5")])
 
     def test_registry_names_kept(self):
@@ -89,7 +89,7 @@ class TestGitlabChatAdapter(unittest.TestCase):
     def test_old_glc_marks_respected_and_new_answered(self):
         from unittest import mock
 
-        from orchestrator.agents.inbox import gitlab_chat as GC
+        from orchestrator.agents.chat import gitlab_chat as GC
 
         mr = {"id": "g/p!7", "project": "g/p", "branch": "f", "mine": False, "title": "x"}
         old = {"mr": mr, "id": "t1", "last_note_id": "n1", "text": "@qwen старое"}
@@ -108,8 +108,8 @@ class TestGitlabChatAdapter(unittest.TestCase):
         """Ответ «стенд собирается» → слежение; упал — ответ в тред без модели; готов — продолжение хода (24.11)."""
         from unittest import mock
 
-        from orchestrator.agents.inbox import gitlab_chat as GC
-        from orchestrator.services.replay import tool as R
+        from orchestrator.agents.chat import gitlab_chat as GC
+        from orchestrator.core.services.replay import tool as R
 
         mr = {"id": "g/p!7", "project": "g/p", "branch": "f", "mine": False, "title": "x"}
         cmd = {"mr": mr, "id": "t2", "last_note_id": "n5", "text": "@qwen сделай A/B тест"}

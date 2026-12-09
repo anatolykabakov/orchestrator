@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 import os
-from orchestrator.services.vcs.repo import ensure_repo, repo_lock
-from orchestrator.agents import work
-from orchestrator.agents.taskctx import lockdir
-from orchestrator.services.vcs.repo import git_out as _git
-from orchestrator.services.vcs.repo import git as run_git
+from orchestrator.core.services.vcs.repo import ensure_repo, repo_lock
+from orchestrator.agents.shared import land
+from orchestrator.agents.shared.session import lockdir
+from orchestrator.core.services.vcs.repo import git_out as _git
+from orchestrator.core.services.vcs.repo import git as run_git
 
 
 def sub_bump_mr(ctx, repo: str, branch: str, sha: str, key: str, title: str, sub_mr: str = "") -> str:
@@ -17,8 +17,8 @@ def sub_bump_mr(ctx, repo: str, branch: str, sha: str, key: str, title: str, sub
     import tempfile
     from urllib.parse import quote
 
-    from orchestrator.agents.care.ride.ride_pin import PROJECT, sub_paths
-    from orchestrator.services.vcs.repo import git_authurl, git_net
+    from orchestrator.agents.ride.ride_pin import PROJECT, sub_paths
+    from orchestrator.core.services.vcs.repo import git_authurl, git_net
 
     path = sub_paths(ctx).get(repo, "") if sha else ""
     if not path:
@@ -76,7 +76,7 @@ def sub_bump_mr(ctx, repo: str, branch: str, sha: str, key: str, title: str, sub
                     )
                     if not ok:
                         return ""
-                    work.remember_push(ctx, _git(wt, "rev-parse", "HEAD").strip())
+                    land.remember_push(ctx, _git(wt, "rev-parse", "HEAD").strip())
             finally:
                 run_git(base, "worktree", "remove", "--force", wt)
     got = (

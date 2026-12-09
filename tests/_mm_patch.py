@@ -1,8 +1,8 @@
-"""Подмена имени в чате MM (inbox/mm — ядро и реэкспорт; mm_base, mm_context, actions, mm_work — по задачам)."""
+"""Подмена имени в чате MM (agents/chat/mm — ядро и реэкспорт; mm_base, mm_context, actions, mm_work — по задачам)."""
 
 from unittest import mock
 
-from orchestrator.agents.inbox import mm, actions, mm_base, mm_context, mm_work
+from orchestrator.agents.chat import mm, actions, mm_base, mm_context, mm_work
 from orchestrator.tests._patch import patch_in
 
 

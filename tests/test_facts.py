@@ -3,8 +3,8 @@
 import unittest
 from unittest import mock
 
-from orchestrator.services import facts as F
-from orchestrator.services.facts import build as FB, work as FW  # подменяем там, где зовут
+from orchestrator.core.services import facts as F
+from orchestrator.core.services.facts import build as FB, work as FW  # подменяем там, где зовут
 
 
 class Cli:

@@ -62,7 +62,7 @@ description: Карта репы navigation (DA/ACC): control, ACC-солвер�
 - Входы: `/vehicle/atom/adcu/ChassisPacket`, `…/LocalMapBuilder/LocalMap`, `…/Localization/{Odometry,FusedOdometry}`.
 - Внутренние TW-топики (`navigation/chassis_command` и т.п.) в бэг не попадают.
 - `navigation/DaDebug` (10 Гц) — сырая структура `DaDebugSnapshot` (`da_debug_snapshot.hpp`), `bag_read`/`bag_grep`/
-  `bag_stats` её разбирают (`services/bags/raw.py`, 240 байт — rides, 232 — eebca02): `da_status`, `acc_status`,
+  `bag_stats` её разбирают (`core/services/bags/raw.py`, 240 байт — rides, 232 — eebca02): `da_status`, `acc_status`,
   `controls.lon_active/lat_active`, `gates.*` (почему нельзя включить), `hmi.*`, `can.ADCU_DA_Mode`/`ADCU_ACC_Mode`/
   `ADCU_ACC_Ax_Req` (что ушло в CAN), `cipv_exists/cipv_distance_m`, `vehicle_speed_kmh`, `target_speed_kmh`,
   `vehicle_signal_count/age_ms`. Покадровая разметка «DA активен» и причин отказа — по нему.

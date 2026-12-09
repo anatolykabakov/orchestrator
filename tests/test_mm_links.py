@@ -2,7 +2,7 @@
 
 import unittest
 
-from orchestrator.services.integrations.mattermost import mm_links
+from orchestrator.core.services.integrations.mattermost import mm_links
 
 
 class MmLinks(unittest.TestCase):

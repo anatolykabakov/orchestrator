@@ -9,7 +9,7 @@ from __future__ import annotations
 import concurrent.futures
 from typing import Any, Callable, Iterable
 
-from .errors import SkipItem
+from orchestrator.core.errors import SkipItem
 
 
 class Agent:

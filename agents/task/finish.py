@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 import os
-from orchestrator.services.disclosure import role_of
-from orchestrator.agents import prompts
-from orchestrator.agents.taskctx import READER, save_session, tracedir, workspace
+from orchestrator.core.services.disclosure import role_of
+from orchestrator.agents.shared import prompts
+from orchestrator.agents.shared.session import READER, save_session, tracedir, workspace
 from orchestrator.agents.task.plan import turn
 from orchestrator.agents.task.render import step_labels
 

@@ -62,7 +62,7 @@ def _bags(ctx, now: float) -> tuple[int, float]:
     """Каталоги бэгов, к которым не обращались BAGS_DAYS (по самому свежему файлу) → (сколько, ГБ)."""
     import shutil
 
-    from orchestrator.services.bags.read import env_root
+    from orchestrator.core.services.bags.read import env_root
 
     days = float(ctx.settings.get("housekeeping.bags_days", BAGS_DAYS))
     root, n, gb = env_root(), 0, 0.0
@@ -118,7 +118,7 @@ def run(ctx, _v):
     except Exception as e:  # noqa: BLE001 — уборка вторична
         ctx.log.warn(f"housekeeping: бэги не убраны ({type(e).__name__}: {e})"[:200])
     try:  # стенды replay и их локи (prune звался только при сборке нового стенда)
-        from orchestrator.services.replay import stand as replay_stand
+        from orchestrator.core.services.replay import stand as replay_stand
 
         if not ctx.dry_run:
             replay_stand.prune(days=float(ctx.settings.get("housekeeping.stands_days", 7)))

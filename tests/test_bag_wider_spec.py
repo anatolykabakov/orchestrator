@@ -5,7 +5,7 @@ import importlib.util
 import unittest
 from unittest import mock
 
-from orchestrator.services.bags import read as R
+from orchestrator.core.services.bags import read as R
 
 HAVE_PB = importlib.util.find_spec("google") is not None and importlib.util.find_spec("google.protobuf") is not None
 if HAVE_PB:

@@ -3,7 +3,7 @@
 import unittest
 from unittest import mock
 
-from orchestrator.services.bags import ab as AB
+from orchestrator.core.services.bags import ab as AB
 
 METRIC = """X 10:00:00–10:00:16: 52.9 км/ч
   команда, °: rms в полосе 0.122, частота 0.53 Гц (в полосе 0.53)
@@ -31,9 +31,9 @@ class TestAB(unittest.TestCase):
 
     def test_warns_when_more_than_target_differs(self):
         with (
-            mock.patch("orchestrator.services.facts.config_diff", return_value=DIFF),
+            mock.patch("orchestrator.core.services.facts.config_diff", return_value=DIFF),
             mock.patch.object(AB, "_windows", return_value=[("10:00:00.0", "10:00:16.0", 52)]),
-            mock.patch("orchestrator.services.bags.steer.window_metrics", return_value=METRIC),
+            mock.patch("orchestrator.core.services.bags.steer.window_metrics", return_value=METRIC),
         ):
             out = AB.ab(None, "/r", "A", "B", target="appware")
         self.assertIn("отличаются не только appware: ещё navigation", out)

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.chat import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -57,7 +57,7 @@ class TestChannelContext(unittest.TestCase):
 
 class TestTicketOnlyWhenAsked(unittest.TestCase):
     def test_ticket_needs_explicit_ask(self):
-        from orchestrator.agents.inbox.actions import _ticket_asked
+        from orchestrator.agents.chat.actions import _ticket_asked
 
         ask = lambda q: _ticket_asked(None, SimpleNamespace(query=q))  # noqa: E731
         self.assertTrue(ask("@qwen разбери проблему из этого треда и предложи решение"))  # причина отказа

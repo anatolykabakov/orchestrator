@@ -5,10 +5,10 @@
 
 - приоритетная джоба (loop.priority_jobs): слот модели ей не занимают фоновые ходы — ответ не ждёт кодера;
 - длинное (анализ, правка, задача) — не здесь: задание в очередь work, в треде «взял», итог придёт туда же;
-- что разрешено — решает код по автору и рамкам автономии (agents/capabilities, inbox/act.policy), не модель.
+- что разрешено — решает код по автору и рамкам автономии (agents/capabilities, agents/shared/act.policy), не модель.
 """
 
-from orchestrator.agents.inbox import mm
+from orchestrator.agents.chat import mm
 from orchestrator.core import ForEach, Limit, registry
 
 chat = registry.pipeline(

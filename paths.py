@@ -3,4 +3,4 @@
 
 import os
 
-ROOT = os.path.dirname(os.path.abspath(__file__))  # корень репы orchestrator (config/, var/, services/…)
+ROOT = os.path.dirname(os.path.abspath(__file__))  # корень репы orchestrator (config/, var/, core/services/…)

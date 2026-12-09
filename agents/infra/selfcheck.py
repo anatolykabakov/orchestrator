@@ -50,7 +50,7 @@ def _tests() -> tuple[bool, str]:
 
 def _bag_frame() -> tuple[bool, str]:
     """Первый кадр первого скачанного топика самого свежего бэга."""
-    from orchestrator.services.bags import read as bagread
+    from orchestrator.core.services.bags import read as bagread
 
     root = bagread.env_root()
     try:

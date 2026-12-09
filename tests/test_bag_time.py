@@ -1,9 +1,9 @@
-"""Время бэга по имени сегмента — одно место (services/bags.seg_utc): окно сегментов, _utc, старт плеера replay."""
+"""Время бэга по имени сегмента — одно место (core/services/bags.seg_utc): окно сегментов, _utc, старт плеера replay."""
 
 import datetime as dt
 import unittest
 
-from orchestrator.services import bags as B
+from orchestrator.core.services import bags as B
 
 
 class SegUtc(unittest.TestCase):

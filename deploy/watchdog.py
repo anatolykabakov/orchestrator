@@ -39,9 +39,9 @@ def _post(text: str) -> str:
     """Строка в канал → id поста ('' — не ушло; True-подобно, если ушло, а id не узнали)."""
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # ~/atom — пакет orchestrator
     try:
-        from orchestrator.services.integrations.mattermost import MattermostLive
+        from orchestrator.core.services.integrations.mattermost import MattermostLive
 
-        from orchestrator.services.identity import notify_channel
+        from orchestrator.core.services.identity import notify_channel
 
         return MattermostLive().post(CHANNEL or notify_channel(), f"**watchdog**\n• {text}") or "?"
     except Exception as e:  # noqa: BLE001 — нет сети: повторим на следующем запуске
@@ -54,7 +54,7 @@ def _drop(post_id: str) -> None:
     if not post_id or post_id == "?":
         return
     try:
-        from orchestrator.services.integrations.mattermost import MattermostLive
+        from orchestrator.core.services.integrations.mattermost import MattermostLive
 
         MattermostLive().delete(post_id)
     except Exception as e:  # noqa: BLE001
@@ -87,10 +87,10 @@ def _keeper_state() -> dict:
 
 def _netbird(st: dict, now: str) -> None:
     """VPN не подключён → хранитель входа (ссылка в канал, всегда свежая); подключился — хранитель сам убирает
-    пост. Логика входа — services/integrations/netbird (та же, что у MCP orcgitlab.netbird для чата).
+    пост. Логика входа — core/services/integrations/netbird (та же, что у MCP orcgitlab.netbird для чата).
     """
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # ~/atom — пакет orchestrator
-    from orchestrator.services.integrations import netbird
+    from orchestrator.core.services.integrations import netbird
 
     if netbird.is_connected(netbird._status_text()):
         if not _keeper_running() and _keeper_state().get("post"):  # хранитель умер (перезагрузка) с постом
@@ -114,8 +114,8 @@ def keeper() -> int:
     import time
 
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-    from orchestrator.services.integrations import netbird
-    from orchestrator.services.integrations.mattermost import MattermostLive
+    from orchestrator.core.services.integrations import netbird
+    from orchestrator.core.services.integrations.mattermost import MattermostLive
 
     ks = _keeper_state()
     since = ks.get("since") or dt.datetime.now().strftime("%d.%m %H:%M")

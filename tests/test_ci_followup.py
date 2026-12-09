@@ -7,8 +7,8 @@ import unittest
 from unittest import mock
 from types import SimpleNamespace
 
-from orchestrator.agents.care.mr.pipeline import code_fix as P
-from orchestrator.agents.inbox import act
+from orchestrator.agents.ci import code_fix as P
+from orchestrator.agents.shared import act
 from orchestrator.core.context import Logger
 from orchestrator.core.ledger import Ledger
 

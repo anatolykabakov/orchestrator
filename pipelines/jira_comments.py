@@ -4,11 +4,11 @@
       -> (на тикет, под локом сессии задачи: reader: answer / fix / read / human / ignore
             -> ответ в тикет · fix, read -> очередь work · human -> мне) -> отчёт
 
-- словарь решений общий с чатом и тредами GitLab (inbox/act.VERDICTS);
+- словарь решений общий с чатом и тредами GitLab (agents/shared/act.VERDICTS);
 - идёт task.run по тикету — не висим на локе, тикет — следующим прогоном.
 """
 
-from orchestrator.agents.inbox import jira
+from orchestrator.agents.jira import comments as jira
 from orchestrator.core import ForEach, Limit, registry
 
 jira_comments = registry.pipeline(

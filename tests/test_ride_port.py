@@ -1,4 +1,4 @@
-"""Замечание к MR наката: правка — в исходном MR задачи, коммит — перенос в ветку MR наката (care/ride_port)."""
+"""Замечание к MR наката: правка — в исходном MR задачи, коммит — перенос в ветку MR наката (agents/ride/ride_port)."""
 
 import os
 import subprocess
@@ -7,12 +7,12 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.ride import ride_port as RP
-from orchestrator.agents.inbox import act, status
+from orchestrator.agents.ride import ride_port as RP
+from orchestrator.agents.shared import act, status
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
+from orchestrator.core.services import units
 
 SRC = {"id": "g/adcu!2918", "project": "g/adcu", "branch": "orc/ADAS-1", "sha": "s1", "mine": True}
 RIDE = {"id": "g/adcu!2930", "project": "g/adcu", "branch": "orc/ride-2026.47.4-ADAS-1", "mine": True}
@@ -83,9 +83,9 @@ class TestPort(_Base):
 
     def test_new_commits_of_task_mr_land_on_ride_branch(self):
         with (
-            mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=self.base),
-            mock.patch("orchestrator.services.vcs.repo.git_authurl", return_value=None),
-            mock.patch("orchestrator.agents.taskctx.lockdir", return_value=self.tmp),
+            mock.patch("orchestrator.core.services.vcs.repo.ensure_repo", return_value=self.base),
+            mock.patch("orchestrator.core.services.vcs.repo.git_authurl", return_value=None),
+            mock.patch("orchestrator.agents.shared.session.lockdir", return_value=self.tmp),
         ):
             self.assertEqual(RP.port(self.ctx(), RIDE, self.before, self.after), "")
         files = _git(self.origin, "ls-tree", "--name-only", "orc/ride-2026.47.4-ADAS-1").split()
@@ -102,7 +102,7 @@ class TestRunWork(_Base):
             return {1: {"summary": "поправил"}}, {}, "newsha", True, "sid", False
 
         with (
-            mock.patch.object(act.work, "execute", side_effect=execute),
+            mock.patch.object(act.land, "execute", side_effect=execute),
             mock.patch.object(act, "open_session", return_value=("sid", "")),
             mock.patch.object(act, "save_session"),
             mock.patch.object(act, "_reply"),

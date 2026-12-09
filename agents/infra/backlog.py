@@ -17,7 +17,7 @@ import json
 import re
 import time
 
-from orchestrator.agents import prompts
+from orchestrator.agents.shared import prompts
 
 STATE = "backlog."
 VERIFY_PER_RUN = 3  # проверок по коду за прогон — каждая ход модели
@@ -187,7 +187,7 @@ def merge_orc(ctx) -> int:
 
 def _verify_orc(ctx, tid: str, t: dict) -> None:
     """Ход модели в коде оркестратора: тема — правда ли сейчас (предпосылки с path:line)."""
-    from orchestrator.agents.taskctx import READER
+    from orchestrator.agents.shared.session import READER
 
     final, _ = ctx.services.engine.run(
         prompts.render(
@@ -200,7 +200,7 @@ def _verify_orc(ctx, tid: str, t: dict) -> None:
         agent=READER,
         timeout=1200,
     )
-    from orchestrator.services.engines.opencode import _extract_json
+    from orchestrator.core.services.engines.opencode import _extract_json
 
     d = _extract_json(final) if final else None
     d = d if isinstance(d, dict) else {}

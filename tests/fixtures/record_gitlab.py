@@ -98,8 +98,8 @@ def anonymize(mr: dict, disc: list[dict], me: str) -> tuple[dict, list[dict]]:
 
 
 def main(ref: str, name: str) -> None:
-    from orchestrator.services import GitlabLive
-    from orchestrator.services.gitlab_api.live import parse_ref
+    from orchestrator.core.services import GitlabLive
+    from orchestrator.core.services.gitlab_api.live import parse_ref
 
     gl = GitlabLive()
     proj, iid = parse_ref(ref)

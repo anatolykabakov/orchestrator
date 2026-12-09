@@ -3,7 +3,7 @@
 from __future__ import annotations
 import hashlib
 import re
-from orchestrator.services.disclosure import role_of
+from orchestrator.core.services.disclosure import role_of
 
 
 def _ticket(ctx, key: str) -> dict:

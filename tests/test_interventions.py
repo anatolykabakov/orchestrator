@@ -12,7 +12,7 @@ from orchestrator.agents.reports import interventions as IV
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services.disclosure import mark
+from orchestrator.core.services.disclosure import mark
 
 
 class TestInterventions(unittest.TestCase):
@@ -54,7 +54,7 @@ class TestInterventions(unittest.TestCase):
             dry_run=False,
             run_id="r1",
         )
-        with mock.patch("orchestrator.services.identity.login", return_value="me"):
+        with mock.patch("orchestrator.core.services.identity.login", return_value="me"):
             data = IV.collect(ctx, None)
         self.assertEqual(data["commits"], ["adcu!2830: aaaaaaaaa Restore fusa pin"])
         self.assertEqual(data["comments"], ["ADAS-1: проверил на стенде"])

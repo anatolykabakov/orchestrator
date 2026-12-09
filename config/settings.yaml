@@ -75,10 +75,10 @@ gitlab_comments:
   max_fixes_per_mr: 5
 # Комментарии людей в моих тикетах Jira (как треды ревью в MR): свежие — не старше max_age_days,
 # тикетов за прогон — max_tickets_per_run.
-# закрытие моих тикетов, когда все MR задачи смержены (agents/care/tickets/close.py): задача демона (есть план —
+# закрытие моих тикетов, когда все MR задачи смержены (agents/tickets/close.py): задача демона (есть план —
 # известен набор реп) — сами, комментарий «что сделано, MR смержены, закрываю»; задача руками — вопрос в канал,
 # закрытие командой «@qwen закрой ADAS-N»
-# ревью задачи целиком (agents/care/tickets/task_review.py): тикет ↔ все её MR при каждом новом коммите/MR; пробел —
+# ревью задачи целиком (agents/task/review.py): тикет ↔ все её MR при каждом новом коммите/MR; пробел —
 # только с дословной цитатой из тикета; пробел с открытым MR → work в сессии задачи, иначе — к тебе.
 # Закрытие (jira_close) ждёт чистого ревью текущего набора MR и берёт его summary в комментарий
 task_review:
@@ -122,7 +122,7 @@ checkout_links:
     - depend/*
 
 # Подмодули, которые клоны демона не тянут (правке и сборке не нужны): psd_weights — 2.3 ГБ из 3.4 ГБ клона
-# adcu_soc_sw, в CMake не участвует (сборке нужен depend/psd_tidl). services/vcs/checkout.apply_skips
+# adcu_soc_sw, в CMake не участвует (сборке нужен depend/psd_tidl). core/services/vcs/checkout.apply_skips
 checkout_skip_submodules:
   adas/mw/adcu/adcu_soc_sw:
     - depend/psd_weights
@@ -212,7 +212,7 @@ event_jobs:
 
 notify:
   channel: oec8yhx4s78ifqnzzaw7dqz3pr  # ~orchestrator (team atom); self — ЛС себе; пусто — не слать
-  # отчёты по уровням (runtime/notify): рутина — в лог, работа — тредом на тикет/MR, ❗/✅ — в канал со ссылкой на тред;
+  # отчёты по уровням (core/runtime/notify): рутина — в лог, работа — тредом на тикет/MR, ❗/✅ — в канал со ссылкой на тред;
   # false — как раньше, всё строками в канал. Свои правила: log_patterns / channel_patterns (regex по тексту строки)
   threads: true
   skip_jobs:
@@ -235,7 +235,7 @@ notify:
 # Спрашивать остаётся только необратимое: merge, force_push, close_ticket, pin_rollback, накат по чужой просьбе.
 autonomy: {}
 
-# Постоянный `opencode serve` для ходов демона (services/engines/opencode_server, 23.11): MCP не переподключается каждый ход —
+# Постоянный `opencode serve` для ходов демона (core/services/engines/opencode_server, 23.11): MCP не переподключается каждый ход —
 # каталог инструментов 1 раз вместо 5–8 за сессию, без «Unknown tool»; таймаут — session.interrupt на сервере; сервер
 # недоступен — ход по-старому (--standalone). Свой порт: 49374 занят opencode хоста.
 opencode:

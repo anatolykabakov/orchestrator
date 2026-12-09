@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 
 from orchestrator.tests._stubs import StubEngine
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.chat import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings

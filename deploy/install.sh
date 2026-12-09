@@ -147,7 +147,7 @@ if [ "$WATCHDOG" = 1 ]; then
   mkdir -p "$HOME/.config/systemd/user"
   ln -sf "$ROOT/deploy/orc-watchdog.service" "$HOME/.config/systemd/user/"
   ln -sf "$ROOT/deploy/orc-watchdog.timer" "$HOME/.config/systemd/user/"
-  # заявки на вход в NetBird из контейнера (MCP orcgitlab.netbird) — хост их исполняет (services/integrations/netbird)
+  # заявки на вход в NetBird из контейнера (MCP orcgitlab.netbird) — хост их исполняет (core/services/integrations/netbird)
   ln -sf "$ROOT/deploy/orc-netbird.path" "$HOME/.config/systemd/user/"
   ln -sf "$ROOT/deploy/orc-netbird.service" "$HOME/.config/systemd/user/"
   systemctl --user daemon-reload
@@ -157,4 +157,4 @@ fi
 
 # 4. проверка
 cd "$(dirname "$ROOT")"
-python3 -m orchestrator.services.health || say "есть красные проверки — см. выше"
+python3 -m orchestrator.core.services.health || say "есть красные проверки — см. выше"

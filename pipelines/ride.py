@@ -6,10 +6,10 @@ ride_review: беги наката -> разбор по ехавшим зада�
 rides:       заезды -> разбор
 """
 
-from orchestrator.agents.care.ride import aw_ride as AW
-from orchestrator.agents.care.ride import ride_bot as RB
-from orchestrator.agents.care.ride import ride_review as RR
-from orchestrator.agents.care.ride import rides as RI
+from orchestrator.agents.ride import aw_ride as AW
+from orchestrator.agents.ride import ride_bot as RB
+from orchestrator.agents.ride import ride_review as RR
+from orchestrator.agents.ride import rides as RI
 from orchestrator.core import ForEach, Limit, registry
 
 ride_bot = registry.pipeline(

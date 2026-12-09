@@ -6,14 +6,14 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.mr import bump_deps as BD
-from orchestrator.agents.care.mr.pipeline import bump as FP_bump, ci as FP_ci, one as FP
-from orchestrator.services.vcs import build_gate as BG
+from orchestrator.agents.ci import bump_deps as BD
+from orchestrator.agents.ci import bump as FP_bump, ci as FP_ci, one as FP
+from orchestrator.core.services.vcs import build_gate as BG
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab
-from orchestrator.services.conan.bump import is_forward, parse_uploads, pins, replace_pin
+from orchestrator.core.services import FakeGitlab
+from orchestrator.core.services.conan.bump import is_forward, parse_uploads, pins, replace_pin
 
 TRACE = """\x1b[0;m-------- Uploading artifacts --------
 ldw/0.2.0-4-g01f9150@atom/mr-29: Uploading recipe 'ldw/0.2.0-4-g01f9150@atom/mr-29#01f9150a6ce8d65e3ceab24eb4519d2e935e2a91' (39.9KB)
@@ -565,7 +565,7 @@ class TestRelease(unittest.TestCase):
 class TestDropFromLock(unittest.TestCase):
     def test_old_version_and_overrides_removed(self):
         import json
-        from orchestrator.services.conan.bump import drop_from_lock
+        from orchestrator.core.services.conan.bump import drop_from_lock
 
         lock = {
             "version": "0.5",
@@ -583,8 +583,8 @@ class TestDropFromLock(unittest.TestCase):
 
 class TestFromHead(unittest.TestCase):
     def test_squash_build_of_current_head(self):
-        from orchestrator.agents.care.mr.bump_deps import from_head
-        from orchestrator.services.conan.bump import is_forward
+        from orchestrator.agents.ci.bump_deps import from_head
+        from orchestrator.core.services.conan.bump import is_forward
 
         old, new = "0.15.0-22-gacea22ec", "0.15.0-3-g9812325e"
         self.assertFalse(is_forward(old, new))  # по номеру — «назад»

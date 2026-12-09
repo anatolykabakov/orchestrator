@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from orchestrator.agents.infra import session_review as R
 from orchestrator.core.ledger import Ledger
-from orchestrator.runtime import notify as N
+from orchestrator.core.runtime import notify as N
 
 
 class SlowMM:

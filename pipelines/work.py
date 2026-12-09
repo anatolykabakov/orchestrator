@@ -6,11 +6,11 @@
 (работа на чтение), ride.combine …
 - Later из обработчика — задание отложено без счёта попытки, ждёт до своего горизонта (сборка head — 3 ч,
   пост наката — 72 ч), дальше обычный сбой;
-- сбой — повтор, после inbox.work_attempts — failed и «❗ к тебе»; итог — по адресу просьбы (inbox/status);
+- сбой — повтор, после shared.inbox.work_attempts — failed и «❗ к тебе»; итог — по адресу просьбы (agents/shared/status);
 - без приоритета на слот модели: ответы чата идут вперёд.
 """
 
-from orchestrator.agents.inbox import queue
+from orchestrator.agents.work import queue
 from orchestrator.core import ForEach, registry
 
 work = registry.pipeline(

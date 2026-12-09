@@ -11,7 +11,7 @@ except ImportError:  # pragma: no cover
 @unittest.skipIf(np is None, "нет numpy")
 class TestTransfer(unittest.TestCase):
     def test_lead_and_gain(self):
-        from orchestrator.services.bags import steer as SM
+        from orchestrator.core.services.bags import steer as SM
 
         t = np.arange(0, 16, 0.01)
         x = np.sin(2 * np.pi * 0.5 * t)
@@ -24,7 +24,7 @@ class TestTransfer(unittest.TestCase):
         self.assertGreater(coh, 0.95)
 
     def test_inverted_is_not_confused_with_shift(self):
-        from orchestrator.services.bags import steer as SM
+        from orchestrator.core.services.bags import steer as SM
 
         t = np.arange(0, 16, 0.01)
         x = np.sin(2 * np.pi * 0.5 * t)
@@ -32,7 +32,7 @@ class TestTransfer(unittest.TestCase):
         self.assertAlmostEqual(abs(ph), 180, delta=5)
 
     def test_band_rms_ignores_out_of_band(self):
-        from orchestrator.services.bags import steer as SM
+        from orchestrator.core.services.bags import steer as SM
 
         t = np.arange(0, 20, 0.01)
         x = np.sin(2 * np.pi * 0.5 * t) + 5 * np.sin(2 * np.pi * 3 * t)
@@ -45,7 +45,7 @@ class TestTools(unittest.TestCase):
         import os
 
         spec = importlib.util.spec_from_file_location(
-            "mcp_bags_t", os.path.join(os.path.dirname(__file__), "..", "agents", "mcp", "bags.py")
+            "mcp_bags_t", os.path.join(os.path.dirname(__file__), "..", "core", "mcp", "bags.py")
         )
         m = importlib.util.module_from_spec(spec)
         try:

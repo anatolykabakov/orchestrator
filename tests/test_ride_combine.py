@@ -1,4 +1,4 @@
-"""Совмещение пакета в накате (care/ride_combine): их пин + мой MR одной сборкой."""
+"""Совмещение пакета в накате (agents/ride/ride_combine): их пин + мой MR одной сборкой."""
 
 import os
 import subprocess
@@ -8,12 +8,12 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.ride import ride_bot as RB
-from orchestrator.agents.care.ride import ride_combine as RC
+from orchestrator.agents.ride import ride_bot as RB
+from orchestrator.agents.ride import ride_combine as RC
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
+from orchestrator.core.services import units
 
 MASTER = 'self.requires("navigation/0.16.0@atom/stable")\n'
 RIDE = 'self.requires("navigation/0.16.0-193-g4495d66@atom/temp")\n'
@@ -93,9 +93,9 @@ class TestCombineGit(unittest.TestCase):
             "mr": _work()["pkgs"][0]["mr"],
         }
         with (
-            mock.patch("orchestrator.services.vcs.repo.ensure_repo", return_value=self.base),
-            mock.patch("orchestrator.services.vcs.repo.git_authurl", return_value=None),
-            mock.patch("orchestrator.agents.taskctx.lockdir", return_value=self.tmp),
+            mock.patch("orchestrator.core.services.vcs.repo.ensure_repo", return_value=self.base),
+            mock.patch("orchestrator.core.services.vcs.repo.git_authurl", return_value=None),
+            mock.patch("orchestrator.agents.shared.session.lockdir", return_value=self.tmp),
         ):
             return RC.run_combine(self._ctx(), {"unit": "ADAS-1", "post": POST, "item": item}), item
 

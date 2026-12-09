@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from orchestrator.core.ledger import Ledger
-from orchestrator.services import units
+from orchestrator.core.services import units
 
 
 class TestUnits(unittest.TestCase):

@@ -7,15 +7,15 @@ import unittest
 import unittest.mock
 from types import SimpleNamespace
 
-from orchestrator.agents import taskctx
-from orchestrator.agents.inbox.gitlab.triage import triage_turn
-from orchestrator.agents.inbox.gitlab_chat import chat_one as handle_one
-from orchestrator.agents.care.mr.review.one import review_one
+from orchestrator.agents.shared import session as taskctx
+from orchestrator.agents.autofix.triage import triage_turn
+from orchestrator.agents.chat.gitlab_chat import chat_one as handle_one
+from orchestrator.agents.review.one import review_one
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab, ensure_repo
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import FakeGitlab, ensure_repo
+from orchestrator.core.services.engines.base import EngineBase
 
 
 class RecOpencode(EngineBase):
@@ -253,7 +253,7 @@ class TestDryForks(unittest.TestCase):
         import os
         import tempfile
         from types import SimpleNamespace
-        from orchestrator.agents import taskctx as T
+        from orchestrator.agents.shared import session as T
         from orchestrator.core.context import Context, Logger
         from orchestrator.core.ledger import Ledger
         from orchestrator.core.settings import Settings
@@ -289,7 +289,7 @@ class TestProtectedGuard(unittest.TestCase):
         import subprocess
         import tempfile
         from types import SimpleNamespace
-        from orchestrator.agents import taskctx as T
+        from orchestrator.agents.shared import session as T
         from orchestrator.core.context import Context, Logger
         from orchestrator.core.errors import SkipItem
         from orchestrator.core.ledger import Ledger

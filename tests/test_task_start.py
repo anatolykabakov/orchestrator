@@ -10,7 +10,7 @@ from orchestrator.agents import task as T
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeJira
+from orchestrator.core.services import FakeJira
 
 
 class TestStartTicket(unittest.TestCase):

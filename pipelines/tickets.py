@@ -6,10 +6,10 @@ task_review: тикет против всех его MR -> пробелы в wor
 lessons:     уроки закрытых задач -> предложения в рунбуки
 """
 
-from orchestrator.agents.care.tickets import close as CL
-from orchestrator.agents.care.tickets import close_plan as CP
-from orchestrator.agents.care.tickets import lessons as LS
-from orchestrator.agents.care.tickets import task_review as TR
+from orchestrator.agents.tickets import close as CL
+from orchestrator.agents.tickets import close_plan as CP
+from orchestrator.agents.task import lessons as LS
+from orchestrator.agents.task import review as TR
 from orchestrator.core import ForEach, Limit, registry
 
 jira_close = registry.pipeline(

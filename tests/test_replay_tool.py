@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from orchestrator.services.replay import tool as R
+from orchestrator.core.services.replay import tool as R
 from orchestrator.tests._replay_patch import patch_replay
 
 
@@ -66,7 +66,7 @@ class TestPure(unittest.TestCase):
 
     def test_window_after_utc_midnight_as_epoch(self):
         """27.11 (ревью): окна replay — epoch-мс строкой: «HH:MM:SS» относился ко дню бэга (после полуночи UTC −24 ч)."""
-        from orchestrator.services.bags import parse_time
+        from orchestrator.core.services.bags import parse_time
 
         t = 1788739800000 + 20 * 60 * 1000  # 07.09 00:10 UTC, бэг начат 06.09 23:50
         self.assertEqual(parse_time(str(t), "BAG_2026_09_06_23_50_00", None), t)
@@ -84,7 +84,7 @@ class TestPure(unittest.TestCase):
             "пакеты (conan.lock коммита): navigation 0.11.5-30-g42561c1@atom/temp, appware 2.6.3@atom/stable, "
             "local_map_builder 0.4.9@atom/stable\n"
         )
-        with mock.patch("orchestrator.services.bags.passport", return_value=text):
+        with mock.patch("orchestrator.core.services.bags.passport", return_value=text):
             pins = R._bag_pins(None, "BAG_X")
         self.assertEqual(pins["local_map_builder"], "local_map_builder/0.4.9@atom/stable")
         self.assertEqual(pins["navigation"], "navigation/0.11.5-30-g42561c1@atom/temp")
@@ -97,7 +97,7 @@ class TestPure(unittest.TestCase):
             ):
                 (Path(d) / name).mkdir()
                 (Path(d) / name / seg).write_bytes(b"")
-            with mock.patch("orchestrator.services.bags.topic_dir", side_effect=lambda t: "__a__played"):
+            with mock.patch("orchestrator.core.services.bags.topic_dir", side_effect=lambda t: "__a__played"):
                 t = R._player_start(Path(d), 3 * 3600, ["/a/played"])
         self.assertEqual(R.fmt_ms(int(t * 1000)), "09:20:55.000")
 
@@ -362,7 +362,7 @@ class TestFormulas(unittest.TestCase):
         self.assertIn("❗ в B больше", worse)
 
     def test_mcp_over_parsing(self):
-        from orchestrator.agents.mcp import bags as M
+        from orchestrator.core.mcp import bags as M
 
         self.assertEqual(M._over({"over": "0,3"}), 0.3)
         self.assertIsNone(M._over({"over": ""}))
@@ -397,7 +397,7 @@ class TestTap(unittest.TestCase):
     def test_topic_to_short_name(self):
         """Реальные ITC-топики tap (стенд s-ce6e5834d4, 26.11): отладка — по имени типа, одометрия — по таблице;
         чужое — None (сводка покажет), а не молча в первый попавшийся."""
-        from orchestrator.services.replay import tap_run as T
+        from orchestrator.core.services.replay import tap_run as T
 
         want = ["LocalMap", "VisionLaneMarkList", "FusedObjectList/acc", "odom", "fused_odom", "localization", "ldw"]
         cases = {
@@ -418,7 +418,7 @@ class TestTap(unittest.TestCase):
             from adas_spec.vehicle.atom.adcu.local_map_pb2 import LocalMap
         except ImportError:
             self.skipTest("нет adas_spec/protobuf (есть в контейнере)")
-        from orchestrator.services.replay import tap_run as T
+        from orchestrator.core.services.replay import tap_run as T
 
         m = LocalMap()
         m.host_lane.valid = True
@@ -446,7 +446,7 @@ class TestPinnedVersions(unittest.TestCase):
     """27.11 (ревью): A и B — с одних версий replay и adcu; fetch не прошёл — ошибка, не HEAD клона."""
 
     def test_fix_check_pins_both_stands_and_repeat(self):
-        from orchestrator.services.replay import ab as AB
+        from orchestrator.core.services.replay import ab as AB
 
         calls = []
 
@@ -456,7 +456,7 @@ class TestPinnedVersions(unittest.TestCase):
 
         with (
             mock.patch(
-                "orchestrator.services.facts.packages",
+                "orchestrator.core.services.facts.packages",
                 return_value={"navigation": "adas/software/navigation/navigation"},
             ),
             patch_replay("_replay_ref", return_value=("replay@master@abcdef12", "abcdef1234567890")),
@@ -471,14 +471,14 @@ class TestPinnedVersions(unittest.TestCase):
         self.assertIn("with=replay@abcdef1234567890,lock@adcu@1234567890", out)
 
     def test_lock_pinned_sha_skips_master_lookup(self):
-        from orchestrator.services.replay import stand as ST
+        from orchestrator.core.services.replay import stand as ST
 
         gl = mock.Mock()
         gl.raw_file.return_value = "{}"
         with (
             tempfile.TemporaryDirectory() as d,
             patch_replay("LOCKS", Path(d)),
-            mock.patch("orchestrator.services.gitlab_api.live.GitlabLive", return_value=gl),
+            mock.patch("orchestrator.core.services.gitlab_api.live.GitlabLive", return_value=gl),
         ):
             label, path = ST._lock_of("lock@adcu@1234567890")
         gl.mr_state.assert_not_called()
@@ -487,7 +487,7 @@ class TestPinnedVersions(unittest.TestCase):
         self.assertIn("@12345678", label)
 
     def test_replay_ref_fetch_failure_is_error(self):
-        from orchestrator.services.replay import stand as ST
+        from orchestrator.core.services.replay import stand as ST
 
         with mock.patch.object(
             ST.subprocess, "run", return_value=mock.Mock(returncode=128, stderr="network", stdout="")
@@ -502,7 +502,7 @@ class TestPrune(unittest.TestCase):
         import os
         import time
 
-        from orchestrator.services.replay import stand as ST
+        from orchestrator.core.services.replay import stand as ST
 
         with tempfile.TemporaryDirectory() as d:
             stands, runs = Path(d) / "stands", Path(d) / "runs"

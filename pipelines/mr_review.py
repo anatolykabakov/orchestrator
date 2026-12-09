@@ -9,7 +9,7 @@
 - лимит ходов модели — внутри review_one (бюджет queue.take_turn), а не Limit перед ним.
 """
 
-from orchestrator.agents.care.mr.review import one, queue, report
+from orchestrator.agents.review import one, queue, report
 from orchestrator.core import ForEach, registry
 
 mr_review = registry.pipeline(

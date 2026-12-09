@@ -4,7 +4,7 @@
   -> (на тред: новые сообщения -> в карточку работы / как упоминание / шум) -> отчёт
 """
 
-from orchestrator.agents.inbox import follow
+from orchestrator.agents.follow import threads as follow
 from orchestrator.core import ForEach, registry
 
 mm_follow = registry.pipeline(

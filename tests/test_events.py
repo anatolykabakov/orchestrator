@@ -7,12 +7,12 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.events import watch as W
+from orchestrator.agents.events import watch as W
 from orchestrator.core import events
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
+from orchestrator.core.services import units
 
 
 def _mr(sha="a1", pipe="running", merge="checking"):
@@ -98,8 +98,8 @@ class TestEvents(unittest.TestCase):
         self.tickets[0]["status"] = "In Review"
         W.poll(self.ctx, None)
         with (
-            mock.patch("orchestrator.agents.care.mr.scenarios.check", return_value={"rollbacks": 1}) as chk,
-            mock.patch("orchestrator.agents.care.tickets.close_plan.one", return_value={"steps": [1, 2]}) as one,
+            mock.patch("orchestrator.agents.ci.scenarios.check", return_value={"rollbacks": 1}) as chk,
+            mock.patch("orchestrator.agents.tickets.close_plan.one", return_value={"steps": [1, 2]}) as one,
         ):
             out = events.dispatch(self.ctx)
         chk.assert_called_once()
@@ -117,22 +117,22 @@ class TestEvents(unittest.TestCase):
         W.poll(self.ctx, None)
         self.mrs = [_mr(sha="b2")]
         W.poll(self.ctx, None)
-        with mock.patch("orchestrator.agents.care.mr.scenarios.check", side_effect=urllib.error.URLError("timed out")):
+        with mock.patch("orchestrator.agents.ci.scenarios.check", side_effect=urllib.error.URLError("timed out")):
             events.dispatch(self.ctx)
         self.assertEqual([e["kind"] for e in self.led.events_pending()], ["mr.head"])
-        with mock.patch("orchestrator.agents.care.mr.scenarios.check", side_effect=ValueError("bug")):
+        with mock.patch("orchestrator.agents.ci.scenarios.check", side_effect=ValueError("bug")):
             events.dispatch(self.ctx)
         self.assertEqual(self.led.events_pending(), [])
 
     def test_merged_resumes_waiting_task(self):
-        from orchestrator.agents.care.tickets import task_wait as TW
+        from orchestrator.agents.task import wait as TW
 
         self.ctx.services.gitlab.mr_state = lambda p, i: {"state": "merged"}
         self.ledger_wait = TW.remember(self.ctx, "ADAS-5", "ждём мержа g/lmb!182")
         W.poll(self.ctx, None)
         self.mrs = []
         W.poll(self.ctx, None)
-        with mock.patch("orchestrator.agents.care.tickets.close_plan.one", return_value={"steps": []}):
+        with mock.patch("orchestrator.agents.tickets.close_plan.one", return_value={"steps": []}):
             events.dispatch(self.ctx)
         self.assertEqual([w["kind"] for w in self.led.work_items("queued")], [TW.RESUME_KIND])
 

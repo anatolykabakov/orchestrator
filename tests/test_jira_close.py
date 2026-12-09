@@ -4,12 +4,12 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.tickets import close as C
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.tickets import close as C
+from orchestrator.agents.chat import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab, FakeJira
+from orchestrator.core.services import FakeGitlab, FakeJira
 
 
 def _mr(proj, iid, state, title="ADAS-7: правка"):
@@ -108,8 +108,8 @@ class TestJiraClose(unittest.TestCase):
 
     def test_manual_task_closes_itself_after_clean_task_review(self):
         # 21.11: «автоматически закрывать, если MR смержены» — ревью задачи сверило набор MR с тикетом
-        from orchestrator.agents.care.tickets import task_review
-        from orchestrator.services import units
+        from orchestrator.agents.task import review as task_review
+        from orchestrator.core.services import units
 
         mrs = [_mr("a/ldw", 1, "merged")]
         self.gl.ticket_mrs = {"ADAS-7": mrs}

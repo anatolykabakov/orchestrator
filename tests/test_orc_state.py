@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from orchestrator.core.ledger import Ledger
-from orchestrator.agents.mcp import orc_state as S
+from orchestrator.core.mcp import orc_state as S
 
 
 class TestOrcState(unittest.TestCase):

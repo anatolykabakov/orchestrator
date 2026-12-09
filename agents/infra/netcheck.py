@@ -20,7 +20,7 @@ import urllib.request
 
 
 def _targets():
-    from orchestrator.services import identity
+    from orchestrator.core.services import identity
 
     return (("GitLab", identity.gitlab_url() + "/api/v4/version"), ("Jira", identity.jira_url() + "/status"))
 

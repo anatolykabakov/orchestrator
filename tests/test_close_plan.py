@@ -6,12 +6,12 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.tickets import close_plan as CP
+from orchestrator.agents.tickets import close_plan as CP
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
-from orchestrator.agents.mcp import orc_state
+from orchestrator.core.services import units
+from orchestrator.core.mcp import orc_state
 
 MR = {"id": "g/lmb!182", "project": "g/lmb", "web_url": "https://gl/lmb/182"}
 

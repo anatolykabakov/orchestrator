@@ -6,10 +6,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents import taskctx
+from orchestrator.agents.shared import session as taskctx
 from orchestrator.core.ledger import Ledger
-from orchestrator.services.engines import opencode as O
-from orchestrator.services.engines import opencode_server as S
+from orchestrator.core.services.engines import opencode as O
+from orchestrator.core.services.engines import opencode_server as S
 
 
 class SessionLabel(unittest.TestCase):

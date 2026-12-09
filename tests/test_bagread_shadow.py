@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from orchestrator.services.bags.read import _shadow
+from orchestrator.core.services.bags.read import _shadow
 
 
 class TestShadow(unittest.TestCase):

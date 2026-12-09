@@ -49,9 +49,9 @@ class TestSubBumpMr(unittest.TestCase):
 
     def _bump(self, sha):
         with (
-            mock.patch("orchestrator.agents.care.ride.ride_pin.sub_paths", return_value={ADDON: PATH}),
+            mock.patch("orchestrator.agents.ride.ride_pin.sub_paths", return_value={ADDON: PATH}),
             mock.patch.object(land, "ensure_repo", return_value=self.base),
-            mock.patch("orchestrator.services.vcs.repo.git_authurl", return_value=self.origin),
+            mock.patch("orchestrator.core.services.vcs.repo.git_authurl", return_value=self.origin),
         ):
             return land.sub_bump_mr(self.ctx, ADDON, "orc/ADAS-55840", sha, "ADAS-55840", "пулы DA", f"{ADDON}!346")
 
@@ -76,7 +76,7 @@ class TestSubBumpMr(unittest.TestCase):
         self.assertEqual(_git(self.origin, "rev-list", "--count", "master..orc/ADAS-55840"), "2")
 
     def test_not_a_submodule_repo(self):
-        with mock.patch("orchestrator.agents.care.ride.ride_pin.sub_paths", return_value={}):
+        with mock.patch("orchestrator.agents.ride.ride_pin.sub_paths", return_value={}):
             self.assertEqual(land.sub_bump_mr(self.ctx, "adas/other", "b", "d" * 40, "K-1", "t"), "")
         self.assertEqual(self.created, [])
 

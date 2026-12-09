@@ -1,13 +1,13 @@
-"""Таблица проверок пунктов open_items (CHECKS) и итог треда после правки/разделения (inbox/gitlab/reply.final_reply)."""
+"""Таблица проверок пунктов open_items (CHECKS) и итог треда после правки/разделения (agents/autofix/reply.final_reply)."""
 
 import time
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.tickets import open_items as OI
-from orchestrator.agents.care.tickets.open_items import checks as OIC
-from orchestrator.agents.inbox.gitlab.models import FIX, HUMAN, SPLIT, Outcome, Verdict
-from orchestrator.agents.inbox.gitlab.reply import final_reply
+from orchestrator.agents import open_items as OI
+from orchestrator.agents.open_items import checks as OIC
+from orchestrator.agents.autofix.models import FIX, HUMAN, SPLIT, Outcome, Verdict
+from orchestrator.agents.autofix.reply import final_reply
 from orchestrator.tests._stubs import gitlab as stub_gitlab, services as stub_services
 
 QUIET = SimpleNamespace(info=lambda *a: None, warn=lambda *a: None)

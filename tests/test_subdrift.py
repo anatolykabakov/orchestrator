@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.mr import subdrift
+from orchestrator.agents.ci import subdrift
 
 
 def g(repo, *a, **kw):

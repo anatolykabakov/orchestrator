@@ -8,4 +8,4 @@ Description=orchestrator: NetBird status / SSO login
 Type=oneshot
 KillMode=process
 WorkingDirectory=%h/atom
-ExecStart=/usr/bin/python3 -m orchestrator.services.integrations.netbird serve-request
+ExecStart=/usr/bin/python3 -m orchestrator.core.services.integrations.netbird serve-request

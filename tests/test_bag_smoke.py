@@ -3,7 +3,7 @@
 import unittest
 from unittest import mock
 
-from orchestrator.services.bags import smoke as S
+from orchestrator.core.services.bags import smoke as S
 
 
 class Store:
@@ -27,10 +27,10 @@ def frames(root, bag, topic, *a):
 class TestSmoke(unittest.TestCase):
     def test_counts(self):
         with (
-            mock.patch("orchestrator.services.bags.BagStore", Store),
-            mock.patch("orchestrator.services.bags.build_info", return_value="СБОРКА: adcu_soc_sw abc"),
-            mock.patch("orchestrator.services.bags.read.frames", frames),
-            mock.patch("orchestrator.services.bags.read._bag", return_value=object()),
+            mock.patch("orchestrator.core.services.bags.BagStore", Store),
+            mock.patch("orchestrator.core.services.bags.build_info", return_value="СБОРКА: adcu_soc_sw abc"),
+            mock.patch("orchestrator.core.services.bags.read.frames", frames),
+            mock.patch("orchestrator.core.services.bags.read._bag", return_value=object()),
         ):
             out = S.smoke("/r", "BAG_X")
         self.assertIn("активен (status 12) 62%", out)
@@ -43,9 +43,9 @@ class TestSmoke(unittest.TestCase):
             raise RuntimeError("Type is not convertible to string")
 
         with (
-            mock.patch("orchestrator.services.bags.BagStore", Store),
-            mock.patch("orchestrator.services.bags.build_info", return_value="СБОРКА: adcu_soc_sw abc"),
-            mock.patch("orchestrator.services.bags.read._bag", bad),
+            mock.patch("orchestrator.core.services.bags.BagStore", Store),
+            mock.patch("orchestrator.core.services.bags.build_info", return_value="СБОРКА: adcu_soc_sw abc"),
+            mock.patch("orchestrator.core.services.bags.read._bag", bad),
         ):
             out = S.smoke("/r", "BAG_X")
         self.assertIn("СБОРКА", out)

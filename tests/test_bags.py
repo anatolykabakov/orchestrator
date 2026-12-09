@@ -5,8 +5,8 @@ import os
 import tempfile
 import unittest
 
-from orchestrator.services.bags import read as R
-from orchestrator.services.bags import BagError, BagStore, parse_time, topic_dir
+from orchestrator.core.services.bags import read as R
+from orchestrator.core.services.bags import BagError, BagStore, parse_time, topic_dir
 
 BAG = "BAG_2026_09_03_10_27_23"
 
@@ -175,7 +175,7 @@ class TestBuildInfo(unittest.TestCase):
     def test_pick_snapshot_in_session(self):
         import json as _j
         from unittest import mock
-        from orchestrator.services.bags import BagStore, build_info
+        from orchestrator.core.services.bags import BagStore, build_info
 
         root = tempfile.mkdtemp(prefix="bb_")
         b = os.path.join(root, "BAG_2026_11_10_11_04_49")
@@ -248,7 +248,7 @@ class TestRawStruct(unittest.TestCase):
     def _frame(self, size: int, **vals) -> bytes:
         import struct
 
-        from orchestrator.services.bags.raw import _PRIM, RAW
+        from orchestrator.core.services.bags.raw import _PRIM, RAW
 
         buf = bytearray(size)
         for path, typ, off in RAW["navigation/DaDebug"][size][1]:
@@ -257,12 +257,12 @@ class TestRawStruct(unittest.TestCase):
         return bytes(buf)
 
     def test_sizes_match_navigation_headers(self):
-        from orchestrator.services.bags.raw import RAW
+        from orchestrator.core.services.bags.raw import RAW
 
         self.assertEqual(sorted(RAW["navigation/DaDebug"]), [232, 240])  # eebca02 / rides
 
     def test_decode_both_versions(self):
-        from orchestrator.services.bags.raw import decode, layout_for
+        from orchestrator.core.services.bags.raw import decode, layout_for
 
         v = layout_for("/engineering/adcu/debug/ZMQ/navigation/DaDebug")
         for size in (232, 240):
@@ -290,7 +290,7 @@ class TestRawStruct(unittest.TestCase):
         self.assertIn("centerLineHeading", decode(v, self._frame(240))["_layout"])
 
     def test_not_a_struct_falls_through(self):
-        from orchestrator.services.bags.raw import decode, layout_for
+        from orchestrator.core.services.bags.raw import decode, layout_for
 
         v = layout_for("/x/navigation/DaDebug")
         self.assertIsNone(decode(v, b"\x02" * 240))  # bool не 0/1 — не эта структура
@@ -303,7 +303,7 @@ if __name__ == "__main__":
 
 class TestPassport(unittest.TestCase):
     def test_lock_pins(self):
-        from orchestrator.services.bags import lock_pins
+        from orchestrator.core.services.bags import lock_pins
 
         lock = (
             '"navigation/0.14.1-26-gec907d2f@atom/mr-254#ec907d2f%1794517302.5",'
@@ -322,7 +322,7 @@ class TestPassport(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest import mock
-        from orchestrator.services.bags import build as B  # passport зовёт build_info своего модуля
+        from orchestrator.core.services.bags import build as B  # passport зовёт build_info своего модуля
 
         root = Path(tempfile.mkdtemp())
         (root / "BAG_X").mkdir()

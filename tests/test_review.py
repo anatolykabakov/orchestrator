@@ -8,17 +8,17 @@ from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator.tests._stubs import services
-from orchestrator.agents import prompts
-from orchestrator.agents.care.mr.review import diff as D
-from orchestrator.agents.care.mr.review import one as O
-from orchestrator.agents.care.mr.review.verify import strip_asides, suggestion
-from orchestrator.services.engines.opencode import _extract_json
+from orchestrator.agents.shared import prompts
+from orchestrator.agents.review import diff as D
+from orchestrator.agents.review import one as O
+from orchestrator.agents.review.verify import strip_asides, suggestion
+from orchestrator.core.services.engines.opencode import _extract_json
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.errors import SkipItem
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import FakeGitlab
+from orchestrator.core.services.engines.base import EngineBase
 
 DIFF = """--- a/src/x.cpp
 +++ b/src/x.cpp
@@ -433,7 +433,7 @@ class ReportLinksTest(unittest.TestCase):
         )
 
     def test_note_id_from_api_answer(self):
-        from orchestrator.services.gitlab_api.write import _note_id
+        from orchestrator.core.services.gitlab_api.write import _note_id
 
         self.assertEqual(_note_id({"id": "d1", "notes": [{"id": 77}]}), "77")  # новая дискуссия
         self.assertEqual(_note_id({"id": 78, "body": "x"}), "78")  # нота

@@ -7,8 +7,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.mr.pipeline import ci as FP_ci
-from orchestrator.agents.care.mr import scenarios as SC
+from orchestrator.agents.ci import ci as FP_ci
+from orchestrator.agents.ci import scenarios as SC
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -152,8 +152,8 @@ class TestPinFixFailure(unittest.TestCase):
 
 class TestCiKindFromTrace(unittest.TestCase):
     def _gl(self, trace):
-        from orchestrator.services.gitlab_api.ci import CiMixin
-        from orchestrator.services.gitlab_api.base import GitlabBase
+        from orchestrator.core.services.gitlab_api.ci import CiMixin
+        from orchestrator.core.services.gitlab_api.base import GitlabBase
 
         class G(CiMixin, GitlabBase):
             def __init__(self):
@@ -185,7 +185,7 @@ class TestCiKindFromTrace(unittest.TestCase):
 
     def test_allowed_to_fail_lint_is_red(self):
         """08.12 adcu!3047: code-style (allow_failure) красный на новых строках, pl=manual — fix-pipeline не видел."""
-        from orchestrator.services.gitlab_api.ci import CiMixin
+        from orchestrator.core.services.gitlab_api.ci import CiMixin
 
         jobs = [
             {"id": 1, "name": "code-style", "status": "failed", "allow_failure": True},

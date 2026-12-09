@@ -1,4 +1,4 @@
-"""Открытые пункты (care/open_items): «к тебе» → пункт с правилом закрытия, шаги «до закрытия», демон делает свои,
+"""Открытые пункты (agents/open_items): «к тебе» → пункт с правилом закрытия, шаги «до закрытия», демон делает свои,
 напоминания, «висит» в дайджесте и «@qwen что висит»."""
 
 import os
@@ -8,12 +8,12 @@ import unittest
 import unittest.mock
 from types import SimpleNamespace
 
-from orchestrator.agents.care.tickets import open_items as OI
-from orchestrator.agents.care.tickets.open_items import checks as OIC, one as OI1
+from orchestrator.agents import open_items as OI
+from orchestrator.agents.open_items import checks as OIC, one as OI1
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import units
+from orchestrator.core.services import units
 
 MR = {
     "id": "adas/claude-plugins!8",
@@ -85,9 +85,9 @@ class TestOpenItems(unittest.TestCase):
         OI.add(self.ctx, "ADAS-52774", "note", "ride:2026.47.2:ADAS-52774", "старый пункт до правила", owner=OI.ME)
         rows = OI.open_list(self.led, "ADAS-52774")
         self.assertIn(("ride_round", "2026.47.3"), [(p["kind"], p["ref"]) for p in rows])
-        with mock.patch("orchestrator.agents.care.ride.ride_bot.latest_post", return_value={"version": "2026.47.3"}):
+        with mock.patch("orchestrator.agents.ride.ride_bot.latest_post", return_value={"version": "2026.47.3"}):
             self.assertEqual(self.check()[0]["closed"], 1)  # идёт этот накат — открыт; старый note закрылся
-        with mock.patch("orchestrator.agents.care.ride.ride_bot.latest_post", return_value={"version": "2026.47.4"}):
+        with mock.patch("orchestrator.agents.ride.ride_bot.latest_post", return_value={"version": "2026.47.4"}):
             self.assertEqual(self.check()[0]["closed"], 1)
         self.assertEqual(OI.open_list(self.led, "ADAS-52774"), [])
 
@@ -240,7 +240,7 @@ class TestOpenItems(unittest.TestCase):
     def test_land_job_polls_own_builds_and_skips_work(self):
         from unittest import mock
 
-        from orchestrator.agents.care.tickets import task_land
+        from orchestrator.agents.task import land_job as task_land
 
         self._step_wait("ADAS-52487")
         self._landable_plan("ADAS-52487")
@@ -252,7 +252,7 @@ class TestOpenItems(unittest.TestCase):
         self.assertEqual(task_land.take(self.ctx, None), [])  # пункт закрыт, опрос не раньше POLL_S
 
     def test_fix_pipeline_keeps_target_out_while_build_awaited(self):
-        from orchestrator.agents.care.mr.pipeline import rebase as P
+        from orchestrator.agents.ci import rebase as P
 
         self._step_wait("ADAS-52487")
         mr = {"id": "g/tlr!61", "project": "g/tlr", "branch": "orc/ADAS-52487-x", "has_conflicts": True}
@@ -265,8 +265,10 @@ class TestOpenItems(unittest.TestCase):
 
         needs = "Порядок: MR1 (tlr) → MR4 (adcu, бампы). После MR4: проверка на бэге — replay гоняет ноды navigation"
         with (
-            mock.patch("orchestrator.services.facts.packages", return_value={"tlr": "g/tlr", "navigation": "g/nav"}),
-            mock.patch("orchestrator.agents.care.mr.dep_pin.task_packages", return_value=[]),
+            mock.patch(
+                "orchestrator.core.services.facts.packages", return_value={"tlr": "g/tlr", "navigation": "g/nav"}
+            ),
+            mock.patch("orchestrator.agents.ci.dep_pin.task_packages", return_value=[]),
         ):
             OI.from_needs(self.ctx, "ADAS-8", needs)
         pk = sorted(p["ref"] for p in OI.open_list(self.led, "ADAS-8") if p["kind"] == "package")
@@ -274,7 +276,7 @@ class TestOpenItems(unittest.TestCase):
 
     def test_what_hangs_in_orc_status(self):
         """«что висит» — модель отвечает по MCP orc_status (команды-регэкспа нет с 03.12)."""
-        from orchestrator.agents.mcp.orc_state import status
+        from orchestrator.core.mcp.orc_state import status
 
         self.ctx.report("ADAS-1", "❗ к тебе: ответить Даниилу", once="mention:abc")
         self.assertIn("ответить Даниилу", "\n".join(OI.lines(self.led)))
@@ -363,7 +365,7 @@ class TestStaleItems(unittest.TestCase):
         self.assertEqual(OI.open_list(self.led, "ADAS-1"), [])
 
     def test_close_plan_lines_show_live_waits(self):
-        from orchestrator.agents.care.tickets import close_plan
+        from orchestrator.agents.tickets import close_plan
 
         OI.add(self.ctx, "ADAS-2", "manual", "m1", "ревью и мерж adas-spec!163", src="chat")
         steps = [{"who": "я", "what": "назначить ревьюера"}] + OI.steps(self.led, "ADAS-2")

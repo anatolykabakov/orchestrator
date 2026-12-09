@@ -1,14 +1,15 @@
-"""Пин пакета в накатную ветку adcu (care/ride/ride_pin): разбор просьбы, правка conanfile, зависимые пины из Overrides
+"""Пин пакета в накатную ветку adcu (agents/ride/ride_pin): разбор просьбы, правка conanfile, зависимые пины из Overrides
 conan, отказ fix для накатной ветки (17.11: «закинь LMB@mr-182 в ветку из поста» ушло правкой в !182)."""
 
 import unittest
 from dataclasses import replace
 from unittest import mock
 
-from orchestrator.agents.capabilities import Call
-from orchestrator.agents.inbox import actions as A
-from orchestrator.agents.inbox import mm_context, status
-from orchestrator.agents.care.ride import ride_pin as RP
+from orchestrator.agents.shared.capabilities import Call
+from orchestrator.agents.chat import actions as A
+from orchestrator.agents.chat import mm_context
+from orchestrator.agents.shared import status
+from orchestrator.agents.ride import ride_pin as RP
 from orchestrator.core import autonomy
 
 CONANFILE = """
@@ -85,7 +86,7 @@ class TestChat(unittest.TestCase):
         self.msg = {"post_id": "p1", "root_id": "r1", "channel_id": "c", "text": ""}
         self.patches = [
             mock.patch.object(A.status, "say", lambda ctx, to, text: self.sent.append(text)),
-            mock.patch.object(A.core, "mark", lambda *a: None),
+            mock.patch.object(A.inbox, "mark", lambda *a: None),
         ]
         for p in self.patches:
             p.start()
@@ -176,9 +177,9 @@ class TestRideWorks(unittest.TestCase):
     def test_works_group_and_clash(self):
         from types import SimpleNamespace
 
-        from orchestrator.agents.care.ride import ride_works as RP
+        from orchestrator.agents.ride import ride_works as RP
         from orchestrator.core.ledger import Ledger
-        from orchestrator.services import units
+        from orchestrator.core.services import units
 
         def mr(pid, iid, key, status="success", **kw):
             return {

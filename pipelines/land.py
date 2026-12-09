@@ -7,8 +7,8 @@
 Модель — только если сборка красная (ход «почини»); по патчу нельзя — полное продолжение в work.
 """
 
-from orchestrator.agents.care.tickets import task_land
-from orchestrator.agents.inbox import queue
+from orchestrator.agents.task import land_job as task_land
+from orchestrator.agents.work import queue
 from orchestrator.core import ForEach, registry
 
 land = registry.pipeline(

@@ -6,8 +6,8 @@ from unittest import mock
 
 from orchestrator.bootstrap import build_environment
 from orchestrator.core.settings import parse_yaml
-from orchestrator.runtime import Runner, Scheduler, load_jobs
-from orchestrator.runtime.triggers import IntervalTrigger, build_trigger, parse_duration
+from orchestrator.core.runtime import Runner, Scheduler, load_jobs
+from orchestrator.core.runtime.triggers import IntervalTrigger, build_trigger, parse_duration
 
 JOBS = """
 jobs:

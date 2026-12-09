@@ -1,7 +1,7 @@
 """События по моей работе — вход демона вместо «каждая джоба опрашивает сама» (docs/assistant_plan.md, «Структура», шаг 3).
 
-Опросчики (care/watch и др.) кладут нормализованные события: источник, единица работы (ADAS-N / mr:<id>), вид, ключ
-дедупа, данные — emit(). Каждое событие сразу пишется в журнал карточки работы (services/units) — «трекать всё»
+Опросчики (agents/events/watch и др.) кладут нормализованные события: источник, единица работы (ADAS-N / mr:<id>), вид, ключ
+дедупа, данные — emit(). Каждое событие сразу пишется в журнал карточки работы (core/services/units) — «трекать всё»
 получается само, без доработки каждой джобы. Обработчики подписываются на вид: @on("mr.head"); диспетчер (джоба
 events, раз в минуту) раздаёт необработанные события. Новый сценарий — обработчик на вид события, а не новая джоба
 со своим опросом, дедупом и состоянием.
@@ -41,7 +41,7 @@ def emit(
         return None
     eid = ctx.ledger.event_add(source, unit, kind, key, json.dumps(payload or {}, ensure_ascii=False))
     if eid and text:
-        from ..services import units
+        from orchestrator.core.services import units
 
         units.event(ctx.ledger, unit, source, text, link)
     return eid

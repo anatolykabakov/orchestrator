@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from orchestrator.agents.care.ride import ride_bot
+from orchestrator.agents.ride import ride_bot
 from orchestrator.core.ledger import Ledger
-from orchestrator.services import units
+from orchestrator.core.services import units
 
 
 class Candidates(unittest.TestCase):

@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents import taskctx as T
+from orchestrator.agents.shared import session as T
 
 
 def g(*a, cwd):
@@ -50,7 +50,9 @@ class TestFactsNow(unittest.TestCase):
         )
         ctx = SimpleNamespace(services=SimpleNamespace(gitlab=gl), settings={})
         paths = {"g/nav": d, "g/lmb": d}
-        with mock.patch("orchestrator.services.vcs.repo.daemon_path", side_effect=lambda st, p: paths.get(p, "/nope")):
+        with mock.patch(
+            "orchestrator.core.services.vcs.repo.daemon_path", side_effect=lambda st, p: paths.get(p, "/nope")
+        ):
             out = T.facts_now(ctx, "opencode.session.ADAS-1")
         nav, lmb, spec = out.splitlines()  # открытые — первыми, влитые/закрытые — после
         self.assertTrue(nav.startswith("- g/nav!5 [открыт, черновик]"))

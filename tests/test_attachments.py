@@ -8,8 +8,8 @@ import unittest
 import zipfile
 from unittest import mock
 
-from orchestrator.services import files, perf
-from orchestrator.services.fakes import FakeMattermost
+from orchestrator.core.services import files, perf
+from orchestrator.core.services.fakes import FakeMattermost
 
 STAT = """
  Performance counter stats for process id '558':
@@ -121,7 +121,7 @@ class PerfTest(unittest.TestCase):
 
 class MmToolsTest(unittest.TestCase):
     def setUp(self):
-        from orchestrator.agents.mcp.gitlab_tools import files as tools
+        from orchestrator.core.mcp.gitlab_tools import files as tools
 
         self.tools = tools
         self.root = tempfile.mkdtemp()
@@ -184,7 +184,7 @@ class TaskThreadTest(unittest.TestCase):
         )
 
     def test_before_request_with_attachments(self):
-        from orchestrator.agents.inbox.mm_work import _thread_before
+        from orchestrator.agents.chat.mm_work import _thread_before
 
         posts = [
             {"post_id": "root", "author": "anatoly", "at": 1.0, "text": "ADAS-55753 замеры", "files": []},
@@ -210,14 +210,14 @@ class TaskThreadTest(unittest.TestCase):
         self.assertTrue(capped.startswith("…") and capped.endswith("[обрезано: 3000 из 5000]"))
 
     def test_no_thread(self):
-        from orchestrator.agents.inbox.mm_work import _thread_before
+        from orchestrator.agents.chat.mm_work import _thread_before
 
         self.assertEqual(_thread_before(self._ctx([]), {"post_id": "req", "root_id": ""}), "")
 
 
 class ThreadContextTest(unittest.TestCase):
     def test_attachment_line(self):
-        from orchestrator.agents.inbox.mm_context import attached
+        from orchestrator.agents.chat.mm_context import attached
 
         line = attached({"files": [{"id": "abc", "name": "x.png", "size": 2048}]})
         self.assertEqual(line, " 📎 x.png (2.0 КБ, id abc)")

@@ -1,4 +1,4 @@
-"""Разделение MR по просьбе ревьюера (inbox/split): A — MR без вынесенных файлов, новая часть — раздельно,
+"""Разделение MR по просьбе ревьюера (agents/shared/split): A — MR без вынесенных файлов, новая часть — раздельно,
 если собирается сама, иначе поверх A (replay!73: «MR-A — библиотека…, MR-B — vehicle_sim/…»)."""
 
 import os
@@ -8,9 +8,9 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.inbox.gitlab.models import HUMAN, SPLIT
-from orchestrator.agents.inbox.gitlab.triage import norm
-from orchestrator.agents.inbox import split as S
+from orchestrator.agents.autofix.models import HUMAN, SPLIT
+from orchestrator.agents.autofix.triage import norm
+from orchestrator.agents.shared import split as S
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
@@ -83,7 +83,7 @@ class TestSplit(unittest.TestCase):
                 side_effect=lambda wt, b, log, remote: pushed.setdefault(b, git(wt, "rev-parse", "HEAD")) and True,
             ),
             mock.patch.object(
-                S.work,
+                S.land,
                 "push",
                 side_effect=lambda ctx, mr, wt, *a, **k: pushed.setdefault(
                     mr["branch"], git(wt.path, "rev-parse", "HEAD")

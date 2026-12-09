@@ -2,7 +2,7 @@
 
 from unittest import mock
 
-from orchestrator.services.replay import ab, common, results, run, stand, table, tap, tool
+from orchestrator.core.services.replay import ab, common, results, run, stand, table, tap, tool
 from orchestrator.tests._patch import patch_in
 
 

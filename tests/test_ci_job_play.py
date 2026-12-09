@@ -3,8 +3,8 @@
 import unittest
 from unittest import mock
 
-from orchestrator.agents.mcp import gitlab as M
-from orchestrator.agents.mcp.gitlab_tools import common as GC  # клиенты MCP живут здесь
+from orchestrator.core.mcp import gitlab as M
+from orchestrator.core.mcp.gitlab_tools import common as GC  # клиенты MCP живут здесь
 
 
 class GL:

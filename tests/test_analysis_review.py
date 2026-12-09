@@ -7,13 +7,13 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from orchestrator.agents.care.tickets import analysis_review as A
-from orchestrator.agents.inbox import mm as MM
+from orchestrator.agents.task import analysis_review as A
+from orchestrator.agents.chat import mm as MM
 from orchestrator.core.context import Context, Logger
 from orchestrator.core.ledger import Ledger
 from orchestrator.core.settings import Settings
-from orchestrator.services import FakeGitlab, FakeJira
-from orchestrator.services.engines.base import EngineBase
+from orchestrator.core.services import FakeGitlab, FakeJira
+from orchestrator.core.services.engines.base import EngineBase
 
 DESC = (
     "Результат\n- Вердикт по А: какое изменение между мостом 2.6.5 и мостом 2.7.0 даёт осцилляции.\n"
@@ -93,7 +93,7 @@ class TestAnalysisReview(unittest.TestCase):
     def test_corrections_do_not_block_review(self):
         """04.12 ADAS-55514: поздний комментарий сам исправляет ранний — поправка, не «❗ противоречие»: итог ясен,
         задача сдана; старый формат (противоречия без поля corrections) проверяется ещё раз."""
-        from orchestrator.services import units
+        from orchestrator.core.services import units
 
         import hashlib
 
@@ -139,7 +139,7 @@ class TestAnalysisReview(unittest.TestCase):
         self.assertFalse(A.is_analysis(ctx, "ADAS-9", {"title": "Анализ", "messages": []}))  # ревью сказало «код»
 
     def test_tickets_cached_between_jobs(self):
-        from orchestrator.agents.care.tickets.ticket_mrs import my_tickets
+        from orchestrator.agents.shared.ticket_mrs import my_tickets
 
         ctx = self._ctx(Eng({}))
         with mock.patch.object(self.jira, "poll", wraps=self.jira.poll) as p:
