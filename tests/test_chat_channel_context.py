@@ -64,6 +64,18 @@ class TestTicketOnlyWhenAsked(unittest.TestCase):
         self.assertEqual(ask("@qwen заведи задачу и разбери беги"), "")
         self.assertEqual(ask("@qwen оформи это тикетом"), "")
 
+    def test_do_new_only_when_asked_to_do(self):
+        from orchestrator.agents.chat.actions import _do_asked
+
+        do = lambda q, arg="new": _do_asked(None, SimpleNamespace(query=q, arg=arg, new="ADAS-9"))  # noqa: E731
+        # 10.12 appware!400: просили только завести — глаголы в тексте задачи не просьба сделать
+        self.assertTrue(
+            do("заведи задачу AccessibleMqttNode через RegisterNode. Добавь тест на обращение до регистрации.")
+        )
+        self.assertEqual(do("заведи задачу и сделай"), "")
+        self.assertEqual(do("сделай правки в аддоне, создай мр"), "")  # без «задачи» тикет — носитель правок
+        self.assertEqual(do("заведи задачу", arg="ADAS-1"), "")  # чужой ключ — не про новый тикет
+
 
 if __name__ == "__main__":
     unittest.main()

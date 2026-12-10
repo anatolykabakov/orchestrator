@@ -531,6 +531,22 @@ def _ticket_asked(ctx, c) -> str:
     return "задачу не завожу — в сообщении не просили; нужна — напиши «заведи задачу»"
 
 
+# просьба и сделать: повелительные глаголы работы. Не «добавь/исправь» — так пишут саму задачу («заведи задачу … Добавь
+# тест»), и не «сделать» — инфинитив бывает в описании («заведи задачу: сделать X»)
+_ASK_DO = re.compile(r"\b(сделай|делай|реализуй|выполни|займись|возьми|запили|приступ\w*|доведи|начни)\b", re.I)
+
+
+def _do_asked(ctx, c) -> str:
+    """do: new — только если просят и сделать. 10.12 appware!400: «заведи задачу AccessibleMqttNode … Добавь тест …» —
+    модель дописала do: new, оркестратор завёл ADAS-56223 и сам сделал MR, а просили только задачу. Просьба без слов
+    «задача» («сделай правки, создай мр», 03.12) — тикет здесь носитель правок, её не трогаем."""
+    if str(c.arg or "").lower() != "new" or not getattr(c, "new", ""):  # тикета этим блоком нет — откажет сам _do
+        return ""
+    if not _ASK_TICKET.search(c.query or "") or _ASK_DO.search(c.query or ""):
+        return ""
+    return "только завёл задачу — делать не просили; нужно — напиши «сделай»"
+
+
 # --- команды, которые раньше ловил регэксп до модели (03.12): решение — модель (блок actions), исполнение — код ---------
 # «закрой задачу» без ключа, «мои MR статус» мимо шаблона ^…$ уходили модели, у которой этих действий не было.
 _MR_TEXT = re.compile(r"\S*![0-9]+|https?://\S+/merge_requests/\d+")
@@ -642,7 +658,7 @@ def _register() -> None:
     S, MM_ONLY = caps.Capability, (caps.MM,)
     for cap in (
         S("ticket", "new_ticket", _make_ticket, check=_ticket_asked, inputs=MM_ONLY),
-        S("do", "task_my_ticket", _do),
+        S("do", "task_my_ticket", _do, check=_do_asked),
         S("fix", "fix_my_mr", _take_fix, check=_check_fix),
         S("restore", "restore_file", restore.restore_in_thread, check=restore.check, inputs=(caps.GL,)),
         S("pin", "ride_pin", _take_pin, check=ride_pin.check_pin, inputs=MM_ONLY),

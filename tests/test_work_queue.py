@@ -317,6 +317,7 @@ class TestTicketFromThread(unittest.TestCase):
 
     def test_ticket_and_do_new_queues_task(self):
         """«заведи и сделай» — блок действий ticket + do new: тикет, затем он же в очередь task.run."""
+        self.MSG = {**self.MSG, "text": "@qwen заведи задачу по этому и сделай"}
         out = self._live('Заведу и возьму.\n```json\n{"actions": [{"ticket": "поля DaDebug"}, {"do": "new"}]}\n```')
         key = out["actions"][0]["ticket"]["ticket"]
         rows = self.ledger.work_items("queued")
@@ -336,6 +337,13 @@ class TestTicketFromThread(unittest.TestCase):
         key = out["actions"][0]["ticket"]["ticket"]
         self.assertEqual([r["key"] for r in self.ledger.work_items("queued")], [f"{key}#p1"])
         self.assertNotIn("не завожу", self.replies[-1][1])
+
+    def test_ticket_only_asked_do_new_refused(self):
+        """10.12 appware!400: «заведи задачу …» — модель дописала do: new; задача заводится, в работу не встаёт."""
+        out = self._live('```json\n{"actions": [{"ticket": "поля DaDebug"}, {"do": "new"}]}\n```')
+        self.assertTrue(out["actions"][0]["ticket"]["ticket"])
+        self.assertEqual(self.ledger.work_items("queued"), [])
+        self.assertIn("делать не просили", self.replies[-1][1])
 
     def test_ticket_alone_still_needs_ask(self):
         self.MSG = {**self.MSG, "text": "@qwen разбери проблему из этого треда и предложи решение"}
